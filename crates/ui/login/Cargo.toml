@@ -12,15 +12,20 @@ brp = ["agentelier_ui_runtime/brp", "dep:schemars", "dep:serde"]
 
 [dependencies]
 agentelier_bridge_connection = { path = "../../bridge/connection" }
+agentelier_ui_assets = { path = "../assets" }
 agentelier_ui_runtime = { path = "../runtime" }
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = [
   "button",
   "file_dialog",
+  "job",
+  "slider",
   "text_field",
 ] }
+image.workspace = true
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
+tempfile.workspace = true
 tracing.workspace = true
 
 [lints]

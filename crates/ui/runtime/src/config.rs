@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 use tracing::warn;
 
+mod avatar;
+pub use avatar::{AvatarFile, AvatarFormat, AvatarSettings};
+
 const DEFAULT_SCALE_FACTOR: f32 = 1.25;
 pub const ALLOWED_SCALE_FACTORS: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
 #[cfg(feature = "brp")]
@@ -41,6 +44,8 @@ pub struct AppConfig {
     _legacy_brp_render_port: serde::de::IgnoredAny,
     #[serde(default)]
     login_directory: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    user_avatar: Option<AvatarSettings>,
 }
 
 impl Default for AppConfig {
@@ -60,6 +65,7 @@ impl Default for AppConfig {
             #[cfg(not(feature = "brp"))]
             _legacy_brp_render_port: serde::de::IgnoredAny,
             login_directory: None,
+            user_avatar: None,
         }
     }
 }
@@ -77,6 +83,22 @@ impl AppConfig {
 
     pub fn login_directory(&self) -> Option<&Path> {
         self.login_directory.as_deref()
+    }
+
+    pub fn user_avatar(&self) -> Option<AvatarSettings> {
+        self.user_avatar
+    }
+
+    pub fn save_user_avatar(
+        &mut self,
+        file: &ConfigFile,
+        avatar: AvatarSettings,
+    ) -> io::Result<()> {
+        let mut proposed = self.clone();
+        proposed.user_avatar = Some(avatar);
+        file.replace(&proposed)?;
+        *self = proposed;
+        Ok(())
     }
 
     fn validate(&self) -> io::Result<()> {

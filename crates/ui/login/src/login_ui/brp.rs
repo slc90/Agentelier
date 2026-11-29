@@ -114,6 +114,9 @@ fn track_windows(
             "LoginDirectoryPicker" => DIRECTORY,
             "BrowserAuthorizationWindow" => AUTHORIZATION,
             "LoginErrorWindow" => ERROR,
+            "AvatarPopup" => "avatar.popup",
+            "AvatarPicker" => "avatar.picker",
+            "AvatarEditor" => "avatar.editor",
             _ => continue,
         };
         commands.queue(move |world: &mut World| {

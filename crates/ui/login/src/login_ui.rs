@@ -18,15 +18,29 @@ use bevy_widgetry::{
     },
     scene::WidgetrySceneCommandsExt,
 };
+use std::path::{Path, PathBuf};
 use tracing::{debug, error};
 
 mod authorization;
+mod avatar;
 #[cfg(feature = "brp")]
 mod brp;
 mod dialog;
 mod errors;
 
-pub struct LoginUiPlugin;
+pub use avatar::login_avatar;
+
+pub struct LoginUiPlugin {
+    avatar_directory: PathBuf,
+}
+
+impl LoginUiPlugin {
+    pub fn new(executable: &Path) -> Self {
+        Self {
+            avatar_directory: avatar::directory(executable),
+        }
+    }
+}
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 struct LoginSystems;
@@ -71,6 +85,7 @@ impl Plugin for LoginUiPlugin {
             .add_observer(directory_selected);
         authorization::install(app);
         errors::install(app);
+        avatar::install(app, self.avatar_directory.clone());
         #[cfg(feature = "brp")]
         brp::install(app);
     }
@@ -102,6 +117,14 @@ impl LoginUi {
                 Some(AccountState::SignedOut | AccountState::Unavailable(_))
             )
     }
+
+    fn is_signed_in(&self) -> bool {
+        matches!(self.account, Some(AccountState::SignedIn(_)))
+    }
+
+    fn can_open_avatar(&self) -> bool {
+        matches!(self.flow, LoginFlow::Idle) && self.is_signed_in()
+    }
 }
 
 pub fn login_entry(button: impl Scene) -> impl Scene {
@@ -112,7 +135,7 @@ pub fn login_entry(button: impl Scene) -> impl Scene {
         template(|_| Ok(LoginEntry))
         template(|_| Ok(InteractionDisabled))
         Node { margin: UiRect::axes(px(8), px(0)) }
-        on(open_directory)
+        on(activate_entry)
     }
 }
 
@@ -128,14 +151,17 @@ fn receive_account(mut messages: MessageReader<AgentMessage>, mut ui: ResMut<Log
 
 fn sync_entry(
     ui: Res<LoginUi>,
+    host: Res<AgentHost>,
     errors: Res<errors::ErrorUi>,
     entries: Query<(Entity, Has<InteractionDisabled>, &AccessibleLabel), With<LoginEntry>>,
     mut commands: Commands,
 ) {
-    if !ui.is_changed() && !errors.is_changed() {
+    if !ui.is_changed() && !errors.is_changed() && !host.is_changed() {
         return;
     }
-    let available = ui.can_open_directory() && !errors.is_busy();
+    let available = !host.is_closing()
+        && !errors.is_busy()
+        && (ui.can_open_directory() || ui.can_open_avatar());
     for (entry, disabled, label) in &entries {
         if available && disabled {
             commands.entity(entry).remove::<InteractionDisabled>();
@@ -150,7 +176,7 @@ fn sync_entry(
     }
 }
 
-fn open_directory(
+fn activate_entry(
     _: On<Activate>,
     main: Single<Entity, With<PrimaryWindow>>,
     host: Res<AgentHost>,
@@ -159,6 +185,12 @@ fn open_directory(
     mut ui: ResMut<LoginUi>,
     mut commands: Commands,
 ) -> Result {
+    if ui.is_signed_in() {
+        commands.queue(|world: &mut World| {
+            avatar::open_popup(world);
+        });
+        return Ok(());
+    }
     begin_directory(*main, &host, &config, &errors, &mut ui, &mut commands)
         .map(drop)
         .map_err(diagnostics::operation)

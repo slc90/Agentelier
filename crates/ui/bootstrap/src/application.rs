@@ -1,11 +1,11 @@
 use crate::window_startup;
 use agentelier_ui_assets as assets;
-use agentelier_ui_login::{LoginUiPlugin, login_entry};
+use agentelier_ui_login::{LoginUiPlugin, login_avatar, login_entry};
 #[cfg(feature = "brp")]
 use agentelier_ui_runtime::brp::{BrpEntity, BrpRegistrationPlugin, track_named_entities};
 use agentelier_ui_runtime::{AgentHostPlugin, diagnostics, load_config};
 use agentelier_ui_settings::{OpenSettings, SettingsPlugin};
-use agentelier_ui_shell::{ShellPlugin, circle_icon_button, main_window};
+use agentelier_ui_shell::{ShellPlugin, circle_button, circle_icon_button, main_window};
 use bevy::log::LogPlugin;
 use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
@@ -105,7 +105,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             ShellPlugin,
             WidgetryWindowPlugin,
             AgentHostPlugin,
-            LoginUiPlugin,
+            LoginUiPlugin::new(&executable),
             SettingsPlugin,
         ))
         .add_systems(Startup, setup);
@@ -130,7 +130,7 @@ fn setup(
         camera,
         background,
         Box::new(bsn_list! {
-            @login_entry(circle_icon_button(assets::user_avatar(), LOGIN_AVATAR_SIZE))--
+            @login_entry(circle_button(bsn_list! { @login_avatar(LOGIN_AVATAR_SIZE) }))--
             @settings_entry()
         }),
         Box::new(bsn_list! {}),

@@ -10,6 +10,6 @@ pub mod window;
 
 pub use agent_host::{AgentHost, AgentHostPlugin, AgentHostSystems, AgentMessage};
 pub use config::{
-    ALLOWED_SCALE_FACTORS, AppConfig, ConfigFile, ConfirmLoginDirectoryError,
-    ConfirmedLoginDirectory, LoadedConfig, load_config,
+    ALLOWED_SCALE_FACTORS, AppConfig, AvatarFile, AvatarFormat, AvatarSettings, ConfigFile,
+    ConfirmLoginDirectoryError, ConfirmedLoginDirectory, LoadedConfig, load_config,
 };

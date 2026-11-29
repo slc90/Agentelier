@@ -36,7 +36,7 @@ pub(super) fn install(app: &mut App) {
     );
 }
 
-pub(super) fn button(children: impl SceneList + 'static) -> impl Scene {
+pub fn button(children: impl SceneList + 'static) -> impl Scene {
     let colors = theme::secondary_button();
     let state = |colors: WidgetryButtonStateColors| WidgetryButtonStateColorOverrides {
         background: Some(colors.background),

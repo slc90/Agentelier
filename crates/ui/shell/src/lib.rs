@@ -35,3 +35,5 @@ impl Plugin for ShellPlugin {
 pub fn circle_icon_button(path: AssetPath<'static>, size: u32) -> impl Scene {
     circle_button::button(bsn_list! { @circle_button::icon(path, size) })
 }
+
+pub use circle_button::button as circle_button;
