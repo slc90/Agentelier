@@ -32,6 +32,7 @@
 - `rules/architecture.md`：Workspace、Crate 职责、依赖管理、Assets 与源码组织。
 - `rules/ui-composition.md`：Bevy BSN、Scene、Props、Runtime ECS 与 UI 组合边界。
 - `rules/documentation.md`：代码注释、Rustdoc 及文档规范。
+- `rules/brp-registration.md`：面向 Agent 调试的实体与方法登记范围。
 - `rules/gui-debugging.md`：GUI 运行时行为及 BRP 自动验证。
 - `rules/logging.md`：日志职责、记录条件、日志内容与持久化。
 - `rules/git.md`：Git 提交范围、变更分组及 Commit Message。
