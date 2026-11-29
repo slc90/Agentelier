@@ -207,7 +207,10 @@ fn credential_directory_and_atomic_replacement() {
     assert!(required(other_writer.replace_if_current(&original, &next)));
     assert!(!required(store.replace_if_current(&original, &original)));
     assert_eq!(required(store.load()).as_ref(), Some(&next));
-    assert_eq!(required(fs::read_dir(&directory)).count(), 2);
+    let entries: Vec<_> = required(fs::read_dir(&directory))
+        .map(|entry| required(entry).file_name())
+        .collect();
+    assert_eq!(entries, ["codex-oauth.json"]);
 
     let mut record: Value = required(serde_json::from_slice(&required(fs::read(&file))));
     record["summary"]["identity"]["workspace_id"] = json!("unrelated-workspace");

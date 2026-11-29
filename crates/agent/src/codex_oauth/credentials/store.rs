@@ -2,14 +2,13 @@ use super::{CodexAccountSummary, CodexCredentials, TokenSet};
 use serde::{Deserialize, Serialize};
 use std::{
     fmt,
-    fs::{self, File, OpenOptions},
+    fs::{self, File},
     io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 use tempfile::NamedTempFile;
 
 const FILE_NAME: &str = "codex-oauth.json";
-const LOCK_NAME: &str = ".codex-oauth.lock";
 const MAX_RECORD_BYTES: u64 = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,7 +102,7 @@ impl CredentialStore {
     }
 
     pub fn save(&self, credentials: &CodexCredentials) -> Result<(), CredentialStoreError> {
-        let _lock = self.lock_writer()?;
+        self.check()?;
         self.write_record(credentials)
     }
 
@@ -112,7 +111,7 @@ impl CredentialStore {
         expected: &CodexCredentials,
         replacement: &CodexCredentials,
     ) -> Result<bool, CredentialStoreError> {
-        let _lock = self.lock_writer()?;
+        self.check()?;
         if self.read_record()?.as_ref() != Some(expected) {
             return Ok(false);
         }
@@ -122,20 +121,6 @@ impl CredentialStore {
 
     fn check(&self) -> Result<(), CredentialStoreError> {
         Self::check_directory(&self.directory).map_err(CredentialStoreError::Directory)
-    }
-
-    fn lock_writer(&self) -> Result<File, CredentialStoreError> {
-        self.check()?;
-        // Lock a stable file so replacement cannot detach another writer from the lock.
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(self.directory.join(LOCK_NAME))
-            .map_err(|_| CredentialStoreError::Write)?;
-        file.lock().map_err(|_| CredentialStoreError::Write)?;
-        Ok(file)
     }
 
     fn read_record(&self) -> Result<Option<CodexCredentials>, CredentialStoreError> {
