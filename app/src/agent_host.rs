@@ -21,7 +21,6 @@ pub(crate) struct AgentHostPlugin;
 pub(crate) struct AgentHostSystems;
 
 #[derive(Message)]
-#[allow(dead_code, reason = "The login UI subscribes in its own increment")]
 pub(crate) struct AgentMessage(pub(crate) ConnectionEvent);
 
 #[derive(Resource, Default)]

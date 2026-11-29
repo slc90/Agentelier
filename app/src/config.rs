@@ -69,10 +69,6 @@ impl AppConfig {
             .map_err(io::Error::other)
     }
 
-    #[allow(
-        dead_code,
-        reason = "The directory selection UI attaches in its own increment"
-    )]
     pub(crate) fn confirm_login_directory(
         &mut self,
         file: &ConfigFile,
@@ -93,10 +89,6 @@ fn default_brp_render_port() -> u16 {
     DEFAULT_BRP_RENDER_PORT
 }
 
-#[allow(
-    dead_code,
-    reason = "The directory selection UI attaches in its own increment"
-)]
 pub(crate) struct ConfirmedLoginDirectory(pub(crate) PathBuf);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

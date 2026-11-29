@@ -9,6 +9,7 @@ compile_error!("Agentelier's dev feature requires a development build");
 mod agent_host;
 mod config;
 mod diagnostics;
+mod login_ui;
 
 use bevy::log::LogPlugin;
 use bevy::window::{MonitorSelection, PrimaryWindow, WindowPosition, WindowResolution};
@@ -94,6 +95,7 @@ fn run(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result<App
             AppAssetPlugin,
             WidgetryWindowPlugin,
             agent_host::AgentHostPlugin,
+            login_ui::LoginUiPlugin,
         ))
         .add_systems(Startup, setup);
     debug!("应用装配完成，进入主循环");
@@ -120,6 +122,7 @@ fn setup(mut commands: Commands, primary_window: Query<Entity, With<PrimaryWindo
             WidgetryWindowBackground::Theme,
             Default::default(),
             bsn_list! {
+                @login_ui::login_entry()--
                 bevy_widgetry::window::WidgetryWindowTitle
                 bevy_widgetry::text::WidgetryText
                 template(|_| Ok(Pickable::IGNORE))

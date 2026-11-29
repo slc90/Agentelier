@@ -12,7 +12,7 @@ bevy.workspace = true
 bevy_app_assets = { path = "../crates/assets" }
 agentelier_agent = { path = "../crates/agent" }
 agentelier_bridge = { path = "../crates/bridge" }
-bevy_widgetry.workspace = true
+bevy_widgetry = { workspace = true, features = ["button", "file_dialog"] }
 bevy_brp_runtime.workspace = true
 serde.workspace = true
 ron.workspace = true

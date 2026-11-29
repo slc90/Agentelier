@@ -1,0 +1,224 @@
+use crate::{
+    agent_host::{AgentHostSystems, AgentMessage},
+    config::{AppConfig, ConfigFile, ConfirmLoginDirectoryError, ConfirmedLoginDirectory},
+    diagnostics,
+};
+use agentelier_bridge::{AccountState, ConnectionEvent};
+use bevy::{
+    prelude::*,
+    ui::InteractionDisabled,
+    ui_widgets::Activate,
+    window::{MonitorSelection, PrimaryWindow, WindowPosition},
+};
+use bevy_widgetry::{
+    button::{WidgetryButton, WidgetryButtonPlugin},
+    file_dialog::{
+        WidgetryFileDialog, WidgetryFileDialogModality, WidgetryFileDialogMode,
+        WidgetryFileDialogPlugin, WidgetryFileDialogResult, WidgetryFileDialogResultEvent,
+        WidgetryFileDialogWindow,
+    },
+    scene::WidgetrySceneCommandsExt,
+    text::WidgetryText,
+};
+use tracing::{debug, error};
+
+pub(crate) struct LoginUiPlugin;
+
+#[derive(Component)]
+struct LoginEntry;
+
+#[derive(Component)]
+struct LoginEntryLabel;
+
+#[derive(Default)]
+enum LoginFlow {
+    #[default]
+    Idle,
+    Selecting(Entity),
+    DirectoryConfirmed,
+}
+
+#[derive(Resource, Default)]
+struct LoginUi {
+    account: Option<AccountState>,
+    flow: LoginFlow,
+}
+
+#[derive(Message)]
+#[allow(
+    dead_code,
+    reason = "The authorization window consumes the confirmed directory"
+)]
+struct DirectoryConfirmed(ConfirmedLoginDirectory);
+
+#[derive(Message)]
+#[allow(dead_code, reason = "The error window consumes the directory failure")]
+struct DirectorySelectionFailed(ConfirmLoginDirectoryError);
+
+impl Plugin for LoginUiPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(WidgetryFileDialogPlugin);
+        if !app.is_plugin_added::<WidgetryButtonPlugin>() {
+            app.add_plugins(WidgetryButtonPlugin);
+        }
+        app.init_resource::<LoginUi>()
+            .add_message::<DirectoryConfirmed>()
+            .add_message::<DirectorySelectionFailed>()
+            .add_observer(directory_selected)
+            .add_systems(
+                Update,
+                (receive_account, sync_entry)
+                    .chain()
+                    .after(AgentHostSystems),
+            );
+    }
+}
+
+impl LoginUi {
+    fn label(&self) -> &'static str {
+        match (&self.flow, &self.account) {
+            (LoginFlow::Selecting(_), _) => "选择登录目录",
+            (LoginFlow::DirectoryConfirmed, _) => "登录目录已确认",
+            (LoginFlow::Idle, None) => "正在恢复登录",
+            (LoginFlow::Idle, Some(AccountState::SignedOut)) => "登录",
+            (LoginFlow::Idle, Some(AccountState::SignedIn(_))) => "已登录",
+            (LoginFlow::Idle, Some(AccountState::Unavailable(_))) => "重新登录",
+        }
+    }
+
+    fn can_open_directory(&self) -> bool {
+        matches!(self.flow, LoginFlow::Idle)
+            && matches!(
+                self.account,
+                Some(AccountState::SignedOut | AccountState::Unavailable(_))
+            )
+    }
+}
+
+pub(crate) fn login_entry() -> impl Scene {
+    bsn! {
+        Name("LoginEntry")
+        @WidgetryButton {
+            @children: {Some(Box::new(bsn_list! {
+                Name("LoginEntryLabel")
+                template(|_| Ok(LoginEntryLabel))
+                Text("正在恢复登录")
+                WidgetryText
+                template(|_| Ok(Pickable::IGNORE))
+            }) as Box<dyn SceneList>)},
+        }
+        template(|_| Ok(LoginEntry))
+        template(|_| Ok(InteractionDisabled))
+        Node {
+            margin: UiRect::axes(px(8), px(0)),
+            min_width: px(68),
+            height: px(28),
+            padding: UiRect::horizontal(px(10)),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+        }
+        on(open_directory)
+    }
+}
+
+fn receive_account(mut messages: MessageReader<AgentMessage>, mut ui: ResMut<LoginUi>) {
+    for AgentMessage(message) in messages.read() {
+        if let ConnectionEvent::Restored(account) | ConnectionEvent::AccountChanged(account) =
+            message
+        {
+            ui.account = Some(account.clone());
+        }
+    }
+}
+
+fn sync_entry(
+    ui: Res<LoginUi>,
+    mut entries: Query<(Entity, Has<InteractionDisabled>), With<LoginEntry>>,
+    mut labels: Query<&mut Text, With<LoginEntryLabel>>,
+    mut commands: Commands,
+) {
+    if !ui.is_changed() {
+        return;
+    }
+    let available = ui.can_open_directory();
+    for (entry, disabled) in &mut entries {
+        if available && disabled {
+            commands.entity(entry).remove::<InteractionDisabled>();
+        } else if !available && !disabled {
+            commands.entity(entry).insert(InteractionDisabled);
+        }
+    }
+    for mut label in &mut labels {
+        if label.0 != ui.label() {
+            label.0 = ui.label().to_owned();
+        }
+    }
+}
+
+fn open_directory(
+    _: On<Activate>,
+    main: Single<Entity, With<PrimaryWindow>>,
+    config: Res<AppConfig>,
+    mut ui: ResMut<LoginUi>,
+    mut commands: Commands,
+) -> Result {
+    if !ui.can_open_directory() {
+        return Ok(());
+    }
+    let fallback = std::env::current_dir().map_err(diagnostics::operation)?;
+    let initial = config
+        .login_directory
+        .clone()
+        .unwrap_or_else(|| fallback.clone());
+    let picker = commands
+        .spawn_scene_with_error_handler(bsn! {
+            Name("LoginDirectoryPicker")
+            @WidgetryFileDialog {
+                @mode: {WidgetryFileDialogMode::PickDirectory},
+                @initial_directory: {Some(initial)},
+                @fallback_directory: {Some(fallback)},
+                @window: {Some(WidgetryFileDialogWindow {
+                    native: Window {
+                        title: "选择登录凭据目录".into(),
+                        position: WindowPosition::Centered(MonitorSelection::Current),
+                        ..WidgetryFileDialogWindow::default().native
+                    },
+                    parent: Some(*main),
+                    modality: WidgetryFileDialogModality::Modal,
+                })},
+            }
+        })
+        .id();
+    ui.flow = LoginFlow::Selecting(picker);
+    Ok(())
+}
+
+fn directory_selected(
+    result: On<WidgetryFileDialogResultEvent>,
+    mut ui: ResMut<LoginUi>,
+    mut config: ResMut<AppConfig>,
+    config_file: Res<ConfigFile>,
+    mut confirmed: MessageWriter<DirectoryConfirmed>,
+    mut failures: MessageWriter<DirectorySelectionFailed>,
+) {
+    if !matches!(ui.flow, LoginFlow::Selecting(picker) if picker == result.entity) {
+        return;
+    }
+    ui.flow = LoginFlow::Idle;
+    let path = match &result.result {
+        WidgetryFileDialogResult::Directory(path) => path,
+        WidgetryFileDialogResult::Cancelled => return,
+        _ => panic!("Login directory picker returned a non-directory result"),
+    };
+    match config.confirm_login_directory(&config_file, path.clone()) {
+        Ok(directory) => {
+            ui.flow = LoginFlow::DirectoryConfirmed;
+            confirmed.write(DirectoryConfirmed(directory));
+            debug!("登录目录已保存并交付授权流程");
+        }
+        Err(reason) => {
+            error!(%reason, "无法确认登录目录");
+            failures.write(DirectorySelectionFailed(reason));
+        }
+    }
+}
