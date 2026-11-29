@@ -5,5 +5,6 @@ mod application;
 mod assets;
 mod theme;
 mod window_startup;
+mod workspace;
 
 pub use application::run;

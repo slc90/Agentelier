@@ -1,4 +1,4 @@
-use crate::{assets, theme, window_startup};
+use crate::{assets, theme, window_startup, workspace::workspace};
 use agentelier_ui_login::{LoginUiPlugin, login_entry};
 use agentelier_ui_runtime::window::FIXED_WINDOW_CONTROLS;
 use agentelier_ui_runtime::{AgentHostPlugin, diagnostics, load_config};
@@ -105,7 +105,7 @@ fn setup(mut commands: Commands, primary_window: Query<Entity, With<PrimaryWindo
                 template(|_| Ok(Pickable::IGNORE))
             },
             bsn_list! {
-                Node { width: percent(100), height: percent(100) }
+                @workspace(bsn_list! {}, bsn_list! {})
             }
         )
     });
