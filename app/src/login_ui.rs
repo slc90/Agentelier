@@ -1,5 +1,5 @@
 use crate::{
-    agent_host::{AgentHostSystems, AgentMessage},
+    agent_host::AgentMessage,
     config::{AppConfig, ConfigFile, ConfirmLoginDirectoryError, ConfirmedLoginDirectory},
     diagnostics,
 };
@@ -22,6 +22,8 @@ use bevy_widgetry::{
 };
 use tracing::{debug, error};
 
+mod authorization;
+
 pub(crate) struct LoginUiPlugin;
 
 #[derive(Component)]
@@ -36,6 +38,10 @@ enum LoginFlow {
     Idle,
     Selecting(Entity),
     DirectoryConfirmed,
+    Authorizing {
+        operation_id: u64,
+        window: Option<Entity>,
+    },
 }
 
 #[derive(Resource, Default)]
@@ -45,10 +51,6 @@ struct LoginUi {
 }
 
 #[derive(Message)]
-#[allow(
-    dead_code,
-    reason = "The authorization window consumes the confirmed directory"
-)]
 struct DirectoryConfirmed(ConfirmedLoginDirectory);
 
 #[derive(Message)]
@@ -64,13 +66,8 @@ impl Plugin for LoginUiPlugin {
         app.init_resource::<LoginUi>()
             .add_message::<DirectoryConfirmed>()
             .add_message::<DirectorySelectionFailed>()
-            .add_observer(directory_selected)
-            .add_systems(
-                Update,
-                (receive_account, sync_entry)
-                    .chain()
-                    .after(AgentHostSystems),
-            );
+            .add_observer(directory_selected);
+        authorization::install(app);
     }
 }
 
@@ -79,6 +76,13 @@ impl LoginUi {
         match (&self.flow, &self.account) {
             (LoginFlow::Selecting(_), _) => "选择登录目录",
             (LoginFlow::DirectoryConfirmed, _) => "登录目录已确认",
+            (
+                LoginFlow::Authorizing {
+                    window: Some(_), ..
+                },
+                _,
+            ) => "浏览器授权",
+            (LoginFlow::Authorizing { window: None, .. }, _) => "等待登录结束",
             (LoginFlow::Idle, None) => "正在恢复登录",
             (LoginFlow::Idle, Some(AccountState::SignedOut)) => "登录",
             (LoginFlow::Idle, Some(AccountState::SignedIn(_))) => "已登录",

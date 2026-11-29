@@ -52,10 +52,6 @@ impl Plugin for AgentHostPlugin {
 }
 
 impl AgentHost {
-    #[allow(
-        dead_code,
-        reason = "The authorization UI submits login in its own increment"
-    )]
     pub(crate) fn login(&self, directory: ConfirmedLoginDirectory) -> Result<u64, SubmitError> {
         if self.lifecycle != Lifecycle::Running {
             return Err(SubmitError::Closed);
@@ -63,10 +59,6 @@ impl AgentHost {
         self.connection().login(directory.0)
     }
 
-    #[allow(
-        dead_code,
-        reason = "The authorization UI submits cancellation in its own increment"
-    )]
     pub(crate) fn cancel_login(&self, operation_id: u64) -> bool {
         self.lifecycle == Lifecycle::Running && self.connection().cancel_login(operation_id)
     }

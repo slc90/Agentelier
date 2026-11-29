@@ -1868,6 +1868,7 @@ dependencies = [
  "bevy_widgetry_cursor",
  "bevy_widgetry_diagnostics",
  "bevy_widgetry_file_dialog",
+ "bevy_widgetry_text_field",
  "bevy_widgetry_theme",
  "bevy_widgetry_ui_scale",
  "bevy_widgetry_window",

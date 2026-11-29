@@ -89,6 +89,7 @@ fn default_brp_render_port() -> u16 {
     DEFAULT_BRP_RENDER_PORT
 }
 
+#[derive(Clone)]
 pub(crate) struct ConfirmedLoginDirectory(pub(crate) PathBuf);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
