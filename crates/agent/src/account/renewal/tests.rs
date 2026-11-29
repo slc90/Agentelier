@@ -10,7 +10,7 @@ use tokio::sync::oneshot;
 async fn shares_renewal_after_waiter_exits_and_persists_before_release() {
     let directory = required(tempfile::tempdir());
     let (agent, store) = signed_in(directory.path(), false);
-    let direct = required(agent.access_with(no_exchange).await);
+    let direct = required(agent.access_with(None, no_exchange).await);
     assert!(required(store.load()).is_some_and(|record| direct.token() == record.access_token()));
     expire_saved_fixture(directory.path());
     agent.restore(Some(directory.path().to_owned()));
@@ -22,7 +22,7 @@ async fn shares_renewal_after_waiter_exits_and_persists_before_release() {
     let first_agent = agent.clone();
     let first = tokio::spawn(async move {
         first_agent
-            .access_with(move |_| async {
+            .access_with(None, move |_| async {
                 assert!(entered.send(()).is_ok());
                 required(released.await);
                 Ok(rotated)
@@ -31,7 +31,7 @@ async fn shares_renewal_after_waiter_exits_and_persists_before_release() {
     });
     required(paused.await);
     first.abort();
-    let (second, ()) = tokio::join!(agent.access_with(no_exchange), async {
+    let (second, ()) = tokio::join!(agent.access_with(None, no_exchange), async {
         assert_eq!(
             required(store.load()).map(|value| value.expires_at()),
             Some(1)
@@ -53,7 +53,7 @@ async fn retains_rotated_tokens_when_local_save_fails() {
     let (agent, store) = signed_in(directory.path(), true);
     assert!(matches!(
         agent
-            .access_with(|_| async { Err(RefreshError::TimedOut) })
+            .access_with(None, |_| async { Err(RefreshError::TimedOut) })
             .await,
         Err(AccessError::Refresh(RefreshError::TimedOut))
     ));
@@ -67,7 +67,7 @@ async fn retains_rotated_tokens_when_local_save_fails() {
     );
     let replacement = fixture_version(1200);
     let expected = replacement.clone();
-    let result = agent.access_with(|_| async { Ok(replacement) }).await;
+    let result = agent.access_with(None, |_| async { Ok(replacement) }).await;
     assert!(matches!(
         result,
         Err(AccessError::Save(CredentialStoreError::Write))
@@ -77,7 +77,9 @@ async fn retains_rotated_tokens_when_local_save_fails() {
         required(store.load()).map(|value| value.expires_at()),
         Some(1)
     );
-    assert!(required(agent.access_with(no_exchange).await).token() == expected.access_token());
+    assert!(
+        required(agent.access_with(None, no_exchange).await).token() == expected.access_token()
+    );
     assert_eq!(required(store.load()).as_ref(), Some(&expected));
 }
 
@@ -89,7 +91,7 @@ async fn rejects_revoked_and_stale_account_or_file_replacements() {
         agent.restore(Some(directory.path().to_owned()));
         let reason = AccountUnavailable::Refresh(error);
         assert!(
-            matches!(agent.access_with(move |_| async move { Err(error) }).await, Err(AccessError::Unavailable(actual)) if actual == reason)
+            matches!(agent.access_with(None, move |_| async move { Err(error) }).await, Err(AccessError::Unavailable(actual)) if actual == reason)
         );
         assert!(agent.account_state() == AccountState::Unavailable(reason));
     }
@@ -99,7 +101,7 @@ async fn rejects_revoked_and_stale_account_or_file_replacements() {
     let change = agent.clone();
     assert!(matches!(
         agent
-            .access_with(move |_| async move {
+            .access_with(None, move |_| async move {
                 change.restore(None);
                 Ok(fixture_version(1200))
             })
@@ -114,7 +116,7 @@ async fn rejects_revoked_and_stale_account_or_file_replacements() {
     let expected = external.clone();
     assert!(matches!(
         agent
-            .access_with(move |_| async move {
+            .access_with(None, move |_| async move {
                 required(independent.save(&external));
                 Ok(fixture_version(1200))
             })

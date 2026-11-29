@@ -30,6 +30,7 @@ pub enum AccessError {
     SignedOut,
     Unavailable(AccountUnavailable),
     AccountChanged,
+    Unchanged,
     Clock,
     Expired,
     Refresh(RefreshError),
@@ -42,6 +43,7 @@ impl fmt::Display for AccessError {
             Self::SignedOut => f.write_str("尚未登录 Codex"),
             Self::Unavailable(reason) => reason.fmt(f),
             Self::AccountChanged => f.write_str("当前 Codex 登录已变化"),
+            Self::Unchanged => f.write_str("续期未更换被拒绝的访问凭据"),
             Self::Clock => f.write_str("无法确定 Codex 凭据的有效期"),
             Self::Expired => f.write_str("续期未取得有效的 Codex 访问凭据"),
             Self::Refresh(reason) => reason.fmt(f),
@@ -70,17 +72,32 @@ struct Renewal {
 
 impl Agent {
     pub async fn access_credential(&self) -> Result<AccessCredential, AccessError> {
-        self.access_with(|previous| async move { previous.renew().await })
+        self.access_with(None, |previous| async move { previous.renew().await })
             .await
     }
 
-    async fn access_with<F, Exchange>(&self, exchange: F) -> RenewalResult
+    pub(super) async fn recover_credential(&self, rejected: &AccessCredential) -> RenewalResult {
+        self.access_with(
+            Some(rejected),
+            |previous| async move { previous.renew().await },
+        )
+        .await
+    }
+
+    pub(super) async fn access_with<F, Exchange>(
+        &self,
+        rejected: Option<&AccessCredential>,
+        exchange: F,
+    ) -> RenewalResult
     where
         F: FnOnce(CodexCredentials) -> Exchange + Send + 'static,
         Exchange: Future<Output = Result<CodexCredentials, RefreshError>> + Send + 'static,
     {
         let mut receiver = {
             let mut state = self.state();
+            if rejected.is_some_and(|rejected| rejected.revision != state.revision) {
+                return Err(AccessError::AccountChanged);
+            }
             let credentials = match &state.account {
                 Account::SignedOut => return Err(AccessError::SignedOut),
                 Account::Unavailable(reason) => return Err(AccessError::Unavailable(*reason)),
@@ -88,6 +105,7 @@ impl Agent {
             };
             if credentials.expires_at() > unix_time().map_err(|_| AccessError::Clock)?
                 && state.renewal.pending_save.is_none()
+                && rejected.is_none_or(|rejected| rejected.token != credentials.access_token())
             {
                 return Ok(access(state.revision, credentials));
             }
@@ -116,10 +134,22 @@ impl Agent {
             .wait_for(Option::is_some)
             .await
             .unwrap_or_else(|_| panic!("Codex renewal result sender disappeared"));
-        result
+        let updated = result
             .as_ref()
             .unwrap_or_else(|| panic!("Codex renewal result is missing"))
-            .clone()
+            .clone()?;
+        if self.state().revision != updated.revision {
+            return Err(AccessError::AccountChanged);
+        }
+        if let Some(rejected) = rejected {
+            if rejected.revision != updated.revision || rejected.identity != updated.identity {
+                return Err(AccessError::AccountChanged);
+            }
+            if rejected.token == updated.token {
+                return Err(AccessError::Unchanged);
+            }
+        }
+        Ok(updated)
     }
 }
 
