@@ -24,7 +24,7 @@ use bevy_widgetry::{
     },
 };
 
-const TITLE_BAR: Color = gray(0x18);
+const TITLE_BAR: Color = Color::srgba_u8(0x18, 0x18, 0x18, 0xB3);
 pub(super) const SIDEBAR: Color = gray(0x20);
 pub(super) const WORKSPACE: Color = gray(0x29);
 pub(super) const DIVIDER: Color = gray(0x41);
