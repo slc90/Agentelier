@@ -6,6 +6,7 @@ use bevy::{
 pub(super) fn install(app: &mut App) {
     embedded_asset!(app, "assets/backgrounds/main-window-background.png");
     embedded_asset!(app, "assets/backgrounds/window-background.wesl");
+    embedded_asset!(app, "assets/avatars/user.svg");
 }
 
 pub(super) fn main_window_background(server: &AssetServer) -> Handle<Image> {
@@ -15,6 +16,10 @@ pub(super) fn main_window_background(server: &AssetServer) -> Handle<Image> {
 pub(super) fn window_background_shader() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/backgrounds/window-background.wesl"))
         .with_source("embedded")
+}
+
+pub(super) fn user_avatar() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/avatars/user.svg")).with_source("embedded")
 }
 
 pub(super) fn asset_plugin() -> AssetPlugin {

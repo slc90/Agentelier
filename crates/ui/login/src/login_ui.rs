@@ -10,14 +10,13 @@ use bevy::{
     window::{MonitorSelection, PrimaryWindow, WindowPosition},
 };
 use bevy_widgetry::{
-    button::{WidgetryButton, WidgetryButtonPlugin},
+    button::WidgetryButtonPlugin,
     file_dialog::{
         WidgetryFileDialog, WidgetryFileDialogAction, WidgetryFileDialogModality,
         WidgetryFileDialogMode, WidgetryFileDialogPlugin, WidgetryFileDialogResult,
         WidgetryFileDialogResultEvent, WidgetryFileDialogWindow,
     },
     scene::WidgetrySceneCommandsExt,
-    text::WidgetryText,
 };
 use tracing::{debug, error};
 
@@ -32,9 +31,6 @@ struct LoginSystems;
 
 #[derive(Component)]
 struct LoginEntry;
-
-#[derive(Component)]
-struct LoginEntryLabel;
 
 #[derive(Default)]
 enum LoginFlow {
@@ -104,28 +100,14 @@ impl LoginUi {
     }
 }
 
-pub fn login_entry() -> impl Scene {
+pub fn login_entry(button: impl Scene) -> impl Scene {
     bsn! {
+        @{button}
         Name("LoginEntry")
-        @WidgetryButton {
-            @children: {Some(Box::new(bsn_list! {
-                Name("LoginEntryLabel")
-                template(|_| Ok(LoginEntryLabel))
-                Text("正在恢复登录")
-                WidgetryText
-                template(|_| Ok(Pickable::IGNORE))
-            }) as Box<dyn SceneList>)},
-        }
+        template(|_| Ok(AccessibleLabel::new("正在恢复登录")))
         template(|_| Ok(LoginEntry))
         template(|_| Ok(InteractionDisabled))
-        Node {
-            margin: UiRect::axes(px(8), px(0)),
-            min_width: px(68),
-            height: px(28),
-            padding: UiRect::horizontal(px(10)),
-            align_items: AlignItems::Center,
-            justify_content: JustifyContent::Center,
-        }
+        Node { margin: UiRect::axes(px(8), px(0)) }
         on(open_directory)
     }
 }
@@ -143,24 +125,23 @@ fn receive_account(mut messages: MessageReader<AgentMessage>, mut ui: ResMut<Log
 fn sync_entry(
     ui: Res<LoginUi>,
     errors: Res<errors::ErrorUi>,
-    mut entries: Query<(Entity, Has<InteractionDisabled>), With<LoginEntry>>,
-    mut labels: Query<&mut Text, With<LoginEntryLabel>>,
+    entries: Query<(Entity, Has<InteractionDisabled>, &AccessibleLabel), With<LoginEntry>>,
     mut commands: Commands,
 ) {
     if !ui.is_changed() && !errors.is_changed() {
         return;
     }
     let available = ui.can_open_directory() && !errors.is_busy();
-    for (entry, disabled) in &mut entries {
+    for (entry, disabled, label) in &entries {
         if available && disabled {
             commands.entity(entry).remove::<InteractionDisabled>();
         } else if !available && !disabled {
             commands.entity(entry).insert(InteractionDisabled);
         }
-    }
-    for mut label in &mut labels {
         if label.0 != ui.label() {
-            label.0 = ui.label().to_owned();
+            commands
+                .entity(entry)
+                .insert(AccessibleLabel::new(ui.label()));
         }
     }
 }

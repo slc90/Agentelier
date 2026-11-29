@@ -35,7 +35,7 @@ const TEXT: Color = gray(0xEA);
 const MUTED: Color = gray(0xAD);
 const HOVER: Color = gray(0x30);
 const SELECTED: Color = gray(0x3C);
-const FOCUS: Color = gray(0xBD);
+pub(super) const FOCUS: Color = gray(0xBD);
 const DISABLED: Color = gray(0x2B);
 const DISABLED_TEXT: Color = gray(0x82);
 const PRIMARY: Color = gray(0xE1);
@@ -75,12 +75,7 @@ pub(super) fn main_window_colors() -> WidgetryWindowColorOverrides {
 fn app_theme() -> WidgetryTheme {
     let window = window_colors();
     let primary = filled_button(PRIMARY, PRIMARY_HOVER, PRIMARY_PRESSED, PRIMARY_TEXT);
-    let secondary = WidgetryButtonColors {
-        normal: button_state(CONTROL, CONTROL_BORDER, TEXT),
-        hovered: button_state(HOVER, CONTROL_BORDER, TEXT),
-        pressed: button_state(SELECTED, CONTROL_BORDER, TEXT),
-        disabled: button_state(DISABLED, DIVIDER, DISABLED_TEXT),
-    };
+    let secondary = secondary_button();
     let list_view = list_colors();
     let text_field = text_field_colors();
     let combo_box = combo_box_colors(list_view);
@@ -218,6 +213,15 @@ fn button_state(background: Color, border: Color, foreground: Color) -> Widgetry
         background,
         border,
         foreground,
+    }
+}
+
+pub(super) fn secondary_button() -> WidgetryButtonColors {
+    WidgetryButtonColors {
+        normal: button_state(CONTROL, CONTROL_BORDER, TEXT),
+        hovered: button_state(HOVER, CONTROL_BORDER, TEXT),
+        pressed: button_state(SELECTED, CONTROL_BORDER, TEXT),
+        disabled: button_state(DISABLED, DIVIDER, DISABLED_TEXT),
     }
 }
 

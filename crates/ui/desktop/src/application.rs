@@ -1,7 +1,11 @@
-use crate::{assets, background::WindowBackground, theme, window_startup, workspace::workspace};
+use crate::{
+    assets, background::WindowBackground, circle_button, theme, window_startup,
+    workspace::workspace,
+};
 use agentelier_ui_login::{LoginUiPlugin, login_entry};
 use agentelier_ui_runtime::window::FIXED_WINDOW_CONTROLS;
 use agentelier_ui_runtime::{AgentHostPlugin, diagnostics, load_config};
+use bevy::input_focus::tab_navigation::TabGroup;
 use bevy::log::LogPlugin;
 use bevy::window::PrimaryWindow;
 use bevy::winit::WinitSettings;
@@ -14,6 +18,8 @@ use bevy_widgetry::window::{
     WidgetryWindowBackground, WidgetryWindowPlugin, transparent_render_creation, widgetry_window,
 };
 use tracing::debug;
+
+const LOGIN_AVATAR_SIZE: u32 = 24;
 
 pub fn run() -> std::process::ExitCode {
     let mut logging_ready = false;
@@ -86,6 +92,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         .insert_resource(loaded.file)
         .add_plugins((WidgetryWindowPlugin, AgentHostPlugin, LoginUiPlugin))
         .add_systems(Startup, setup);
+    circle_button::install(&mut app);
     debug!("应用装配完成，进入主循环");
     Ok(app.run())
 }
@@ -107,7 +114,9 @@ fn setup(
             WidgetryWindowBackground::Theme,
             theme::main_window_colors(),
             bsn_list! {
-                @login_entry()--
+                @login_entry(circle_button::button(bsn_list! {
+                    @circle_button::icon(assets::user_avatar(), LOGIN_AVATAR_SIZE)
+                }))--
                 bevy_widgetry::window::WidgetryWindowTitle
                 bevy_widgetry::text::WidgetryText
                 template(|_| Ok(Pickable::IGNORE))
@@ -116,6 +125,7 @@ fn setup(
                 @workspace(bsn_list! {}, bsn_list! {})
             }
         )
+        template(|_| Ok(TabGroup::new(0)))
         template(move |_| Ok(MaterialNode(background.clone())))
     });
     Ok(())
