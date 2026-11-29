@@ -18,6 +18,7 @@ serde.workspace = true
 ron.workspace = true
 tempfile.workspace = true
 tracing.workspace = true
+winit.workspace = true
 
 [lints]
 workspace = true

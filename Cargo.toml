@@ -26,6 +26,7 @@ tokio-util = "0.7"
 url = "2.5"
 ron = "0.12.2"
 tracing = "0.1.44"
+winit = { version = "0.30", default-features = false }
 
 [workspace.dependencies.bevy]
 version = "*"

@@ -10,9 +10,10 @@ mod agent_host;
 mod config;
 mod diagnostics;
 mod login_ui;
+mod window_startup;
 
 use bevy::log::LogPlugin;
-use bevy::window::{MonitorSelection, PrimaryWindow, WindowPosition, WindowResolution};
+use bevy::window::PrimaryWindow;
 use bevy::winit::WinitSettings;
 use bevy::{prelude::*, render::RenderPlugin, tasks::block_on};
 use bevy_app_assets::AppAssetPlugin;
@@ -22,7 +23,7 @@ use bevy_widgetry::scene::WidgetrySceneCommandsExt;
 use bevy_widgetry::ui_scale::{WidgetryUiScale, WidgetryUiScalePlugin};
 use bevy_widgetry::window::{
     WidgetryWindowBackground, WidgetryWindowControlsConfig, WidgetryWindowPlugin,
-    prepare_native_window, transparent_render_creation, widgetry_window,
+    transparent_render_creation, widgetry_window,
 };
 use tracing::debug;
 
@@ -67,13 +68,14 @@ fn run(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result<App
     .add_plugins(WidgetryUiScalePlugin);
     app.insert_resource(WinitSettings::desktop_app());
 
+    let start_in_background = window_startup::requested_background_start();
     app.add_plugins(
         DefaultPlugins
             .build()
             .disable::<LogPlugin>()
             .set(AppAssetPlugin::asset_plugin())
             .set(WindowPlugin {
-                primary_window: Some(initial_window()),
+                primary_window: Some(window_startup::primary_window(start_in_background)),
                 close_when_requested: false,
                 ..default()
             })
@@ -83,6 +85,9 @@ fn run(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result<App
                 ..default()
             }),
     );
+    if start_in_background {
+        app.add_systems(Startup, window_startup::show_in_background);
+    }
     if loaded.config.brp_enabled {
         app.add_plugins(BrpRuntimePlugin::with_ports(
             loaded.config.brp_port,
@@ -100,15 +105,6 @@ fn run(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result<App
         .add_systems(Startup, setup);
     debug!("应用装配完成，进入主循环");
     Ok(app.run())
-}
-
-fn initial_window() -> Window {
-    prepare_native_window(Window {
-        title: "agentelier".into(),
-        resolution: WindowResolution::new(1920, 1080),
-        position: WindowPosition::Centered(MonitorSelection::Primary),
-        ..default()
-    })
 }
 
 fn setup(mut commands: Commands, primary_window: Query<Entity, With<PrimaryWindow>>) -> Result {
