@@ -4,8 +4,15 @@ publish = false
 version.workspace = true
 edition.workspace = true
 
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[features]
+dev = ["dep:bevy_dylib"]
+
 [dependencies]
 base64.workspace = true
+bevy_dylib = { workspace = true, optional = true }
 getrandom.workspace = true
 httparse.workspace = true
 reqwest.workspace = true

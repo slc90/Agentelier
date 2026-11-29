@@ -97,6 +97,7 @@ name = "agentelier_agent_codex_oauth"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "bevy_dylib",
  "getrandom",
  "httparse",
  "reqwest",
@@ -133,6 +134,9 @@ dependencies = [
 [[package]]
 name = "agentelier_bridge_delivery"
 version = "0.1.0"
+dependencies = [
+ "bevy_dylib",
+]
 
 [[package]]
 name = "agentelier_ui_desktop"

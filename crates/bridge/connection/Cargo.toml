@@ -4,6 +4,12 @@ publish = false
 version.workspace = true
 edition.workspace = true
 
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[features]
+dev = ["agentelier_agent_codex_oauth/dev", "agentelier_bridge_delivery/dev"]
+
 [dependencies]
 agentelier_agent_codex_oauth = { path = "../../agent/codex_oauth" }
 agentelier_agent_runtime = { path = "../../agent/runtime" }

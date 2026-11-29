@@ -4,5 +4,14 @@ publish = false
 version.workspace = true
 edition.workspace = true
 
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[features]
+dev = ["dep:bevy_dylib"]
+
+[dependencies]
+bevy_dylib = { workspace = true, optional = true }
+
 [lints]
 workspace = true

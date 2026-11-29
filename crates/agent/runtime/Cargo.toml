@@ -4,6 +4,9 @@ publish = false
 version.workspace = true
 edition.workspace = true
 
+[lib]
+crate-type = ["rlib", "dylib"]
+
 [dependencies]
 agentelier_agent_codex_oauth = { path = "../codex_oauth" }
 reqwest.workspace = true

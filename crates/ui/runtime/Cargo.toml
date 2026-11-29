@@ -4,6 +4,12 @@ publish = false
 version.workspace = true
 edition.workspace = true
 
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[features]
+dev = ["agentelier_bridge_connection/dev"]
+
 [dependencies]
 agentelier_bridge_connection = { path = "../../bridge/connection" }
 bevy.workspace = true

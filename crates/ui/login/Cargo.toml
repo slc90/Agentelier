@@ -4,6 +4,9 @@ publish = false
 version.workspace = true
 edition.workspace = true
 
+[lib]
+crate-type = ["rlib", "dylib"]
+
 [dependencies]
 agentelier_bridge_connection = { path = "../../bridge/connection" }
 agentelier_ui_runtime = { path = "../runtime" }

@@ -22,6 +22,8 @@ bevy_widgetry = { git = "https://github.com/slc90/bevy_widgetry", default-featur
   "ui_scale",
 ] }
 bevy_brp_runtime = { git = "https://github.com/slc90/bevy_brp" }
+# Keep this version in sync with Bevy so the development build uses one engine DLL.
+bevy_dylib = "0.20.1"
 base64 = "0.23"
 getrandom = "0.4"
 httparse = "1.10"
@@ -38,7 +40,7 @@ tracing = "0.1.44"
 winit = { version = "0.30", default-features = false }
 
 [workspace.dependencies.bevy]
-version = "*"
+version = "0.20.1"
 default-features = false
 features = [
   "std",
