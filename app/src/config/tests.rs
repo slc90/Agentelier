@@ -2,6 +2,31 @@ use super::*;
 use std::os::windows::fs::OpenOptionsExt;
 
 #[test]
+fn brp_ports_accept_legacy_and_custom_settings_and_reject_conflicts() {
+    let legacy: AppConfig = required(ron::from_str(
+        "(scale_factor: 1.25, brp_enabled: true, brp_port: 15702)",
+    ));
+    required(legacy.validate());
+    assert_eq!(legacy.brp_render_port, 15703);
+    let custom: AppConfig = required(ron::from_str(
+        "(scale_factor: 1.25, brp_enabled: true, brp_port: 15703, brp_render_port: 16111)",
+    ));
+    required(custom.validate());
+    assert_eq!((custom.brp_port, custom.brp_render_port), (15703, 16111));
+    for (main, render) in [(1023, 15703), (15702, 65535), (15702, 15702)] {
+        let invalid = AppConfig {
+            brp_port: main,
+            brp_render_port: render,
+            ..AppConfig::default()
+        };
+        assert_eq!(
+            invalid.validate().err().map(|error| error.kind()),
+            Some(io::ErrorKind::InvalidData)
+        );
+    }
+}
+
+#[test]
 fn confirmed_login_directory_survives_reload_and_manual_edits() {
     let root = required(tempfile::tempdir());
     let path = root.path().join("config.ron");

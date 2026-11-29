@@ -81,7 +81,10 @@ fn run(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result<App
             }),
     );
     if loaded.config.brp_enabled {
-        app.add_plugins(BrpRuntimePlugin::with_port(loaded.config.brp_port));
+        app.add_plugins(BrpRuntimePlugin::with_ports(
+            loaded.config.brp_port,
+            loaded.config.brp_render_port,
+        ));
     }
     app.insert_resource(loaded.config)
         .insert_resource(loaded.file)
