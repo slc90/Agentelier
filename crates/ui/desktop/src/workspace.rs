@@ -24,7 +24,6 @@ pub(super) fn workspace(sidebar: impl SceneList, content: impl SceneList) -> imp
             BackgroundColor(theme::DIVIDER)
             template(|_| Ok(Pickable::IGNORE))--
             Name("WorkspaceContent")
-            BackgroundColor(theme::WORKSPACE)
             Node { min_width: px(0), min_height: px(0), overflow: Overflow::clip() }
             Children [{content}]
         ]

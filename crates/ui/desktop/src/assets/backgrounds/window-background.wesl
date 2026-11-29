@@ -1,0 +1,45 @@
+import bevy_ui_render::ui::sd_inset_rounded_box;
+import bevy_ui_render::ui_vertex_output::UiVertexOutput;
+
+@group(1) @binding(0) var image: texture_2d<f32>;
+@group(1) @binding(1) var image_sampler: sampler;
+@group(1) @binding(2) var<uniform> base_srgb: vec4<f32>;
+
+fn image_opacity(x: f32) -> f32 {
+    let fade_begin = 0.28;
+    let fade_middle = 0.42;
+    let fade_peak = 0.74;
+    let middle_opacity = 0.08;
+    let peak_opacity = 0.33;
+    let edge_opacity = 0.22;
+    if x < fade_middle {
+        return middle_opacity * saturate((x - fade_begin) / (fade_middle - fade_begin));
+    }
+    if x < fade_peak {
+        return mix(middle_opacity, peak_opacity, (x - fade_middle) / (fade_peak - fade_middle));
+    }
+    return mix(peak_opacity, edge_opacity, (x - fade_peak) / (1.0 - fade_peak));
+}
+
+fn linear_to_srgb(color: vec3<f32>) -> vec3<f32> {
+    return select(1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055, color * 12.92, color <= vec3(0.0031308));
+}
+
+fn srgb_to_linear(color: vec3<f32>) -> vec3<f32> {
+    return select(pow((color + 0.055) / 1.055, vec3(2.4)), color / 12.92, color <= vec3(0.04045));
+}
+
+@fragment
+fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
+    let image_size = vec2<f32>(textureDimensions(image));
+    let dimensions = in.size / image_size;
+    let cover = max(dimensions.x, dimensions.y);
+    let offset = in.uv - vec2(0.5);
+    let pixel = textureSample(image, image_sampler, vec2(0.5) + offset * dimensions / cover);
+    // Match the preview's sRGB blend before returning linear color to the render target.
+    let color = mix(base_srgb.rgb, linear_to_srgb(pixel.rgb), image_opacity(in.uv.x) * pixel.a);
+    // The default UI material pipeline supplies pixel insets in left, top, right, bottom order.
+    let distance = sd_inset_rounded_box(offset * in.size, in.size, in.border_radius_x, in.border_radius_y, in.border_widths);
+    let coverage = 1.0 - smoothstep(-0.5, 0.5, distance);
+    return vec4(srgb_to_linear(color), coverage);
+}

@@ -1,4 +1,4 @@
-use crate::{assets, theme, window_startup, workspace::workspace};
+use crate::{assets, background::WindowBackground, theme, window_startup, workspace::workspace};
 use agentelier_ui_login::{LoginUiPlugin, login_entry};
 use agentelier_ui_runtime::window::FIXED_WINDOW_CONTROLS;
 use agentelier_ui_runtime::{AgentHostPlugin, diagnostics, load_config};
@@ -73,6 +73,8 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
                 ..default()
             }),
     );
+    assets::install(&mut app);
+    app.add_plugins(UiMaterialPlugin::<WindowBackground>::default());
     if start_in_background {
         app.add_systems(Startup, window_startup::show_in_background);
     }
@@ -88,9 +90,15 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
     Ok(app.run())
 }
 
-fn setup(mut commands: Commands, primary_window: Query<Entity, With<PrimaryWindow>>) -> Result {
+fn setup(
+    mut commands: Commands,
+    primary_window: Query<Entity, With<PrimaryWindow>>,
+    asset_server: Res<AssetServer>,
+    mut backgrounds: ResMut<Assets<WindowBackground>>,
+) -> Result {
     let target = primary_window.single().map_err(diagnostics::operation)?;
     let camera = commands.spawn(Camera2d).id();
+    let background = backgrounds.add(WindowBackground::new(&asset_server));
     commands.spawn_scene_with_error_handler(bsn! {
         @widgetry_window(
             target,
@@ -108,6 +116,7 @@ fn setup(mut commands: Commands, primary_window: Query<Entity, With<PrimaryWindo
                 @workspace(bsn_list! {}, bsn_list! {})
             }
         )
+        template(move |_| Ok(MaterialNode(background.clone())))
     });
     Ok(())
 }

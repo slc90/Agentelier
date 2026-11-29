@@ -3,6 +3,7 @@ compile_error!("This application supports Windows x64 only");
 
 mod application;
 mod assets;
+mod background;
 mod theme;
 mod window_startup;
 mod workspace;

@@ -1,4 +1,21 @@
-use bevy::asset::AssetPlugin;
+use bevy::{
+    asset::{AssetPath, AssetPlugin, embedded_asset, embedded_path, load_embedded_asset},
+    prelude::*,
+};
+
+pub(super) fn install(app: &mut App) {
+    embedded_asset!(app, "assets/backgrounds/main-window-background.png");
+    embedded_asset!(app, "assets/backgrounds/window-background.wesl");
+}
+
+pub(super) fn main_window_background(server: &AssetServer) -> Handle<Image> {
+    load_embedded_asset!(server, "assets/backgrounds/main-window-background.png")
+}
+
+pub(super) fn window_background_shader() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/backgrounds/window-background.wesl"))
+        .with_source("embedded")
+}
 
 pub(super) fn asset_plugin() -> AssetPlugin {
     #[cfg(all(feature = "dev", debug_assertions))]
