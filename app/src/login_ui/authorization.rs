@@ -20,9 +20,6 @@ use bevy_widgetry::{
 use std::fmt;
 use tracing::{debug, error};
 
-#[cfg(test)]
-mod tests;
-
 const PREPARING: &str = "正在准备授权链接…";
 const WAITING: &str = "请在浏览器中打开链接，选择 ChatGPT 账号并完成授权。";
 

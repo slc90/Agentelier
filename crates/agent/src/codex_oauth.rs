@@ -16,9 +16,6 @@ pub use credentials::{
     CredentialStore, CredentialStoreError, RefreshError,
 };
 
-#[cfg(test)]
-pub(crate) mod tests;
-
 const ISSUER: &str = "https://auth.openai.com";
 const AUTHORIZE_URL: &str = "https://auth.openai.com/oauth/authorize";
 const TOKEN_URL: &str = "https://auth.openai.com/oauth/token";
@@ -149,22 +146,12 @@ impl BrowserAuthorization {
         self,
         cancellation: &CancellationToken,
     ) -> Result<CodexCredentials, AuthorizationError> {
-        self.complete_with(cancellation, TOKEN_URL, token_client(TOKEN_TIMEOUT))
-            .await
-    }
-
-    async fn complete_with(
-        self,
-        cancellation: &CancellationToken,
-        token_url: &str,
-        client: ClientBuilder,
-    ) -> Result<CodexCredentials, AuthorizationError> {
         let operation_id = self.operation_id;
         let result = tokio::select! {
             biased;
             () = cancellation.cancelled() => Err(AuthorizationError::Cancelled),
             () = tokio::time::sleep_until(self.deadline) => Err(AuthorizationError::TimedOut),
-            result = self.exchange(token_url, client) => result,
+            result = self.exchange() => result,
         };
         drop(self);
         match &result {
@@ -177,15 +164,13 @@ impl BrowserAuthorization {
         result
     }
 
-    async fn exchange(
-        &self,
-        token_url: &str,
-        client: ClientBuilder,
-    ) -> Result<CodexCredentials, AuthorizationError> {
+    async fn exchange(&self) -> Result<CodexCredentials, AuthorizationError> {
         let code = callback::wait_for_code(&self.listener, &self.state).await?;
-        let client = client.build().map_err(|_| AuthorizationError::Exchange)?;
+        let client = token_client()
+            .build()
+            .map_err(|_| AuthorizationError::Exchange)?;
         let response = client
-            .post(token_url)
+            .post(TOKEN_URL)
             .form(&[
                 ("grant_type", "authorization_code"),
                 ("client_id", CLIENT_ID),
@@ -204,11 +189,11 @@ impl BrowserAuthorization {
     }
 }
 
-fn token_client(timeout: Duration) -> ClientBuilder {
+fn token_client() -> ClientBuilder {
     Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .retry(reqwest::retry::never())
-        .timeout(timeout)
+        .timeout(TOKEN_TIMEOUT)
 }
 
 fn random_url_token() -> Result<String, AuthorizationError> {

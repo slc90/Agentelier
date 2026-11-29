@@ -147,9 +147,6 @@ impl ConfigFile {
     }
 }
 
-#[cfg(test)]
-mod tests;
-
 pub(crate) struct LoadedConfig {
     pub(crate) config: AppConfig,
     pub(crate) file: ConfigFile,

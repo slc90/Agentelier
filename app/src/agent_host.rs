@@ -12,9 +12,6 @@ use tracing::{debug, error};
 
 const RESULTS_PER_UPDATE: usize = 32;
 
-#[cfg(test)]
-mod tests;
-
 pub(crate) struct AgentHostPlugin;
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]

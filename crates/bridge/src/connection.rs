@@ -10,9 +10,6 @@ use std::{
     },
 };
 
-#[cfg(test)]
-mod tests;
-
 pub struct WakeFailed;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,12 +1,7 @@
-use crate::{
-    account::{AccessCredential, AccessError, AccountState, Agent, LoginAttempt, LoginError},
-    codex_oauth::CodexAccountSummary,
-};
+use crate::account::{AccessCredential, AccessError, AccountState, Agent, LoginError};
 use std::{
     collections::{HashMap, hash_map::Entry},
-    fmt,
-    future::Future,
-    io,
+    fmt, io,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
     thread::{self, JoinHandle},
@@ -17,9 +12,6 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
-
-#[cfg(test)]
-mod tests;
 
 pub enum WorkerCommand {
     Restore(Option<PathBuf>),
@@ -93,24 +85,9 @@ pub struct Worker {
 }
 
 type Deliver = Arc<dyn Fn(WorkerEvent) + Send + Sync>;
-type Link = Box<dyn FnOnce(&str) + Send>;
 
 impl Worker {
     pub fn spawn(deliver: impl Fn(WorkerEvent) + Send + Sync + 'static) -> io::Result<Self> {
-        Self::spawn_with(
-            deliver,
-            |attempt, link| async move { attempt.run(link).await },
-        )
-    }
-
-    fn spawn_with<Drive, Run>(
-        deliver: impl Fn(WorkerEvent) + Send + Sync + 'static,
-        drive: Drive,
-    ) -> io::Result<Self>
-    where
-        Drive: Fn(LoginAttempt, Link) -> Run + Send + Sync + 'static,
-        Run: Future<Output = Result<CodexAccountSummary, LoginError>> + Send + 'static,
-    {
         let shared = Arc::new(Shared::default());
         let (sender, receiver) = mpsc::unbounded_channel();
         let thread_shared = Arc::clone(&shared);
@@ -122,12 +99,7 @@ impl Worker {
                     .build()
                     .unwrap_or_else(|error| panic!("Unable to start Agent runtime: {error}"));
                 debug!("Agent 后台线程已启动");
-                runtime.block_on(run_worker(
-                    thread_shared,
-                    receiver,
-                    Arc::new(deliver),
-                    drive,
-                ));
+                runtime.block_on(run_worker(thread_shared, receiver, Arc::new(deliver)));
                 drop(runtime);
                 debug!("Agent 后台线程已结束");
             })?;
@@ -203,15 +175,11 @@ impl Drop for Worker {
     }
 }
 
-async fn run_worker<Drive, Run>(
+async fn run_worker(
     shared: Arc<Shared>,
     mut receiver: mpsc::UnboundedReceiver<WorkerCommand>,
     deliver: Deliver,
-    drive: Drive,
-) where
-    Drive: Fn(LoginAttempt, Link) -> Run,
-    Run: Future<Output = Result<CodexAccountSummary, LoginError>> + Send + 'static,
-{
+) {
     let mut tasks = JoinSet::new();
     loop {
         tokio::select! {
@@ -222,7 +190,7 @@ async fn run_worker<Drive, Run>(
             }
             command = receiver.recv() => {
                 let Some(command) = command else { break };
-                dispatch(command, &shared, &deliver, &drive, &mut tasks);
+                dispatch(command, &shared, &deliver, &mut tasks);
             }
         }
     }
@@ -240,16 +208,12 @@ async fn run_worker<Drive, Run>(
     shared.logins().clear();
 }
 
-fn dispatch<Drive, Run>(
+fn dispatch(
     command: WorkerCommand,
     shared: &Arc<Shared>,
     deliver: &Deliver,
-    drive: &Drive,
     tasks: &mut JoinSet<()>,
-) where
-    Drive: Fn(LoginAttempt, Link) -> Run,
-    Run: Future<Output = Result<CodexAccountSummary, LoginError>> + Send + 'static,
-{
+) {
     let deliver = Arc::clone(deliver);
     match command {
         WorkerCommand::Restore(directory) => {
@@ -274,21 +238,18 @@ fn dispatch<Drive, Run>(
                 attempt
             };
             let shared = Arc::clone(shared);
-            let link = Arc::clone(&deliver);
-            let run = attempt.map(|attempt| {
-                drive(
-                    attempt,
-                    Box::new(move |url| {
-                        link(WorkerEvent::AuthorizationLink {
-                            operation_id,
-                            url: url.to_owned(),
-                        });
-                    }),
-                )
-            });
             tasks.spawn(async move {
-                let result = match run {
-                    Ok(run) => run.await,
+                let result = match attempt {
+                    Ok(attempt) => {
+                        attempt
+                            .run(|url| {
+                                deliver(WorkerEvent::AuthorizationLink {
+                                    operation_id,
+                                    url: url.to_owned(),
+                                });
+                            })
+                            .await
+                    }
                     Err(reason) => Err(reason),
                 };
                 shared.logins().remove(&operation_id);

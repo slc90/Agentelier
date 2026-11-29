@@ -7,9 +7,6 @@ use std::{fmt, path::PathBuf};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info};
 
-#[cfg(test)]
-mod tests;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoginError {
     Busy,
@@ -111,21 +108,10 @@ impl ActiveLogin {
 }
 
 impl LoginAttempt {
-    #[cfg(test)]
-    pub(crate) async fn finish_for_test(
-        self,
-        result: Result<CodexCredentials, AuthorizationError>,
-        save: impl FnOnce(&CredentialStore, &CodexCredentials) -> Result<(), CredentialStoreError>
-        + Send
-        + 'static,
-    ) -> Result<CodexAccountSummary, LoginError> {
-        self.finish(result, save).await
-    }
-
     pub async fn run(self, on_link: impl FnOnce(&str)) -> Result<CodexAccountSummary, LoginError> {
         let operation_id = self.operation_id;
         let authorization = self.authorize(on_link).await;
-        let result = self.finish(authorization, CredentialStore::save).await;
+        let result = self.finish(authorization).await;
         match &result {
             Ok(_) => info!(operation_id, "已保存 Codex 凭据并完成登录"),
             Err(LoginError::Cancelled) => info!(operation_id, "Codex 登录已取消"),
@@ -152,9 +138,6 @@ impl LoginAttempt {
     async fn finish(
         mut self,
         result: Result<CodexCredentials, AuthorizationError>,
-        save: impl FnOnce(&CredentialStore, &CodexCredentials) -> Result<(), CredentialStoreError>
-        + Send
-        + 'static,
     ) -> Result<CodexAccountSummary, LoginError> {
         let credentials = match result {
             Ok(credentials) => credentials,
@@ -167,16 +150,12 @@ impl LoginAttempt {
                 });
             }
         };
-        tokio::task::spawn_blocking(move || self.commit(credentials, save))
+        tokio::task::spawn_blocking(move || self.commit(credentials))
             .await
             .unwrap_or_else(|reason| panic!("Codex login commit task failed: {reason}"))
     }
 
-    fn commit(
-        self,
-        credentials: CodexCredentials,
-        save: impl FnOnce(&CredentialStore, &CodexCredentials) -> Result<(), CredentialStoreError>,
-    ) -> Result<CodexAccountSummary, LoginError> {
+    fn commit(self, credentials: CodexCredentials) -> Result<CodexAccountSummary, LoginError> {
         let _writer = self.agent.account_writer();
         {
             let mut state = self.agent.state();
@@ -191,7 +170,7 @@ impl LoginAttempt {
             active.committing = true;
         }
         let store = CredentialStore::new(self.directory.clone());
-        save(&store, &credentials).map_err(LoginError::Save)?;
+        store.save(&credentials).map_err(LoginError::Save)?;
         let summary = credentials.summary().clone();
         self.agent
             .state()

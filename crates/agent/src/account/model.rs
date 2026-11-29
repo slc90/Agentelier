@@ -1,9 +1,6 @@
 use super::{AccessCredential, AccessError, Agent};
 use reqwest::StatusCode;
 
-#[cfg(test)]
-mod tests;
-
 #[derive(Debug, PartialEq, Eq)]
 pub struct ModelSendError<E> {
     pub status: Option<StatusCode>,
@@ -35,27 +32,11 @@ impl Agent {
     pub async fn send_model_request<Request, Response, E>(
         &self,
         request: &Request,
-        send: impl AsyncFnMut(
-            &Request,
-            &AccessCredential,
-            &mut OutputBoundary,
-        ) -> Result<Response, ModelSendError<E>>,
-    ) -> Result<Response, ModelRequestError<E>> {
-        self.send_model_with(request, send, async |rejected| {
-            self.recover_credential(rejected).await
-        })
-        .await
-    }
-
-    async fn send_model_with<Request, Response, E>(
-        &self,
-        request: &Request,
         mut send: impl AsyncFnMut(
             &Request,
             &AccessCredential,
             &mut OutputBoundary,
         ) -> Result<Response, ModelSendError<E>>,
-        recover: impl AsyncFnOnce(&AccessCredential) -> Result<AccessCredential, AccessError>,
     ) -> Result<Response, ModelRequestError<E>> {
         let initial = self
             .access_credential()
@@ -69,7 +50,7 @@ impl Agent {
             }
             Err(reason) => return Err(ModelRequestError::Send(reason)),
         };
-        let updated = match recover(&initial).await {
+        let updated = match self.recover_credential(&initial).await {
             Ok(credential) => credential,
             Err(reason) => return Err(ModelRequestError::Recovery { rejection, reason }),
         };

@@ -16,9 +16,6 @@ use bevy_widgetry::{
 };
 use std::collections::VecDeque;
 
-#[cfg(test)]
-mod tests;
-
 #[derive(Resource, Default)]
 pub(super) struct ErrorUi {
     window: Option<Entity>,

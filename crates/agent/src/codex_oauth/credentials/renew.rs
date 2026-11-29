@@ -1,6 +1,6 @@
 use super::{CodexCredentials, TokenSet, unix_time};
-use crate::codex_oauth::{AuthorizationError, CLIENT_ID, TOKEN_TIMEOUT, TOKEN_URL, token_client};
-use reqwest::{ClientBuilder, StatusCode};
+use crate::codex_oauth::{AuthorizationError, CLIENT_ID, TOKEN_URL, token_client};
+use reqwest::StatusCode;
 use serde::Deserialize;
 use std::fmt;
 
@@ -41,18 +41,10 @@ struct RefreshResponse {
 
 impl CodexCredentials {
     pub(crate) async fn renew(&self) -> Result<Self, RefreshError> {
-        self.renew_at(TOKEN_URL, token_client(TOKEN_TIMEOUT)).await
-    }
-
-    pub(in crate::codex_oauth) async fn renew_at(
-        &self,
-        url: &str,
-        client: ClientBuilder,
-    ) -> Result<Self, RefreshError> {
-        let response = client
+        let response = token_client()
             .build()
             .map_err(network_error)?
-            .post(url)
+            .post(TOKEN_URL)
             .form(&[
                 ("grant_type", "refresh_token"),
                 ("client_id", CLIENT_ID),

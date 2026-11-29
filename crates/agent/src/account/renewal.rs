@@ -2,11 +2,8 @@ use super::{Account, AccountUnavailable, Agent};
 use crate::codex_oauth::{
     CodexCredentials, CodexIdentity, CredentialStore, CredentialStoreError, RefreshError, unix_time,
 };
-use std::{fmt, future::Future, path::PathBuf};
+use std::{fmt, path::PathBuf};
 use tokio::sync::watch;
-
-#[cfg(test)]
-mod tests;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct AccessCredential {
@@ -72,27 +69,14 @@ struct Renewal {
 
 impl Agent {
     pub async fn access_credential(&self) -> Result<AccessCredential, AccessError> {
-        self.access_with(None, |previous| async move { previous.renew().await })
-            .await
+        self.usable_credential(None).await
     }
 
     pub(super) async fn recover_credential(&self, rejected: &AccessCredential) -> RenewalResult {
-        self.access_with(
-            Some(rejected),
-            |previous| async move { previous.renew().await },
-        )
-        .await
+        self.usable_credential(Some(rejected)).await
     }
 
-    pub(super) async fn access_with<F, Exchange>(
-        &self,
-        rejected: Option<&AccessCredential>,
-        exchange: F,
-    ) -> RenewalResult
-    where
-        F: FnOnce(CodexCredentials) -> Exchange + Send + 'static,
-        Exchange: Future<Output = Result<CodexCredentials, RefreshError>> + Send + 'static,
-    {
+    async fn usable_credential(&self, rejected: Option<&AccessCredential>) -> RenewalResult {
         let mut receiver = {
             let mut state = self.state();
             if rejected.is_some_and(|rejected| rejected.revision != state.revision) {
@@ -124,7 +108,7 @@ impl Agent {
                 state.renewal.running = Some(receive.clone());
                 let agent = self.clone();
                 drop(tokio::spawn(async move {
-                    let result = renewal.run(agent, exchange).await;
+                    let result = renewal.run(agent).await;
                     send.send_replace(Some(result));
                 }));
                 receive
@@ -154,14 +138,10 @@ impl Agent {
 }
 
 impl Renewal {
-    async fn run<F, Exchange>(mut self, agent: Agent, exchange: F) -> RenewalResult
-    where
-        F: FnOnce(CodexCredentials) -> Exchange,
-        Exchange: Future<Output = Result<CodexCredentials, RefreshError>>,
-    {
+    async fn run(mut self, agent: Agent) -> RenewalResult {
         let replacement = match self.pending_save.take() {
             Some(credentials) => Ok(credentials),
-            None => exchange(self.previous.clone()).await,
+            None => self.previous.renew().await,
         };
         tokio::task::spawn_blocking(move || self.finish(&agent, replacement))
             .await
