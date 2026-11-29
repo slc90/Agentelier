@@ -1,13 +1,20 @@
 use agentelier_ui_runtime::window::fixed_window;
+#[cfg(feature = "brp")]
 use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
-use bevy::window::{MonitorSelection, PrimaryWindow, WindowPosition, WindowResolution};
+#[cfg(feature = "brp")]
+use bevy::window::PrimaryWindow;
+use bevy::window::{MonitorSelection, WindowPosition, WindowResolution};
+#[cfg(feature = "brp")]
 use bevy::winit::WINIT_WINDOWS;
 use bevy_widgetry::window::prepare_native_window;
+#[cfg(feature = "brp")]
 use winit::window::WindowLevel;
 
+#[cfg(feature = "brp")]
 const BRP_WINDOW_FOCUSED: &str = "BRP_EXTRAS_WINDOW_FOCUSED";
 
+#[cfg(feature = "brp")]
 pub(crate) fn requested_background_start() -> bool {
     std::env::var_os(BRP_WINDOW_FOCUSED).is_some_and(|value| value == "false")
 }
@@ -23,6 +30,7 @@ pub(crate) fn primary_window(start_in_background: bool) -> Window {
     }))
 }
 
+#[cfg(feature = "brp")]
 pub(crate) fn show_in_background(
     mut primary: Query<(Entity, &mut Window), With<PrimaryWindow>>,
     _main_thread: NonSendMarker,

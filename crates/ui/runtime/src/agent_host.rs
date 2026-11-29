@@ -62,6 +62,16 @@ impl Plugin for AgentHostPlugin {
 }
 
 impl AgentHost {
+    #[cfg(feature = "brp")]
+    pub(crate) fn brp_lifecycle(&self) -> &'static str {
+        match self.lifecycle {
+            Lifecycle::WaitingForWindow => "waiting_for_window",
+            Lifecycle::Running => "running",
+            Lifecycle::Closing { .. } => "closing",
+            Lifecycle::Finished => "finished",
+        }
+    }
+
     pub fn is_closing(&self) -> bool {
         matches!(
             self.lifecycle,

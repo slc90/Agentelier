@@ -105,9 +105,15 @@ fn show_next(
 }
 
 fn dismiss(_: On<Activate>, mut errors: ResMut<ErrorUi>, mut commands: Commands) {
+    dismiss_error(&mut errors, &mut commands);
+}
+
+pub(super) fn dismiss_error(errors: &mut ErrorUi, commands: &mut Commands) -> bool {
     if let Some(root) = errors.window.take() {
         commands.entity(root).insert(WindowClosePhase::Requested);
+        return true;
     }
+    false
 }
 
 fn on_native_close(

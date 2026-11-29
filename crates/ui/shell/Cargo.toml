@@ -7,6 +7,9 @@ edition.workspace = true
 [lib]
 crate-type = ["rlib", "dylib"]
 
+[features]
+brp = ["agentelier_ui_runtime/brp"]
+
 [dependencies]
 agentelier_ui_runtime = { path = "../runtime" }
 bevy.workspace = true

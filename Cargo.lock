@@ -171,6 +171,8 @@ dependencies = [
  "agentelier_ui_runtime",
  "bevy",
  "bevy_widgetry",
+ "schemars",
+ "serde",
  "tracing",
 ]
 
@@ -180,9 +182,13 @@ version = "0.1.0"
 dependencies = [
  "agentelier_bridge_connection",
  "bevy",
+ "bevy_brp_extras",
+ "bevy_remote",
  "bevy_widgetry",
  "ron",
+ "schemars",
  "serde",
+ "serde_json",
  "tempfile",
  "tracing",
 ]
@@ -194,6 +200,8 @@ dependencies = [
  "agentelier_ui_runtime",
  "bevy",
  "bevy_widgetry",
+ "schemars",
+ "serde",
  "tracing",
 ]
 

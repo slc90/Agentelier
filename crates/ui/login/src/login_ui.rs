@@ -21,6 +21,8 @@ use bevy_widgetry::{
 use tracing::{debug, error};
 
 mod authorization;
+#[cfg(feature = "brp")]
+mod brp;
 mod dialog;
 mod errors;
 
@@ -69,6 +71,8 @@ impl Plugin for LoginUiPlugin {
             .add_observer(directory_selected);
         authorization::install(app);
         errors::install(app);
+        #[cfg(feature = "brp")]
+        brp::install(app);
     }
 }
 
@@ -155,10 +159,23 @@ fn open_directory(
     mut ui: ResMut<LoginUi>,
     mut commands: Commands,
 ) -> Result {
+    begin_directory(*main, &host, &config, &errors, &mut ui, &mut commands)
+        .map(drop)
+        .map_err(diagnostics::operation)
+}
+
+fn begin_directory(
+    main: Entity,
+    host: &AgentHost,
+    config: &AppConfig,
+    errors: &errors::ErrorUi,
+    ui: &mut LoginUi,
+    commands: &mut Commands,
+) -> std::io::Result<bool> {
     if host.is_closing() || !ui.can_open_directory() || errors.is_busy() {
-        return Ok(());
+        return Ok(false);
     }
-    let fallback = std::env::current_dir().map_err(diagnostics::operation)?;
+    let fallback = std::env::current_dir()?;
     let initial = config
         .login_directory()
         .map_or_else(|| fallback.clone(), ToOwned::to_owned);
@@ -175,14 +192,14 @@ fn open_directory(
                         position: WindowPosition::Centered(MonitorSelection::Current),
                         ..WidgetryFileDialogWindow::default().native
                     }),
-                    parent: Some(*main),
+                    parent: Some(main),
                     modality: WidgetryFileDialogModality::Modal,
                 })},
             }
         })
         .id();
     ui.flow = LoginFlow::Selecting(picker);
-    Ok(())
+    Ok(true)
 }
 
 fn cancel_directory_on_shutdown(host: Res<AgentHost>, ui: Res<LoginUi>, mut commands: Commands) {

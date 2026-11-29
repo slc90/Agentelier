@@ -25,6 +25,9 @@ use bevy_widgetry::{
 };
 use tracing::{error, info};
 
+#[cfg(feature = "brp")]
+mod brp;
+
 const WINDOW_SIZE: (u32, u32) = (480, 300);
 const CONTENT_PADDING: f32 = 20.0;
 const FIELD_GAP: f32 = 10.0;
@@ -81,6 +84,8 @@ pub(super) fn install(app: &mut App) {
             .after(CursorSystems::Update)
             .before(FinishWindowClosing),
     );
+    #[cfg(feature = "brp")]
+    brp::install(app);
 }
 
 fn open_window(
@@ -89,14 +94,19 @@ fn open_window(
     mut settings: ResMut<SettingsUi>,
     mut commands: Commands,
 ) {
+    open_settings(&host, &mut settings, &mut commands);
+}
+
+fn open_settings(host: &AgentHost, settings: &mut SettingsUi, commands: &mut Commands) -> bool {
     if settings.window.is_some() || host.is_closing() {
-        return;
+        return false;
     }
     settings.window = Some(
         commands
             .spawn_scene_with_error_handler(window(settings.scales))
             .id(),
     );
+    true
 }
 
 fn window(scales: Entity) -> impl Scene {
@@ -221,13 +231,9 @@ fn change_scale(
         panic!("UI scale selection {selected:?} is not in the settings options")
     });
     let previous = config.scale_factor();
-    match config.save_scale_factor(&file, requested) {
+    match apply_scale(&file, &mut config, &mut applied, requested) {
         Ok(true) => {
-            applied
-                .set(requested)
-                .unwrap_or_else(|error| panic!("Saved UI scale {requested} is invalid: {error}"));
             feedback.0.clear();
-            info!(previous, scale_factor = requested, "界面缩放已保存并应用");
         }
         Ok(false) => {}
         Err(error) => {
@@ -242,6 +248,23 @@ fn change_scale(
     }
 }
 
+fn apply_scale(
+    file: &ConfigFile,
+    config: &mut AppConfig,
+    applied: &mut WidgetryUiScale,
+    requested: f32,
+) -> std::io::Result<bool> {
+    let previous = config.scale_factor();
+    if !config.save_scale_factor(file, requested)? {
+        return Ok(false);
+    }
+    applied
+        .set(requested)
+        .unwrap_or_else(|error| panic!("Saved UI scale {requested} is invalid: {error}"));
+    info!(previous, scale_factor = requested, "界面缩放已保存并应用");
+    Ok(true)
+}
+
 fn on_native_close(
     mut requests: MessageReader<WindowCloseRequested>,
     settings: Res<SettingsUi>,
@@ -254,13 +277,19 @@ fn on_native_close(
     for request in requests.read() {
         let target = request.window;
         commands.queue(move |world: &mut World| {
-            if widgetry_window_target(world, root) == Some(target)
-                && world.get::<WindowClosePhase>(root).is_none()
-            {
-                world.entity_mut(root).insert(WindowClosePhase::Requested);
+            if widgetry_window_target(world, root) == Some(target) {
+                request_window_close(world, root);
             }
         });
     }
+}
+
+fn request_window_close(world: &mut World, root: Entity) -> bool {
+    if world.get::<WindowClosePhase>(root).is_some() {
+        return false;
+    }
+    world.entity_mut(root).insert(WindowClosePhase::Requested);
+    true
 }
 
 fn forget_window(event: On<Remove<SettingsWindow>>, mut settings: ResMut<SettingsUi>) {

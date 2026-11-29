@@ -8,14 +8,24 @@ edition.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [features]
+brp = [
+  "dep:bevy_brp_extras",
+  "dep:bevy_remote",
+  "dep:schemars",
+  "dep:serde_json",
+]
 dev = ["agentelier_bridge_connection/dev"]
 
 [dependencies]
 agentelier_bridge_connection = { path = "../../bridge/connection" }
 bevy.workspace = true
+bevy_brp_extras = { workspace = true, optional = true }
+bevy_remote = { workspace = true, optional = true }
 bevy_widgetry = { workspace = true, features = ["job"] }
 ron.workspace = true
+schemars = { workspace = true, optional = true }
 serde.workspace = true
+serde_json = { workspace = true, optional = true }
 tempfile.workspace = true
 tracing.workspace = true
 

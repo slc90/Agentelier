@@ -19,6 +19,16 @@ impl Plugin for ShellPlugin {
         theme::install(app);
         app.add_plugins(UiMaterialPlugin::<WindowBackground>::default());
         circle_button::install(app);
+        #[cfg(feature = "brp")]
+        agentelier_ui_runtime::brp::track_named_entities(
+            app,
+            "main",
+            &[
+                ("Workspace", "workspace.root"),
+                ("WorkspaceSidebar", "workspace.sidebar"),
+                ("WorkspaceContent", "workspace.content"),
+            ],
+        );
     }
 }
 

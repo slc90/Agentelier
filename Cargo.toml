@@ -24,11 +24,13 @@ bevy_widgetry = { git = "https://github.com/slc90/bevy_widgetry", default-featur
   "app_logging",
   "ui_scale",
 ] }
+bevy_brp_extras = { git = "https://github.com/slc90/bevy_brp" }
 bevy_brp_runtime = { git = "https://github.com/slc90/bevy_brp" }
 # Keep these versions in sync with Bevy so the development build uses one engine DLL.
 bevy_app = "0.20.1"
 bevy_asset = "0.20.1"
 bevy_dylib = "0.20.1"
+bevy_remote = "0.20.1"
 base64 = "0.23"
 getrandom = "0.4"
 httparse = "1.10"
@@ -40,6 +42,7 @@ reqwest = { version = "0.13.5", default-features = false, features = [
 ] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
+schemars = "1"
 sha2 = "0.10"
 tempfile = "3"
 tokio = { version = "1.54.1", features = [

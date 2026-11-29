@@ -10,18 +10,35 @@ use tracing::warn;
 
 const DEFAULT_SCALE_FACTOR: f32 = 1.25;
 pub const ALLOWED_SCALE_FACTORS: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
+#[cfg(feature = "brp")]
 const DEFAULT_BRP_PORT: u16 = 15702;
+#[cfg(feature = "brp")]
 const DEFAULT_BRP_RENDER_PORT: u16 = 15703;
+#[cfg(feature = "brp")]
 const BRP_PORT_RANGE: std::ops::RangeInclusive<u16> = 1024..=65534;
 
 #[derive(Resource, Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppConfig {
     scale_factor: f32,
+    #[cfg(feature = "brp")]
+    #[serde(default = "default_brp_enabled")]
     brp_enabled: bool,
+    #[cfg(feature = "brp")]
+    #[serde(default = "default_brp_port")]
     brp_port: u16,
+    #[cfg(feature = "brp")]
     #[serde(default = "default_brp_render_port")]
     brp_render_port: u16,
+    #[cfg(not(feature = "brp"))]
+    #[serde(default, rename = "brp_enabled", skip_serializing)]
+    _legacy_brp_enabled: serde::de::IgnoredAny,
+    #[cfg(not(feature = "brp"))]
+    #[serde(default, rename = "brp_port", skip_serializing)]
+    _legacy_brp_port: serde::de::IgnoredAny,
+    #[cfg(not(feature = "brp"))]
+    #[serde(default, rename = "brp_render_port", skip_serializing)]
+    _legacy_brp_render_port: serde::de::IgnoredAny,
     #[serde(default)]
     login_directory: Option<PathBuf>,
 }
@@ -30,9 +47,18 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             scale_factor: DEFAULT_SCALE_FACTOR,
-            brp_enabled: true,
-            brp_port: DEFAULT_BRP_PORT,
+            #[cfg(feature = "brp")]
+            brp_enabled: default_brp_enabled(),
+            #[cfg(feature = "brp")]
+            brp_port: default_brp_port(),
+            #[cfg(feature = "brp")]
             brp_render_port: default_brp_render_port(),
+            #[cfg(not(feature = "brp"))]
+            _legacy_brp_enabled: serde::de::IgnoredAny,
+            #[cfg(not(feature = "brp"))]
+            _legacy_brp_port: serde::de::IgnoredAny,
+            #[cfg(not(feature = "brp"))]
+            _legacy_brp_render_port: serde::de::IgnoredAny,
             login_directory: None,
         }
     }
@@ -43,6 +69,7 @@ impl AppConfig {
         self.scale_factor
     }
 
+    #[cfg(feature = "brp")]
     pub fn brp_ports(&self) -> Option<(u16, u16)> {
         self.brp_enabled
             .then_some((self.brp_port, self.brp_render_port))
@@ -59,6 +86,13 @@ impl AppConfig {
                 "scale_factor 必须为 1.0、1.25、1.5 或 2.0",
             ));
         }
+        #[cfg(feature = "brp")]
+        self.validate_brp_ports()?;
+        Ok(())
+    }
+
+    #[cfg(feature = "brp")]
+    fn validate_brp_ports(&self) -> io::Result<()> {
         if !BRP_PORT_RANGE.contains(&self.brp_port)
             || !BRP_PORT_RANGE.contains(&self.brp_render_port)
         {
@@ -108,6 +142,17 @@ impl AppConfig {
     }
 }
 
+#[cfg(feature = "brp")]
+fn default_brp_enabled() -> bool {
+    true
+}
+
+#[cfg(feature = "brp")]
+fn default_brp_port() -> u16 {
+    DEFAULT_BRP_PORT
+}
+
+#[cfg(feature = "brp")]
 fn default_brp_render_port() -> u16 {
     DEFAULT_BRP_RENDER_PORT
 }

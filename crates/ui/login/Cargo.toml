@@ -7,6 +7,9 @@ edition.workspace = true
 [lib]
 crate-type = ["rlib", "dylib"]
 
+[features]
+brp = ["agentelier_ui_runtime/brp", "dep:schemars", "dep:serde"]
+
 [dependencies]
 agentelier_bridge_connection = { path = "../../bridge/connection" }
 agentelier_ui_runtime = { path = "../runtime" }
@@ -16,6 +19,8 @@ bevy_widgetry = { workspace = true, features = [
   "file_dialog",
   "text_field",
 ] }
+schemars = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
 tracing.workspace = true
 
 [lints]

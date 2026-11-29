@@ -1,6 +1,8 @@
 use crate::window_startup;
 use agentelier_ui_assets as assets;
 use agentelier_ui_login::{LoginUiPlugin, login_entry};
+#[cfg(feature = "brp")]
+use agentelier_ui_runtime::brp::{BrpEntity, BrpRegistrationPlugin, track_named_entities};
 use agentelier_ui_runtime::{AgentHostPlugin, diagnostics, load_config};
 use agentelier_ui_settings::{OpenSettings, SettingsPlugin};
 use agentelier_ui_shell::{ShellPlugin, circle_icon_button, main_window};
@@ -9,6 +11,7 @@ use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use bevy::winit::WinitSettings;
 use bevy::{prelude::*, render::RenderPlugin, tasks::block_on};
+#[cfg(feature = "brp")]
 use bevy_brp_runtime::BrpRuntimePlugin;
 use bevy_widgetry::app_logging::{AppLogging, LoggingGuard, log_plugin};
 use bevy_widgetry::scene::WidgetrySceneCommandsExt;
@@ -61,7 +64,12 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
     .add_plugins(WidgetryUiScalePlugin);
     app.insert_resource(WinitSettings::desktop_app());
 
-    let start_in_background = window_startup::requested_background_start();
+    #[cfg(feature = "brp")]
+    let brp_ports = loaded.config.brp_ports();
+    #[cfg(feature = "brp")]
+    let start_in_background = brp_ports.is_some() && window_startup::requested_background_start();
+    #[cfg(not(feature = "brp"))]
+    let start_in_background = false;
     app.add_plugins(
         DefaultPlugins
             .build()
@@ -79,16 +87,22 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             }),
     );
     assets::install(&mut app);
-    app.add_plugins(ShellPlugin);
+    #[cfg(feature = "brp")]
     if start_in_background {
         app.add_systems(Startup, window_startup::show_in_background);
     }
-    if let Some((main_port, render_port)) = loaded.config.brp_ports() {
-        app.add_plugins(BrpRuntimePlugin::with_ports(main_port, render_port));
+    #[cfg(feature = "brp")]
+    if let Some((main_port, render_port)) = brp_ports {
+        app.add_plugins((
+            BrpRuntimePlugin::with_ports(main_port, render_port),
+            BrpRegistrationPlugin,
+        ));
+        track_named_entities(&mut app, "main", &[("SettingsEntry", "settings.entry")]);
     }
     app.insert_resource(loaded.config)
         .insert_resource(loaded.file)
         .add_plugins((
+            ShellPlugin,
             WidgetryWindowPlugin,
             AgentHostPlugin,
             LoginUiPlugin,
@@ -103,6 +117,7 @@ fn setup(
     mut commands: Commands,
     primary_window: Query<Entity, With<PrimaryWindow>>,
     asset_server: Res<AssetServer>,
+    #[cfg(feature = "brp")] config: Res<agentelier_ui_runtime::AppConfig>,
 ) -> Result {
     let target = primary_window.single().map_err(diagnostics::operation)?;
     let camera = commands.spawn(Camera2d).id();
@@ -110,7 +125,7 @@ fn setup(
         asset_server.load(assets::main_window_background()),
         asset_server.load(assets::window_background_shader()),
     );
-    commands.spawn_scene_with_error_handler(main_window(
+    let scene = main_window(
         target,
         camera,
         background,
@@ -120,7 +135,21 @@ fn setup(
         }),
         Box::new(bsn_list! {}),
         Box::new(bsn_list! {}),
-    ));
+    );
+    #[cfg(feature = "brp")]
+    if config.brp_ports().is_some() {
+        commands
+            .spawn_scene_with_error_handler(scene)
+            .insert(BrpEntity::new("main", "window.root"));
+        commands
+            .entity(target)
+            .insert(BrpEntity::new("main", "window.native"));
+        commands
+            .entity(camera)
+            .insert(BrpEntity::new("main", "window.camera"));
+        return Ok(());
+    }
+    commands.spawn_scene_with_error_handler(scene);
     Ok(())
 }
 

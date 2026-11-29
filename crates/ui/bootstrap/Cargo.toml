@@ -8,7 +8,16 @@ edition.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [features]
+brp = [
+  "agentelier_ui_login/brp",
+  "agentelier_ui_runtime/brp",
+  "agentelier_ui_settings/brp",
+  "agentelier_ui_shell/brp",
+  "dep:bevy_brp_runtime",
+  "dep:winit",
+]
 dev = [
+  "brp",
   "agentelier_ui_assets/dev",
   "agentelier_ui_runtime/dev",
   "bevy/dynamic_linking",
@@ -21,10 +30,10 @@ agentelier_ui_runtime = { path = "../runtime" }
 agentelier_ui_settings = { path = "../settings" }
 agentelier_ui_shell = { path = "../shell" }
 bevy.workspace = true
-bevy_brp_runtime.workspace = true
+bevy_brp_runtime = { workspace = true, optional = true }
 bevy_widgetry.workspace = true
 tracing.workspace = true
-winit.workspace = true
+winit = { workspace = true, optional = true }
 
 [lints]
 workspace = true

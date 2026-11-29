@@ -21,13 +21,13 @@ const PREPARING: &str = "正在准备授权链接…";
 const WAITING: &str = "请在浏览器中打开链接，选择 ChatGPT 账号并完成授权。";
 
 #[derive(Component)]
-enum Phase {
+pub(super) enum Phase {
     Preparing,
     Waiting(String),
 }
 
 #[derive(Component)]
-struct Status;
+pub(super) struct Status;
 
 #[derive(Component)]
 struct LinkField;
@@ -184,8 +184,7 @@ pub(super) fn on_native_close(
     mut commands: Commands,
 ) {
     let LoginFlow::Authorizing {
-        operation_id,
-        window: Some(root),
+        window: Some(root), ..
     } = ui.flow
     else {
         requests.clear();
@@ -194,20 +193,31 @@ pub(super) fn on_native_close(
     for request in requests.read() {
         let window = request.window;
         commands.queue(move |world: &mut World| {
-            if widgetry_window_target(world, root) != Some(window) {
-                return;
+            if widgetry_window_target(world, root) == Some(window) {
+                cancel_authorization(world);
             }
-            world.resource::<AgentHost>().cancel_login(operation_id);
-            world.resource_mut::<LoginUi>().flow = LoginFlow::Authorizing {
-                operation_id,
-                window: None,
-            };
-            world
-                .entity_mut(root)
-                .remove::<Phase>()
-                .insert(WindowClosePhase::Requested);
         });
     }
+}
+
+pub(super) fn cancel_authorization(world: &mut World) -> bool {
+    let LoginFlow::Authorizing {
+        operation_id,
+        window: Some(root),
+    } = world.resource::<LoginUi>().flow
+    else {
+        return false;
+    };
+    world.resource::<AgentHost>().cancel_login(operation_id);
+    world.resource_mut::<LoginUi>().flow = LoginFlow::Authorizing {
+        operation_id,
+        window: None,
+    };
+    world
+        .entity_mut(root)
+        .remove::<Phase>()
+        .insert(WindowClosePhase::Requested);
+    true
 }
 
 fn copy_link(
@@ -217,23 +227,34 @@ fn copy_link(
     mut status: Query<&mut Text, With<Status>>,
     mut clipboard: ResMut<Clipboard>,
 ) {
+    copy_authorization_link(&ui, &phase, &mut status, &mut clipboard);
+}
+
+pub(super) fn copy_authorization_link(
+    ui: &LoginUi,
+    phase: &Query<&Phase>,
+    status: &mut Query<&mut Text, With<Status>>,
+    clipboard: &mut Clipboard,
+) -> bool {
     let LoginFlow::Authorizing {
         window: Some(root), ..
     } = ui.flow
     else {
-        return;
+        return false;
     };
     let Ok(Phase::Waiting(url)) = phase.get(root) else {
-        return;
+        return false;
     };
-    let label = if clipboard.set_text(url).is_ok() {
+    let copied = clipboard.set_text(url).is_ok();
+    let label = if copied {
         "已复制授权链接。请在浏览器中打开并完成授权。"
     } else {
         "无法复制到剪贴板，请手动选中并复制链接。"
     };
-    for mut status in &mut status {
+    for mut status in status {
         status.0 = label.to_owned();
     }
+    copied
 }
 
 fn authorization_window(parent: Entity) -> impl Scene {

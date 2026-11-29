@@ -1,0 +1,187 @@
+use super::{
+    ScaleFeedback, ScaleSelector, SettingsUi, SettingsWindow, apply_scale, open_settings,
+    option_id, request_window_close,
+};
+use agentelier_ui_runtime::{
+    ALLOWED_SCALE_FACTORS, AgentHost, AppConfig, ConfigFile,
+    brp::{
+        BrpEntity, BrpError, BrpRegistrationPlugin, Request, invalid_params, register_method,
+        track_named_entities,
+    },
+};
+use bevy::prelude::*;
+use bevy_widgetry::{
+    combo_box::{WidgetryComboBox, WidgetryComboBoxParts},
+    list_view::{WidgetryListModel, WidgetryListViewItem},
+    ui_scale::WidgetryUiScale,
+    window::widgetry_window_target,
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+
+const SCOPE: &str = "settings";
+
+pub(super) fn install(app: &mut App) {
+    if !app.is_plugin_added::<BrpRegistrationPlugin>() {
+        return;
+    }
+    track_named_entities(
+        app,
+        SCOPE,
+        &[
+            ("SettingsWindow", "window.root"),
+            ("SettingsScaleSelector", "scale.selector"),
+            ("SettingsScaleFeedback", "scale.feedback"),
+        ],
+    );
+    app.add_systems(Last, (track_window, track_selector, track_scale_options));
+    register_method(
+        app,
+        "settings_open",
+        "Open the Settings window. Returns whether it was opened.",
+        open,
+    );
+    register_method(
+        app,
+        "settings_close",
+        "Request closing the Settings window. Returns whether a close was requested.",
+        close,
+    );
+    register_method(
+        app,
+        "settings_get_scale",
+        "Read the currently applied UI scale factor.",
+        get_scale,
+    );
+    register_method(
+        app,
+        "settings_set_scale",
+        "Save and apply a UI scale factor of 1.0, 1.25, 1.5 or 2.0. Returns whether it changed.",
+        set_scale,
+    );
+}
+
+fn track_window(roots: Query<Entity, Added<SettingsWindow>>, mut commands: Commands) {
+    for root in &roots {
+        commands.queue(move |world: &mut World| {
+            if let Some(native) = widgetry_window_target(world, root) {
+                world
+                    .entity_mut(native)
+                    .insert(BrpEntity::new(SCOPE, "window.native"));
+            }
+        });
+    }
+}
+
+fn track_selector(
+    selectors: Query<
+        &WidgetryComboBoxParts,
+        (
+            With<ScaleSelector>,
+            Or<(Added<ScaleSelector>, Changed<WidgetryComboBoxParts>)>,
+        ),
+    >,
+    mut commands: Commands,
+) {
+    for parts in &selectors {
+        for (entity, key) in [
+            (parts.trigger, "scale.trigger"),
+            (parts.popup, "scale.popup"),
+            (parts.list, "scale.options"),
+        ] {
+            commands
+                .entity(entity)
+                .try_insert(BrpEntity::new(SCOPE, key));
+        }
+    }
+}
+
+fn track_scale_options(
+    settings: Res<SettingsUi>,
+    models: Query<&WidgetryListModel<f32>>,
+    selectors: Query<&WidgetryComboBoxParts, With<ScaleSelector>>,
+    changed_rows: Query<(Entity, &WidgetryListViewItem), Changed<WidgetryListViewItem>>,
+    parents: Query<&ChildOf>,
+    mut commands: Commands,
+) {
+    let Ok(parts) = selectors.single() else {
+        return;
+    };
+    let model = models
+        .get(settings.scales)
+        .unwrap_or_else(|error| panic!("UI scale options are missing: {error}"));
+    for (entity, row) in &changed_rows {
+        if parents
+            .iter_ancestors(entity)
+            .any(|ancestor| ancestor == parts.list)
+        {
+            let scale = model
+                .get_by_id(row.id)
+                .unwrap_or_else(|| panic!("UI scale row refers to unknown option {:?}", row.id));
+            let key = format!("scale.option/{:.0}", scale * 100.0);
+            commands
+                .entity(entity)
+                .try_insert(BrpEntity::new(SCOPE, key));
+        }
+    }
+}
+
+fn open(
+    In(params): Request,
+    host: Res<AgentHost>,
+    mut settings: ResMut<SettingsUi>,
+    mut commands: Commands,
+) -> Result<bool, BrpError> {
+    params?;
+    Ok(open_settings(&host, &mut settings, &mut commands))
+}
+
+fn close(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
+    params?;
+    let root = world.resource::<SettingsUi>().window;
+    Ok(root.is_some_and(|root| request_window_close(world, root)))
+}
+
+fn get_scale(In(params): Request, applied: Res<WidgetryUiScale>) -> Result<f32, BrpError> {
+    params?;
+    Ok(applied.get())
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ScaleParams {
+    scale_factor: f32,
+}
+
+fn set_scale(
+    In(params): Request<ScaleParams>,
+    host: Res<AgentHost>,
+    file: Res<ConfigFile>,
+    mut config: ResMut<AppConfig>,
+    mut applied: ResMut<WidgetryUiScale>,
+    settings: Res<SettingsUi>,
+    models: Query<&WidgetryListModel<f32>>,
+    selectors: Query<Entity, (With<ScaleSelector>, With<WidgetryComboBoxParts>)>,
+    mut feedback: Query<&mut Text, With<ScaleFeedback>>,
+    mut commands: Commands,
+) -> Result<bool, BrpError> {
+    let requested = params?.scale_factor;
+    if !ALLOWED_SCALE_FACTORS.contains(&requested) {
+        return Err(invalid_params("scale_factor must be 1.0, 1.25, 1.5 or 2.0"));
+    }
+    if host.is_closing() {
+        return Ok(false);
+    }
+    let changed =
+        apply_scale(&file, &mut config, &mut applied, requested).map_err(BrpError::internal)?;
+    if changed && let Ok(selector) = selectors.single() {
+        let model = models
+            .get(settings.scales)
+            .unwrap_or_else(|error| panic!("UI scale options are missing: {error}"));
+        WidgetryComboBox::<f32>::select_id(&mut commands, selector, option_id(model, requested));
+        for mut text in &mut feedback {
+            text.0.clear();
+        }
+    }
+    Ok(changed)
+}

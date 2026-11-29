@@ -1,0 +1,29 @@
+# BRP 调试
+
+`cargo dev` 编入 BRP。开发版从 EXE 所在目录下的 `config/config.ron` 读取设置，支持以下选项。
+
+| 选项 | 默认值 | 用途 |
+| --- | --- | --- |
+| `brp_enabled` | `true` | 是否启动 BRP 服务 |
+| `brp_port` | `15702` | Main World 的 BRP 端口 |
+| `brp_render_port` | `15703` | Render World 的 BRP 端口 |
+
+两个端口须互不相同，且在 `1024..=65534` 内。标准 Release 使用默认 Cargo feature，编译时排除 BRP。Release 可以读取含旧 BRP 字段的配置，生成或保存的配置只包含应用通用设置。
+
+## 定位 UI
+
+在 Main 端口调用 `agentelier/list_entities`。例如传入 `{"scope":"settings"}` 列出设置窗口当前已登记的 UI Entity。已知键时用 `agentelier/resolve_entity` 直接查找，例如 `{"scope":"settings","key":"scale.option/125"}` 查询 125% 选项的 row Entity。窗口关闭或选项尚未绑定时，结果中的 `entity` 为 `null`。
+
+| 作用域 | 可定位的 UI |
+| --- | --- |
+| `main` | 主窗口、工作区、登录和设置入口 |
+| `settings` | 设置窗口、缩放控件、下拉层、已绑定的选项和状态反馈 |
+| `login.directory` | 登录目录选择器、路径和搜索输入框、目录内容、导航、状态和确认或取消入口 |
+| `login.authorization` | 浏览器授权窗口、状态、链接控件和复制入口 |
+| `login.error` | 登录错误窗口、错误提示和关闭入口 |
+
+## 调用方法
+
+用 `brp_list_agent_tools` 查看方法名、参数与返回值，再用 `brp_execute` 调用。例如 `agentelier/settings_open` 打开设置，`agentelier/settings_set_scale` 接收 `{"scale_factor":1.25}` 并保存缩放。缩放仅接受 `1.0`、`1.25`、`1.5` 和 `2.0`，值不合规时返回参数错误，保存失败时返回错误并保留原比例。
+
+登录方法使用同一套目录选择、浏览器授权和取消流程。`agentelier/login_state` 返回账号和流程状态。`agentelier/ui_focus` 返回当前 keyboard focus 对应的 Entity ID，`agentelier/agent_state` 返回后台 Agent 的生命周期状态。`agentelier/app_close` 走应用的正常关闭流程。
