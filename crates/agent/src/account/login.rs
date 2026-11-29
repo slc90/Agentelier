@@ -141,6 +141,7 @@ impl LoginAttempt {
         credentials: CodexCredentials,
         save: impl FnOnce(&CredentialStore, &CodexCredentials) -> Result<(), CredentialStoreError>,
     ) -> Result<CodexAccountSummary, LoginError> {
+        let _writer = self.agent.account_writer();
         {
             let mut state = self.agent.state();
             let active = state
@@ -156,9 +157,9 @@ impl LoginAttempt {
         let store = CredentialStore::new(self.directory.clone());
         save(&store, &credentials).map_err(LoginError::Save)?;
         let summary = credentials.summary().clone();
-        let mut state = self.agent.state();
-        state.directory = Some(self.directory.clone());
-        state.account = Account::SignedIn(credentials);
+        self.agent
+            .state()
+            .replace_account(Some(self.directory.clone()), Account::SignedIn(credentials));
         Ok(summary)
     }
 

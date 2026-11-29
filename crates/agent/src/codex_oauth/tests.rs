@@ -1,5 +1,5 @@
 use super::*;
-use crate::account::{AccountState, Agent};
+use crate::account::{AccountState, AccountUnavailable, Agent};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -33,6 +33,23 @@ pub(crate) fn fixture_credentials() -> CodexCredentials {
     )))
 }
 
+pub(crate) fn fixture_version(seconds: u64) -> CodexCredentials {
+    required(validated(fake_tokens(
+        TEST_SUBJECT,
+        TEST_WORKSPACE,
+        now_seconds() + seconds,
+    )))
+}
+
+pub(crate) fn expire_saved_fixture(directory: &Path) -> CodexCredentials {
+    let path = directory.join("codex-oauth.json");
+    let mut record: Value = required(serde_json::from_slice(&required(fs::read(&path))));
+    record["tokens"]["expires_at"] = json!(1);
+    required(fs::write(path, record.to_string()));
+    required(CredentialStore::new(directory.to_owned()).load())
+        .unwrap_or_else(|| panic!("Expired fixture was not saved"))
+}
+
 #[test]
 fn restore_account_including_expired_access_token() {
     let root = required(tempfile::tempdir());
@@ -42,8 +59,8 @@ fn restore_account_including_expired_access_token() {
     assert!(agent.restore(Some(directory.clone())) == AccountState::SignedOut);
     assert!(
         agent.restore(Some(directory.join("missing")))
-            == AccountState::Unavailable(CredentialStoreError::Directory(
-                CredentialDirectoryError::Missing
+            == AccountState::Unavailable(AccountUnavailable::Restore(
+                CredentialStoreError::Directory(CredentialDirectoryError::Missing)
             ))
     );
     let credentials = required(validated(fake_tokens(
@@ -56,9 +73,7 @@ fn restore_account_including_expired_access_token() {
     assert!(agent.restore(Some(directory.clone())) == expected);
 
     let path = directory.join("codex-oauth.json");
-    let mut record: Value = required(serde_json::from_slice(&required(fs::read(&path))));
-    record["tokens"]["expires_at"] = json!(1);
-    required(fs::write(&path, record.to_string()));
+    expire_saved_fixture(&directory);
     drop(agent);
     let restarted = Agent::default();
     assert!(restarted.restore(Some(directory.clone())) == expected);
@@ -69,8 +84,66 @@ fn restore_account_including_expired_access_token() {
     required(fs::write(path, b"{}"));
     assert!(
         restarted.restore(Some(directory))
-            == AccountState::Unavailable(CredentialStoreError::Invalid)
+            == AccountState::Unavailable(AccountUnavailable::Restore(
+                CredentialStoreError::Invalid
+            ))
     );
+}
+
+#[tokio::test]
+async fn renew_tokens_against_controlled_endpoint() {
+    let old = fixture_credentials();
+    let replacement = fake_tokens(TEST_SUBJECT, TEST_WORKSPACE, now_seconds() + 1200);
+    let server = bind(0).await;
+    let endpoint = token_endpoint(&server);
+    let body = json!({"access_token": replacement["access_token"], "refresh_token": "rotated"});
+    let (result, ()) = tokio::join!(
+        old.renew_at(&endpoint, token_client(TOKEN_TIMEOUT).no_proxy()),
+        async {
+            let (mut stream, form) = read_token_request(&server).await;
+            assert_eq!(
+                form.get("grant_type").map(String::as_str),
+                Some("refresh_token")
+            );
+            assert_eq!(
+                form.get("refresh_token").map(String::as_str),
+                Some(TEST_REFRESH)
+            );
+            assert_eq!(form.get("client_id").map(String::as_str), Some(CLIENT_ID));
+            token_reply(&mut stream, "200 OK", "", &body.to_string()).await;
+        }
+    );
+    let renewed = required(result);
+    assert!(renewed.summary() == old.summary());
+    assert!(Some(renewed.access_token()) == replacement["access_token"].as_str());
+
+    let changed = fake_tokens(TEST_SUBJECT, "another-workspace", now_seconds() + 1200);
+    for (status, body, expected) in [
+        (
+            "401 Unauthorized",
+            json!({"error":{"code":"refresh_token_reused"}}),
+            RefreshError::Reauthorize,
+        ),
+        (
+            "429 Too Many Requests",
+            json!({"error":"temporarily_unavailable"}),
+            RefreshError::Rejected(StatusCode::TOO_MANY_REQUESTS),
+        ),
+        ("200 OK", changed, RefreshError::IdentityChanged),
+    ] {
+        let (result, ()) = tokio::join!(
+            renewed.renew_at(&endpoint, token_client(TOKEN_TIMEOUT).no_proxy()),
+            async {
+                let (mut stream, form) = read_token_request(&server).await;
+                assert_eq!(
+                    form.get("refresh_token").map(String::as_str),
+                    Some("rotated")
+                );
+                token_reply(&mut stream, status, "", &body.to_string()).await;
+            }
+        );
+        assert_eq!(result, Err(expected));
+    }
 }
 
 #[test]

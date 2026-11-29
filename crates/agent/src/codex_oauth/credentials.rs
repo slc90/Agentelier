@@ -8,6 +8,8 @@ use std::{
 
 mod store;
 pub use store::{CredentialDirectoryError, CredentialStore, CredentialStoreError};
+mod renew;
+pub use renew::RefreshError;
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodexIdentity {
@@ -21,7 +23,7 @@ pub struct CodexAccountSummary {
     pub email: Option<String>,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CodexCredentials {
     tokens: TokenSet,
     summary: CodexAccountSummary,
@@ -41,7 +43,7 @@ pub(super) struct TokenResponse {
     expires_in: Option<u64>,
 }
 
-#[derive(Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct TokenSet {
     #[serde(default)]
     id_token: String,
@@ -174,9 +176,13 @@ impl CodexCredentials {
     pub fn expires_at(&self) -> u64 {
         self.expires_at
     }
+
+    pub(crate) fn access_token(&self) -> &str {
+        &self.tokens.access_token
+    }
 }
 
-pub(super) fn unix_time() -> Result<u64, AuthorizationError> {
+pub(crate) fn unix_time() -> Result<u64, AuthorizationError> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs())

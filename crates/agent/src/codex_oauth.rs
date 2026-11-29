@@ -10,9 +10,10 @@ use url::Url;
 mod callback;
 mod credentials;
 
+pub(crate) use credentials::unix_time;
 pub use credentials::{
     CodexAccountSummary, CodexCredentials, CodexIdentity, CredentialDirectoryError,
-    CredentialStore, CredentialStoreError,
+    CredentialStore, CredentialStoreError, RefreshError,
 };
 
 #[cfg(test)]
