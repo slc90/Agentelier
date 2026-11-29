@@ -1,4 +1,4 @@
-use crate::{assets, window_startup};
+use crate::{assets, theme, window_startup};
 use agentelier_ui_login::{LoginUiPlugin, login_entry};
 use agentelier_ui_runtime::{AgentHostPlugin, diagnostics, load_config};
 use bevy::log::LogPlugin;
@@ -79,6 +79,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
     if let Some((main_port, render_port)) = loaded.config.brp_ports() {
         app.add_plugins(BrpRuntimePlugin::with_ports(main_port, render_port));
     }
+    theme::install(&mut app);
     app.insert_resource(loaded.config)
         .insert_resource(loaded.file)
         .add_plugins((WidgetryWindowPlugin, AgentHostPlugin, LoginUiPlugin))
@@ -96,7 +97,7 @@ fn setup(mut commands: Commands, primary_window: Query<Entity, With<PrimaryWindo
             camera,
             WidgetryWindowControlsConfig::default(),
             WidgetryWindowBackground::Theme,
-            Default::default(),
+            theme::main_window_colors(),
             bsn_list! {
                 @login_entry()--
                 bevy_widgetry::window::WidgetryWindowTitle

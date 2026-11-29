@@ -3,6 +3,7 @@ compile_error!("This application supports Windows x64 only");
 
 mod application;
 mod assets;
+mod theme;
 mod window_startup;
 
 pub use application::run;
