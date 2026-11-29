@@ -1,24 +1,21 @@
-use super::{DirectoryConfirmed, LoginFlow, LoginUi};
+use super::{
+    DirectoryConfirmed, LoginFlow, LoginSystems, LoginUi,
+    dialog::{self, Closing},
+};
 use crate::agent_host::{AgentHost, AgentHostSystems, AgentMessage};
 use agentelier_bridge::{ConnectionEvent, LoginError, SubmitError};
 use bevy::{
     clipboard::Clipboard,
     prelude::*,
     ui_widgets::Activate,
-    window::{
-        CursorSystems, MonitorSelection, PrimaryWindow, RequestRedraw, WindowCloseRequested,
-        WindowClosing, WindowPosition,
-    },
+    window::{PrimaryWindow, WindowCloseRequested},
 };
 use bevy_widgetry::{
     button::WidgetryButton,
     scene::WidgetrySceneCommandsExt,
     text::WidgetryText,
     text_field::{WidgetryReadOnlyTextField, WidgetryTextFieldHeadless, WidgetryTextFieldPlugin},
-    window::{
-        WidgetryModalWindow, WidgetryWindowBackground, WidgetryWindowControlsConfig,
-        WidgetryWindowTitle, owned_widgetry_window, widgetry_window_target,
-    },
+    window::widgetry_window_target,
 };
 use std::fmt;
 use tracing::{debug, error};
@@ -44,17 +41,7 @@ struct LinkField;
 #[derive(Component)]
 struct ReadyControl;
 
-#[derive(Component, Clone, Copy)]
-enum Closing {
-    Requested,
-    Notified,
-}
-
 #[derive(Message)]
-#[allow(
-    dead_code,
-    reason = "The error window consumes the authorization failure"
-)]
 pub(super) struct AuthorizationFailed(pub(super) AuthorizationFailure);
 
 #[derive(Clone, Copy)]
@@ -76,25 +63,19 @@ pub(super) fn install(app: &mut App) {
     if !app.is_plugin_added::<WidgetryTextFieldPlugin>() {
         app.add_plugins(WidgetryTextFieldPlugin);
     }
-    app.add_message::<AuthorizationFailed>()
-        .add_systems(
-            Update,
-            (
-                super::receive_account,
-                receive,
-                start,
-                render,
-                super::sync_entry,
-            )
-                .chain()
-                .after(AgentHostSystems),
+    app.add_message::<AuthorizationFailed>().add_systems(
+        Update,
+        (
+            super::receive_account,
+            receive,
+            start,
+            render,
+            super::sync_entry,
         )
-        .add_systems(
-            Last,
-            (on_native_close, remove_closed)
-                .chain()
-                .after(CursorSystems::Update),
-        );
+            .chain()
+            .after(AgentHostSystems)
+            .in_set(LoginSystems),
+    );
 }
 
 fn start(
@@ -203,7 +184,7 @@ fn render(
     }
 }
 
-fn on_native_close(
+pub(super) fn on_native_close(
     mut requests: MessageReader<WindowCloseRequested>,
     ui: Res<LoginUi>,
     mut commands: Commands,
@@ -232,27 +213,6 @@ fn on_native_close(
                 .remove::<Phase>()
                 .insert(Closing::Requested);
         });
-    }
-}
-
-fn remove_closed(world: &mut World) {
-    let windows: Vec<_> = world
-        .query::<(Entity, &Closing)>()
-        .iter(world)
-        .map(|(window, phase)| (window, *phase))
-        .collect();
-    for (root, phase) in windows {
-        // The render world needs one extraction to release the DX12 surface before the native window is destroyed.
-        if matches!(phase, Closing::Requested)
-            && let Some(window) = widgetry_window_target(world, root)
-            && world.get::<Window>(window).is_some()
-        {
-            world.write_message(WindowClosing { window });
-            world.entity_mut(root).insert(Closing::Notified);
-            world.write_message(RequestRedraw);
-        } else {
-            world.entity_mut(root).despawn();
-        }
     }
 }
 
@@ -286,23 +246,8 @@ fn authorization_window(parent: Entity) -> impl Scene {
     bsn! {
         Name("BrowserAuthorizationWindow")
         template(|_| Ok(Phase::Preparing))
-        template(move |_| Ok(WidgetryModalWindow { parent }))
-        @owned_widgetry_window(
-            Window {
-                title: "Codex 浏览器授权".into(),
-                resolution: (640, 270).into(),
-                position: WindowPosition::Centered(MonitorSelection::Current),
-                resizable: false,
-                ..default()
-            },
-            WidgetryWindowControlsConfig { minimize_visible: false, maximize_visible: false, close_visible: true, resizable: false },
-            WidgetryWindowBackground::Theme,
-            Default::default(),
-            bsn_list! {
-                WidgetryWindowTitle WidgetryText
-                Node { margin: UiRect::left(px(12)) }
-                template(|_| Ok(Pickable::IGNORE))
-            },
+        @dialog::modal(
+            parent, "Codex 浏览器授权", (640, 270),
             bsn_list! {
                 Node {
                     width: percent(100),

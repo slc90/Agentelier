@@ -23,8 +23,13 @@ use bevy_widgetry::{
 use tracing::{debug, error};
 
 mod authorization;
+mod dialog;
+mod errors;
 
 pub(crate) struct LoginUiPlugin;
+
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+struct LoginSystems;
 
 #[derive(Component)]
 struct LoginEntry;
@@ -54,7 +59,6 @@ struct LoginUi {
 struct DirectoryConfirmed(ConfirmedLoginDirectory);
 
 #[derive(Message)]
-#[allow(dead_code, reason = "The error window consumes the directory failure")]
 struct DirectorySelectionFailed(ConfirmLoginDirectoryError);
 
 impl Plugin for LoginUiPlugin {
@@ -68,6 +72,7 @@ impl Plugin for LoginUiPlugin {
             .add_message::<DirectorySelectionFailed>()
             .add_observer(directory_selected);
         authorization::install(app);
+        errors::install(app);
     }
 }
 
@@ -137,14 +142,15 @@ fn receive_account(mut messages: MessageReader<AgentMessage>, mut ui: ResMut<Log
 
 fn sync_entry(
     ui: Res<LoginUi>,
+    errors: Res<errors::ErrorUi>,
     mut entries: Query<(Entity, Has<InteractionDisabled>), With<LoginEntry>>,
     mut labels: Query<&mut Text, With<LoginEntryLabel>>,
     mut commands: Commands,
 ) {
-    if !ui.is_changed() {
+    if !ui.is_changed() && !errors.is_changed() {
         return;
     }
-    let available = ui.can_open_directory();
+    let available = ui.can_open_directory() && !errors.is_busy();
     for (entry, disabled) in &mut entries {
         if available && disabled {
             commands.entity(entry).remove::<InteractionDisabled>();
@@ -163,10 +169,11 @@ fn open_directory(
     _: On<Activate>,
     main: Single<Entity, With<PrimaryWindow>>,
     config: Res<AppConfig>,
+    errors: Res<errors::ErrorUi>,
     mut ui: ResMut<LoginUi>,
     mut commands: Commands,
 ) -> Result {
-    if !ui.can_open_directory() {
+    if !ui.can_open_directory() || errors.is_busy() {
         return Ok(());
     }
     let fallback = std::env::current_dir().map_err(diagnostics::operation)?;
