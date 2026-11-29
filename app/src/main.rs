@@ -7,5 +7,5 @@ compile_error!("This application supports Windows x64 only");
 compile_error!("Agentelier's dev feature requires a development build");
 
 fn main() -> std::process::ExitCode {
-    agentelier_ui_desktop::run()
+    agentelier_ui_bootstrap::run()
 }

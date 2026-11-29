@@ -1,0 +1,19 @@
+[package]
+name = "agentelier_ui_assets"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[features]
+dev = ["bevy_asset/embedded_watcher", "dep:bevy_dylib"]
+
+[dependencies]
+bevy_app.workspace = true
+bevy_asset.workspace = true
+bevy_dylib = { workspace = true, optional = true }
+
+[lints]
+workspace = true

@@ -1,5 +1,5 @@
 [package]
-name = "agentelier_ui_desktop"
+name = "agentelier_ui_bootstrap"
 publish = false
 version.workspace = true
 edition.workspace = true
@@ -9,21 +9,20 @@ crate-type = ["rlib", "dylib"]
 
 [features]
 dev = [
+  "agentelier_ui_assets/dev",
   "agentelier_ui_runtime/dev",
   "bevy/dynamic_linking",
-  "bevy/embedded_watcher",
 ]
 
 [dependencies]
+agentelier_ui_assets = { path = "../assets" }
 agentelier_ui_login = { path = "../login" }
 agentelier_ui_runtime = { path = "../runtime" }
+agentelier_ui_settings = { path = "../settings" }
+agentelier_ui_shell = { path = "../shell" }
 bevy.workspace = true
 bevy_brp_runtime.workspace = true
-bevy_widgetry = { workspace = true, features = [
-  "button",
-  "combo_box",
-  "list_view",
-] }
+bevy_widgetry.workspace = true
 tracing.workspace = true
 winit.workspace = true
 

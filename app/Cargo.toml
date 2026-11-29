@@ -5,10 +5,10 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-dev = ["agentelier_ui_desktop/dev"]
+dev = ["agentelier_ui_bootstrap/dev"]
 
 [dependencies]
-agentelier_ui_desktop = { path = "../crates/ui/desktop" }
+agentelier_ui_bootstrap = { path = "../crates/ui/bootstrap" }
 
 [lints]
 workspace = true

@@ -1,0 +1,27 @@
+#[cfg(not(all(target_os = "windows", target_pointer_width = "64")))]
+compile_error!("This application supports Windows x64 only");
+
+mod background;
+mod circle_button;
+mod main_window;
+mod theme;
+mod workspace;
+
+use background::WindowBackground;
+use bevy::{asset::AssetPath, prelude::*};
+
+pub use main_window::main_window;
+
+pub struct ShellPlugin;
+
+impl Plugin for ShellPlugin {
+    fn build(&self, app: &mut App) {
+        theme::install(app);
+        app.add_plugins(UiMaterialPlugin::<WindowBackground>::default());
+        circle_button::install(app);
+    }
+}
+
+pub fn circle_icon_button(path: AssetPath<'static>, size: u32) -> impl Scene {
+    circle_button::button(bsn_list! { @circle_button::icon(path, size) })
+}

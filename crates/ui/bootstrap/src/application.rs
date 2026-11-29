@@ -1,12 +1,11 @@
-use crate::{
-    assets, background::WindowBackground, circle_button, settings, theme, window_startup,
-    workspace::workspace,
-};
+use crate::window_startup;
+use agentelier_ui_assets as assets;
 use agentelier_ui_login::{LoginUiPlugin, login_entry};
-use agentelier_ui_runtime::window::FIXED_WINDOW_CONTROLS;
 use agentelier_ui_runtime::{AgentHostPlugin, diagnostics, load_config};
-use bevy::input_focus::tab_navigation::TabGroup;
+use agentelier_ui_settings::{OpenSettings, SettingsPlugin};
+use agentelier_ui_shell::{ShellPlugin, circle_icon_button, main_window};
 use bevy::log::LogPlugin;
+use bevy::ui_widgets::Activate;
 use bevy::window::PrimaryWindow;
 use bevy::winit::WinitSettings;
 use bevy::{prelude::*, render::RenderPlugin, tasks::block_on};
@@ -14,12 +13,12 @@ use bevy_brp_runtime::BrpRuntimePlugin;
 use bevy_widgetry::app_logging::{AppLogging, LoggingGuard, log_plugin};
 use bevy_widgetry::scene::WidgetrySceneCommandsExt;
 use bevy_widgetry::ui_scale::{WidgetryUiScale, WidgetryUiScalePlugin};
-use bevy_widgetry::window::{
-    WidgetryWindowBackground, WidgetryWindowPlugin, transparent_render_creation, widgetry_window,
-};
+use bevy_widgetry::window::{WidgetryWindowPlugin, transparent_render_creation};
 use tracing::debug;
 
 const LOGIN_AVATAR_SIZE: u32 = 24;
+const SETTINGS_GEAR_SIZE: u32 = 20;
+const TITLE_GAP: f32 = 8.0;
 
 pub fn run() -> std::process::ExitCode {
     let mut logging_ready = false;
@@ -80,20 +79,22 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             }),
     );
     assets::install(&mut app);
-    app.add_plugins(UiMaterialPlugin::<WindowBackground>::default());
+    app.add_plugins(ShellPlugin);
     if start_in_background {
         app.add_systems(Startup, window_startup::show_in_background);
     }
     if let Some((main_port, render_port)) = loaded.config.brp_ports() {
         app.add_plugins(BrpRuntimePlugin::with_ports(main_port, render_port));
     }
-    theme::install(&mut app);
     app.insert_resource(loaded.config)
         .insert_resource(loaded.file)
-        .add_plugins((WidgetryWindowPlugin, AgentHostPlugin, LoginUiPlugin))
+        .add_plugins((
+            WidgetryWindowPlugin,
+            AgentHostPlugin,
+            LoginUiPlugin,
+            SettingsPlugin,
+        ))
         .add_systems(Startup, setup);
-    circle_button::install(&mut app);
-    settings::install(&mut app);
     debug!("应用装配完成，进入主循环");
     Ok(app.run())
 }
@@ -102,30 +103,35 @@ fn setup(
     mut commands: Commands,
     primary_window: Query<Entity, With<PrimaryWindow>>,
     asset_server: Res<AssetServer>,
-    mut backgrounds: ResMut<Assets<WindowBackground>>,
 ) -> Result {
     let target = primary_window.single().map_err(diagnostics::operation)?;
     let camera = commands.spawn(Camera2d).id();
-    let background = backgrounds.add(WindowBackground::new(&asset_server));
-    commands.spawn_scene_with_error_handler(bsn! {
-        @widgetry_window(
-            target,
-            camera,
-            FIXED_WINDOW_CONTROLS,
-            WidgetryWindowBackground::Theme,
-            theme::main_window_colors(),
-            bsn_list! {
-                @login_entry(circle_button::button(bsn_list! {
-                    @circle_button::icon(assets::user_avatar(), LOGIN_AVATAR_SIZE)
-                }))--
-                @settings::entry()
-            },
-            bsn_list! {
-                @workspace(bsn_list! {}, bsn_list! {})
-            }
-        )
-        template(|_| Ok(TabGroup::new(0)))
-        template(move |_| Ok(MaterialNode(background.clone())))
-    });
+    let background = (
+        asset_server.load(assets::main_window_background()),
+        asset_server.load(assets::window_background_shader()),
+    );
+    commands.spawn_scene_with_error_handler(main_window(
+        target,
+        camera,
+        background,
+        Box::new(bsn_list! {
+            @login_entry(circle_icon_button(assets::user_avatar(), LOGIN_AVATAR_SIZE))--
+            @settings_entry()
+        }),
+        Box::new(bsn_list! {}),
+        Box::new(bsn_list! {}),
+    ));
     Ok(())
+}
+
+fn settings_entry() -> impl Scene {
+    bsn! {
+        Name("SettingsEntry")
+        @circle_icon_button(assets::settings_gear(), SETTINGS_GEAR_SIZE)
+        template(|_| Ok(AccessibleLabel::new("设置")))
+        Node { margin: UiRect::right(px(TITLE_GAP)) }
+        on(|_: On<Activate>, mut commands: Commands| {
+            commands.trigger(OpenSettings);
+        })
+    }
 }

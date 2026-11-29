@@ -46,7 +46,7 @@ Workspace 内部 Crate 默认使用 Path Dependency 并遵守必要的职责与�
 
 ## Assets
 
-应用 Asset 由 UI 的桌面 crate 管理。资源文件位于 `crates/ui/desktop/src/assets/`，资源配置与注册集中在该 crate 的 Assets 模块。
+应用 Asset 由 `ui/assets` 管理。资源文件位于 `crates/ui/assets/src/assets/`，该 crate 负责注册、开发监听配置和语义资源路径。`ui/bootstrap` 在启动时装配资源。
 
 其他代码通过语义名称引用应用 Asset，不到处散布物理/Embedded 路径；Asset 的注册和路径选择集中在实际的 Asset Owner 中。
 

@@ -2,9 +2,12 @@
 resolver = "3"
 members = [
   "app",
-  "crates/ui/desktop",
+  "crates/ui/assets",
+  "crates/ui/bootstrap",
   "crates/ui/login",
   "crates/ui/runtime",
+  "crates/ui/settings",
+  "crates/ui/shell",
   "crates/bridge/connection",
   "crates/bridge/delivery",
   "crates/agent/codex_oauth",
@@ -22,7 +25,9 @@ bevy_widgetry = { git = "https://github.com/slc90/bevy_widgetry", default-featur
   "ui_scale",
 ] }
 bevy_brp_runtime = { git = "https://github.com/slc90/bevy_brp" }
-# Keep this version in sync with Bevy so the development build uses one engine DLL.
+# Keep these versions in sync with Bevy so the development build uses one engine DLL.
+bevy_app = "0.20.1"
+bevy_asset = "0.20.1"
 bevy_dylib = "0.20.1"
 base64 = "0.23"
 getrandom = "0.4"

@@ -89,7 +89,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 name = "agentelier"
 version = "0.1.0"
 dependencies = [
- "agentelier_ui_desktop",
+ "agentelier_ui_bootstrap",
 ]
 
 [[package]]
@@ -139,11 +139,23 @@ dependencies = [
 ]
 
 [[package]]
-name = "agentelier_ui_desktop"
+name = "agentelier_ui_assets"
 version = "0.1.0"
 dependencies = [
+ "bevy_app",
+ "bevy_asset",
+ "bevy_dylib",
+]
+
+[[package]]
+name = "agentelier_ui_bootstrap"
+version = "0.1.0"
+dependencies = [
+ "agentelier_ui_assets",
  "agentelier_ui_login",
  "agentelier_ui_runtime",
+ "agentelier_ui_settings",
+ "agentelier_ui_shell",
  "bevy",
  "bevy_brp_runtime",
  "bevy_widgetry",
@@ -173,6 +185,25 @@ dependencies = [
  "serde",
  "tempfile",
  "tracing",
+]
+
+[[package]]
+name = "agentelier_ui_settings"
+version = "0.1.0"
+dependencies = [
+ "agentelier_ui_runtime",
+ "bevy",
+ "bevy_widgetry",
+ "tracing",
+]
+
+[[package]]
+name = "agentelier_ui_shell"
+version = "0.1.0"
+dependencies = [
+ "agentelier_ui_runtime",
+ "bevy",
+ "bevy_widgetry",
 ]
 
 [[package]]

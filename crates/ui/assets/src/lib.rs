@@ -1,34 +1,42 @@
-use bevy::{
-    asset::{AssetPath, AssetPlugin, embedded_asset, embedded_path, load_embedded_asset},
-    prelude::*,
-};
+#[cfg(not(all(target_os = "windows", target_pointer_width = "64")))]
+compile_error!("This application supports Windows x64 only");
 
-pub(super) fn install(app: &mut App) {
+// Link the asset subsystem from the same engine DLL as the other UI crates.
+#[cfg(feature = "dev")]
+use bevy_dylib as _;
+
+use bevy_app::App;
+use bevy_asset::{AssetPath, AssetPlugin, embedded_asset, embedded_path};
+
+pub fn install(app: &mut App) {
     embedded_asset!(app, "assets/backgrounds/main-window-background.png");
     embedded_asset!(app, "assets/backgrounds/window-background.wesl");
     embedded_asset!(app, "assets/avatars/user.svg");
     embedded_asset!(app, "assets/navigation/settings.svg");
 }
 
-pub(super) fn main_window_background(server: &AssetServer) -> Handle<Image> {
-    load_embedded_asset!(server, "assets/backgrounds/main-window-background.png")
+pub fn main_window_background() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!(
+        "assets/backgrounds/main-window-background.png"
+    ))
+    .with_source("embedded")
 }
 
-pub(super) fn window_background_shader() -> AssetPath<'static> {
+pub fn window_background_shader() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/backgrounds/window-background.wesl"))
         .with_source("embedded")
 }
 
-pub(super) fn user_avatar() -> AssetPath<'static> {
+pub fn user_avatar() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/avatars/user.svg")).with_source("embedded")
 }
 
-pub(super) fn settings_gear() -> AssetPath<'static> {
+pub fn settings_gear() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/navigation/settings.svg"))
         .with_source("embedded")
 }
 
-pub(super) fn asset_plugin() -> AssetPlugin {
+pub fn asset_plugin() -> AssetPlugin {
     #[cfg(all(feature = "dev", debug_assertions))]
     {
         use std::path::Path;
@@ -38,13 +46,13 @@ pub(super) fn asset_plugin() -> AssetPlugin {
             return AssetPlugin {
                 file_path: ".".into(),
                 watch_for_changes_override: Some(true),
-                ..AssetPlugin::default()
+                ..Default::default()
             };
         }
     }
 
     AssetPlugin {
         watch_for_changes_override: Some(false),
-        ..AssetPlugin::default()
+        ..Default::default()
     }
 }

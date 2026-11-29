@@ -1,4 +1,4 @@
-use crate::{assets, circle_button, theme};
+use crate::OpenSettings;
 use agentelier_ui_runtime::{
     ALLOWED_SCALE_FACTORS, AgentHost, AppConfig, ConfigFile,
     window::{FIXED_WINDOW_CONTROLS, FinishWindowClosing, WindowClosePhase, fixed_window},
@@ -6,7 +6,7 @@ use agentelier_ui_runtime::{
 use bevy::{
     prelude::*,
     ui::UiSystems,
-    ui_widgets::{Activate, ValueChange},
+    ui_widgets::ValueChange,
     window::{CursorSystems, MonitorSelection, WindowCloseRequested, WindowPosition},
 };
 use bevy_widgetry::{
@@ -16,6 +16,7 @@ use bevy_widgetry::{
     },
     scene::WidgetrySceneCommandsExt,
     text::WidgetryText,
+    theme::WidgetryTheme,
     ui_scale::WidgetryUiScale,
     window::{
         WidgetryWindowBackground, WidgetryWindowTitle, owned_widgetry_window,
@@ -24,8 +25,6 @@ use bevy_widgetry::{
 };
 use tracing::{error, info};
 
-const GEAR_SIZE: u32 = 20;
-const TITLE_GAP: f32 = 8.0;
 const WINDOW_SIZE: (u32, u32) = (480, 300);
 const CONTENT_PADDING: f32 = 20.0;
 const FIELD_GAP: f32 = 10.0;
@@ -65,6 +64,7 @@ pub(super) fn install(app: &mut App) {
         window: None,
         scales,
     })
+    .add_observer(open_window)
     .add_observer(forget_window)
     .add_systems(
         PostUpdate,
@@ -83,20 +83,8 @@ pub(super) fn install(app: &mut App) {
     );
 }
 
-pub(super) fn entry() -> impl Scene {
-    bsn! {
-        Name("SettingsEntry")
-        @circle_button::button(bsn_list! {
-            @circle_button::icon(assets::settings_gear(), GEAR_SIZE)
-        })
-        template(|_| Ok(AccessibleLabel::new("设置")))
-        Node { margin: UiRect::right(px(TITLE_GAP)) }
-        on(open_window)
-    }
-}
-
 fn open_window(
-    _: On<Activate>,
+    _: On<OpenSettings>,
     host: Res<AgentHost>,
     mut settings: ResMut<SettingsUi>,
     mut commands: Commands,
@@ -174,12 +162,13 @@ fn scale_option(scale: f32) -> impl SceneList {
 
 fn sync_selection_mark(
     scale: Res<WidgetryUiScale>,
+    theme: Res<WidgetryTheme>,
     rows: Query<(), With<WidgetryListViewItem>>,
     mut marks: Query<(&ScaleSelectionMark, &ChildOf, &mut BackgroundColor)>,
 ) {
     for (mark, parent, mut background) in &mut marks {
         let color = if mark.0 == scale.get() && rows.contains(parent.parent()) {
-            theme::FOCUS
+            theme.combo_box.list.item.active_border
         } else {
             Color::NONE
         };
