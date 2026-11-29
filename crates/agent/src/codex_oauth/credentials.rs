@@ -1,18 +1,21 @@
 use super::{AuthorizationError, CLIENT_ID, ISSUER};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     fmt,
     time::{SystemTime, UNIX_EPOCH},
 };
 
-#[derive(PartialEq, Eq)]
+mod store;
+pub use store::{CredentialDirectoryError, CredentialStore, CredentialStoreError};
+
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodexIdentity {
     pub subject: String,
     pub workspace_id: String,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodexAccountSummary {
     pub identity: CodexIdentity,
     pub email: Option<String>,
@@ -20,7 +23,7 @@ pub struct CodexAccountSummary {
 
 #[derive(PartialEq, Eq)]
 pub struct CodexCredentials {
-    tokens: TokenResponse,
+    tokens: TokenSet,
     summary: CodexAccountSummary,
     expires_at: u64,
 }
@@ -31,15 +34,21 @@ impl fmt::Debug for CodexCredentials {
     }
 }
 
-#[derive(Deserialize, PartialEq, Eq)]
+#[derive(Deserialize)]
 pub(super) struct TokenResponse {
+    #[serde(flatten)]
+    tokens: TokenSet,
+    expires_in: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, PartialEq, Eq)]
+struct TokenSet {
     #[serde(default)]
     id_token: String,
     #[serde(default)]
     access_token: String,
     #[serde(default)]
     refresh_token: String,
-    expires_in: Option<u64>,
 }
 
 #[derive(Deserialize)]
@@ -97,7 +106,19 @@ impl Claims {
 }
 
 impl CodexCredentials {
-    pub(super) fn from_response(tokens: TokenResponse) -> Result<Self, AuthorizationError> {
+    pub(super) fn from_response(response: TokenResponse) -> Result<Self, AuthorizationError> {
+        let now = unix_time()?;
+        let expires_at = response
+            .expires_in
+            .map_or(u64::MAX, |seconds| now.saturating_add(seconds));
+        let (credentials, id_expiry) = Self::from_tokens(response.tokens, expires_at)?;
+        if id_expiry <= now || credentials.expires_at <= now {
+            return Err(AuthorizationError::ExpiredTokens);
+        }
+        Ok(credentials)
+    }
+
+    fn from_tokens(tokens: TokenSet, expires_at: u64) -> Result<(Self, u64), AuthorizationError> {
         if [
             &tokens.id_token,
             &tokens.access_token,
@@ -123,17 +144,6 @@ impl CodexCredentials {
         {
             return Err(AuthorizationError::IdentityMismatch);
         }
-        let now = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|_| AuthorizationError::Clock)?
-            .as_secs();
-        let expires_at = match tokens.expires_in {
-            Some(seconds) => access.exp.min(now.saturating_add(seconds)),
-            None => access.exp,
-        };
-        if id.common.exp <= now || expires_at <= now {
-            return Err(AuthorizationError::ExpiredTokens);
-        }
         let summary = CodexAccountSummary {
             identity: CodexIdentity {
                 subject: id.common.sub,
@@ -147,11 +157,14 @@ impl CodexCredentials {
                         .any(|ch| ch.is_whitespace() || ch.is_control())
             }),
         };
-        Ok(Self {
-            tokens,
-            summary,
-            expires_at,
-        })
+        Ok((
+            Self {
+                tokens,
+                summary,
+                expires_at: expires_at.min(access.exp),
+            },
+            id.common.exp,
+        ))
     }
 
     pub fn summary(&self) -> &CodexAccountSummary {
@@ -161,6 +174,13 @@ impl CodexCredentials {
     pub fn expires_at(&self) -> u64 {
         self.expires_at
     }
+}
+
+pub(super) fn unix_time() -> Result<u64, AuthorizationError> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .map_err(|_| AuthorizationError::Clock)
 }
 
 fn decode_claims<T: serde::de::DeserializeOwned>(token: &str) -> Result<T, AuthorizationError> {

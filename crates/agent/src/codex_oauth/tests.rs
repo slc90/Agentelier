@@ -2,7 +2,9 @@ use super::*;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    io,
+    fs, io,
+    os::windows::fs::OpenOptionsExt,
+    path::Path,
     sync::{Arc, Mutex},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -19,6 +21,77 @@ const TEST_WORKSPACE: &str = "test-workspace";
 const TEST_REFRESH: &str = "secret-refresh-token";
 const PROVIDER_DETAIL: &str = "secret-provider-detail";
 const EXPIRES_IN: u64 = 1800;
+
+#[test]
+fn credential_directory_and_atomic_replacement() {
+    let root = required(tempfile::tempdir());
+    let directory = root.path().join("凭据 验证");
+    let missing = root.path().join("missing");
+    assert_eq!(
+        CredentialStore::check_directory(Path::new("relative")),
+        Err(CredentialDirectoryError::Relative)
+    );
+    assert_eq!(
+        CredentialStore::check_directory(&missing),
+        Err(CredentialDirectoryError::Missing)
+    );
+    let ordinary_file = root.path().join("file");
+    required(fs::write(&ordinary_file, b""));
+    assert_eq!(
+        CredentialStore::check_directory(&ordinary_file),
+        Err(CredentialDirectoryError::NotDirectory)
+    );
+    required(fs::create_dir(&directory));
+    required(CredentialStore::check_directory(&directory));
+    assert_eq!(required(fs::read_dir(&directory)).count(), 0);
+    const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+    let directory_guard = required(
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&directory),
+    );
+    assert_eq!(
+        CredentialStore::check_directory(&directory),
+        Err(CredentialDirectoryError::Inaccessible)
+    );
+    drop(directory_guard);
+
+    let store = CredentialStore::new(directory.clone());
+    let other_writer = CredentialStore::new(directory.clone());
+    assert!(required(store.load()).is_none());
+    let original = required(validated(fake_tokens(
+        TEST_SUBJECT,
+        TEST_WORKSPACE,
+        now_seconds() + 3600,
+    )));
+    let next = required(validated(fake_tokens(
+        TEST_SUBJECT,
+        TEST_WORKSPACE,
+        now_seconds() + 7200,
+    )));
+    let file = directory.join("codex-oauth.json");
+    required(store.save(&original));
+    assert_eq!(required(other_writer.load()).as_ref(), Some(&original));
+
+    let guard = required(fs::OpenOptions::new().read(true).share_mode(0).open(&file));
+    assert_eq!(store.load(), Err(CredentialStoreError::Read));
+    assert_eq!(store.save(&next), Err(CredentialStoreError::Write));
+    drop(guard);
+    assert_eq!(required(store.load()).as_ref(), Some(&original));
+    assert!(required(other_writer.replace_if_current(&original, &next)));
+    assert!(!required(store.replace_if_current(&original, &original)));
+    assert_eq!(required(store.load()).as_ref(), Some(&next));
+    assert_eq!(required(fs::read_dir(&directory)).count(), 2);
+
+    let mut record: Value = required(serde_json::from_slice(&required(fs::read(&file))));
+    record["summary"]["identity"]["workspace_id"] = json!("unrelated-workspace");
+    required(fs::write(&file, record.to_string()));
+    assert_eq!(store.load(), Err(CredentialStoreError::Invalid));
+    required(fs::write(&file, b"{"));
+    assert_eq!(store.load(), Err(CredentialStoreError::Invalid));
+}
 
 #[tokio::test]
 async fn browser_authorization_lifecycle() {

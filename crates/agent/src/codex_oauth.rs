@@ -10,7 +10,10 @@ use url::Url;
 mod callback;
 mod credentials;
 
-pub use credentials::{CodexAccountSummary, CodexCredentials, CodexIdentity};
+pub use credentials::{
+    CodexAccountSummary, CodexCredentials, CodexIdentity, CredentialDirectoryError,
+    CredentialStore, CredentialStoreError,
+};
 
 #[cfg(test)]
 mod tests;
