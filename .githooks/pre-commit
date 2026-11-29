@@ -9,6 +9,13 @@ exec pwsh -NoProfile -NonInteractive -Command '
     }
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+    $tomlFiles = @(git -c core.quotepath=false ls-files -- "*.toml")
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    if ($tomlFiles.Count -gt 0) {
+        taplo fmt --check -- @tomlFiles
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+
     cargo fmt --all -- --check
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
