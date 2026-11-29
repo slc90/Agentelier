@@ -1,3 +1,4 @@
+use agentelier_ui_runtime::window::fixed_window;
 use bevy::ecs::system::NonSendMarker;
 use bevy::prelude::*;
 use bevy::window::{MonitorSelection, PrimaryWindow, WindowPosition, WindowResolution};
@@ -12,14 +13,14 @@ pub(crate) fn requested_background_start() -> bool {
 }
 
 pub(crate) fn primary_window(start_in_background: bool) -> Window {
-    prepare_native_window(Window {
+    prepare_native_window(fixed_window(Window {
         title: "agentelier".into(),
         resolution: WindowResolution::new(1920, 1080),
         position: WindowPosition::Centered(MonitorSelection::Primary),
         focused: !start_in_background,
         visible: !start_in_background,
         ..default()
-    })
+    }))
 }
 
 pub(crate) fn show_in_background(

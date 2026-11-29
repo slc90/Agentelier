@@ -4,6 +4,7 @@ compile_error!("This application supports Windows x64 only");
 mod agent_host;
 mod config;
 pub mod diagnostics;
+pub mod window;
 
 pub use agent_host::{AgentHost, AgentHostPlugin, AgentHostSystems, AgentMessage};
 pub use config::{

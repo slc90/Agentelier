@@ -1,7 +1,7 @@
 use agentelier_bridge_connection::{AccountState, ConnectionEvent};
 use agentelier_ui_runtime::{
     AgentHost, AgentHostSystems, AgentMessage, AppConfig, ConfigFile, ConfirmLoginDirectoryError,
-    ConfirmedLoginDirectory, diagnostics,
+    ConfirmedLoginDirectory, diagnostics, window::fixed_window,
 };
 use bevy::{
     prelude::*,
@@ -189,11 +189,11 @@ fn open_directory(
                 @initial_directory: {Some(initial)},
                 @fallback_directory: {Some(fallback)},
                 @window: {Some(WidgetryFileDialogWindow {
-                    native: Window {
+                    native: fixed_window(Window {
                         title: "选择登录凭据目录".into(),
                         position: WindowPosition::Centered(MonitorSelection::Current),
                         ..WidgetryFileDialogWindow::default().native
-                    },
+                    }),
                     parent: Some(*main),
                     modality: WidgetryFileDialogModality::Modal,
                 })},

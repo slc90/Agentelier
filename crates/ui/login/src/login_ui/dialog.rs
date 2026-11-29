@@ -1,3 +1,4 @@
+use agentelier_ui_runtime::window::{FIXED_WINDOW_CONTROLS, fixed_window};
 use bevy::{
     prelude::*,
     window::{MonitorSelection, RequestRedraw, WindowClosing, WindowPosition},
@@ -5,8 +6,8 @@ use bevy::{
 use bevy_widgetry::{
     text::WidgetryText,
     window::{
-        WidgetryModalWindow, WidgetryWindowBackground, WidgetryWindowControlsConfig,
-        WidgetryWindowTitle, owned_widgetry_window, widgetry_window_target,
+        WidgetryModalWindow, WidgetryWindowBackground, WidgetryWindowTitle, owned_widgetry_window,
+        widgetry_window_target,
     },
 };
 
@@ -46,16 +47,13 @@ pub(super) fn modal(
     bsn! {
         template(move |_| Ok(WidgetryModalWindow { parent }))
         @owned_widgetry_window(
-            Window {
+            fixed_window(Window {
                 title: title.into(),
                 resolution: resolution.into(),
                 position: WindowPosition::Centered(MonitorSelection::Current),
-                resizable: false,
                 ..default()
-            },
-            WidgetryWindowControlsConfig {
-                minimize_visible: false, maximize_visible: false, close_visible: true, resizable: false
-            },
+            }),
+            FIXED_WINDOW_CONTROLS,
             WidgetryWindowBackground::Theme,
             Default::default(),
             bsn_list! {

@@ -1,5 +1,6 @@
 use crate::{assets, theme, window_startup};
 use agentelier_ui_login::{LoginUiPlugin, login_entry};
+use agentelier_ui_runtime::window::FIXED_WINDOW_CONTROLS;
 use agentelier_ui_runtime::{AgentHostPlugin, diagnostics, load_config};
 use bevy::log::LogPlugin;
 use bevy::window::PrimaryWindow;
@@ -10,8 +11,7 @@ use bevy_widgetry::app_logging::{AppLogging, LoggingGuard, log_plugin};
 use bevy_widgetry::scene::WidgetrySceneCommandsExt;
 use bevy_widgetry::ui_scale::{WidgetryUiScale, WidgetryUiScalePlugin};
 use bevy_widgetry::window::{
-    WidgetryWindowBackground, WidgetryWindowControlsConfig, WidgetryWindowPlugin,
-    transparent_render_creation, widgetry_window,
+    WidgetryWindowBackground, WidgetryWindowPlugin, transparent_render_creation, widgetry_window,
 };
 use tracing::debug;
 
@@ -95,7 +95,7 @@ fn setup(mut commands: Commands, primary_window: Query<Entity, With<PrimaryWindo
         @widgetry_window(
             target,
             camera,
-            WidgetryWindowControlsConfig::default(),
+            FIXED_WINDOW_CONTROLS,
             WidgetryWindowBackground::Theme,
             theme::main_window_colors(),
             bsn_list! {
