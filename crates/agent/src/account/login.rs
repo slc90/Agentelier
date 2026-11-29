@@ -51,11 +51,22 @@ impl Agent {
         operation_id: u64,
         directory: PathBuf,
     ) -> Result<LoginAttempt, LoginError> {
+        self.begin_login_with_signal(operation_id, directory, CancellationToken::new())
+    }
+
+    pub(crate) fn begin_login_with_signal(
+        &self,
+        operation_id: u64,
+        directory: PathBuf,
+        cancellation: CancellationToken,
+    ) -> Result<LoginAttempt, LoginError> {
         let mut state = self.state();
+        if cancellation.is_cancelled() {
+            return Err(LoginError::Cancelled);
+        }
         if state.login.is_some() {
             return Err(LoginError::Busy);
         }
-        let cancellation = CancellationToken::new();
         state.login = Some(ActiveLogin {
             operation_id,
             cancellation: cancellation.clone(),
@@ -72,20 +83,45 @@ impl Agent {
 
     pub fn cancel_login(&self, operation_id: u64) -> bool {
         let state = self.state();
-        let Some(login) = state.login.as_ref().filter(|login| {
-            login.operation_id == operation_id
-                && !login.committing
-                && !login.cancellation.is_cancelled()
-        }) else {
+        state
+            .login
+            .as_ref()
+            .is_some_and(|login| login.operation_id == operation_id && login.cancel())
+    }
+
+    pub(crate) fn cancel_active_login(&self) {
+        if let Some(login) = &self.state().login {
+            login.cancel();
+        }
+    }
+}
+
+impl ActiveLogin {
+    fn cancel(&self) -> bool {
+        if self.committing || self.cancellation.is_cancelled() {
             return false;
-        };
-        debug!(operation_id, "已向当前 Codex 登录操作发出取消信号");
-        login.cancellation.cancel();
+        }
+        debug!(
+            operation_id = self.operation_id,
+            "已向当前 Codex 登录操作发出取消信号"
+        );
+        self.cancellation.cancel();
         true
     }
 }
 
 impl LoginAttempt {
+    #[cfg(test)]
+    pub(crate) async fn finish_for_test(
+        self,
+        result: Result<CodexCredentials, AuthorizationError>,
+        save: impl FnOnce(&CredentialStore, &CodexCredentials) -> Result<(), CredentialStoreError>
+        + Send
+        + 'static,
+    ) -> Result<CodexAccountSummary, LoginError> {
+        self.finish(result, save).await
+    }
+
     pub async fn run(self, on_link: impl FnOnce(&str)) -> Result<CodexAccountSummary, LoginError> {
         let operation_id = self.operation_id;
         let authorization = self.authorize(on_link).await;

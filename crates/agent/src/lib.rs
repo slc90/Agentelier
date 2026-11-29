@@ -3,3 +3,4 @@ compile_error!("This application supports Windows x64 only");
 
 pub mod account;
 pub mod codex_oauth;
+pub mod worker;
