@@ -16,9 +16,38 @@ exec pwsh -NoProfile -NonInteractive -Command '
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
 
-    cargo fmt --all -- --check
-    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    function Test-StagedPaths([string[]] $paths) {
+        git diff --cached --quiet --no-renames -- @paths
+        $diffResult = $LASTEXITCODE
+        if ($diffResult -notin 0, 1) { exit $diffResult }
+        return $diffResult -eq 1
+    }
 
-    cargo clippy --workspace --all-targets -- -D warnings
-    exit $LASTEXITCODE
+    $rustInputs = @(
+        ":(glob)**/*.rs"
+        ":(glob)**/Cargo.toml"
+        "rust-toolchain"
+        "rust-toolchain.toml"
+    )
+    $rustInputsChanged = Test-StagedPaths $rustInputs
+
+    $formatInputs = @(":(glob)**/rustfmt.toml", ":(glob)**/.rustfmt.toml")
+    if ($rustInputsChanged -or (Test-StagedPaths $formatInputs)) {
+        cargo fmt --all -- --check
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
+
+    $clippyInputs = @(
+        "Cargo.lock"
+        ".cargo/config"
+        ".cargo/config.toml"
+        "clippy.toml"
+        ".clippy.toml"
+    )
+    if ($rustInputsChanged -or (Test-StagedPaths $clippyInputs)) {
+        cargo clippy --workspace --all-targets -- -D warnings
+        exit $LASTEXITCODE
+    }
+
+    exit 0
 '
