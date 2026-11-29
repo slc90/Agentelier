@@ -4,6 +4,9 @@ publish = false
 version.workspace = true
 edition.workspace = true
 
+[features]
+dev = ["bevy/dynamic_linking", "bevy_app_assets/hot-reload"]
+
 [dependencies]
 bevy.workspace = true
 bevy_app_assets = { path = "../crates/assets" }

@@ -16,7 +16,7 @@ Bevy GUI 调试与验证统一使用 `bevy_brp_mcp` 操作实际 `app/`，不以
 
 验证时根据实际任务选择必要的 BRP 工具和操作：
 
-1. 发现并启动应用，获取初始 Screenshot 或必要的运行时 State。
+1. 发现应用。开发验证通过 `cargo dev` 启动应用，再用 BRP 获取初始 Screenshot 或必要的运行时 State。
 2. 通过 BRP 执行与目标行为对应的真实输入。
 3. 使用 Screenshot、ECS Query、Component / Resource State、日志或诊断信息检查结果。
 4. 完成验证后释放 BRP Pointer 控制，并正常关闭应用。

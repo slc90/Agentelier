@@ -3,6 +3,9 @@
 #[cfg(not(all(target_os = "windows", target_pointer_width = "64")))]
 compile_error!("This application template supports Windows x64 only");
 
+#[cfg(all(not(debug_assertions), feature = "dev"))]
+compile_error!("Agentelier's dev feature requires a development build");
+
 mod config;
 mod diagnostics;
 
@@ -66,6 +69,7 @@ fn run(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result<App
         DefaultPlugins
             .build()
             .disable::<LogPlugin>()
+            .set(AppAssetPlugin::asset_plugin())
             .set(WindowPlugin {
                 primary_window: Some(initial_window()),
                 ..default()

@@ -6,6 +6,16 @@
 
 检查最终 Working Tree、暂存区及 Diff，确保提交范围正确，且临时进度文件没有进入提交。
 
+### 本地提交钩子
+
+`.githooks/pre-commit` 在仓库根目录启用：
+
+```powershell
+git config --local core.hooksPath .githooks
+```
+
+钩子先拒绝已跟踪文件的未暂存改动，再依次运行 `cargo fmt --all -- --check` 和 `cargo clippy --workspace --all-targets -- -D warnings`。任一步失败都会中止提交。未跟踪文件不在第一项检查范围内，仍可能影响 Cargo 检查。可以用 `git hook run pre-commit` 直接运行钩子，不创建提交。
+
 ## Commit Message
 
 Commit Message 统一使用英文，根据**最终实际提交的 Diff** 编写，不根据任务描述、原定计划或开发过程生成。

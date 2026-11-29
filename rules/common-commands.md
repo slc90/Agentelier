@@ -60,10 +60,10 @@ cargo build --workspace
 
 ## Application
 
-**运行生成的 GUI 应用**
+**构建并启动开发版 GUI 应用**
 
 ```powershell
-cargo run -p agentelier
+cargo dev
 ```
 
 ## 使用原则

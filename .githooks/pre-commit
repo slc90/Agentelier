@@ -1,0 +1,17 @@
+#!/bin/sh
+exec pwsh -NoProfile -NonInteractive -Command '
+    $ErrorActionPreference = "Stop"
+    $PSNativeCommandUseErrorActionPreference = $false
+
+    git diff --quiet --ignore-submodules=none --
+    if ($LASTEXITCODE -eq 1) {
+        throw "Tracked files differ from the index. Stage or stash unstaged changes before committing."
+    }
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    cargo fmt --all -- --check
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    cargo clippy --workspace --all-targets -- -D warnings
+    exit $LASTEXITCODE
+'

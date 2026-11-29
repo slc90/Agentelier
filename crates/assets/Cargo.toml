@@ -4,6 +4,9 @@ publish = false
 version.workspace = true
 edition.workspace = true
 
+[features]
+hot-reload = ["bevy/embedded_watcher"]
+
 [dependencies]
 bevy.workspace = true
 

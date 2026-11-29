@@ -1,3 +1,20 @@
+[alias]
+dev = [
+  "run",
+  "--package",
+  "agentelier",
+  "--profile",
+  "dev",
+  "--features",
+  "dev",
+  "--config",
+  "env.BEVY_ASSET_ROOT.value='crates/assets/src/assets'",
+  "--config",
+  "env.BEVY_ASSET_ROOT.relative=true",
+  "--config",
+  "env.BEVY_ASSET_ROOT.force=true",
+]
+
 [target.x86_64-pc-windows-msvc]
 linker = "rust-lld.exe"
 
