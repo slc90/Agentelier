@@ -118,10 +118,7 @@ fn setup(
                 @login_entry(circle_button::button(bsn_list! {
                     @circle_button::icon(assets::user_avatar(), LOGIN_AVATAR_SIZE)
                 }))--
-                @settings::entry()--
-                bevy_widgetry::window::WidgetryWindowTitle
-                bevy_widgetry::text::WidgetryText
-                template(|_| Ok(Pickable::IGNORE))
+                @settings::entry()
             },
             bsn_list! {
                 @workspace(bsn_list! {}, bsn_list! {})
