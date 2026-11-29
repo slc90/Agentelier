@@ -1,7 +1,7 @@
 use agentelier_bridge_connection::{AccountState, ConnectionEvent};
 use agentelier_ui_runtime::{
-    AgentMessage, AppConfig, ConfigFile, ConfirmLoginDirectoryError, ConfirmedLoginDirectory,
-    diagnostics,
+    AgentHost, AgentHostSystems, AgentMessage, AppConfig, ConfigFile, ConfirmLoginDirectoryError,
+    ConfirmedLoginDirectory, diagnostics,
 };
 use bevy::{
     prelude::*,
@@ -12,9 +12,9 @@ use bevy::{
 use bevy_widgetry::{
     button::{WidgetryButton, WidgetryButtonPlugin},
     file_dialog::{
-        WidgetryFileDialog, WidgetryFileDialogModality, WidgetryFileDialogMode,
-        WidgetryFileDialogPlugin, WidgetryFileDialogResult, WidgetryFileDialogResultEvent,
-        WidgetryFileDialogWindow,
+        WidgetryFileDialog, WidgetryFileDialogAction, WidgetryFileDialogModality,
+        WidgetryFileDialogMode, WidgetryFileDialogPlugin, WidgetryFileDialogResult,
+        WidgetryFileDialogResultEvent, WidgetryFileDialogWindow,
     },
     scene::WidgetrySceneCommandsExt,
     text::WidgetryText,
@@ -69,6 +69,7 @@ impl Plugin for LoginUiPlugin {
         app.init_resource::<LoginUi>()
             .add_message::<DirectoryConfirmed>()
             .add_message::<DirectorySelectionFailed>()
+            .add_systems(Update, cancel_directory_on_shutdown.after(AgentHostSystems))
             .add_observer(directory_selected);
         authorization::install(app);
         errors::install(app);
@@ -167,12 +168,13 @@ fn sync_entry(
 fn open_directory(
     _: On<Activate>,
     main: Single<Entity, With<PrimaryWindow>>,
+    host: Res<AgentHost>,
     config: Res<AppConfig>,
     errors: Res<errors::ErrorUi>,
     mut ui: ResMut<LoginUi>,
     mut commands: Commands,
 ) -> Result {
-    if !ui.can_open_directory() || errors.is_busy() {
+    if host.is_closing() || !ui.can_open_directory() || errors.is_busy() {
         return Ok(());
     }
     let fallback = std::env::current_dir().map_err(diagnostics::operation)?;
@@ -202,8 +204,17 @@ fn open_directory(
     Ok(())
 }
 
+fn cancel_directory_on_shutdown(host: Res<AgentHost>, ui: Res<LoginUi>, mut commands: Commands) {
+    if host.is_closing()
+        && let LoginFlow::Selecting(picker) = ui.flow
+    {
+        WidgetryFileDialog::queue(&mut commands, picker, WidgetryFileDialogAction::Cancel);
+    }
+}
+
 fn directory_selected(
     result: On<WidgetryFileDialogResultEvent>,
+    host: Res<AgentHost>,
     mut ui: ResMut<LoginUi>,
     mut config: ResMut<AppConfig>,
     config_file: Res<ConfigFile>,
@@ -219,6 +230,9 @@ fn directory_selected(
         WidgetryFileDialogResult::Cancelled => return,
         _ => panic!("Login directory picker returned a non-directory result"),
     };
+    if host.is_closing() {
+        return;
+    }
     match config.confirm_login_directory(&config_file, path.clone()) {
         Ok(directory) => {
             ui.flow = LoginFlow::DirectoryConfirmed;

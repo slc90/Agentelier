@@ -7,7 +7,7 @@ edition.workspace = true
 [dependencies]
 agentelier_bridge_connection = { path = "../../bridge/connection" }
 bevy.workspace = true
-bevy_widgetry.workspace = true
+bevy_widgetry = { workspace = true, features = ["job"] }
 ron.workspace = true
 serde.workspace = true
 tempfile.workspace = true

@@ -97,7 +97,7 @@ sequenceDiagram
 
 退出应用也**不进普通命令队列**。应用的退出流程让 `AgentHost` 停止接收新命令，让 Bridge 停止为普通结果发送唤醒通知，并向 Agent 发出关闭信号。退出流程继续唤醒界面并检查后台是否收尾，不等结果队列里出现一条「已退出」消息。
 
-比如 A 还在生成时选择退出，应用会先让后台取消正在进行的工作。等待期间，界面主线程继续运行；确认后台线程已经结束后，才回收线程、关闭连接并退出应用。
+比如 A 还在生成时选择退出，应用会让 Agent 取消正在进行的工作，同时关闭仍打开的登录目录选择器，并请求 Widgetry `JobManager` 取消界面后台任务。界面主线程继续运行，直到 Agent 线程和 Widgetry 任务都已回收，才提交 `AppExit`。Widgetry 收尾超过 5 秒时，应用记录一次警告并继续等待。
 
 ```mermaid
 sequenceDiagram
@@ -110,7 +110,7 @@ sequenceDiagram
     loop 退出流程继续唤醒界面
         UI->>B: 检查后台线程是否已经结束
     end
-    Note over UI,B: 确认结束后回收线程、关闭连接
+    Note over UI,B: 回收 Agent 线程并关闭连接，等待 Widgetry 任务回收
     Note over UI: 退出应用
 ```
 

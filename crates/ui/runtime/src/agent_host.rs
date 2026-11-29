@@ -10,9 +10,14 @@ use bevy::{
     window::{PrimaryWindow, RequestRedraw, WindowCloseRequested, WindowCreated},
     winit::{EventLoopProxyWrapper, WinitUserEvent},
 };
-use tracing::{debug, error};
+use bevy_widgetry::job::{
+    JobManager, JobManagerPlugin, ShutdownHandle, ShutdownMessage, ShutdownPhase,
+};
+use std::time::Duration;
+use tracing::{debug, error, warn};
 
 const RESULTS_PER_UPDATE: usize = 32;
+const JOB_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct AgentHostPlugin;
 
@@ -28,38 +33,51 @@ pub struct AgentHost {
     lifecycle: Lifecycle,
 }
 
-#[derive(Default, PartialEq, Eq)]
+#[derive(Default)]
 enum Lifecycle {
     #[default]
     WaitingForWindow,
     Running,
-    Closing,
+    Closing {
+        jobs: Option<ShutdownHandle>,
+    },
     Finished,
 }
 
 impl Plugin for AgentHostPlugin {
     fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<JobManagerPlugin>() {
+            app.add_plugins(JobManagerPlugin);
+        }
         app.init_resource::<AgentHost>()
             .add_message::<AgentMessage>()
             .add_systems(
                 Update,
-                (begin_shutdown, start_after_window, receive, finish_shutdown)
+                (begin_shutdown, start_after_window, receive)
                     .chain()
                     .in_set(AgentHostSystems),
-            );
+            )
+            .add_systems(PostUpdate, finish_shutdown);
     }
 }
 
 impl AgentHost {
+    pub fn is_closing(&self) -> bool {
+        matches!(
+            self.lifecycle,
+            Lifecycle::Closing { .. } | Lifecycle::Finished
+        )
+    }
+
     pub fn login(&self, directory: ConfirmedLoginDirectory) -> Result<u64, SubmitError> {
-        if self.lifecycle != Lifecycle::Running {
+        if !matches!(self.lifecycle, Lifecycle::Running) {
             return Err(SubmitError::Closed);
         }
         self.connection().login(directory.0)
     }
 
     pub fn cancel_login(&self, operation_id: u64) -> bool {
-        self.lifecycle == Lifecycle::Running && self.connection().cancel_login(operation_id)
+        matches!(self.lifecycle, Lifecycle::Running) && self.connection().cancel_login(operation_id)
     }
 
     fn connection(&self) -> &Connection {
@@ -100,7 +118,7 @@ fn start_after_window(
     let opened = created
         .read()
         .any(|event| main_window.contains(event.window));
-    if host.lifecycle != Lifecycle::WaitingForWindow || !opened {
+    if !matches!(host.lifecycle, Lifecycle::WaitingForWindow) || !opened {
         return Ok(());
     }
     let proxy = (**proxy).clone();
@@ -160,23 +178,36 @@ fn begin_shutdown(
         if let Some(connection) = &host.connection {
             connection.begin_close();
         }
-        host.lifecycle = Lifecycle::Closing;
-        debug!("主窗口请求退出，正在等待 Agent 后台收尾");
+        host.lifecycle = Lifecycle::Closing { jobs: None };
+        debug!("主窗口请求退出，正在等待后台收尾");
     }
 }
 
 fn finish_shutdown(
     mut host: ResMut<AgentHost>,
+    manager: Res<JobManager>,
     mut redraw: MessageWriter<RequestRedraw>,
     mut exit: MessageWriter<AppExit>,
 ) {
-    if host.lifecycle != Lifecycle::Closing {
+    let Lifecycle::Closing { jobs } = &mut host.lifecycle else {
         return;
+    };
+    // Give UI systems in Update time to cancel dialogs before the manager rejects new jobs.
+    let jobs = jobs.get_or_insert_with(|| {
+        manager
+            .begin_shutdown(JOB_SHUTDOWN_TIMEOUT)
+            .unwrap_or_else(|failure| panic!("Could not start Widgetry job shutdown: {failure}"))
+    });
+    while let Some(message) = jobs.try_recv() {
+        if let ShutdownMessage::TimedOut { remaining } = message {
+            warn!(remaining = ?remaining, "界面后台任务收尾超时，继续等待回收");
+        }
     }
-    if host
-        .connection
-        .as_ref()
-        .is_some_and(|connection| !connection.is_finished())
+    if jobs.status().phase != ShutdownPhase::Finished
+        || host
+            .connection
+            .as_ref()
+            .is_some_and(|connection| !connection.is_finished())
     {
         redraw.write(RequestRedraw);
         return;
@@ -185,6 +216,6 @@ fn finish_shutdown(
         connection.join();
     }
     host.lifecycle = Lifecycle::Finished;
-    debug!("Agent 后台已回收，退出应用");
+    debug!("Agent 和界面后台任务已回收，退出应用");
     exit.write(AppExit::Success);
 }
