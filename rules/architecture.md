@@ -6,9 +6,12 @@
 
 ### Crate 职责与依赖方向
 
-- `app/`：可运行程序入口、应用业务、窗口和 UI 装配及运行配置，不得作为下层库 crate 的依赖。
-- `crates/assets/`：统一管理应用 Asset，可供其他 Crate 使用。
-- `crates/` 中将来增加的内部 Library：按实际可交付能力划分。
+- `app/` 只负责可执行程序入口，依赖 UI。
+- `crates/ui/` 负责桌面应用装配、配置、窗口、界面和资源，通过 Bridge 与 Agent 交互。
+- `crates/bridge/` 负责 UI 与 Agent 之间的通信，依赖 Agent。
+- `crates/agent/` 负责后台能力，独立于 UI 和 Bridge。
+
+这三个目录各自组织所属层的 crate。按实际职责划分 crate，跨层交互遵循 UI → Bridge → Agent 的依赖方向。
 
 ### 外部依赖管理
 
@@ -43,7 +46,7 @@ Workspace 内部 Crate 默认使用 Path Dependency 并遵守必要的职责与�
 
 ## Assets
 
-应用 Asset 统一由 `crates/assets/` 管理，资源文件位于 `crates/assets/src/assets/`，`crates/assets/src/lib.rs` 公开 `AppAssetPlugin` 负责应用需要的注册。
+应用 Asset 由 UI 的桌面 crate 管理。资源文件位于 `crates/ui/desktop/src/assets/`，资源配置与注册集中在该 crate 的 Assets 模块。
 
 其他代码通过语义名称引用应用 Asset，不到处散布物理/Embedded 路径；Asset 的注册和路径选择集中在实际的 Asset Owner 中。
 

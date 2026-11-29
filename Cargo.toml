@@ -1,6 +1,15 @@
 [workspace]
 resolver = "3"
-members = ["app", "crates/agent", "crates/assets", "crates/bridge"]
+members = [
+  "app",
+  "crates/ui/desktop",
+  "crates/ui/login",
+  "crates/ui/runtime",
+  "crates/bridge/connection",
+  "crates/bridge/delivery",
+  "crates/agent/codex_oauth",
+  "crates/agent/runtime",
+]
 
 [workspace.package]
 version = "0.1.0"

@@ -1,0 +1,91 @@
+use crate::{ConnectionEvent, DeliveryError, SubmitError, WakeFailed};
+use agentelier_agent_runtime::worker::{Worker, WorkerCommand};
+use agentelier_bridge_delivery::ResultQueue;
+use std::{
+    io,
+    path::PathBuf,
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+pub struct Connection {
+    worker: Option<Worker>,
+    results: ResultQueue<ConnectionEvent>,
+    next_operation: AtomicU64,
+}
+
+impl Connection {
+    pub fn start(
+        wake: impl Fn() -> Result<(), WakeFailed> + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        let (results, deliver) = ResultQueue::channel(wake);
+        let worker = Worker::spawn(deliver)?;
+        Ok(Self {
+            worker: Some(worker),
+            results,
+            next_operation: AtomicU64::new(1),
+        })
+    }
+
+    pub fn restore(&self, directory: Option<PathBuf>) -> Result<(), SubmitError> {
+        self.worker().submit(WorkerCommand::Restore(directory))
+    }
+
+    pub fn login(&self, directory: PathBuf) -> Result<u64, SubmitError> {
+        let operation_id = self
+            .next_operation
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .unwrap_or_else(|_| panic!("Bridge operation identifiers exhausted"));
+        self.worker().submit(WorkerCommand::Login {
+            operation_id,
+            directory,
+        })?;
+        Ok(operation_id)
+    }
+
+    pub fn cancel_login(&self, operation_id: u64) -> bool {
+        self.worker().cancel_login(operation_id)
+    }
+
+    pub fn try_receive(&self) -> Result<Option<ConnectionEvent>, DeliveryError> {
+        self.results.try_receive()
+    }
+
+    pub fn take_delivery_error(&self) -> Option<DeliveryError> {
+        self.results.take_error()
+    }
+
+    pub fn begin_close(&self) {
+        self.results.begin_close(|| self.worker().begin_close());
+    }
+
+    pub fn is_finished(&self) -> bool {
+        self.worker().is_finished()
+    }
+
+    pub fn join(mut self) {
+        self.close_and_join();
+    }
+
+    fn close_and_join(&mut self) {
+        if self.worker.is_some() {
+            self.begin_close();
+            let worker = self
+                .worker
+                .take()
+                .unwrap_or_else(|| panic!("Bridge lost its worker"));
+            worker.join();
+        }
+    }
+
+    fn worker(&self) -> &Worker {
+        self.worker
+            .as_ref()
+            .unwrap_or_else(|| panic!("Bridge worker was already joined"))
+    }
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.close_and_join();
+    }
+}

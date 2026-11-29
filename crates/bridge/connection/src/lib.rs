@@ -1,0 +1,20 @@
+#[cfg(not(all(target_os = "windows", target_pointer_width = "64")))]
+compile_error!("This application supports Windows x64 only");
+
+mod connection;
+
+use agentelier_agent_codex_oauth::CredentialStore;
+use std::path::Path;
+
+pub use connection::Connection;
+
+pub use agentelier_agent_codex_oauth::CredentialDirectoryError;
+pub use agentelier_agent_runtime::{
+    account::{AccountState, AccountUnavailable, LoginError},
+    worker::{SubmitError, WorkerEvent as ConnectionEvent},
+};
+pub use agentelier_bridge_delivery::{DeliveryError, WakeFailed};
+
+pub fn check_login_directory(directory: &Path) -> Result<(), CredentialDirectoryError> {
+    CredentialStore::check_directory(directory)
+}

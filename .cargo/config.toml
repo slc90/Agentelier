@@ -8,7 +8,7 @@ dev = [
   "--features",
   "dev",
   "--config",
-  "env.BEVY_ASSET_ROOT.value='crates/assets/src/assets'",
+  "env.BEVY_ASSET_ROOT.value='crates/ui/desktop/src/assets'",
   "--config",
   "env.BEVY_ASSET_ROOT.relative=true",
   "--config",

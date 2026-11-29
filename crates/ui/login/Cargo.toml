@@ -1,0 +1,15 @@
+[package]
+name = "agentelier_ui_login"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+agentelier_bridge_connection = { path = "../../bridge/connection" }
+agentelier_ui_runtime = { path = "../runtime" }
+bevy.workspace = true
+bevy_widgetry = { workspace = true, features = ["button", "file_dialog", "text_field"] }
+tracing.workspace = true
+
+[lints]
+workspace = true

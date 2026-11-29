@@ -89,21 +89,11 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 name = "agentelier"
 version = "0.1.0"
 dependencies = [
- "agentelier_agent",
- "agentelier_bridge",
- "bevy",
- "bevy_app_assets",
- "bevy_brp_runtime",
- "bevy_widgetry",
- "ron",
- "serde",
- "tempfile",
- "tracing",
- "winit",
+ "agentelier_ui_desktop",
 ]
 
 [[package]]
-name = "agentelier_agent"
+name = "agentelier_agent_codex_oauth"
 version = "0.1.0"
 dependencies = [
  "base64",
@@ -121,10 +111,64 @@ dependencies = [
 ]
 
 [[package]]
-name = "agentelier_bridge"
+name = "agentelier_agent_runtime"
 version = "0.1.0"
 dependencies = [
- "agentelier_agent",
+ "agentelier_agent_codex_oauth",
+ "reqwest",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
+name = "agentelier_bridge_connection"
+version = "0.1.0"
+dependencies = [
+ "agentelier_agent_codex_oauth",
+ "agentelier_agent_runtime",
+ "agentelier_bridge_delivery",
+]
+
+[[package]]
+name = "agentelier_bridge_delivery"
+version = "0.1.0"
+
+[[package]]
+name = "agentelier_ui_desktop"
+version = "0.1.0"
+dependencies = [
+ "agentelier_ui_login",
+ "agentelier_ui_runtime",
+ "bevy",
+ "bevy_brp_runtime",
+ "bevy_widgetry",
+ "tracing",
+ "winit",
+]
+
+[[package]]
+name = "agentelier_ui_login"
+version = "0.1.0"
+dependencies = [
+ "agentelier_bridge_connection",
+ "agentelier_ui_runtime",
+ "bevy",
+ "bevy_widgetry",
+ "tracing",
+]
+
+[[package]]
+name = "agentelier_ui_runtime"
+version = "0.1.0"
+dependencies = [
+ "agentelier_bridge_connection",
+ "bevy",
+ "bevy_widgetry",
+ "ron",
+ "serde",
+ "tempfile",
+ "tracing",
 ]
 
 [[package]]
@@ -545,13 +589,6 @@ dependencies = [
  "variadics_please",
  "wasm-bindgen",
  "web-sys",
-]
-
-[[package]]
-name = "bevy_app_assets"
-version = "0.1.0"
-dependencies = [
- "bevy",
 ]
 
 [[package]]

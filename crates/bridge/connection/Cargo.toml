@@ -1,0 +1,13 @@
+[package]
+name = "agentelier_bridge_connection"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+agentelier_agent_codex_oauth = { path = "../../agent/codex_oauth" }
+agentelier_agent_runtime = { path = "../../agent/runtime" }
+agentelier_bridge_delivery = { path = "../delivery" }
+
+[lints]
+workspace = true

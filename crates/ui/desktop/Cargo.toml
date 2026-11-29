@@ -1,0 +1,20 @@
+[package]
+name = "agentelier_ui_desktop"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[features]
+dev = ["bevy/dynamic_linking", "bevy/embedded_watcher"]
+
+[dependencies]
+agentelier_ui_login = { path = "../login" }
+agentelier_ui_runtime = { path = "../runtime" }
+bevy.workspace = true
+bevy_brp_runtime.workspace = true
+bevy_widgetry.workspace = true
+tracing.workspace = true
+winit.workspace = true
+
+[lints]
+workspace = true
