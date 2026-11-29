@@ -6,6 +6,7 @@ compile_error!("This application template supports Windows x64 only");
 #[cfg(all(not(debug_assertions), feature = "dev"))]
 compile_error!("Agentelier's dev feature requires a development build");
 
+mod agent_host;
 mod config;
 mod diagnostics;
 
@@ -72,6 +73,7 @@ fn run(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result<App
             .set(AppAssetPlugin::asset_plugin())
             .set(WindowPlugin {
                 primary_window: Some(initial_window()),
+                close_when_requested: false,
                 ..default()
             })
             .set(RenderPlugin {
@@ -88,7 +90,11 @@ fn run(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result<App
     }
     app.insert_resource(loaded.config)
         .insert_resource(loaded.file)
-        .add_plugins((AppAssetPlugin, WidgetryWindowPlugin))
+        .add_plugins((
+            AppAssetPlugin,
+            WidgetryWindowPlugin,
+            agent_host::AgentHostPlugin,
+        ))
         .add_systems(Startup, setup);
     debug!("应用装配完成，进入主循环");
     Ok(app.run())

@@ -90,6 +90,7 @@ name = "agentelier"
 version = "0.1.0"
 dependencies = [
  "agentelier_agent",
+ "agentelier_bridge",
  "bevy",
  "bevy_app_assets",
  "bevy_brp_runtime",
