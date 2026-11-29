@@ -10,10 +10,12 @@ dev = ["bevy/dynamic_linking", "bevy_app_assets/hot-reload"]
 [dependencies]
 bevy.workspace = true
 bevy_app_assets = { path = "../crates/assets" }
+agentelier_agent = { path = "../crates/agent" }
 bevy_widgetry.workspace = true
 bevy_brp_runtime.workspace = true
 serde.workspace = true
 ron.workspace = true
+tempfile.workspace = true
 tracing.workspace = true
 
 [lints]

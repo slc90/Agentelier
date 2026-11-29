@@ -1,8 +1,11 @@
+use agentelier_agent::codex_oauth::{CredentialDirectoryError, CredentialStore};
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
+use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::PathBuf;
+use tempfile::NamedTempFile;
 use tracing::warn;
 
 const DEFAULT_SCALE_FACTOR: f32 = 1.25;
@@ -11,12 +14,14 @@ const DEFAULT_BRP_PORT: u16 = 15702;
 const RENDER_WORLD_BRP_PORT: u16 = 15703;
 const BRP_PORT_RANGE: std::ops::RangeInclusive<u16> = 1024..=65534;
 
-#[derive(Resource, Debug, Serialize, Deserialize)]
+#[derive(Resource, Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct AppConfig {
     pub(crate) scale_factor: f32,
     pub(crate) brp_enabled: bool,
     pub(crate) brp_port: u16,
+    #[serde(default)]
+    pub(crate) login_directory: Option<PathBuf>,
 }
 
 impl Default for AppConfig {
@@ -25,6 +30,7 @@ impl Default for AppConfig {
             scale_factor: DEFAULT_SCALE_FACTOR,
             brp_enabled: true,
             brp_port: DEFAULT_BRP_PORT,
+            login_directory: None,
         }
     }
 }
@@ -52,19 +58,48 @@ impl AppConfig {
             .map_err(io::Error::other)
     }
 
-    // Used when the application later provides settings editing. Never overwrite an invalid input during load.
-    #[allow(dead_code)]
-    pub(crate) fn save(&self, file: &ConfigFile) {
-        let result = (|| {
-            let content = self.serialized()?;
-            file.create_directory()?;
-            fs::write(&file.path, content)
-        })();
-        if let Err(error) = result {
-            warn!(path = %file.path.display(), error = %error, "无法保存配置；保留当前内存设置");
+    #[allow(
+        dead_code,
+        reason = "The directory selection UI attaches in its own increment"
+    )]
+    pub(crate) fn confirm_login_directory(
+        &mut self,
+        file: &ConfigFile,
+        directory: PathBuf,
+    ) -> Result<ConfirmedLoginDirectory, ConfirmLoginDirectoryError> {
+        CredentialStore::check_directory(&directory)
+            .map_err(ConfirmLoginDirectoryError::Directory)?;
+        let mut proposed = self.clone();
+        proposed.login_directory = Some(directory.clone());
+        file.replace(&proposed)
+            .map_err(|_| ConfirmLoginDirectoryError::Save)?;
+        *self = proposed;
+        Ok(ConfirmedLoginDirectory(directory))
+    }
+}
+
+#[allow(
+    dead_code,
+    reason = "The directory selection UI attaches in its own increment"
+)]
+pub(crate) struct ConfirmedLoginDirectory(pub(crate) PathBuf);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ConfirmLoginDirectoryError {
+    Directory(CredentialDirectoryError),
+    Save,
+}
+
+impl fmt::Display for ConfirmLoginDirectoryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Directory(reason) => reason.fmt(f),
+            Self::Save => f.write_str("无法将登录凭据目录保存到应用配置"),
         }
     }
 }
+
+impl std::error::Error for ConfirmLoginDirectoryError {}
 
 #[derive(Resource)]
 pub(crate) struct ConfigFile {
@@ -72,12 +107,25 @@ pub(crate) struct ConfigFile {
 }
 
 impl ConfigFile {
-    fn create_directory(&self) -> io::Result<()> {
+    fn create_directory(&self) -> io::Result<&std::path::Path> {
         let parent = self
             .path
             .parent()
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "配置文件缺少父目录"))?;
-        fs::create_dir_all(parent)
+        fs::create_dir_all(parent)?;
+        Ok(parent)
+    }
+
+    fn replace(&self, config: &AppConfig) -> io::Result<()> {
+        let content = config.serialized()?;
+        let mut temporary =
+            NamedTempFile::with_prefix_in(".agentelier-config-", self.create_directory()?)?;
+        temporary.write_all(content.as_bytes())?;
+        temporary.as_file().sync_all()?;
+        temporary
+            .persist(&self.path)
+            .map_err(|failure| failure.error)?;
+        Ok(())
     }
 
     fn create_default(&self, config: &AppConfig) -> io::Result<()> {
@@ -90,6 +138,9 @@ impl ConfigFile {
         file.write_all(content.as_bytes())
     }
 }
+
+#[cfg(test)]
+mod tests;
 
 pub(crate) struct LoadedConfig {
     pub(crate) config: AppConfig,
