@@ -9,13 +9,13 @@ use std::{
 mod store;
 pub use store::{CredentialDirectoryError, CredentialStore, CredentialStoreError};
 
-#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodexIdentity {
     pub subject: String,
     pub workspace_id: String,
 }
 
-#[derive(PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CodexAccountSummary {
     pub identity: CodexIdentity,
     pub email: Option<String>,

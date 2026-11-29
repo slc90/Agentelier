@@ -1,4 +1,5 @@
 use super::*;
+use crate::account::{AccountState, Agent};
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
@@ -21,6 +22,46 @@ const TEST_WORKSPACE: &str = "test-workspace";
 const TEST_REFRESH: &str = "secret-refresh-token";
 const PROVIDER_DETAIL: &str = "secret-provider-detail";
 const EXPIRES_IN: u64 = 1800;
+
+#[test]
+fn restore_account_including_expired_access_token() {
+    let root = required(tempfile::tempdir());
+    let directory = root.path().to_owned();
+    let mut agent = Agent::default();
+    assert!(agent.restore(None) == AccountState::SignedOut);
+    assert!(agent.restore(Some(directory.clone())) == AccountState::SignedOut);
+    assert!(
+        agent.restore(Some(directory.join("missing")))
+            == AccountState::Unavailable(CredentialStoreError::Directory(
+                CredentialDirectoryError::Missing
+            ))
+    );
+    let credentials = required(validated(fake_tokens(
+        TEST_SUBJECT,
+        TEST_WORKSPACE,
+        now_seconds() + 600,
+    )));
+    required(CredentialStore::new(directory.clone()).save(&credentials));
+    let expected = AccountState::SignedIn(credentials.summary().clone());
+    assert!(agent.restore(Some(directory.clone())) == expected);
+
+    let path = directory.join("codex-oauth.json");
+    let mut record: Value = required(serde_json::from_slice(&required(fs::read(&path))));
+    record["tokens"]["expires_at"] = json!(1);
+    required(fs::write(&path, record.to_string()));
+    drop(agent);
+    let mut restarted = Agent::default();
+    assert!(restarted.restore(Some(directory.clone())) == expected);
+    assert_eq!(
+        required(CredentialStore::new(directory.clone()).load()).map(|record| record.expires_at()),
+        Some(1)
+    );
+    required(fs::write(path, b"{}"));
+    assert!(
+        restarted.restore(Some(directory))
+            == AccountState::Unavailable(CredentialStoreError::Invalid)
+    );
+}
 
 #[test]
 fn credential_directory_and_atomic_replacement() {
