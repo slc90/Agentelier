@@ -21,7 +21,7 @@ agentelier_bridge_connection = { path = "../../bridge/connection" }
 bevy.workspace = true
 bevy_brp_extras = { workspace = true, optional = true }
 bevy_remote = { workspace = true, optional = true }
-bevy_widgetry = { workspace = true, features = ["job"] }
+bevy_widgetry = { workspace = true, features = ["job", "path_display"] }
 ron.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true

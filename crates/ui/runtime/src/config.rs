@@ -1,6 +1,7 @@
 use agentelier_bridge_connection::{CredentialDirectoryError, check_login_directory};
 use bevy::prelude::*;
-use serde::{Deserialize, Serialize};
+use bevy_widgetry::path_display::simplify_path;
+use serde::{Deserialize, Serialize, Serializer};
 use std::fmt;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -42,7 +43,7 @@ pub struct AppConfig {
     #[cfg(not(feature = "brp"))]
     #[serde(default, rename = "brp_render_port", skip_serializing)]
     _legacy_brp_render_port: serde::de::IgnoredAny,
-    #[serde(default)]
+    #[serde(default, serialize_with = "serialize_login_directory")]
     login_directory: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     user_avatar: Option<AvatarSettings>,
@@ -162,6 +163,28 @@ impl AppConfig {
         *self = proposed;
         Ok(ConfirmedLoginDirectory(directory))
     }
+}
+
+fn serialize_login_directory<S: Serializer>(
+    directory: &Option<PathBuf>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    directory
+        .as_deref()
+        .map(|original| {
+            let simplified = simplify_path(original);
+            // A verbatim path can resolve differently after removing its prefix.
+            if simplified != original
+                && let (Ok(original_target), Ok(simplified_target)) =
+                    (original.canonicalize(), simplified.canonicalize())
+                && original_target == simplified_target
+            {
+                simplified
+            } else {
+                original.to_path_buf()
+            }
+        })
+        .serialize(serializer)
 }
 
 #[cfg(feature = "brp")]
