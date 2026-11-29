@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="356" viewBox="0 0 720 356" role="img" aria-labelledby="title description">
+  <title id="title">浏览器授权超时提示窗口</title>
+  <desc id="description">等待浏览器授权超时后，窗口显示失败原因，并提示可从主界面重新登录。底部提供关闭按钮。</desc>
+  <defs>
+    <linearGradient id="desktop" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#ecf2ef"/>
+      <stop offset="1" stop-color="#dbe8e2"/>
+    </linearGradient>
+    <filter id="shadow" x="-15%" y="-35%" width="130%" height="175%" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="14" stdDeviation="18" flood-color="#17372a" flood-opacity=".15"/>
+    </filter>
+    <style>
+      text { font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif; fill: #192c27; }
+      .title { font-size: 14px; font-weight: 650; }
+      .secondary { font-size: 14px; fill: #50645d; }
+      .action { font-size: 14px; font-weight: 650; }
+      .on-primary { fill: white; }
+      .heading { font-size: 21px; font-weight: 700; }
+    </style>
+  </defs>
+  <rect width="720" height="356" rx="20" fill="url(#desktop)"/>
+  <rect x="44" y="61" width="632" height="234" rx="14" fill="#ffffff" stroke="#c0d0c8" filter="url(#shadow)"/>
+  <path d="M58 62H662Q675 62 675 75V110H45V75Q45 62 58 62Z" fill="#f3f7f5"/>
+  <path d="M45 111H675" stroke="#d5e0dc"/>
+  <text x="64" y="86" class="title" dominant-baseline="central">登录失败</text>
+  <g fill="none" stroke="#50645d" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M646 82l8 8m0-8l-8 8"/>
+  </g>
+  <g>
+    <circle cx="98" cy="168" r="22" fill="#fbefdc"/>
+    <path d="M98 158v12" fill="none" stroke="#905016" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="98" cy="176" r="1.45" fill="#905016"/>
+  </g>
+  <text x="135" y="162" class="heading">等待浏览器授权超时</text>
+  <text x="135" y="193" class="secondary">关闭后，点击主界面的「登录」按钮再试一次。</text>
+  <path d="M45 221H675" stroke="#d5e0dc"/>
+  <g>
+    <rect x="552" y="238" width="92" height="40" rx="8" fill="#226650"/>
+    <text x="598" y="258" class="action on-primary" text-anchor="middle" dominant-baseline="central">关闭</text>
+  </g>
+</svg>
