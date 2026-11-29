@@ -16,7 +16,7 @@ pub use credentials::{
 };
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 const ISSUER: &str = "https://auth.openai.com";
 const AUTHORIZE_URL: &str = "https://auth.openai.com/oauth/authorize";

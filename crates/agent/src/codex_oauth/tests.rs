@@ -23,11 +23,21 @@ const TEST_REFRESH: &str = "secret-refresh-token";
 const PROVIDER_DETAIL: &str = "secret-provider-detail";
 const EXPIRES_IN: u64 = 1800;
 
+pub(crate) static BROWSER_PORTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub(crate) fn fixture_credentials() -> CodexCredentials {
+    required(validated(fake_tokens(
+        TEST_SUBJECT,
+        TEST_WORKSPACE,
+        now_seconds() + 600,
+    )))
+}
+
 #[test]
 fn restore_account_including_expired_access_token() {
     let root = required(tempfile::tempdir());
     let directory = root.path().to_owned();
-    let mut agent = Agent::default();
+    let agent = Agent::default();
     assert!(agent.restore(None) == AccountState::SignedOut);
     assert!(agent.restore(Some(directory.clone())) == AccountState::SignedOut);
     assert!(
@@ -50,7 +60,7 @@ fn restore_account_including_expired_access_token() {
     record["tokens"]["expires_at"] = json!(1);
     required(fs::write(&path, record.to_string()));
     drop(agent);
-    let mut restarted = Agent::default();
+    let restarted = Agent::default();
     assert!(restarted.restore(Some(directory.clone())) == expected);
     assert_eq!(
         required(CredentialStore::new(directory.clone()).load()).map(|record| record.expires_at()),
@@ -136,6 +146,7 @@ fn credential_directory_and_atomic_replacement() {
 
 #[tokio::test]
 async fn browser_authorization_lifecycle() {
+    let _ports = BROWSER_PORTS.lock().await;
     let log = Arc::new(Mutex::new(Vec::new()));
     let writer = Arc::clone(&log);
     let _log_guard = tracing::subscriber::set_default(

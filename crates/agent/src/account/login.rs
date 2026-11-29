@@ -1,0 +1,183 @@
+use super::{Account, Agent};
+use crate::codex_oauth::{
+    AuthorizationError, BrowserAuthorization, CodexAccountSummary, CodexCredentials,
+    CredentialStore, CredentialStoreError,
+};
+use std::{fmt, path::PathBuf};
+use tokio_util::sync::CancellationToken;
+use tracing::{debug, error, info};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginError {
+    Busy,
+    Cancelled,
+    Authorization(AuthorizationError),
+    Save(CredentialStoreError),
+}
+
+impl fmt::Display for LoginError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Busy => f.write_str("已有 Codex 登录操作正在进行"),
+            Self::Cancelled => f.write_str("已取消 Codex 登录"),
+            Self::Authorization(reason) => reason.fmt(f),
+            Self::Save(reason) => write!(f, "登录凭据保存失败（{reason}）"),
+        }
+    }
+}
+
+impl std::error::Error for LoginError {}
+
+pub(super) struct ActiveLogin {
+    operation_id: u64,
+    cancellation: CancellationToken,
+    committing: bool,
+}
+
+pub struct LoginAttempt {
+    agent: Agent,
+    operation_id: u64,
+    directory: PathBuf,
+    cancellation: CancellationToken,
+    released: bool,
+}
+
+impl Agent {
+    pub fn begin_login(
+        &self,
+        operation_id: u64,
+        directory: PathBuf,
+    ) -> Result<LoginAttempt, LoginError> {
+        let mut state = self.state();
+        if state.login.is_some() {
+            return Err(LoginError::Busy);
+        }
+        let cancellation = CancellationToken::new();
+        state.login = Some(ActiveLogin {
+            operation_id,
+            cancellation: cancellation.clone(),
+            committing: false,
+        });
+        Ok(LoginAttempt {
+            agent: self.clone(),
+            operation_id,
+            directory,
+            cancellation,
+            released: false,
+        })
+    }
+
+    pub fn cancel_login(&self, operation_id: u64) -> bool {
+        let state = self.state();
+        let Some(login) = state.login.as_ref().filter(|login| {
+            login.operation_id == operation_id
+                && !login.committing
+                && !login.cancellation.is_cancelled()
+        }) else {
+            return false;
+        };
+        debug!(operation_id, "已向当前 Codex 登录操作发出取消信号");
+        login.cancellation.cancel();
+        true
+    }
+}
+
+impl LoginAttempt {
+    pub async fn run(self, on_link: impl FnOnce(&str)) -> Result<CodexAccountSummary, LoginError> {
+        let operation_id = self.operation_id;
+        let authorization = self.authorize(on_link).await;
+        let result = self.finish(authorization, CredentialStore::save).await;
+        match &result {
+            Ok(_) => info!(operation_id, "已保存 Codex 凭据并完成登录"),
+            Err(LoginError::Cancelled) => info!(operation_id, "Codex 登录已取消"),
+            Err(reason) => error!(operation_id, %reason, "Codex 登录未能完成"),
+        }
+        result
+    }
+
+    async fn authorize(
+        &self,
+        on_link: impl FnOnce(&str),
+    ) -> Result<CodexCredentials, AuthorizationError> {
+        if self.cancellation.is_cancelled() {
+            return Err(AuthorizationError::Cancelled);
+        }
+        let authorization = BrowserAuthorization::start(self.operation_id).await?;
+        if self.cancellation.is_cancelled() {
+            return Err(AuthorizationError::Cancelled);
+        }
+        on_link(authorization.authorization_url());
+        authorization.complete(&self.cancellation).await
+    }
+
+    async fn finish(
+        mut self,
+        result: Result<CodexCredentials, AuthorizationError>,
+        save: impl FnOnce(&CredentialStore, &CodexCredentials) -> Result<(), CredentialStoreError>
+        + Send
+        + 'static,
+    ) -> Result<CodexAccountSummary, LoginError> {
+        let credentials = match result {
+            Ok(credentials) => credentials,
+            Err(reason) => {
+                let cancelled = self.release() || reason == AuthorizationError::Cancelled;
+                return Err(if cancelled {
+                    LoginError::Cancelled
+                } else {
+                    LoginError::Authorization(reason)
+                });
+            }
+        };
+        tokio::task::spawn_blocking(move || self.commit(credentials, save))
+            .await
+            .unwrap_or_else(|reason| panic!("Codex login commit task failed: {reason}"))
+    }
+
+    fn commit(
+        self,
+        credentials: CodexCredentials,
+        save: impl FnOnce(&CredentialStore, &CodexCredentials) -> Result<(), CredentialStoreError>,
+    ) -> Result<CodexAccountSummary, LoginError> {
+        {
+            let mut state = self.agent.state();
+            let active = state
+                .login
+                .as_mut()
+                .unwrap_or_else(|| panic!("Codex login commit lost its operation"));
+            assert_eq!(active.operation_id, self.operation_id);
+            if self.cancellation.is_cancelled() {
+                return Err(LoginError::Cancelled);
+            }
+            active.committing = true;
+        }
+        let store = CredentialStore::new(self.directory.clone());
+        save(&store, &credentials).map_err(LoginError::Save)?;
+        let summary = credentials.summary().clone();
+        let mut state = self.agent.state();
+        state.directory = Some(self.directory.clone());
+        state.account = Account::SignedIn(credentials);
+        Ok(summary)
+    }
+
+    fn release(&mut self) -> bool {
+        let mut state = self.agent.state();
+        let active = state
+            .login
+            .take()
+            .unwrap_or_else(|| panic!("Codex login lost its operation"));
+        assert_eq!(active.operation_id, self.operation_id);
+        self.released = true;
+        active.cancellation.is_cancelled()
+    }
+}
+
+impl Drop for LoginAttempt {
+    fn drop(&mut self) {
+        if !self.released {
+            self.release();
+        }
+    }
+}
