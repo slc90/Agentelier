@@ -7,6 +7,7 @@ pub(super) fn install(app: &mut App) {
     embedded_asset!(app, "assets/backgrounds/main-window-background.png");
     embedded_asset!(app, "assets/backgrounds/window-background.wesl");
     embedded_asset!(app, "assets/avatars/user.svg");
+    embedded_asset!(app, "assets/navigation/settings.svg");
 }
 
 pub(super) fn main_window_background(server: &AssetServer) -> Handle<Image> {
@@ -20,6 +21,11 @@ pub(super) fn window_background_shader() -> AssetPath<'static> {
 
 pub(super) fn user_avatar() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/avatars/user.svg")).with_source("embedded")
+}
+
+pub(super) fn settings_gear() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/navigation/settings.svg"))
+        .with_source("embedded")
 }
 
 pub(super) fn asset_plugin() -> AssetPlugin {

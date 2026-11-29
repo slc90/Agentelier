@@ -1,9 +1,6 @@
-use super::{
-    DirectoryConfirmed, LoginFlow, LoginSystems, LoginUi,
-    dialog::{self, Closing},
-};
+use super::{DirectoryConfirmed, LoginFlow, LoginSystems, LoginUi, dialog};
 use agentelier_bridge_connection::{ConnectionEvent, LoginError, SubmitError};
-use agentelier_ui_runtime::{AgentHost, AgentHostSystems, AgentMessage};
+use agentelier_ui_runtime::{AgentHost, AgentHostSystems, AgentMessage, window::WindowClosePhase};
 use bevy::{
     clipboard::Clipboard,
     prelude::*,
@@ -146,7 +143,7 @@ fn receive(
                     commands
                         .entity(window)
                         .remove::<Phase>()
-                        .insert(Closing::Requested);
+                        .insert(WindowClosePhase::Requested);
                 }
                 if let Err(reason) = result
                     && *reason != LoginError::Cancelled
@@ -208,7 +205,7 @@ pub(super) fn on_native_close(
             world
                 .entity_mut(root)
                 .remove::<Phase>()
-                .insert(Closing::Requested);
+                .insert(WindowClosePhase::Requested);
         });
     }
 }

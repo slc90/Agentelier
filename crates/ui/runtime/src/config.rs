@@ -9,7 +9,7 @@ use tempfile::NamedTempFile;
 use tracing::warn;
 
 const DEFAULT_SCALE_FACTOR: f32 = 1.25;
-const ALLOWED_SCALE_FACTORS: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
+pub const ALLOWED_SCALE_FACTORS: [f32; 4] = [1.0, 1.25, 1.5, 2.0];
 const DEFAULT_BRP_PORT: u16 = 15702;
 const DEFAULT_BRP_RENDER_PORT: u16 = 15703;
 const BRP_PORT_RANGE: std::ops::RangeInclusive<u16> = 1024..=65534;
@@ -80,6 +80,17 @@ impl AppConfig {
         self.validate()?;
         ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())
             .map_err(io::Error::other)
+    }
+
+    pub fn save_scale_factor(&mut self, file: &ConfigFile, scale_factor: f32) -> io::Result<bool> {
+        if self.scale_factor == scale_factor {
+            return Ok(false);
+        }
+        let mut proposed = self.clone();
+        proposed.scale_factor = scale_factor;
+        file.replace(&proposed)?;
+        *self = proposed;
+        Ok(true)
     }
 
     pub fn confirm_login_directory(

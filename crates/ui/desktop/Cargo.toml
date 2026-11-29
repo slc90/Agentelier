@@ -19,7 +19,11 @@ agentelier_ui_login = { path = "../login" }
 agentelier_ui_runtime = { path = "../runtime" }
 bevy.workspace = true
 bevy_brp_runtime.workspace = true
-bevy_widgetry = { workspace = true, features = ["button"] }
+bevy_widgetry = { workspace = true, features = [
+  "button",
+  "combo_box",
+  "list_view",
+] }
 tracing.workspace = true
 winit.workspace = true
 

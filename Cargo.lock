@@ -1905,11 +1905,13 @@ source = "git+https://github.com/slc90/bevy_widgetry#5b59ce4990c7097516d403ad1ff
 dependencies = [
  "bevy_widgetry_app_logging",
  "bevy_widgetry_button",
+ "bevy_widgetry_combo_box",
  "bevy_widgetry_core",
  "bevy_widgetry_cursor",
  "bevy_widgetry_diagnostics",
  "bevy_widgetry_file_dialog",
  "bevy_widgetry_job",
+ "bevy_widgetry_list_view",
  "bevy_widgetry_text_field",
  "bevy_widgetry_theme",
  "bevy_widgetry_ui_scale",

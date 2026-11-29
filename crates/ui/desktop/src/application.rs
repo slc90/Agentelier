@@ -1,5 +1,5 @@
 use crate::{
-    assets, background::WindowBackground, circle_button, theme, window_startup,
+    assets, background::WindowBackground, circle_button, settings, theme, window_startup,
     workspace::workspace,
 };
 use agentelier_ui_login::{LoginUiPlugin, login_entry};
@@ -93,6 +93,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         .add_plugins((WidgetryWindowPlugin, AgentHostPlugin, LoginUiPlugin))
         .add_systems(Startup, setup);
     circle_button::install(&mut app);
+    settings::install(&mut app);
     debug!("应用装配完成，进入主循环");
     Ok(app.run())
 }
@@ -117,6 +118,7 @@ fn setup(
                 @login_entry(circle_button::button(bsn_list! {
                     @circle_button::icon(assets::user_avatar(), LOGIN_AVATAR_SIZE)
                 }))--
+                @settings::entry()--
                 bevy_widgetry::window::WidgetryWindowTitle
                 bevy_widgetry::text::WidgetryText
                 template(|_| Ok(Pickable::IGNORE))

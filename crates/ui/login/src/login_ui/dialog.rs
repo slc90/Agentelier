@@ -1,42 +1,14 @@
 use agentelier_ui_runtime::window::{FIXED_WINDOW_CONTROLS, fixed_window};
 use bevy::{
     prelude::*,
-    window::{MonitorSelection, RequestRedraw, WindowClosing, WindowPosition},
+    window::{MonitorSelection, WindowPosition},
 };
 use bevy_widgetry::{
     text::WidgetryText,
     window::{
         WidgetryModalWindow, WidgetryWindowBackground, WidgetryWindowTitle, owned_widgetry_window,
-        widgetry_window_target,
     },
 };
-
-#[derive(Component, Clone, Copy)]
-pub(super) enum Closing {
-    Requested,
-    Notified,
-}
-
-pub(super) fn finish_closing(world: &mut World) {
-    let windows: Vec<_> = world
-        .query::<(Entity, &Closing)>()
-        .iter(world)
-        .map(|(window, phase)| (window, *phase))
-        .collect();
-    for (root, phase) in windows {
-        // The render world needs one extraction to release the DX12 surface before the native window is destroyed.
-        if matches!(phase, Closing::Requested)
-            && let Some(window) = widgetry_window_target(world, root)
-            && world.get::<Window>(window).is_some()
-        {
-            world.write_message(WindowClosing { window });
-            world.entity_mut(root).insert(Closing::Notified);
-            world.write_message(RequestRedraw);
-        } else {
-            world.entity_mut(root).despawn();
-        }
-    }
-}
 
 pub(super) fn modal(
     parent: Entity,

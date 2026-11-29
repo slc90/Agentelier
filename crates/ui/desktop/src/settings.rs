@@ -1,0 +1,281 @@
+use crate::{assets, circle_button, theme};
+use agentelier_ui_runtime::{
+    ALLOWED_SCALE_FACTORS, AgentHost, AppConfig, ConfigFile,
+    window::{FIXED_WINDOW_CONTROLS, FinishWindowClosing, WindowClosePhase, fixed_window},
+};
+use bevy::{
+    prelude::*,
+    ui::UiSystems,
+    ui_widgets::{Activate, ValueChange},
+    window::{CursorSystems, MonitorSelection, WindowCloseRequested, WindowPosition},
+};
+use bevy_widgetry::{
+    combo_box::{WidgetryComboBox, WidgetryComboBoxAppExt, WidgetryComboBoxParts},
+    list_view::{
+        WidgetryListItemId, WidgetryListModel, WidgetryListViewItem, WidgetryListViewRenderer,
+    },
+    scene::WidgetrySceneCommandsExt,
+    text::WidgetryText,
+    ui_scale::WidgetryUiScale,
+    window::{
+        WidgetryWindowBackground, WidgetryWindowTitle, owned_widgetry_window,
+        widgetry_window_target,
+    },
+};
+use tracing::{error, info};
+
+const GEAR_SIZE: u32 = 20;
+const TITLE_GAP: f32 = 8.0;
+const WINDOW_SIZE: (u32, u32) = (480, 300);
+const CONTENT_PADDING: f32 = 20.0;
+const FIELD_GAP: f32 = 10.0;
+const SCALE_FIELD_WIDTH: f32 = 150.0;
+const SELECTION_MARK_WIDTH: f32 = 2.0;
+const SELECTION_MARK_INSET: f32 = 4.0;
+
+#[derive(Resource)]
+struct SettingsUi {
+    window: Option<Entity>,
+    scales: Entity,
+}
+
+#[derive(Component)]
+struct SettingsWindow;
+
+#[derive(Component)]
+struct ScaleSelector;
+
+#[derive(Component)]
+struct ScaleFeedback;
+
+#[derive(Component)]
+struct ScaleSelectionMark(f32);
+
+pub(super) fn install(app: &mut App) {
+    app.register_widgetry_combo_box::<f32>()
+        .unwrap_or_else(|error| panic!("Could not register the UI scale combo box: {error}"));
+    let mut model = WidgetryListModel::default();
+    for scale in ALLOWED_SCALE_FACTORS {
+        model
+            .push(scale)
+            .unwrap_or_else(|error| panic!("Could not add UI scale {scale}: {error}"));
+    }
+    let scales = app.world_mut().spawn(model).id();
+    app.insert_resource(SettingsUi {
+        window: None,
+        scales,
+    })
+    .add_observer(forget_window)
+    .add_systems(
+        PostUpdate,
+        (
+            initialize_selection.before(UiSystems::Prepare),
+            sync_selection_mark
+                .after(UiSystems::Content)
+                .before(UiSystems::Layout),
+        ),
+    )
+    .add_systems(
+        Last,
+        on_native_close
+            .after(CursorSystems::Update)
+            .before(FinishWindowClosing),
+    );
+}
+
+pub(super) fn entry() -> impl Scene {
+    bsn! {
+        Name("SettingsEntry")
+        @circle_button::button(bsn_list! {
+            @circle_button::icon(assets::settings_gear(), GEAR_SIZE)
+        })
+        template(|_| Ok(AccessibleLabel::new("设置")))
+        Node { margin: UiRect::right(px(TITLE_GAP)) }
+        on(open_window)
+    }
+}
+
+fn open_window(
+    _: On<Activate>,
+    host: Res<AgentHost>,
+    mut settings: ResMut<SettingsUi>,
+    mut commands: Commands,
+) {
+    if settings.window.is_some() || host.is_closing() {
+        return;
+    }
+    settings.window = Some(
+        commands
+            .spawn_scene_with_error_handler(window(settings.scales))
+            .id(),
+    );
+}
+
+fn window(scales: Entity) -> impl Scene {
+    bsn! {
+        Name("SettingsWindow")
+        template(|_| Ok(SettingsWindow))
+        @owned_widgetry_window(
+            fixed_window(Window {
+                title: "设置".into(),
+                resolution: WINDOW_SIZE.into(),
+                position: WindowPosition::Centered(MonitorSelection::Current),
+                ..default()
+            }),
+            FIXED_WINDOW_CONTROLS,
+            WidgetryWindowBackground::Theme,
+            Default::default(),
+            bsn_list! {
+                WidgetryWindowTitle WidgetryText
+                Node { margin: UiRect::left(px(CONTENT_PADDING)) }
+                template(|_| Ok(Pickable::IGNORE))
+            },
+            bsn_list! {
+                Node {
+                    width: percent(100), height: percent(100), padding: UiRect::all(px(CONTENT_PADDING)),
+                    flex_direction: FlexDirection::Column, row_gap: px(FIELD_GAP),
+                }
+                Children [
+                    Text("界面缩放") WidgetryText--
+                    Name("SettingsScaleSelector")
+                    @WidgetryComboBox::<f32> {
+                        @source: scales,
+                        @renderer: {WidgetryListViewRenderer::new(|scale: &f32| scale_option(*scale))},
+                    }
+                    template(|_| Ok(ScaleSelector))
+                    template(|_| Ok(AccessibleLabel::new("界面缩放")))
+                    Node { width: px(SCALE_FIELD_WIDTH) }
+                    on(change_scale)--
+                    Name("SettingsScaleFeedback")
+                    template(|_| Ok(ScaleFeedback))
+                    Text("") WidgetryText
+                    TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
+                ]
+            }
+        )
+    }
+}
+
+fn scale_option(scale: f32) -> impl SceneList {
+    bsn_list! {
+        Node {
+            position_type: PositionType::Absolute,
+            width: px(SELECTION_MARK_WIDTH),
+            left: px(SELECTION_MARK_INSET),
+            top: px(SELECTION_MARK_INSET), bottom: px(SELECTION_MARK_INSET),
+            border_radius: BorderRadius::all(px(SELECTION_MARK_WIDTH)),
+        }
+        BackgroundColor(Color::NONE)
+        template(move |_| Ok(ScaleSelectionMark(scale)))
+        template(|_| Ok(Pickable::IGNORE))--
+        Text({format!("{:.0}%", scale * 100.0)}) WidgetryText
+    }
+}
+
+fn sync_selection_mark(
+    scale: Res<WidgetryUiScale>,
+    rows: Query<(), With<WidgetryListViewItem>>,
+    mut marks: Query<(&ScaleSelectionMark, &ChildOf, &mut BackgroundColor)>,
+) {
+    for (mark, parent, mut background) in &mut marks {
+        let color = if mark.0 == scale.get() && rows.contains(parent.parent()) {
+            theme::FOCUS
+        } else {
+            Color::NONE
+        };
+        if background.0 != color {
+            background.0 = color;
+        }
+    }
+}
+
+fn initialize_selection(
+    selectors: Query<Entity, (With<ScaleSelector>, Added<WidgetryComboBoxParts>)>,
+    settings: Res<SettingsUi>,
+    scale: Res<WidgetryUiScale>,
+    models: Query<&WidgetryListModel<f32>>,
+    mut commands: Commands,
+) {
+    for selector in &selectors {
+        let model = models
+            .get(settings.scales)
+            .unwrap_or_else(|error| panic!("UI scale options are missing: {error}"));
+        WidgetryComboBox::<f32>::select_id(&mut commands, selector, option_id(model, scale.get()));
+    }
+}
+
+fn option_id(model: &WidgetryListModel<f32>, scale: f32) -> WidgetryListItemId {
+    ALLOWED_SCALE_FACTORS
+        .iter()
+        .position(|value| *value == scale)
+        .and_then(|index| model.id(index))
+        .unwrap_or_else(|| panic!("UI scale {scale} is not in the settings options"))
+}
+
+fn change_scale(
+    event: On<ValueChange<Option<WidgetryListItemId>>>,
+    settings: Res<SettingsUi>,
+    models: Query<&WidgetryListModel<f32>>,
+    file: Res<ConfigFile>,
+    mut config: ResMut<AppConfig>,
+    mut applied: ResMut<WidgetryUiScale>,
+    mut feedback: Single<&mut Text, With<ScaleFeedback>>,
+    mut commands: Commands,
+) {
+    let Some(selected) = event.value else {
+        return;
+    };
+    let model = models
+        .get(settings.scales)
+        .unwrap_or_else(|error| panic!("UI scale options are missing: {error}"));
+    let requested = *model.get_by_id(selected).unwrap_or_else(|| {
+        panic!("UI scale selection {selected:?} is not in the settings options")
+    });
+    let previous = config.scale_factor();
+    match config.save_scale_factor(&file, requested) {
+        Ok(true) => {
+            applied
+                .set(requested)
+                .unwrap_or_else(|error| panic!("Saved UI scale {requested} is invalid: {error}"));
+            feedback.0.clear();
+            info!(previous, scale_factor = requested, "界面缩放已保存并应用");
+        }
+        Ok(false) => {}
+        Err(error) => {
+            feedback.0 = format!("无法保存界面缩放：{error}");
+            WidgetryComboBox::<f32>::select_id(
+                &mut commands,
+                event.source,
+                option_id(model, previous),
+            );
+            error!(scale_factor = requested, %error, "保存界面缩放失败");
+        }
+    }
+}
+
+fn on_native_close(
+    mut requests: MessageReader<WindowCloseRequested>,
+    settings: Res<SettingsUi>,
+    mut commands: Commands,
+) {
+    let Some(root) = settings.window else {
+        requests.clear();
+        return;
+    };
+    for request in requests.read() {
+        let target = request.window;
+        commands.queue(move |world: &mut World| {
+            if widgetry_window_target(world, root) == Some(target)
+                && world.get::<WindowClosePhase>(root).is_none()
+            {
+                world.entity_mut(root).insert(WindowClosePhase::Requested);
+            }
+        });
+    }
+}
+
+fn forget_window(event: On<Remove<SettingsWindow>>, mut settings: ResMut<SettingsUi>) {
+    if settings.window == Some(event.entity) {
+        settings.window = None;
+    }
+}

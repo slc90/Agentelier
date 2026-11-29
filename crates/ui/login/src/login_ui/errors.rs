@@ -1,14 +1,17 @@
 use super::{
     DirectorySelectionFailed, LoginFlow, LoginSystems, LoginUi,
     authorization::{self, AuthorizationFailed},
-    dialog::{self, Closing},
+    dialog,
 };
 use agentelier_bridge_connection::{AccountState, AccountUnavailable, ConnectionEvent};
-use agentelier_ui_runtime::AgentMessage;
+use agentelier_ui_runtime::{
+    AgentMessage,
+    window::{FinishWindowClosing, WindowClosePhase, WindowClosingPlugin},
+};
 use bevy::{
     prelude::*,
     ui_widgets::Activate,
-    window::{CursorSystems, ExitSystems, PrimaryWindow, WindowCloseRequested},
+    window::{CursorSystems, PrimaryWindow, WindowCloseRequested},
 };
 use bevy_widgetry::{
     button::WidgetryButton, scene::WidgetrySceneCommandsExt, text::WidgetryText,
@@ -30,6 +33,9 @@ impl ErrorUi {
 }
 
 pub(super) fn install(app: &mut App) {
+    if !app.is_plugin_added::<WindowClosingPlugin>() {
+        app.add_plugins(WindowClosingPlugin);
+    }
     app.init_resource::<ErrorUi>()
         .add_systems(
             Update,
@@ -37,15 +43,10 @@ pub(super) fn install(app: &mut App) {
         )
         .add_systems(
             Last,
-            (
-                authorization::on_native_close,
-                on_native_close,
-                dialog::finish_closing,
-            )
+            (authorization::on_native_close, on_native_close)
                 .chain()
                 .after(CursorSystems::Update)
-                // Winit handles removed windows after ExitSystems.
-                .before(ExitSystems),
+                .before(FinishWindowClosing),
         );
 }
 
@@ -105,7 +106,7 @@ fn show_next(
 
 fn dismiss(_: On<Activate>, mut errors: ResMut<ErrorUi>, mut commands: Commands) {
     if let Some(root) = errors.window.take() {
-        commands.entity(root).insert(Closing::Requested);
+        commands.entity(root).insert(WindowClosePhase::Requested);
     }
 }
 
@@ -123,7 +124,7 @@ fn on_native_close(
         commands.queue(move |world: &mut World| {
             if widgetry_window_target(world, root) == Some(window) {
                 world.resource_mut::<ErrorUi>().window = None;
-                world.entity_mut(root).insert(Closing::Requested);
+                world.entity_mut(root).insert(WindowClosePhase::Requested);
             }
         });
     }
