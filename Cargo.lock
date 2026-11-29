@@ -118,6 +118,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_bridge"
+version = "0.1.0"
+dependencies = [
+ "agentelier_agent",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
