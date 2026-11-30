@@ -161,6 +161,7 @@ dependencies = [
  "bevy",
  "bevy_brp_runtime",
  "bevy_widgetry",
+ "bevy_widgetry_asset",
  "tracing",
  "winit",
 ]

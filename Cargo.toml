@@ -25,6 +25,7 @@ bevy_widgetry = { git = "https://github.com/slc90/bevy_widgetry", default-featur
   "ui_scale",
 ] }
 bevy_widgetry_app_icon_build = { git = "https://github.com/slc90/bevy_widgetry" }
+bevy_widgetry_asset = { git = "https://github.com/slc90/bevy_widgetry" }
 bevy_widgetry_window = { git = "https://github.com/slc90/bevy_widgetry" }
 bevy_brp_extras = { git = "https://github.com/slc90/bevy_brp" }
 bevy_brp_runtime = { git = "https://github.com/slc90/bevy_brp" }

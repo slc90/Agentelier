@@ -29,7 +29,6 @@ pub struct AgentMessage(pub ConnectionEvent);
 
 #[derive(Message, Debug, Clone, Copy)]
 pub enum AppShutdownRequested {
-    MainWindow,
     SystemTray,
     #[cfg(feature = "brp")]
     Brp,

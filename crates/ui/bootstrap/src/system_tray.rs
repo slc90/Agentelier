@@ -5,7 +5,6 @@ use agentelier_ui_runtime::{AgentHostSystems, AppShutdownRequested, diagnostics}
 use bevy::{
     ecs::error::{ErrorContext, FallbackErrorHandler},
     prelude::*,
-    window::{PrimaryWindow, WindowCloseRequested},
 };
 use bevy_widgetry::{
     diagnostics::{ErrorFrame, bevy::WidgetryEcsError},
@@ -34,10 +33,7 @@ pub(crate) fn install(app: &mut App) {
     app.insert_resource(menu)
         .add_plugins(tray)
         .add_systems(PostStartup, verify_ready)
-        .add_systems(
-            Update,
-            (shutdown_from_menu, shutdown_from_window).before(AgentHostSystems),
-        );
+        .add_systems(Update, shutdown_from_menu.before(AgentHostSystems));
     #[cfg(feature = "brp")]
     register_method(
         app,
@@ -105,18 +101,6 @@ fn shutdown_from_menu(
     for click in clicks.read() {
         if click.id == POWER_OFF {
             shutdown.write(AppShutdownRequested::SystemTray);
-        }
-    }
-}
-
-fn shutdown_from_window(
-    primary: Query<(), With<PrimaryWindow>>,
-    mut closes: MessageReader<WindowCloseRequested>,
-    mut shutdown: MessageWriter<AppShutdownRequested>,
-) {
-    for close in closes.read() {
-        if primary.contains(close.window) {
-            shutdown.write(AppShutdownRequested::MainWindow);
         }
     }
 }

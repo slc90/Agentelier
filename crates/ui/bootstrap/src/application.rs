@@ -1,4 +1,4 @@
-use crate::{system_tray, window_startup};
+use crate::{main_window_visibility, system_tray, window_startup};
 use agentelier_ui_assets as assets;
 use agentelier_ui_login::{LoginUiPlugin, login_avatar, login_entry};
 #[cfg(feature = "brp")]
@@ -8,7 +8,7 @@ use agentelier_ui_settings::{OpenSettings, SettingsPlugin};
 use agentelier_ui_shell::{ShellPlugin, circle_button, circle_icon_button, main_window};
 use bevy::log::LogPlugin;
 use bevy::ui_widgets::Activate;
-use bevy::window::PrimaryWindow;
+use bevy::window::{ExitCondition, PrimaryWindow};
 use bevy::winit::WinitSettings;
 use bevy::{prelude::*, render::RenderPlugin, tasks::block_on};
 #[cfg(feature = "brp")]
@@ -78,6 +78,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             .set(WindowPlugin {
                 primary_window: Some(window_startup::primary_window(start_in_background)),
                 close_when_requested: false,
+                exit_condition: ExitCondition::DontExit,
                 ..default()
             })
             .set(RenderPlugin {
@@ -101,6 +102,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         track_named_entities(&mut app, "main", &[("SettingsEntry", "settings.entry")]);
     }
     system_tray::install(&mut app);
+    main_window_visibility::install(&mut app);
     app.insert_resource(loaded.config)
         .insert_resource(loaded.file)
         .add_plugins((
@@ -140,9 +142,13 @@ fn setup(
     );
     #[cfg(feature = "brp")]
     if config.brp_ports().is_some() {
-        commands
+        let root = commands
             .spawn_scene_with_error_handler(scene)
-            .insert(BrpEntity::new("main", "window.root"));
+            .insert(BrpEntity::new("main", "window.root"))
+            .id();
+        commands.queue(move |world: &mut World| {
+            main_window_visibility::register_close_button(world, root);
+        });
         commands
             .entity(target)
             .insert(BrpEntity::new("main", "window.native"));
