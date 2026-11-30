@@ -87,6 +87,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             }),
     );
     assets::install(&mut app);
+    app.add_plugins(assets::main_window_icon().map_err(|failure| failure.into_bevy_error())?);
     #[cfg(feature = "brp")]
     if start_in_background {
         app.add_systems(Startup, window_startup::show_in_background);

@@ -3,12 +3,16 @@ name = "agentelier"
 publish = false
 version.workspace = true
 edition.workspace = true
+build = "../crates/ui/assets/embed_exe_icon.rs"
 
 [features]
 dev = ["agentelier_ui_bootstrap/dev"]
 
 [dependencies]
 agentelier_ui_bootstrap = { path = "../crates/ui/bootstrap" }
+
+[build-dependencies]
+bevy_widgetry_app_icon_build.workspace = true
 
 [lints]
 workspace = true
