@@ -16,6 +16,7 @@ use bevy_widgetry::{
 use tracing::{debug, error};
 
 const POWER_OFF: &str = "power_off";
+const POWER_OFF_MENU_WIDTH: u16 = 60;
 
 pub(crate) fn install(app: &mut App) {
     let tray = require(
@@ -29,7 +30,8 @@ pub(crate) fn install(app: &mut App) {
     let menu = require(
         WidgetryTrayMenu::new(vec![TrayMenuEntry::icon(POWER_OFF, power_off)]),
         "power-off menu",
-    );
+    )
+    .with_single_icon_popup_width(POWER_OFF_MENU_WIDTH);
     app.insert_resource(menu)
         .add_plugins(tray)
         .add_systems(PostStartup, verify_ready)
