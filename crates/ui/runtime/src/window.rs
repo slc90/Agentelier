@@ -8,6 +8,7 @@ use tracing::debug;
 
 pub const FIXED_WINDOW_CONTROLS: WidgetryWindowControlsConfig = WidgetryWindowControlsConfig {
     resizable: false,
+    double_click_maximize: false,
     minimize_visible: false,
     maximize_visible: false,
     close_visible: true,
