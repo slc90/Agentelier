@@ -82,7 +82,6 @@ fn handle_runtime_error(error: BevyError, context: ErrorContext) {
                         .and_then(|source| source.downcast_ref::<TrayError>()),
                     Some(
                         TrayError::Wake { .. }
-                            | TrayError::MenuIconRgba { .. }
                             | TrayError::MenuProjection { .. }
                             | TrayError::Menu { .. }
                             | TrayError::Native { .. },
