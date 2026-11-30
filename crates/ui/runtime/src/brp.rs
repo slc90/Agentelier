@@ -1,11 +1,7 @@
 mod entities;
 
-use crate::AgentHost;
-use bevy::{
-    input_focus::InputFocus,
-    prelude::*,
-    window::{PrimaryWindow, WindowCloseRequested},
-};
+use crate::{AgentHost, AppShutdownRequested};
+use bevy::{input_focus::InputFocus, prelude::*};
 use bevy_brp_extras::{AgentTool, AppAgentToolExt};
 use bevy_remote::{BrpResult, RemoteMethodSystemId, RemoteMethods, error_codes};
 use schemars::JsonSchema;
@@ -109,14 +105,13 @@ fn agent_state(In(params): Request, host: Res<AgentHost>) -> Result<&'static str
 
 fn close_app(
     In(params): Request,
-    main: Single<Entity, With<PrimaryWindow>>,
     host: Res<AgentHost>,
-    mut requests: MessageWriter<WindowCloseRequested>,
+    mut requests: MessageWriter<AppShutdownRequested>,
 ) -> Result<bool, BrpError> {
     params?;
     if host.is_closing() {
         return Ok(false);
     }
-    requests.write(WindowCloseRequested { window: *main });
+    requests.write(AppShutdownRequested::Brp);
     Ok(true)
 }

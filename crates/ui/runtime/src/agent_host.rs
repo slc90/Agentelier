@@ -7,14 +7,14 @@ use agentelier_bridge_connection::{
 };
 use bevy::{
     prelude::*,
-    window::{PrimaryWindow, RequestRedraw, WindowCloseRequested, WindowCreated},
+    window::{PrimaryWindow, RequestRedraw, WindowCreated},
     winit::{EventLoopProxyWrapper, WinitUserEvent},
 };
 use bevy_widgetry::job::{
     JobManager, JobManagerPlugin, ShutdownHandle, ShutdownMessage, ShutdownPhase,
 };
 use std::time::Duration;
-use tracing::{debug, error, warn};
+use tracing::{debug, error, info, warn};
 
 const RESULTS_PER_UPDATE: usize = 32;
 const JOB_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
@@ -26,6 +26,14 @@ pub struct AgentHostSystems;
 
 #[derive(Message)]
 pub struct AgentMessage(pub ConnectionEvent);
+
+#[derive(Message, Debug, Clone, Copy)]
+pub enum AppShutdownRequested {
+    MainWindow,
+    SystemTray,
+    #[cfg(feature = "brp")]
+    Brp,
+}
 
 #[derive(Resource, Default)]
 pub struct AgentHost {
@@ -51,6 +59,7 @@ impl Plugin for AgentHostPlugin {
         }
         app.init_resource::<AgentHost>()
             .add_message::<AgentMessage>()
+            .add_message::<AppShutdownRequested>()
             .add_systems(
                 Update,
                 (begin_shutdown, start_after_window, receive)
@@ -171,15 +180,10 @@ fn receive(
     Ok(())
 }
 
-fn begin_shutdown(
-    mut host: ResMut<AgentHost>,
-    main_window: Query<Entity, With<PrimaryWindow>>,
-    mut requests: MessageReader<WindowCloseRequested>,
-) {
-    let requested = requests
-        .read()
-        .any(|request| main_window.contains(request.window));
-    if requested
+fn begin_shutdown(mut host: ResMut<AgentHost>, mut requests: MessageReader<AppShutdownRequested>) {
+    let source = requests.read().next().copied();
+    requests.clear();
+    if let Some(source) = source
         && matches!(
             host.lifecycle,
             Lifecycle::WaitingForWindow | Lifecycle::Running
@@ -189,7 +193,7 @@ fn begin_shutdown(
             connection.begin_close();
         }
         host.lifecycle = Lifecycle::Closing { jobs: None };
-        debug!("主窗口请求退出，正在等待后台收尾");
+        info!(?source, "已请求退出应用，正在等待后台收尾");
     }
 }
 

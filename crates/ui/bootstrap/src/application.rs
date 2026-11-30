@@ -1,4 +1,4 @@
-use crate::window_startup;
+use crate::{system_tray, window_startup};
 use agentelier_ui_assets as assets;
 use agentelier_ui_login::{LoginUiPlugin, login_avatar, login_entry};
 #[cfg(feature = "brp")]
@@ -100,6 +100,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         ));
         track_named_entities(&mut app, "main", &[("SettingsEntry", "settings.entry")]);
     }
+    system_tray::install(&mut app);
     app.insert_resource(loaded.config)
         .insert_resource(loaded.file)
         .add_plugins((

@@ -31,7 +31,7 @@ agentelier_ui_settings = { path = "../settings" }
 agentelier_ui_shell = { path = "../shell" }
 bevy.workspace = true
 bevy_brp_runtime = { workspace = true, optional = true }
-bevy_widgetry.workspace = true
+bevy_widgetry = { workspace = true, features = ["tray"] }
 tracing.workspace = true
 winit = { workspace = true, optional = true }
 

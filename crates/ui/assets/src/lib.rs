@@ -9,6 +9,9 @@ use bevy_app::{App, Plugin};
 use bevy_asset::{AssetPath, AssetPlugin, embedded_asset, embedded_path};
 use bevy_widgetry_window::WindowFailure;
 
+pub const SYSTEM_TRAY_ICON: &[u8] = include_bytes!("assets/system-tray/tray-icon.ico");
+pub const POWER_OFF_ICON: &[u8] = include_bytes!("assets/system-tray/power-off.png");
+
 pub fn main_window_icon() -> Result<impl Plugin, WindowFailure> {
     bevy_widgetry_window::taskbar_icon!("src/assets/system-tray/window-taskbar-icon.png")
 }

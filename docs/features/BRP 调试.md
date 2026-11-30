@@ -26,4 +26,4 @@
 
 用 `brp_list_agent_tools` 查看方法名、参数与返回值，再用 `brp_execute` 调用。例如 `agentelier/settings_open` 打开设置，`agentelier/settings_set_scale` 接收 `{"scale_factor":1.25}` 并保存缩放。缩放仅接受 `1.0`、`1.25`、`1.5` 和 `2.0`，值不合规时返回参数错误，保存失败时返回错误并保留原比例。
 
-登录方法使用同一套目录选择、浏览器授权和取消流程。`agentelier/login_state` 返回账号和流程状态。`agentelier/ui_focus` 返回当前 keyboard focus 对应的 Entity ID，`agentelier/agent_state` 返回后台 Agent 的生命周期状态。`agentelier/app_close` 走应用的正常关闭流程。
+登录方法使用同一套目录选择、浏览器授权和取消流程。`agentelier/login_state` 返回账号和流程状态。`agentelier/ui_focus` 返回当前 keyboard focus 对应的 Entity ID，`agentelier/agent_state` 返回后台 Agent 的生命周期状态。`agentelier/tray_status` 返回 Windows 托盘的初始化状态。`agentelier/app_close` 与托盘关机项共用正常退出请求，等待后台任务收尾后退出应用。
