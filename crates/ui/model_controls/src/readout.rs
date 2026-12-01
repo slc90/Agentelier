@@ -22,6 +22,7 @@ pub(super) fn scene(row: Entity, scope: &'static str) -> impl Scene {
             @address(scope, "model.fixed_effort") template(move |_| Ok(Value::Effort(row)))
             Text("") WidgetryText--
             @address(scope, "model.fixed_fast") template(move |_| Ok(Value::Fast(row)))
+            template(|_| Ok(AccessibleLabel::new("Fast")))
             Node { width: px(66), min_height: px(32), align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center, border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(18)) }
             template(|_| Ok(BorderColor::all(Color::srgb_u8(119,119,119)))) BackgroundColor
@@ -38,6 +39,8 @@ pub(super) fn sync(
     mut texts: Query<&mut Text>,
     mut colors: Query<&mut BackgroundColor>,
     mut labels: Query<(&mut TextColor, &mut TextFont)>,
+    accessible: Query<&AccessibleLabel>,
+    mut commands: Commands,
 ) {
     for (owner, mut node) in &mut roots {
         let visible = matches!(*directory, ModelDirectory::Ready(_))
@@ -78,6 +81,16 @@ pub(super) fn sync(
                 }
             }
             Value::Fast(_) => {
+                if let Ok(label) = accessible.get(entity) {
+                    let name = if selected.fast {
+                        "Fast 已开启"
+                    } else {
+                        "Fast 已关闭"
+                    };
+                    if label.0 != name {
+                        commands.entity(entity).insert(AccessibleLabel::new(name));
+                    }
+                }
                 let light = Color::srgb_u8(225, 225, 225);
                 let mut bg = colors
                     .get_mut(entity)

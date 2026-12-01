@@ -9,6 +9,60 @@ use bevy_widgetry::{
     text::WidgetryText,
 };
 
+#[cfg(feature = "brp")]
+pub(super) fn register_parts(app: &mut App) {
+    use agentelier_ui_runtime::brp::{BrpEntity, BrpRegistrationPlugin};
+    use bevy_widgetry::list_view::WidgetryListViewItem;
+    if !app.is_plugin_added::<BrpRegistrationPlugin>() {
+        return;
+    }
+    app.add_systems(
+        Last,
+        |fields: Query<(&Picker, Ref<WidgetryComboBoxParts>)>,
+         owners: Query<&ModelControls>,
+         options: Query<(Entity, &WidgetryListViewItem), Changed<WidgetryListViewItem>>,
+         lists: Query<&WidgetryListModel<String>>,
+         parents: Query<&ChildOf>,
+         mut commands: Commands| {
+            for (field, parts) in &fields {
+                let Ok(owner) = owners.get(field.row) else {
+                    continue;
+                };
+                let prefix = match field.kind {
+                    Kind::Model => "model",
+                    Kind::Effort => "effort",
+                };
+                if parts.is_changed() {
+                    for (entity, suffix) in [
+                        (parts.trigger, "trigger"),
+                        (parts.popup, "popup"),
+                        (parts.list, "options"),
+                    ] {
+                        commands
+                            .entity(entity)
+                            .try_insert(BrpEntity::new(owner.scope, format!("{prefix}.{suffix}")));
+                    }
+                }
+                for (entity, option) in &options {
+                    if parents
+                        .iter_ancestors(entity)
+                        .any(|ancestor| ancestor == parts.list)
+                        && let Some(value) = lists
+                            .get(field.source)
+                            .ok()
+                            .and_then(|list| list.get_by_id(option.id))
+                    {
+                        commands.entity(entity).try_insert(BrpEntity::new(
+                            owner.scope,
+                            format!("{prefix}.option/{value}"),
+                        ));
+                    }
+                }
+            }
+        },
+    );
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Kind {
     Model,

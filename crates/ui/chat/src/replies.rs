@@ -17,6 +17,9 @@ impl Requests {
 }
 
 pub(super) fn start(world: &mut World, mut session: Session) {
+    world
+        .resource_mut::<crate::history::History>()
+        .record(&session);
     let id = session.id;
     let turn = session.turns.len();
     let result = world.resource::<AgentHost>().reply(session.clone());

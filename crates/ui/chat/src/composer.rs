@@ -35,6 +35,7 @@ fn capture_enter(
     mut send: MessageWriter<Send>,
 ) {
     let (Ok(window), Ok(field)) = (primary.single(), fields.single()) else {
+        events.clear();
         return;
     };
     if focus.get() != Some(field.editor)
@@ -50,6 +51,7 @@ fn capture_enter(
             KeyCode::SuperRight,
         ])
     {
+        events.clear();
         return;
     }
     let shift = keyboard.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);

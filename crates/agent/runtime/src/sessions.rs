@@ -33,6 +33,42 @@ impl SessionStore {
         Self { directory }
     }
 
+    pub fn load(&self, id: SessionId) -> io::Result<Session> {
+        let session: Session =
+            serde_json::from_reader(io::BufReader::new(fs::File::open(self.path(id))?))?;
+        if session.id != id || session.turns.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("无效的会话记录 {id}"),
+            ));
+        }
+        Ok(session)
+    }
+
+    pub fn recent(&self) -> io::Result<Vec<SessionSummary>> {
+        let files = match fs::read_dir(&self.directory) {
+            Ok(files) => files,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut entries = Vec::new();
+        for entry in files {
+            let path = entry?.path();
+            if path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+                && let Some(id) = path
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .and_then(|stem| stem.parse().ok())
+            {
+                entries.push(SessionSummary::from(&self.load(id)?));
+            }
+        }
+        entries.sort_by_key(|item| std::cmp::Reverse((item.updated_at, item.id)));
+        Ok(entries)
+    }
+
     pub fn accept_first(&self, selection: ModelSelection, user: String) -> io::Result<Session> {
         let session = Session {
             id: SessionId::new_v4(),
@@ -72,6 +108,33 @@ impl SessionStore {
         file.flush()?;
         file.as_file().sync_all()?;
         Ok(file)
+    }
+}
+
+pub struct SessionSummary {
+    pub id: SessionId,
+    pub title: String,
+    pub updated_at: u64,
+}
+
+impl From<&Session> for SessionSummary {
+    fn from(session: &Session) -> Self {
+        let first = session
+            .turns
+            .first()
+            .unwrap_or_else(|| panic!("Session {} has no turns", session.id));
+        let title = first
+            .user
+            .trim()
+            .chars()
+            .take(40)
+            .map(|c| if c.is_whitespace() { ' ' } else { c })
+            .collect();
+        Self {
+            id: session.id,
+            title,
+            updated_at: session.updated_at,
+        }
     }
 }
 

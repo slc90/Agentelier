@@ -4,6 +4,7 @@ compile_error!("This application supports Windows x64 only");
 #[cfg(feature = "brp")]
 mod brp;
 mod composer;
+mod history;
 mod replies;
 mod transcript;
 mod workspace;
@@ -64,6 +65,7 @@ impl Plugin for ChatPlugin {
                 (bind_footer, transcript::render).after(AgentHostSystems),
             );
         composer::install(app);
+        history::install(app);
         app.add_systems(
             Update,
             replies::receive
@@ -122,6 +124,7 @@ fn prepare(world: &mut World) -> bool {
         return false;
     };
     let defaults = world.resource::<ModelDefaults>().0.clone();
+    history::remember_draft(world, field);
     *world.resource_mut::<Chat>() = Chat {
         draft_selection: defaults,
         ..default()

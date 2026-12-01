@@ -14,7 +14,8 @@ pub fn chat_sidebar() -> impl SceneList {
             Name("NewChat")
             @WidgetryButton { @children: {Some(Box::new(bsn_list! { Text("新聊天") WidgetryText }) as Box<dyn SceneList>)} }
             template(|_| Ok(AccessibleLabel::new("新聊天")))
-            on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { prepare(world); }))
+            on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { prepare(world); }))--
+            @crate::history::sidebar()
         ]
     }
 }

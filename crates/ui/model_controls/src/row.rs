@@ -8,7 +8,7 @@ use bevy_widgetry::{
 
 #[derive(Component)]
 pub struct ModelControls {
-    scope: &'static str,
+    pub(super) scope: &'static str,
     pub selection: Option<ModelSelection>,
     pub read_only: bool,
 }
@@ -40,6 +40,8 @@ impl Plugin for ModelControlsPlugin {
             (sync_status, picker::sync, fast::sync, crate::readout::sync)
                 .before(UiSystems::Prepare),
         );
+        #[cfg(feature = "brp")]
+        picker::register_parts(app);
     }
 }
 
