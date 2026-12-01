@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>模型与推理设置 · 控件预览</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font: 14px "Segoe UI", "Microsoft YaHei UI", sans-serif;
+      --mono: "IBM Plex Mono", Consolas, monospace;
+      background: #262626;
+      color: #eaeaea;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100dvh; padding: 12px; display: grid; place-items: center; }
+    main { display: flex; align-items: center; gap: .45em; max-width: 100%; min-width: 0; }
+    button { font: inherit; color: inherit; cursor: pointer; }
+    button:focus-visible { outline: 2px solid #bdbdbd; outline-offset: 1px; }
+    .picker { position: relative; min-width: 0; }
+    .picker.model { width: 10.55em; }
+    .picker.effort { width: 5.65em; }
+    .combo, .fast-switch {
+      display: inline-flex; align-items: center; height: 2.35em;
+      border: 1px solid #777; background: #222; border-radius: .36em;
+    }
+    .combo { justify-content: space-between; gap: .5em; width: 100%; padding: 0 .68em; }
+    .value { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: .94em var(--mono); }
+    .combo:hover { background: #303030; }
+    .combo:active, .combo[aria-expanded="true"] { background: #3c3c3c; }
+    .combo::after {
+      content: ""; flex: none; width: .46em; height: .46em; margin: -.22em .08em 0 .18em;
+      border: solid #c2c2c2; border-width: 0 1.5px 1.5px 0; rotate: 45deg;
+    }
+    .combo[aria-expanded="true"]::after { rotate: 225deg; margin-top: .22em; }
+    .options {
+      position: absolute; z-index: 1; top: calc(100% + 4px); left: 0;
+      min-width: 100%; width: max-content; max-height: max(2.6em, calc(50dvh - 2em)); overflow: auto;
+      padding: 4px; border: 1px solid #777; border-radius: 6px; background: #252525;
+      box-shadow: 0 7px 22px #0005; font: 13px/1.4 var(--mono);
+    }
+    .options button {
+      position: relative; display: block; width: 100%; padding: .48em .78em;
+      border: 0; border-radius: 3px; text-align: left; background: transparent;
+    }
+    .options button:hover { background: #303030; }
+    .options [aria-selected="true"] { background: #3c3c3c; }
+    .options [aria-selected="true"]::before {
+      content: ""; position: absolute; inset: 5px auto 5px 1px;
+      width: 2px; border-radius: 2px; background: #e1e1e1;
+    }
+    .fast-switch {
+      flex: none; width: 4.1em; justify-content: center; padding: 0;
+      border-radius: 999px; background: transparent; color: #d6d6d6; font-weight: 500;
+    }
+    .fast-switch:enabled:hover { background: #303030; border-color: #adadad; }
+    .fast-switch:enabled:active { background: #3c3c3c; }
+    .fast-switch[aria-checked="true"] { background: #e1e1e1; border-color: #e1e1e1; color: #1b1b1b; font-weight: 700; }
+    .fast-switch[aria-checked="true"]:hover { background: #eee; border-color: #eee; }
+    .fast-switch[aria-checked="true"]:active { background: #c9c9c9; border-color: #c9c9c9; }
+    .fast-switch:disabled { cursor: default; border-color: #474747; background: #2b2b2b; color: #828282; }
+    @media (forced-colors: active) {
+      .fast-switch[aria-checked="true"]:enabled { forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText; }
+    }
+  </style>
+</head>
+<body>
+  <main aria-label="模型与推理设置">
+    <div class="picker model">
+      <button class="combo" id="model" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="models">
+        <span class="value"></span>
+      </button>
+      <div class="options" id="models" role="listbox" aria-label="模型" hidden></div>
+    </div>
+    <div class="picker effort">
+      <button class="combo" id="effort" type="button" aria-haspopup="listbox" aria-expanded="false" aria-controls="efforts">
+        <span class="value"></span>
+      </button>
+      <div class="options" id="efforts" role="listbox" aria-label="推理强度" hidden></div>
+    </div>
+    <button class="fast-switch" id="fast" type="button" role="switch" aria-label="Fast 模式" aria-checked="false">Fast</button>
+  </main>
+  <script>
+    "use strict";
+
+    const catalog = [
+      { id: "gpt-6.2-sol", efforts: ["low", "medium", "high"], fast: true },
+      { id: "demo-reason", efforts: ["high", "xhigh"], fast: true },
+      { id: "demo-light", efforts: ["low"], fast: false }
+    ];
+    const modelButton = document.getElementById("model");
+    const effortButton = document.getElementById("effort");
+    const fastButton = document.getElementById("fast");
+    let model = catalog.find(item => item.id === "gpt-6.2-sol") || catalog[0];
+    let effort = model.efforts.includes("high") ? "high" : model.efforts[0];
+    let fast = false;
+    let openButton = null;
+
+    function displayValue(button, label, value) {
+      button.querySelector(".value").textContent = value;
+      button.title = label + " · " + value;
+      button.setAttribute("aria-label", button.title);
+    }
+
+    function render() {
+      displayValue(modelButton, "模型", model.id);
+      displayValue(effortButton, "推理强度", effort);
+      fastButton.disabled = !model.fast;
+      fastButton.setAttribute("aria-checked", String(fast));
+      fastButton.title = fast ? "Fast 已开启，点击关闭" : "Fast 已关闭，点击开启";
+      if (fastButton.disabled) fastButton.title = "此模型不支持 Fast";
+    }
+
+    function closeMenu(restoreFocus = false) {
+      if (!openButton) return;
+      const trigger = openButton;
+      openButton = null;
+      trigger.setAttribute("aria-expanded", "false");
+      document.getElementById(trigger.getAttribute("aria-controls")).hidden = true;
+      if (restoreFocus) trigger.focus();
+    }
+
+    function bindPicker(button, values, select) {
+      const list = document.getElementById(button.getAttribute("aria-controls"));
+      function open() {
+        if (openButton === button) { closeMenu(true); return; }
+        closeMenu();
+        openButton = button;
+        const current = button.querySelector(".value").textContent;
+        list.replaceChildren();
+        for (const value of values()) {
+          const option = document.createElement("button");
+          option.type = "button";
+          option.tabIndex = -1;
+          option.textContent = value;
+          option.setAttribute("role", "option");
+          option.setAttribute("aria-selected", String(value === current));
+          option.addEventListener("click", () => {
+            select(value);
+            render();
+            closeMenu(true);
+          });
+          list.append(option);
+        }
+        button.setAttribute("aria-expanded", "true");
+        list.hidden = false;
+        list.querySelector('[aria-selected="true"]').focus({ preventScroll: true });
+      }
+      button.addEventListener("click", open);
+      button.addEventListener("keydown", event => {
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault();
+          open();
+        }
+      });
+      list.addEventListener("keydown", event => {
+        if (event.key === "Escape") { event.preventDefault(); closeMenu(true); return; }
+        if (event.key === "Tab") { closeMenu(true); return; }
+        const options = Array.from(list.children);
+        const index = options.indexOf(document.activeElement);
+        const targets = {
+          ArrowDown: (index + 1) % options.length,
+          ArrowUp: (index - 1 + options.length) % options.length,
+          Home: 0,
+          End: options.length - 1
+        };
+        if (Object.hasOwn(targets, event.key)) {
+          event.preventDefault();
+          options[targets[event.key]].focus();
+        }
+      });
+    }
+
+    bindPicker(modelButton, () => catalog.map(item => item.id), id => {
+      model = catalog.find(item => item.id === id);
+      if (!model.efforts.includes(effort)) {
+        effort = model.efforts.includes("high") ? "high" : model.efforts[0];
+      }
+      if (!model.fast) fast = false;
+    });
+    bindPicker(effortButton, () => model.efforts, value => { effort = value; });
+    fastButton.addEventListener("click", () => { fast = !fast; render(); });
+    document.addEventListener("pointerdown", event => {
+      if (openButton && !openButton.parentElement.contains(event.target)) closeMenu();
+    });
+
+    render();
+  </script>
+</body>
+</html>
