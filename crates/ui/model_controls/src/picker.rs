@@ -87,6 +87,7 @@ pub(super) fn sync(
         let Some(selection) = rows
             .get(field.row)
             .ok()
+            .filter(|row| !row.read_only)
             .and_then(|row| row.selection.as_ref())
         else {
             continue;

@@ -4,4 +4,5 @@ compile_error!("This application supports Windows x64 only");
 pub mod account;
 pub mod models;
 mod service;
+pub mod sessions;
 pub mod worker;

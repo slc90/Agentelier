@@ -16,6 +16,7 @@ pub(super) fn install(app: &mut App) {
             ("ChatComposer", "composer"),
             ("ChatTranscript", "transcript"),
             ("ChatModelFooter", "footer"),
+            ("ChatFeedback", "feedback"),
         ],
     );
     register_method(
@@ -49,6 +50,9 @@ fn send(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
 
 #[derive(Serialize, JsonSchema)]
 struct View {
+    session: Option<String>,
+    read_only: bool,
+    turns: usize,
     selection: Option<SelectionView>,
     draft: String,
 }
@@ -59,12 +63,15 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         Some(field) => WidgetryTextFieldHeadless::text(world, field).map_err(BrpError::internal)?,
         None => String::new(),
     };
+    let chat = world.resource::<Chat>();
     Ok(View {
-        selection: world
-            .resource::<Chat>()
-            .draft_selection
+        session: chat.active.as_ref().map(|session| session.id.to_string()),
+        read_only: chat.active.is_some(),
+        turns: chat
+            .active
             .as_ref()
-            .map(SelectionView::from),
+            .map_or(0, |session| session.turns.len()),
+        selection: chat.selection().map(SelectionView::from),
         draft,
     })
 }

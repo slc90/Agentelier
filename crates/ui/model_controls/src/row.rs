@@ -10,6 +10,7 @@ use bevy_widgetry::{
 pub struct ModelControls {
     scope: &'static str,
     pub selection: Option<ModelSelection>,
+    pub read_only: bool,
 }
 
 #[derive(EntityEvent)]
@@ -20,7 +21,7 @@ pub struct ModelSelectionChanged {
 
 pub fn model_controls(scope: &'static str) -> impl Scene {
     bsn! {
-        template(move |_| Ok(ModelControls { scope, selection: None }))
+        template(move |_| Ok(ModelControls { scope, selection: None, read_only: false }))
         Node { align_items: AlignItems::Center, min_width: px(0) }
     }
 }
@@ -36,7 +37,8 @@ impl Plugin for ModelControlsPlugin {
         }
         app.add_systems(Update, build_rows).add_systems(
             PostUpdate,
-            (sync_status, picker::sync, fast::sync).before(UiSystems::Prepare),
+            (sync_status, picker::sync, fast::sync, crate::readout::sync)
+                .before(UiSystems::Prepare),
         );
     }
 }
@@ -50,6 +52,9 @@ struct Fields(Entity);
 fn build_rows(rows: Query<(Entity, &ModelControls), Added<ModelControls>>, mut commands: Commands) {
     for (row, controls) in &rows {
         let scope = controls.scope;
+        commands
+            .spawn_scene_with_error_handler(crate::readout::scene(row, scope))
+            .insert(ChildOf(row));
         let models = commands
             .spawn((WidgetryListModel::<String>::default(), ChildOf(row)))
             .id();
@@ -109,7 +114,9 @@ fn sync_status(
     }
     for (owner, mut node) in &mut fields {
         let visible = matches!(*directory, ModelDirectory::Ready(_))
-            && rows.get(owner.0).is_ok_and(|row| row.selection.is_some());
+            && rows
+                .get(owner.0)
+                .is_ok_and(|row| !row.read_only && row.selection.is_some());
         node.reborrow()
             .map_unchanged(|node| &mut node.display)
             .set_if_neq(if visible {
@@ -128,6 +135,7 @@ pub(super) fn edit(
     commands: &mut Commands,
 ) {
     if let ModelDirectory::Ready(models) = directory
+        && !current.read_only
         && let Some(selection) = &current.selection
         && let Some(next) = selection.edited(models, edit)
         && next != *selection

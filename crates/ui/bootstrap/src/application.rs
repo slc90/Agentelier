@@ -111,7 +111,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             AgentHostPlugin,
             LoginUiPlugin::new(&executable),
             SettingsPlugin,
-            agentelier_ui_chat::ChatPlugin,
+            agentelier_ui_chat::ChatPlugin::new(&executable),
         ))
         .add_systems(Startup, setup);
     debug!("应用装配完成，进入主循环");

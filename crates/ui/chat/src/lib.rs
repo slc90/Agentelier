@@ -4,21 +4,44 @@ compile_error!("This application supports Windows x64 only");
 #[cfg(feature = "brp")]
 mod brp;
 mod composer;
+mod transcript;
 mod workspace;
 
+use agentelier_bridge_connection::{Session, SessionStore};
 use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged};
 use agentelier_ui_runtime::{
     AgentHost, AgentHostSystems, ModelDefaults, ModelDirectory, ModelSelection,
 };
 use bevy::prelude::*;
 use bevy_widgetry::text_field::{WidgetryTextFieldHeadless, WidgetryTextFieldPlugin};
+use std::path::{Path, PathBuf};
 pub use workspace::{chat_area, chat_sidebar};
 
-pub struct ChatPlugin;
+pub struct ChatPlugin(PathBuf);
+
+impl ChatPlugin {
+    pub fn new(executable: &Path) -> Self {
+        Self(executable.with_file_name("sessions"))
+    }
+}
+
+#[derive(Resource)]
+struct Records(SessionStore);
 
 #[derive(Resource, Default)]
 struct Chat {
     draft_selection: Option<ModelSelection>,
+    active: Option<Session>,
+    feedback: String,
+}
+
+impl Chat {
+    fn selection(&self) -> Option<&ModelSelection> {
+        match &self.active {
+            Some(session) => Some(&session.selection),
+            None => self.draft_selection.as_ref(),
+        }
+    }
 }
 
 #[derive(Component)]
@@ -27,19 +50,17 @@ struct Footer;
 #[derive(Component)]
 struct Composer;
 
-#[derive(Event)]
-pub struct DraftSubmitted {
-    pub selection: ModelSelection,
-    pub text: String,
-}
-
 impl Plugin for ChatPlugin {
     fn build(&self, app: &mut App) {
         if !app.is_plugin_added::<WidgetryTextFieldPlugin>() {
             app.add_plugins(WidgetryTextFieldPlugin);
         }
         app.init_resource::<Chat>()
-            .add_systems(Update, bind_footer.after(AgentHostSystems));
+            .insert_resource(Records(SessionStore::new(self.0.clone())))
+            .add_systems(
+                Update,
+                (bind_footer, transcript::render).after(AgentHostSystems),
+            );
         composer::install(app);
         #[cfg(feature = "brp")]
         brp::install(app);
@@ -51,12 +72,15 @@ fn bind_footer(
     mut chat: ResMut<Chat>,
     mut fields: Query<&mut ModelControls, With<Footer>>,
 ) {
-    if chat.draft_selection.is_none() && defaults.0.is_some() {
+    if chat.active.is_none() && chat.draft_selection.is_none() && defaults.0.is_some() {
         chat.draft_selection.clone_from(&defaults.0);
     }
     for mut field in &mut fields {
-        if field.selection != chat.draft_selection {
-            field.selection.clone_from(&chat.draft_selection);
+        if field.selection.as_ref() != chat.selection() {
+            field.selection = chat.selection().cloned();
+        }
+        if field.read_only != chat.active.is_some() {
+            field.read_only = chat.active.is_some();
         }
     }
 }
@@ -66,6 +90,9 @@ fn edit_draft(
     mut chat: ResMut<Chat>,
     mut fields: Query<&mut ModelControls, With<Footer>>,
 ) {
+    if chat.active.is_some() {
+        return;
+    }
     chat.draft_selection = Some(event.selection.clone());
     if let Ok(mut field) = fields.get_mut(event.entity) {
         field.selection.clone_from(&chat.draft_selection);
@@ -87,7 +114,10 @@ fn prepare(world: &mut World) -> bool {
         return false;
     };
     let defaults = world.resource::<ModelDefaults>().0.clone();
-    world.resource_mut::<Chat>().draft_selection = defaults;
+    *world.resource_mut::<Chat>() = Chat {
+        draft_selection: defaults,
+        ..default()
+    };
     WidgetryTextFieldHeadless::set_text_in_world(world, field, "")
         .unwrap_or_else(|error| panic!("Cannot clear chat draft: {error}"));
     true
@@ -99,7 +129,11 @@ fn submit(world: &mut World) -> bool {
     {
         return false;
     }
-    let Some(selection) = world.resource::<Chat>().draft_selection.clone() else {
+    let chat = world.resource::<Chat>();
+    if chat.active.is_some() {
+        return false;
+    }
+    let Some(selection) = chat.draft_selection.clone() else {
         return false;
     };
     let Some(field) = composer_entity(world) else {
@@ -110,6 +144,19 @@ fn submit(world: &mut World) -> bool {
     if text.trim().is_empty() {
         return false;
     }
-    world.trigger(DraftSubmitted { selection, text });
+    let result = world.resource::<Records>().0.accept_first(selection, text);
+    let session = match result {
+        Ok(session) => session,
+        Err(reason) => {
+            world.resource_mut::<Chat>().feedback = format!("无法接纳消息：{reason}");
+            return false;
+        }
+    };
+    *world.resource_mut::<Chat>() = Chat {
+        active: Some(session),
+        ..default()
+    };
+    WidgetryTextFieldHeadless::set_text_in_world(world, field, "")
+        .unwrap_or_else(|reason| panic!("Cannot clear accepted message: {reason}"));
     true
 }

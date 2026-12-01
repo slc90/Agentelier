@@ -3,5 +3,6 @@ compile_error!("This application supports Windows x64 only");
 
 mod fast;
 mod picker;
+mod readout;
 mod row;
 pub use row::{ModelControls, ModelControlsPlugin, ModelSelectionChanged, model_controls};

@@ -120,9 +120,11 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-util",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -173,6 +175,7 @@ dependencies = [
 name = "agentelier_ui_chat"
 version = "0.1.0"
 dependencies = [
+ "agentelier_bridge_connection",
  "agentelier_ui_model_controls",
  "agentelier_ui_runtime",
  "bevy",
@@ -1984,6 +1987,7 @@ dependencies = [
  "bevy_widgetry_job",
  "bevy_widgetry_list_view",
  "bevy_widgetry_path_display",
+ "bevy_widgetry_scroll_area",
  "bevy_widgetry_slider",
  "bevy_widgetry_text_field",
  "bevy_widgetry_theme",

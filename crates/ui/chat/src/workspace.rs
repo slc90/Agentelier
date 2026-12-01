@@ -23,12 +23,14 @@ pub fn chat_area() -> impl SceneList {
     bsn_list! {
         Name("ChatArea") Node { width: percent(100), height: percent(100), min_height: px(0), flex_direction: FlexDirection::Column }
         Children [
-            Name("ChatTranscript") Node { flex_grow: 1.0, min_height: px(0), flex_direction: FlexDirection::Column }--
+            @crate::transcript::scene()--
             Name("ChatInputArea") Node {
                 flex_direction: FlexDirection::Column, flex_shrink: 0.0, padding: UiRect::all(px(12)),
                 row_gap: px(8), border: UiRect::top(px(1)),
             } template(|_| Ok(BorderColor::all(Color::srgb_u8(65, 65, 65))))
             Children [
+                Name("ChatFeedback") template(|_| Ok(crate::transcript::Feedback))
+                Text("") WidgetryText Node { display: Display::None }--
                 Name("ChatComposer") template(|_| Ok(Composer))
                 @WidgetryTextField { @multiline: true, @auto_size: {Some(AutoSize { min_rows: 2, max_rows: 6 })} }
                 template(|_| Ok(AccessibleLabel::new("消息")))
