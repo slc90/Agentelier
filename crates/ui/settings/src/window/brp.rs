@@ -32,6 +32,7 @@ pub(super) fn install(app: &mut App) {
             ("SettingsWindow", "window.root"),
             ("SettingsScaleSelector", "scale.selector"),
             ("SettingsScaleFeedback", "scale.feedback"),
+            ("SettingsModelFeedback", "model.feedback"),
         ],
     );
     app.add_systems(Last, (track_window, track_selector, track_scale_options));
@@ -40,6 +41,12 @@ pub(super) fn install(app: &mut App) {
         "settings_open",
         "Open the Settings window. Returns whether it was opened.",
         open,
+    );
+    register_method(
+        app,
+        "settings_edit_model",
+        "Save one model, effort or Fast change to the global defaults.",
+        edit_model,
     );
     register_method(
         app,
@@ -134,6 +141,41 @@ fn open(
 ) -> Result<bool, BrpError> {
     params?;
     Ok(open_settings(&host, &mut settings, &mut commands))
+}
+
+fn edit_model(
+    In(params): Request<agentelier_ui_runtime::brp::SelectionChange>,
+    host: Res<AgentHost>,
+    directory: Res<agentelier_ui_runtime::ModelDirectory>,
+    mut defaults: ResMut<agentelier_ui_runtime::ModelDefaults>,
+    file: Res<ConfigFile>,
+    mut config: ResMut<AppConfig>,
+    mut feedback: Query<&mut Text, With<super::ModelFeedback>>,
+) -> Result<bool, BrpError> {
+    let change = params?;
+    let (agentelier_ui_runtime::ModelDirectory::Ready(models), Some(current)) =
+        (&*directory, defaults.0.as_ref())
+    else {
+        return Ok(false);
+    };
+    if host.is_closing() {
+        return Ok(false);
+    }
+    let candidate = current
+        .edited(models, change.edit())
+        .ok_or_else(|| invalid_params("This model setting is unavailable"))?;
+    if candidate == *current {
+        return Ok(false);
+    }
+    let result = defaults.save(&mut config, &file, &candidate);
+    for mut text in &mut feedback {
+        text.0 = result
+            .as_ref()
+            .err()
+            .map(|error| format!("无法保存默认模型设置：{error}"))
+            .unwrap_or_default();
+    }
+    result.map(|()| true).map_err(BrpError::internal)
 }
 
 fn close(In(params): Request, world: &mut World) -> Result<bool, BrpError> {

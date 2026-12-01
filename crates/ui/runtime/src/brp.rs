@@ -122,6 +122,24 @@ pub struct SelectionView {
     fast: bool,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SelectionChange {
+    Model(String),
+    Effort(String),
+    Fast(bool),
+}
+
+impl SelectionChange {
+    pub fn edit(&self) -> crate::ModelEdit<'_> {
+        match self {
+            Self::Model(id) => crate::ModelEdit::Model(id),
+            Self::Effort(effort) => crate::ModelEdit::Effort(effort),
+            Self::Fast(value) => crate::ModelEdit::Fast(*value),
+        }
+    }
+}
+
 impl From<&crate::ModelSelection> for SelectionView {
     fn from(selection: &crate::ModelSelection) -> Self {
         Self {

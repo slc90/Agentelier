@@ -53,6 +53,9 @@ struct ScaleSelector;
 struct DefaultModelField;
 
 #[derive(Component)]
+struct ModelFeedback;
+
+#[derive(Component)]
 struct ScaleFeedback;
 
 #[derive(Component)]
@@ -166,7 +169,12 @@ fn window(scales: Entity) -> impl Scene {
                         @model_controls("settings")
                         template(|_| Ok(DefaultModelField))
                         on(change_defaults)
-                    ]
+                    ]--
+                    Name("SettingsModelFeedback")
+                    template(|_| Ok(ModelFeedback))
+                    Node { margin: UiRect::left(px(LABEL_WIDTH)) }
+                    Text("") WidgetryText
+                    TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
                 ]
             }
         )
@@ -196,10 +204,22 @@ fn row_label(label: &'static str) -> impl Scene {
 fn bind_defaults(
     defaults: Res<agentelier_ui_runtime::ModelDefaults>,
     mut fields: Query<&mut ModelControls, With<DefaultModelField>>,
+    config: Res<AppConfig>,
+    mut feedback: Query<&mut Text, With<ModelFeedback>>,
 ) {
     for mut field in &mut fields {
         if field.selection != defaults.0 {
             field.selection.clone_from(&defaults.0);
+            if config.model_defaults().is_some_and(|saved| {
+                defaults
+                    .0
+                    .as_ref()
+                    .is_some_and(|effective| saved != effective)
+            }) {
+                for mut text in &mut feedback {
+                    text.0 = "已保存的默认设置不在当前目录中，新聊天将使用这里显示的组合。".into();
+                }
+            }
         }
     }
 }
@@ -207,8 +227,24 @@ fn bind_defaults(
 fn change_defaults(
     event: On<ModelSelectionChanged>,
     mut defaults: ResMut<agentelier_ui_runtime::ModelDefaults>,
+    file: Res<ConfigFile>,
+    mut config: ResMut<AppConfig>,
+    mut feedback: Single<&mut Text, With<ModelFeedback>>,
+    mut fields: Query<&mut ModelControls, With<DefaultModelField>>,
 ) {
-    defaults.0 = Some(event.selection.clone());
+    match defaults.save(&mut config, &file, &event.selection) {
+        Ok(()) => {
+            let mut field = fields
+                .get_mut(event.entity)
+                .unwrap_or_else(|error| panic!("Missing settings model field: {error}"));
+            field.selection.clone_from(&defaults.0);
+            feedback.0.clear();
+        }
+        Err(reason) => {
+            feedback.0 = format!("无法保存默认模型设置：{reason}");
+            error!(%reason, "保存默认模型设置失败");
+        }
+    }
 }
 
 fn sync_selection_mark(
