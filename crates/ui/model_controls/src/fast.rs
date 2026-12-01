@@ -8,6 +8,7 @@ use bevy::{
 };
 use bevy_widgetry::{
     text::WidgetryText,
+    theme::WidgetryButtonStateColors,
     toggle_button::{
         WidgetryToggleButton, WidgetryToggleButtonChanged, WidgetryToggleButtonColorOverrides,
         WidgetryToggleButtonStateColorOverrides,
@@ -17,23 +18,31 @@ use bevy_widgetry::{
 #[derive(Component)]
 pub(super) struct Fast(Entity);
 
+const fn grayscale(background: u8, border: u8, text: u8) -> WidgetryButtonStateColors {
+    WidgetryButtonStateColors {
+        background: Color::srgb_u8(background, background, background),
+        border: Color::srgb_u8(border, border, border),
+        foreground: Color::srgb_u8(text, text, text),
+    }
+}
+
+pub(super) const OFF: WidgetryButtonStateColors = grayscale(0x26, 0x77, 0xd6);
+pub(super) const ON: WidgetryButtonStateColors = grayscale(0xe1, 0xe1, 0x1b);
+
 pub(super) fn field(row: Entity, scope: &'static str) -> impl Scene {
-    let state = |bg: u8, border: u8, fg: u8| WidgetryToggleButtonStateColorOverrides {
-        background: Some(Color::srgb_u8(bg, bg, bg)),
-        border: Some(Color::srgb_u8(border, border, border)),
-        foreground: Some(Color::srgb_u8(fg, fg, fg)),
+    let state = |colors: WidgetryButtonStateColors| WidgetryToggleButtonStateColorOverrides {
+        background: Some(colors.background),
+        border: Some(colors.border),
+        foreground: Some(colors.foreground),
     };
     let colors = WidgetryToggleButtonColorOverrides {
-        normal: WidgetryToggleButtonStateColorOverrides {
-            background: Some(Color::NONE),
-            ..state(0x26, 0x77, 0xd6)
-        },
-        hovered: state(0x30, 0xad, 0xea),
-        pressed: state(0x3c, 0xad, 0xea),
-        disabled: state(0x2b, 0x47, 0x82),
-        selected: state(0xe1, 0xe1, 0x1b),
-        selected_hovered: state(0xee, 0xee, 0x1b),
-        selected_pressed: state(0xc9, 0xc9, 0x1b),
+        normal: state(OFF),
+        hovered: state(grayscale(0x30, 0xad, 0xea)),
+        pressed: state(grayscale(0x3c, 0xad, 0xea)),
+        disabled: state(grayscale(0x2b, 0x47, 0x82)),
+        selected: state(ON),
+        selected_hovered: state(grayscale(0xee, 0xee, 0x1b)),
+        selected_pressed: state(grayscale(0xc9, 0xc9, 0x1b)),
         ..default()
     };
     bsn! {

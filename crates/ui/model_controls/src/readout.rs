@@ -1,4 +1,7 @@
-use crate::row::{ModelControls, address};
+use crate::{
+    fast,
+    row::{ModelControls, address},
+};
 use agentelier_ui_runtime::ModelDirectory;
 use bevy::{prelude::*, text::FontWeight};
 use bevy_widgetry::text::WidgetryText;
@@ -25,7 +28,7 @@ pub(super) fn scene(row: Entity, scope: &'static str) -> impl Scene {
             template(|_| Ok(AccessibleLabel::new("Fast")))
             Node { width: px(66), min_height: px(32), align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center, border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(18)) }
-            template(|_| Ok(BorderColor::all(Color::srgb_u8(119,119,119)))) BackgroundColor
+            template(|_| Ok(BorderColor::all(fast::OFF.border))) BackgroundColor({fast::OFF.background})
             Children [ Text("Fast") ]
         ]
     }
@@ -37,7 +40,7 @@ pub(super) fn sync(
     mut roots: Query<(&Readout, &mut Node)>,
     values: Query<(Entity, &Value, Option<&Children>)>,
     mut texts: Query<&mut Text>,
-    mut colors: Query<&mut BackgroundColor>,
+    mut surfaces: Query<(&mut BackgroundColor, &mut BorderColor)>,
     mut labels: Query<(&mut TextColor, &mut TextFont)>,
     accessible: Query<&AccessibleLabel>,
     mut commands: Commands,
@@ -91,22 +94,15 @@ pub(super) fn sync(
                         commands.entity(entity).insert(AccessibleLabel::new(name));
                     }
                 }
-                let light = Color::srgb_u8(225, 225, 225);
-                let mut bg = colors
+                let colors = if selected.fast { fast::ON } else { fast::OFF };
+                let (mut bg, mut border) = surfaces
                     .get_mut(entity)
                     .unwrap_or_else(|e| panic!("Missing Fast readout surface: {e}"));
-                bg.set_if_neq(BackgroundColor(if selected.fast {
-                    light
-                } else {
-                    Color::NONE
-                }));
+                bg.set_if_neq(BackgroundColor(colors.background));
+                border.set_if_neq(BorderColor::all(colors.border));
                 for child in children.into_iter().flat_map(|children| children.iter()) {
                     if let Ok((mut color, font)) = labels.get_mut(child) {
-                        color.set_if_neq(TextColor(if selected.fast {
-                            Color::srgb_u8(27, 27, 27)
-                        } else {
-                            light
-                        }));
+                        color.set_if_neq(TextColor(colors.foreground));
                         font.map_unchanged(|font| &mut font.weight)
                             .set_if_neq(if selected.fast {
                                 FontWeight::BOLD
