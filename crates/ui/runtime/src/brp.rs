@@ -24,6 +24,12 @@ impl Plugin for BrpRegistrationPlugin {
         entities::install(app);
         register_method(
             app,
+            "model_defaults",
+            "Read the effective model, reasoning effort and Fast setting.",
+            model_defaults,
+        );
+        register_method(
+            app,
             "model_directory",
             "Read the shared model directory in service order.",
             model_directory,
@@ -107,6 +113,31 @@ fn focus(In(params): Request, focus: Res<InputFocus>) -> Result<FocusState, BrpE
 fn agent_state(In(params): Request, host: Res<AgentHost>) -> Result<&'static str, BrpError> {
     params?;
     Ok(host.brp_lifecycle())
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct SelectionView {
+    model: String,
+    effort: String,
+    fast: bool,
+}
+
+impl From<&crate::ModelSelection> for SelectionView {
+    fn from(selection: &crate::ModelSelection) -> Self {
+        Self {
+            model: selection.model.clone(),
+            effort: selection.effort.clone(),
+            fast: selection.fast,
+        }
+    }
+}
+
+fn model_defaults(
+    In(params): Request,
+    defaults: Res<crate::ModelDefaults>,
+) -> Result<Option<SelectionView>, BrpError> {
+    params?;
+    Ok(defaults.0.as_ref().map(SelectionView::from))
 }
 
 #[derive(Serialize, JsonSchema)]

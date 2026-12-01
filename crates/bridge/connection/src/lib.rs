@@ -11,7 +11,7 @@ pub use connection::Connection;
 pub use agentelier_agent_codex_oauth::CredentialDirectoryError;
 pub use agentelier_agent_runtime::{
     account::{AccountState, AccountUnavailable, LoginError},
-    models::Model,
+    models::{Model, ModelEdit, ModelSelection},
     worker::{SubmitError, WorkerEvent as ConnectionEvent},
 };
 pub use agentelier_bridge_delivery::{DeliveryError, WakeFailed};

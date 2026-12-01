@@ -67,11 +67,17 @@ impl Plugin for AgentHostPlugin {
         }
         app.init_resource::<AgentHost>()
             .init_resource::<ModelDirectory>()
+            .init_resource::<crate::ModelDefaults>()
             .add_message::<AgentMessage>()
             .add_message::<AppShutdownRequested>()
             .add_systems(
                 Update,
-                (begin_shutdown, start_after_window, receive)
+                (
+                    begin_shutdown,
+                    start_after_window,
+                    receive,
+                    crate::model_defaults::initialize,
+                )
                     .chain()
                     .in_set(AgentHostSystems),
             )
