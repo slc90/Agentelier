@@ -185,6 +185,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_ui_model_controls"
+version = "0.1.0"
+dependencies = [
+ "agentelier_ui_runtime",
+ "bevy",
+ "bevy_widgetry",
+]
+
+[[package]]
 name = "agentelier_ui_runtime"
 version = "0.1.0"
 dependencies = [
@@ -206,6 +215,7 @@ dependencies = [
 name = "agentelier_ui_settings"
 version = "0.1.0"
 dependencies = [
+ "agentelier_ui_model_controls",
  "agentelier_ui_runtime",
  "bevy",
  "bevy_widgetry",
@@ -1964,6 +1974,7 @@ dependencies = [
  "bevy_widgetry_slider",
  "bevy_widgetry_text_field",
  "bevy_widgetry_theme",
+ "bevy_widgetry_toggle_button",
  "bevy_widgetry_tray",
  "bevy_widgetry_ui_scale",
  "bevy_widgetry_window",
@@ -2203,6 +2214,18 @@ dependencies = [
  "bevy",
  "bevy_widgetry_diagnostics",
  "bevy_widgetry_internal_log",
+]
+
+[[package]]
+name = "bevy_widgetry_toggle_button"
+version = "0.1.0"
+source = "git+https://github.com/slc90/bevy_widgetry#20d508b662b9a0443634f72e985ab32231fe0912"
+dependencies = [
+ "bevy",
+ "bevy_widgetry_core",
+ "bevy_widgetry_diagnostics",
+ "bevy_widgetry_internal_log",
+ "bevy_widgetry_theme",
 ]
 
 [[package]]

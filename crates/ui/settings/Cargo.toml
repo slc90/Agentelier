@@ -8,9 +8,15 @@ edition.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [features]
-brp = ["agentelier_ui_runtime/brp", "dep:schemars", "dep:serde"]
+brp = [
+  "agentelier_ui_model_controls/brp",
+  "agentelier_ui_runtime/brp",
+  "dep:schemars",
+  "dep:serde",
+]
 
 [dependencies]
+agentelier_ui_model_controls = { path = "../model_controls" }
 agentelier_ui_runtime = { path = "../runtime" }
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = ["combo_box", "list_view"] }

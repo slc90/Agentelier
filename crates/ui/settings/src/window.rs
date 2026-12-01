@@ -1,4 +1,5 @@
 use crate::OpenSettings;
+use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged, model_controls};
 use agentelier_ui_runtime::{
     ALLOWED_SCALE_FACTORS, AgentHost, AppConfig, ConfigFile,
     window::{FIXED_WINDOW_CONTROLS, FinishWindowClosing, WindowClosePhase, fixed_window},
@@ -28,7 +29,8 @@ use tracing::{error, info};
 #[cfg(feature = "brp")]
 mod brp;
 
-const WINDOW_SIZE: (u32, u32) = (480, 300);
+const WINDOW_SIZE: (u32, u32) = (960, 520);
+const LABEL_WIDTH: f32 = 165.0;
 const CONTENT_PADDING: f32 = 20.0;
 const FIELD_GAP: f32 = 10.0;
 const SCALE_FIELD_WIDTH: f32 = 150.0;
@@ -46,6 +48,9 @@ struct SettingsWindow;
 
 #[derive(Component)]
 struct ScaleSelector;
+
+#[derive(Component)]
+struct DefaultModelField;
 
 #[derive(Component)]
 struct ScaleFeedback;
@@ -69,6 +74,10 @@ pub(super) fn install(app: &mut App) {
     })
     .add_observer(open_window)
     .add_observer(forget_window)
+    .add_systems(
+        Update,
+        bind_defaults.after(agentelier_ui_runtime::AgentHostSystems),
+    )
     .add_systems(
         PostUpdate,
         (
@@ -134,7 +143,9 @@ fn window(scales: Entity) -> impl Scene {
                     flex_direction: FlexDirection::Column, row_gap: px(FIELD_GAP),
                 }
                 Children [
-                    Text("界面缩放") WidgetryText--
+                    Node { align_items: AlignItems::Center }
+                    Children [
+                    @row_label("界面缩放")--
                     Name("SettingsScaleSelector")
                     @WidgetryComboBox::<f32> {
                         @source: scales,
@@ -143,11 +154,19 @@ fn window(scales: Entity) -> impl Scene {
                     template(|_| Ok(ScaleSelector))
                     template(|_| Ok(AccessibleLabel::new("界面缩放")))
                     Node { width: px(SCALE_FIELD_WIDTH) }
-                    on(change_scale)--
+                    on(change_scale)
+                    ]--
                     Name("SettingsScaleFeedback")
                     template(|_| Ok(ScaleFeedback))
                     Text("") WidgetryText
-                    TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
+                    TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }--
+                    Node { align_items: AlignItems::Center }
+                    Children [
+                        @row_label("默认模型与推理设置")--
+                        @model_controls("settings")
+                        template(|_| Ok(DefaultModelField))
+                        on(change_defaults)
+                    ]
                 ]
             }
         )
@@ -168,6 +187,28 @@ fn scale_option(scale: f32) -> impl SceneList {
         template(|_| Ok(Pickable::IGNORE))--
         Text({format!("{:.0}%", scale * 100.0)}) WidgetryText
     }
+}
+
+fn row_label(label: &'static str) -> impl Scene {
+    bsn! { Text({label}) WidgetryText Node { width: px(LABEL_WIDTH), flex_shrink: 0.0 } }
+}
+
+fn bind_defaults(
+    defaults: Res<agentelier_ui_runtime::ModelDefaults>,
+    mut fields: Query<&mut ModelControls, With<DefaultModelField>>,
+) {
+    for mut field in &mut fields {
+        if field.selection != defaults.0 {
+            field.selection.clone_from(&defaults.0);
+        }
+    }
+}
+
+fn change_defaults(
+    event: On<ModelSelectionChanged>,
+    mut defaults: ResMut<agentelier_ui_runtime::ModelDefaults>,
+) {
+    defaults.0 = Some(event.selection.clone());
 }
 
 fn sync_selection_mark(

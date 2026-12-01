@@ -1,7 +1,7 @@
 use crate::account::{AccessCredential, ModelRequestError, ModelSendError};
 use reqwest::{Client, RequestBuilder, Response, redirect::Policy};
 use serde_json::Value;
-use std::time::Duration;
+use std::{error::Error, time::Duration};
 
 pub(crate) fn client() -> Result<Client, String> {
     Client::builder()
@@ -47,9 +47,16 @@ pub(crate) async fn send(request: RequestBuilder) -> Result<Response, ModelSendE
 }
 
 pub(crate) fn transport_error(error: reqwest::Error) -> ModelSendError<String> {
+    let mut cause = error.to_string();
+    let mut source = error.source();
+    while let Some(detail) = source {
+        cause.push_str(" — ");
+        cause.push_str(&detail.to_string());
+        source = detail.source();
+    }
     ModelSendError {
         status: error.status(),
-        cause: error.to_string(),
+        cause,
     }
 }
 

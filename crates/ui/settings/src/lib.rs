@@ -12,6 +12,7 @@ pub struct SettingsPlugin;
 
 impl Plugin for SettingsPlugin {
     fn build(&self, app: &mut App) {
+        app.add_plugins(agentelier_ui_model_controls::ModelControlsPlugin);
         window::install(app);
     }
 }
