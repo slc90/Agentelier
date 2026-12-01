@@ -4,6 +4,7 @@ members = [
   "app",
   "crates/ui/assets",
   "crates/ui/bootstrap",
+  "crates/ui/chat",
   "crates/ui/login",
   "crates/ui/model_controls",
   "crates/ui/runtime",

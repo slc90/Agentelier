@@ -111,6 +111,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             AgentHostPlugin,
             LoginUiPlugin::new(&executable),
             SettingsPlugin,
+            agentelier_ui_chat::ChatPlugin,
         ))
         .add_systems(Startup, setup);
     debug!("应用装配完成，进入主循环");
@@ -137,8 +138,8 @@ fn setup(
             @login_entry(circle_button(bsn_list! { @login_avatar(LOGIN_AVATAR_SIZE) }))--
             @settings_entry()
         }),
-        Box::new(bsn_list! {}),
-        Box::new(bsn_list! {}),
+        Box::new(agentelier_ui_chat::chat_sidebar()),
+        Box::new(agentelier_ui_chat::chat_area()),
     );
     #[cfg(feature = "brp")]
     if config.brp_ports().is_some() {

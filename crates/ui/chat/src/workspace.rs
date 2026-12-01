@@ -1,0 +1,41 @@
+use crate::{Composer, Footer, edit_draft, prepare};
+use agentelier_ui_model_controls::model_controls;
+use bevy::{prelude::*, ui_widgets::Activate};
+use bevy_widgetry::{
+    button::WidgetryButton,
+    text::WidgetryText,
+    text_field::{AutoSize, WidgetryTextField},
+};
+
+pub fn chat_sidebar() -> impl SceneList {
+    bsn_list! {
+        Name("ChatSidebar") Node { width: percent(100), height: percent(100), flex_direction: FlexDirection::Column, padding: UiRect::all(px(12)), row_gap: px(8) }
+        Children [
+            Name("NewChat")
+            @WidgetryButton { @children: {Some(Box::new(bsn_list! { Text("新聊天") WidgetryText }) as Box<dyn SceneList>)} }
+            template(|_| Ok(AccessibleLabel::new("新聊天")))
+            on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { prepare(world); }))
+        ]
+    }
+}
+
+pub fn chat_area() -> impl SceneList {
+    bsn_list! {
+        Name("ChatArea") Node { width: percent(100), height: percent(100), min_height: px(0), flex_direction: FlexDirection::Column }
+        Children [
+            Name("ChatTranscript") Node { flex_grow: 1.0, min_height: px(0), flex_direction: FlexDirection::Column }--
+            Name("ChatInputArea") Node {
+                flex_direction: FlexDirection::Column, flex_shrink: 0.0, padding: UiRect::all(px(12)),
+                row_gap: px(8), border: UiRect::top(px(1)),
+            } template(|_| Ok(BorderColor::all(Color::srgb_u8(65, 65, 65))))
+            Children [
+                Name("ChatComposer") template(|_| Ok(Composer))
+                @WidgetryTextField { @multiline: true, @auto_size: {Some(AutoSize { min_rows: 2, max_rows: 6 })} }
+                template(|_| Ok(AccessibleLabel::new("消息")))
+                Node { width: percent(100), min_width: px(0) }--
+                Name("ChatModelFooter") @model_controls("chat") template(|_| Ok(Footer))
+                on(edit_draft)
+            ]
+        ]
+    }
+}

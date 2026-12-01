@@ -8,6 +8,7 @@
   - `ui/login` 管理登录入口和登录流程，
   - `ui/settings` 管理设置窗口和设置交互。
   - `ui/model_controls` 为设置窗口与聊天区提供同一组模型、推理强度和 Fast 控件。
+  - `ui/chat` 将聊天输入与当前会话的模型设置放在同一个工作区。
 - `crates/bridge/` 负责界面与 Agent 之间的通信。
 - `crates/agent/` 提供后台能力。
 - `bevy_widgetry`：Git 默认分支依赖，提供窗口、UI Scale 和 App Logging 等能力。
