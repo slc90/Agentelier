@@ -20,6 +20,8 @@ pub struct Session {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Turn {
     pub user: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<Result<String, String>>,
 }
 
 pub struct SessionStore {
@@ -35,7 +37,7 @@ impl SessionStore {
         let session = Session {
             id: SessionId::new_v4(),
             selection,
-            turns: vec![Turn { user }],
+            turns: vec![Turn { user, reply: None }],
             updated_at: now(),
         };
         fs::create_dir_all(&self.directory)?;
@@ -47,6 +49,21 @@ impl SessionStore {
 
     fn path(&self, id: SessionId) -> PathBuf {
         self.directory.join(format!("{id}.json"))
+    }
+
+    pub fn accept_next(&self, current: &Session, user: String) -> io::Result<Session> {
+        let mut next = current.clone();
+        next.turns.push(Turn { user, reply: None });
+        next.updated_at = now();
+        self.save(&next)?;
+        Ok(next)
+    }
+
+    pub fn save(&self, session: &Session) -> io::Result<()> {
+        self.temporary(session)?
+            .persist(self.path(session.id))
+            .map_err(|error| error.error)?;
+        Ok(())
     }
 
     fn temporary(&self, session: &Session) -> io::Result<NamedTempFile> {

@@ -21,6 +21,7 @@ pub(super) fn scene() -> impl Scene {
 
 pub(super) fn render(
     chat: Res<Chat>,
+    requests: Res<crate::replies::Requests>,
     roots: Query<(Entity, Ref<Transcript>)>,
     mut feedback: Query<(&mut Text, &mut Node), With<Feedback>>,
     mut commands: Commands,
@@ -31,9 +32,19 @@ pub(super) fn render(
         }
         commands.entity(root).despawn_children();
         if let Some(session) = &chat.active {
-            for turn in &session.turns {
+            for (index, turn) in session.turns.iter().enumerate() {
                 commands
                     .spawn_scene_with_error_handler(bubble(&turn.user, true))
+                    .insert(ChildOf(root));
+                let answer = match &turn.reply {
+                    Some(Ok(text)) | Some(Err(text)) => text.as_str(),
+                    None if index + 1 == session.turns.len() && requests.contains(session.id) => {
+                        "正在等待回复…"
+                    }
+                    None => "本轮回复已中断",
+                };
+                commands
+                    .spawn_scene_with_error_handler(bubble(answer, false))
                     .insert(ChildOf(root));
             }
         }

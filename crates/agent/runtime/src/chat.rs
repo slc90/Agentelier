@@ -1,0 +1,134 @@
+use crate::{
+    account::{Agent, ModelSendError, OutputBoundary},
+    service,
+    sessions::Session,
+};
+use reqwest::Response;
+use serde_json::{Value, json};
+
+impl Agent {
+    pub(crate) async fn reply(&self, session: &Session) -> Result<String, String> {
+        let selected = &session.selection;
+        let tier = if selected.fast { "priority" } else { "default" };
+        let mut input = Vec::new();
+        for turn in &session.turns {
+            input.push(json!({"role":"user","content":turn.user}));
+            if let Some(Ok(reply)) = &turn.reply {
+                input.push(json!({"role":"assistant","content":reply}));
+            }
+        }
+        let payload = json!({
+            "model":selected.model, "reasoning":{"effort":selected.effort}, "service_tier":tier,
+            "instructions":"", "input":input, "stream":true, "store":false,
+        });
+        let client = service::client()?;
+        self.send_model_request(&payload, async |body, credential, boundary| {
+            tracing::debug!(session = %session.id, turn = session.turns.len(), model = selected.model,
+                effort = selected.effort, fast = selected.fast, service_tier = tier, "发送会话模型请求");
+            let request = client.post("https://chatgpt.com/backend-api/codex/responses")
+                .header(reqwest::header::ACCEPT, "text/event-stream").json(body);
+            let response = service::send(service::authorize(request, credential)).await?;
+            read_reply(response, boundary).await
+        }).await.map_err(service::request_error)
+    }
+}
+
+fn protocol(cause: impl Into<String>) -> ModelSendError<String> {
+    ModelSendError {
+        status: None,
+        cause: cause.into(),
+    }
+}
+
+async fn read_reply(
+    mut response: Response,
+    boundary: &mut OutputBoundary,
+) -> Result<String, ModelSendError<String>> {
+    let mut buffered = Vec::new();
+    let mut data = String::new();
+    let mut text = String::new();
+    while let Some(chunk) = response.chunk().await.map_err(service::transport_error)? {
+        buffered.extend_from_slice(&chunk);
+        let mut consumed = 0;
+        while let Some(end) = buffered[consumed..].iter().position(|byte| *byte == b'\n') {
+            let bytes = &buffered[consumed..consumed + end];
+            consumed += end + 1;
+            let line = std::str::from_utf8(bytes.strip_suffix(b"\r").unwrap_or(bytes))
+                .map_err(|error| protocol(error.to_string()))?;
+            if line.is_empty() && !data.is_empty() {
+                if let Some(reply) = handle_event(data.trim_end_matches('\n'), &mut text, boundary)?
+                {
+                    return Ok(reply);
+                }
+                data.clear();
+            } else if let Some(value) = line.strip_prefix("data:") {
+                data.push_str(value.strip_prefix(' ').unwrap_or(value));
+                data.push('\n');
+            }
+        }
+        buffered.drain(..consumed);
+    }
+    Err(protocol("模型连接在返回完成事件前结束"))
+}
+
+fn handle_event(
+    data: &str,
+    text: &mut String,
+    boundary: &mut OutputBoundary,
+) -> Result<Option<String>, ModelSendError<String>> {
+    if data == "[DONE]" {
+        return Err(protocol("服务未返回模型完成事件"));
+    }
+    let value: Value = serde_json::from_str(data).map_err(|error| protocol(error.to_string()))?;
+    match value["type"].as_str() {
+        Some("response.output_text.delta" | "response.refusal.delta") => {
+            boundary.mark_started();
+            text.push_str(
+                value["delta"]
+                    .as_str()
+                    .ok_or_else(|| protocol("回复增量缺少文本"))?,
+            );
+        }
+        Some("response.completed") => {
+            let mut parts = Vec::new();
+            if let Some(items) = value.pointer("/response/output").and_then(Value::as_array) {
+                parts.extend(
+                    items
+                        .iter()
+                        .filter(|item| item["type"] == "message")
+                        .filter_map(|item| item["content"].as_array())
+                        .flatten()
+                        .filter_map(|part| {
+                            part["text"].as_str().or_else(|| part["refusal"].as_str())
+                        }),
+                );
+            }
+            let answer = if parts.is_empty() {
+                std::mem::take(text)
+            } else {
+                parts.join("\n")
+            };
+            if answer.is_empty() {
+                return Err(protocol("模型完成了请求，但未返回回复文本"));
+            }
+            return Ok(Some(answer));
+        }
+        Some("response.failed" | "response.incomplete" | "error") => {
+            let reason = [
+                "/response/error/message",
+                "/error/message",
+                "/message",
+                "/response/incomplete_details/reason",
+            ]
+            .into_iter()
+            .find_map(|path| value.pointer(path).and_then(Value::as_str));
+            return Err(protocol(
+                reason
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| value.to_string()),
+            ));
+        }
+        _ => (),
+    }
+    Ok(None)
+}

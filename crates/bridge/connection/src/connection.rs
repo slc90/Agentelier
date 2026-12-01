@@ -34,6 +34,10 @@ impl Connection {
         self.worker().submit(WorkerCommand::LoadModels)
     }
 
+    pub fn reply(&self, session: crate::Session) -> Result<(), SubmitError> {
+        self.worker().submit(WorkerCommand::Reply(session))
+    }
+
     pub fn login(&self, directory: PathBuf) -> Result<u64, SubmitError> {
         let operation_id = self
             .next_operation

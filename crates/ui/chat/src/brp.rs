@@ -53,6 +53,8 @@ struct View {
     session: Option<String>,
     read_only: bool,
     turns: usize,
+    waiting: bool,
+    reply: Option<Result<String, String>>,
     selection: Option<SelectionView>,
     draft: String,
 }
@@ -67,6 +69,15 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
     Ok(View {
         session: chat.active.as_ref().map(|session| session.id.to_string()),
         read_only: chat.active.is_some(),
+        waiting: chat.active.as_ref().is_some_and(|session| {
+            world
+                .resource::<crate::replies::Requests>()
+                .contains(session.id)
+        }),
+        reply: chat
+            .active
+            .as_ref()
+            .and_then(|session| session.turns.last()?.reply.clone()),
         turns: chat
             .active
             .as_ref()

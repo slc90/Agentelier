@@ -4,6 +4,7 @@ compile_error!("This application supports Windows x64 only");
 #[cfg(feature = "brp")]
 mod brp;
 mod composer;
+mod replies;
 mod transcript;
 mod workspace;
 
@@ -56,12 +57,19 @@ impl Plugin for ChatPlugin {
             app.add_plugins(WidgetryTextFieldPlugin);
         }
         app.init_resource::<Chat>()
+            .init_resource::<replies::Requests>()
             .insert_resource(Records(SessionStore::new(self.0.clone())))
             .add_systems(
                 Update,
                 (bind_footer, transcript::render).after(AgentHostSystems),
             );
         composer::install(app);
+        app.add_systems(
+            Update,
+            replies::receive
+                .after(AgentHostSystems)
+                .before(transcript::render),
+        );
         #[cfg(feature = "brp")]
         brp::install(app);
     }
@@ -130,12 +138,13 @@ fn submit(world: &mut World) -> bool {
         return false;
     }
     let chat = world.resource::<Chat>();
-    if chat.active.is_some() {
+    if chat
+        .active
+        .as_ref()
+        .is_some_and(|session| world.resource::<replies::Requests>().contains(session.id))
+    {
         return false;
     }
-    let Some(selection) = chat.draft_selection.clone() else {
-        return false;
-    };
     let Some(field) = composer_entity(world) else {
         return false;
     };
@@ -144,7 +153,17 @@ fn submit(world: &mut World) -> bool {
     if text.trim().is_empty() {
         return false;
     }
-    let result = world.resource::<Records>().0.accept_first(selection, text);
+    let records = &world.resource::<Records>().0;
+    let chat = world.resource::<Chat>();
+    let result = match &chat.active {
+        Some(session) => records.accept_next(session, text),
+        None => {
+            let Some(selection) = chat.draft_selection.clone() else {
+                return false;
+            };
+            records.accept_first(selection, text)
+        }
+    };
     let session = match result {
         Ok(session) => session,
         Err(reason) => {
@@ -152,10 +171,7 @@ fn submit(world: &mut World) -> bool {
             return false;
         }
     };
-    *world.resource_mut::<Chat>() = Chat {
-        active: Some(session),
-        ..default()
-    };
+    replies::start(world, session);
     WidgetryTextFieldHeadless::set_text_in_world(world, field, "")
         .unwrap_or_else(|reason| panic!("Cannot clear accepted message: {reason}"));
     true
