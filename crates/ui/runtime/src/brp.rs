@@ -24,6 +24,12 @@ impl Plugin for BrpRegistrationPlugin {
         entities::install(app);
         register_method(
             app,
+            "model_directory",
+            "Read the shared model directory in service order.",
+            model_directory,
+        );
+        register_method(
+            app,
             "ui_focus",
             "Read the Entity ID holding keyboard focus.",
             focus,
@@ -101,6 +107,46 @@ fn focus(In(params): Request, focus: Res<InputFocus>) -> Result<FocusState, BrpE
 fn agent_state(In(params): Request, host: Res<AgentHost>) -> Result<&'static str, BrpError> {
     params?;
     Ok(host.brp_lifecycle())
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum CatalogView {
+    WaitingForAccount,
+    Loading,
+    Ready { models: Vec<ModelView> },
+    Failed { reason: String },
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ModelView {
+    id: String,
+    efforts: Vec<String>,
+    fast: bool,
+}
+
+fn model_directory(
+    In(params): Request,
+    directory: Res<crate::ModelDirectory>,
+) -> Result<CatalogView, BrpError> {
+    params?;
+    Ok(match &*directory {
+        crate::ModelDirectory::WaitingForAccount => CatalogView::WaitingForAccount,
+        crate::ModelDirectory::Loading => CatalogView::Loading,
+        crate::ModelDirectory::Ready(models) => CatalogView::Ready {
+            models: models
+                .iter()
+                .map(|model| ModelView {
+                    id: model.id.clone(),
+                    efforts: model.efforts.clone(),
+                    fast: model.fast,
+                })
+                .collect(),
+        },
+        crate::ModelDirectory::Failed(reason) => CatalogView::Failed {
+            reason: reason.clone(),
+        },
+    })
 }
 
 fn close_app(

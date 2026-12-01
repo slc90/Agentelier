@@ -118,6 +118,8 @@ version = "0.1.0"
 dependencies = [
  "agentelier_agent_codex_oauth",
  "reqwest",
+ "serde",
+ "serde_json",
  "tokio",
  "tokio-util",
  "tracing",

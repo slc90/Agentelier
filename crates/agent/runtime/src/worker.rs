@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
 pub enum WorkerCommand {
+    LoadModels,
     Restore(Option<PathBuf>),
     Login {
         operation_id: u64,
@@ -23,6 +24,7 @@ pub enum WorkerCommand {
 }
 
 pub enum WorkerEvent {
+    ModelsLoaded(Result<Vec<crate::models::Model>, String>),
     Restored(AccountState),
     AuthorizationLink {
         operation_id: u64,
@@ -99,7 +101,10 @@ impl Worker {
                     .build()
                     .unwrap_or_else(|error| panic!("Unable to start Agent runtime: {error}"));
                 debug!("Agent 后台线程已启动");
-                runtime.block_on(run_worker(thread_shared, receiver, Arc::new(deliver)));
+                tokio::task::LocalSet::new().block_on(
+                    &runtime,
+                    run_worker(thread_shared, receiver, Arc::new(deliver)),
+                );
                 drop(runtime);
                 debug!("Agent 后台线程已结束");
             })?;
@@ -216,6 +221,22 @@ fn dispatch(
 ) {
     let deliver = Arc::clone(deliver);
     match command {
+        WorkerCommand::LoadModels => {
+            let shared = Arc::clone(shared);
+            tasks.spawn_local(async move {
+                let before = shared.agent.account_state();
+                tokio::select! {
+                    () = shared.shutdown.cancelled() => (),
+                    result = shared.agent.load_models() => {
+                        let after = shared.agent.account_state();
+                        if before != after {
+                            deliver(WorkerEvent::AccountChanged(after));
+                        }
+                        deliver(WorkerEvent::ModelsLoaded(result));
+                    }
+                }
+            });
+        }
         WorkerCommand::Restore(directory) => {
             let agent = shared.agent.clone();
             tasks.spawn_blocking(move || deliver(WorkerEvent::Restored(agent.restore(directory))));

@@ -3,7 +3,7 @@ use crate::{
     diagnostics,
 };
 use agentelier_bridge_connection::{
-    Connection, ConnectionEvent, DeliveryError, SubmitError, WakeFailed,
+    AccountState, Connection, ConnectionEvent, DeliveryError, Model, SubmitError, WakeFailed,
 };
 use bevy::{
     prelude::*,
@@ -26,6 +26,15 @@ pub struct AgentHostSystems;
 
 #[derive(Message)]
 pub struct AgentMessage(pub ConnectionEvent);
+
+#[derive(Resource, Default)]
+pub enum ModelDirectory {
+    #[default]
+    WaitingForAccount,
+    Loading,
+    Ready(Vec<Model>),
+    Failed(String),
+}
 
 #[derive(Message, Debug, Clone, Copy)]
 pub enum AppShutdownRequested {
@@ -57,6 +66,7 @@ impl Plugin for AgentHostPlugin {
             app.add_plugins(JobManagerPlugin);
         }
         app.init_resource::<AgentHost>()
+            .init_resource::<ModelDirectory>()
             .add_message::<AgentMessage>()
             .add_message::<AppShutdownRequested>()
             .add_systems(
@@ -157,12 +167,34 @@ fn start_after_window(
 
 fn receive(
     host: Res<AgentHost>,
+    mut directory: ResMut<ModelDirectory>,
     proxy: Res<EventLoopProxyWrapper>,
     mut messages: MessageWriter<AgentMessage>,
 ) -> Result {
     let mut wake_failed = false;
     host.drain_batch(
         |event| {
+            match &event {
+                ConnectionEvent::Restored(AccountState::SignedIn(_))
+                | ConnectionEvent::AccountChanged(AccountState::SignedIn(_))
+                    if matches!(*directory, ModelDirectory::WaitingForAccount)
+                        && !host.is_closing() =>
+                {
+                    *directory = ModelDirectory::Loading;
+                    debug!("开始读取本次运行的模型目录");
+                    if let Err(error) = host.connection().load_models() {
+                        *directory = ModelDirectory::Failed(error.to_string());
+                    }
+                }
+                ConnectionEvent::ModelsLoaded(Ok(models)) => {
+                    *directory = ModelDirectory::Ready(models.clone());
+                }
+                ConnectionEvent::ModelsLoaded(Err(error)) => {
+                    warn!(%error, "读取模型目录失败");
+                    *directory = ModelDirectory::Failed(error.clone());
+                }
+                _ => (),
+            }
             if matches!(&event, ConnectionEvent::Restored(_)) {
                 debug!("已向应用发布 Agent 启动恢复结果");
             }

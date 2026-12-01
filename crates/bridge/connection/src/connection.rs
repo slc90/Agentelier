@@ -30,6 +30,10 @@ impl Connection {
         self.worker().submit(WorkerCommand::Restore(directory))
     }
 
+    pub fn load_models(&self) -> Result<(), SubmitError> {
+        self.worker().submit(WorkerCommand::LoadModels)
+    }
+
     pub fn login(&self, directory: PathBuf) -> Result<u64, SubmitError> {
         let operation_id = self
             .next_operation

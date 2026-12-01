@@ -10,6 +10,8 @@ crate-type = ["rlib", "dylib"]
 [dependencies]
 agentelier_agent_codex_oauth = { path = "../codex_oauth" }
 reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true

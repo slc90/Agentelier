@@ -10,6 +10,7 @@ pub mod window;
 
 pub use agent_host::{
     AgentHost, AgentHostPlugin, AgentHostSystems, AgentMessage, AppShutdownRequested,
+    ModelDirectory,
 };
 pub use config::{
     ALLOWED_SCALE_FACTORS, AppConfig, AvatarFile, AvatarFormat, AvatarSettings, ConfigFile,
