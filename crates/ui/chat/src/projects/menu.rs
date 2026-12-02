@@ -1,4 +1,4 @@
-use super::create;
+use super::{create, directory};
 use crate::history::label;
 use agentelier_bridge_connection::ProjectId;
 use bevy::{
@@ -21,6 +21,7 @@ use bevy_widgetry::scene::WidgetrySceneCommandsExt;
 enum Control {
     Button(ProjectId),
     Rename(ProjectId),
+    Directory(ProjectId),
 }
 
 pub(super) fn install(app: &mut App) {
@@ -97,7 +98,10 @@ fn popup_menu(id: ProjectId, nav: NavAction) -> impl Scene {
             padding: UiRect::all(px(4)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(5)) }
         BackgroundColor(Color::srgb_u8(37, 37, 37))
         template(|_| Ok(BorderColor::all(Color::srgb_u8(65, 65, 65))))
-        Children [ @item(Control::Rename(id), "重命名项目") ]
+        Children [
+            @item(Control::Rename(id), "重命名项目")--
+            @item(Control::Directory(id), "设置工作目录")
+        ]
     }
 }
 
@@ -118,6 +122,9 @@ fn activate(event: On<Activate>, controls: Query<&Control>, mut commands: Comman
     commands.queue(move |world: &mut World| match control {
         Control::Rename(id) => {
             create::open_rename(world, id);
+        }
+        Control::Directory(id) => {
+            directory::open(world, id);
         }
         Control::Button(_) => unreachable!("Menu action expected"),
     });
@@ -146,6 +153,7 @@ fn register_control(event: On<Insert<Control>>, controls: Query<&Control>, mut c
     let key = match control {
         Control::Button(id) => format!("project/{id}/menu"),
         Control::Rename(id) => format!("project/{id}/rename"),
+        Control::Directory(id) => format!("project/{id}/directory"),
     };
     commands
         .entity(event.entity)

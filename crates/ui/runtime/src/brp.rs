@@ -1,4 +1,5 @@
 mod entities;
+mod file_picker;
 
 use crate::{AgentHost, AppShutdownRequested};
 use bevy::{input_focus::InputFocus, prelude::*};
@@ -10,6 +11,7 @@ use serde_json::{Value, json};
 
 pub use bevy_remote::BrpError;
 pub use entities::{BrpEntity, register_close_button, track_named_entities};
+pub use file_picker::track_file_picker;
 
 pub type Request<T = EmptyParams> = In<Result<T, BrpError>>;
 

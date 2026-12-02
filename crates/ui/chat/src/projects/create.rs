@@ -79,9 +79,7 @@ pub(super) fn open_rename(world: &mut World, id: ProjectId) -> bool {
 }
 
 fn open_dialog(world: &mut World, mode: ProjectDialog, name: String) -> bool {
-    if world.resource::<AgentHost>().is_closing()
-        || world.query::<&ProjectDialog>().iter(world).next().is_some()
-    {
+    if world.resource::<AgentHost>().is_closing() || super::directory::editor_open(world) {
         return false;
     }
     let parent = world

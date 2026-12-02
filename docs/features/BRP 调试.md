@@ -20,6 +20,8 @@
 | `chat` | 侧边栏滚动区、项目区开关、创建入口、项目行 `project/<项目标识>`、行内操作菜单 `project/<项目标识>/menu`、重命名项 `project/<项目标识>/rename`、新聊天按钮 `project/<项目标识>/new`、组内列表 `project/<项目标识>/sessions` 和会话行 `session/<会话标识>` |
 | `project.create` | 创建项目窗口、名称输入框、创建、取消、标题栏关闭按钮和失败原因 |
 | `project.rename` | 重命名窗口、预填当前名称的输入框、保存、取消、标题栏关闭按钮和失败原因 |
+| `project.directory` | 工作目录设置窗口、待保存路径、浏览、清除、保存、取消和失败原因 |
+| `project.directory.picker` | 项目文件夹选择窗口、地址栏、目录列表、导航、确认和取消 |
 | `settings` | 设置窗口、缩放控件、下拉层、已绑定的选项和状态反馈 |
 | `login.directory` | 登录目录选择器、路径和搜索输入框、目录内容、导航、状态和确认或取消入口 |
 | `login.authorization` | 浏览器授权窗口、状态、链接控件和复制入口 |
@@ -30,6 +32,8 @@
 `agentelier/chat_projects` 按显示顺序返回项目 ID、名称、创建时间、默认目录，以及项目区和各行的展开状态。`agentelier/project_open_create` 打开创建窗口，`agentelier/project_confirm_create` 提交当前输入，`agentelier/project_cancel_create` 放弃输入并关闭窗口。
 
 `agentelier/project_open_rename` 按项目标识打开重命名窗口，`agentelier/project_confirm_rename` 保存输入的名称，`agentelier/project_cancel_rename` 放弃编辑。
+
+在项目行菜单中用 `project/<项目标识>/directory` 定位「设置工作目录」，也可以用 `agentelier/project_open_directory` 传入 `project_id` 打开。`agentelier/project_directory_state` 返回当前编辑状态。浏览、清除、保存和取消分别对应 `project_browse_directory`、`project_clear_directory`、`project_save_directory` 和 `project_cancel_directory`，均位于 `agentelier/` 下。进入项目新聊天后，`agentelier/chat_state` 的 `draft_directory` 返回准备时复制的路径，`chat` 下的 `draft.directory` 对应其显示文本。
 
 `agentelier/chat_prepare` 可带 `project_id` 准备项目聊天，省略时准备独立聊天。`agentelier/chat_state` 返回当前项目归属、会话、输入和接纳错误。`agentelier/chat_submit` 发送输入框中的消息。`agentelier/chat_sessions` 按最近聊天时间倒序返回摘要，每条包含归属项目 ID，独立会话的 `project_id` 为 `null`。
 

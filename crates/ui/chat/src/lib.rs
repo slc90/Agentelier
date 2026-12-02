@@ -48,6 +48,7 @@ struct Chat {
 enum ChatState {
     Preparing {
         project_id: Option<ProjectId>,
+        directory: Option<PathBuf>,
         selection: Option<ModelSelection>,
     },
     Open(Session),
@@ -57,6 +58,7 @@ impl Default for ChatState {
     fn default() -> Self {
         Self::Preparing {
             project_id: None,
+            directory: None,
             selection: None,
         }
     }
@@ -104,7 +106,12 @@ impl Plugin for ChatPlugin {
             })
             .add_systems(
                 Update,
-                (bind_footer, transcript::render).after(AgentHostSystems),
+                (
+                    bind_footer,
+                    workspace::show_draft_directory,
+                    transcript::render,
+                )
+                    .after(AgentHostSystems),
             );
         composer::install(app);
         history::install(app);
@@ -163,11 +170,18 @@ fn composer_entity(world: &mut World) -> Option<Entity> {
 }
 
 fn prepare(world: &mut World, project_id: Option<ProjectId>) -> bool {
-    if world.resource::<AgentHost>().is_closing()
-        || project_id.is_some_and(|id| !projects::contains(world, id))
-    {
+    if world.resource::<AgentHost>().is_closing() {
         return false;
     }
+    let directory = match project_id {
+        Some(id) => {
+            let Some(project) = projects::get(world, id) else {
+                return false;
+            };
+            project.default_directory.clone()
+        }
+        None => None,
+    };
     let Some(field) = composer_entity(world) else {
         return false;
     };
@@ -176,6 +190,7 @@ fn prepare(world: &mut World, project_id: Option<ProjectId>) -> bool {
     *world.resource_mut::<Chat>() = Chat {
         state: ChatState::Preparing {
             project_id,
+            directory,
             selection: defaults,
         },
         feedback: String::new(),
@@ -213,6 +228,7 @@ fn submit(world: &mut World) -> bool {
         ChatState::Preparing {
             project_id,
             selection: Some(selection),
+            ..
         } => records.accept_first(*project_id, selection.clone(), text),
         ChatState::Preparing {
             selection: None, ..

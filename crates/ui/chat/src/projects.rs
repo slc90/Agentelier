@@ -14,6 +14,7 @@ use tracing::error;
 #[cfg(feature = "brp")]
 mod brp;
 mod create;
+mod directory;
 mod menu;
 
 #[derive(Default, Resource)]
@@ -44,8 +45,8 @@ impl Projects {
     }
 }
 
-pub(super) fn contains(world: &World, id: ProjectId) -> bool {
-    world.resource::<Projects>().get(id).is_some()
+pub(super) fn get(world: &World, id: ProjectId) -> Option<&Project> {
+    world.resource::<Projects>().get(id)
 }
 
 #[derive(Component)]
@@ -85,6 +86,7 @@ pub(super) fn install(app: &mut App) {
                 .chain(),
         );
     create::install(app);
+    directory::install(app);
     menu::install(app);
     #[cfg(feature = "brp")]
     brp::install(app);

@@ -3,7 +3,8 @@ use agentelier_bridge_connection::AccountState;
 use agentelier_ui_runtime::{
     AgentHost, AppConfig,
     brp::{
-        BrpEntity, BrpError, BrpRegistrationPlugin, Request, register_method, track_named_entities,
+        BrpEntity, BrpError, BrpRegistrationPlugin, Request, register_method, track_file_picker,
+        track_named_entities,
     },
 };
 use bevy::{clipboard::Clipboard, prelude::*, window::PrimaryWindow};
@@ -23,24 +24,7 @@ pub(super) fn install(app: &mut App) {
         return;
     }
     track_named_entities(app, "main", &[("LoginEntry", "login.entry")]);
-    track_named_entities(
-        app,
-        DIRECTORY,
-        &[
-            ("LoginDirectoryPicker", "window.root"),
-            ("FileDialogPath", "path"),
-            ("FileDialogSearch", "search"),
-            ("FileDialogEntries", "entries"),
-            ("FileDialogSidebar", "locations"),
-            ("FileDialogStatus", "status"),
-            ("FileDialogBack", "back"),
-            ("FileDialogForward", "forward"),
-            ("FileDialogUp", "up"),
-            ("FileDialogRefresh", "refresh"),
-            ("FileDialogConfirm", "confirm"),
-            ("FileDialogCancel", "cancel"),
-        ],
-    );
+    track_file_picker(app, DIRECTORY, "LoginDirectoryPicker");
     track_named_entities(
         app,
         AUTHORIZATION,
@@ -111,7 +95,6 @@ fn track_windows(
 ) {
     for (root, name) in &roots {
         let scope = match name.as_str() {
-            "LoginDirectoryPicker" => DIRECTORY,
             "BrowserAuthorizationWindow" => AUTHORIZATION,
             "LoginErrorWindow" => ERROR,
             "AvatarPopup" => "avatar.popup",

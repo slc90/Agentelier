@@ -22,6 +22,8 @@ agentelier_ui_runtime = { path = "../runtime" }
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = [
   "button",
+  "file_dialog",
+  "path_display",
   "scroll_area",
   "text_field",
 ] }

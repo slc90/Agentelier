@@ -1,6 +1,10 @@
 use crate::record_files::{RecordFiles, now};
 use serde::{Deserialize, Serialize};
-use std::{cmp::Reverse, fmt, io, path::PathBuf};
+use std::{
+    cmp::Reverse,
+    fmt, fs, io,
+    path::{Path, PathBuf},
+};
 use uuid::Uuid;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
@@ -61,6 +65,27 @@ impl ProjectStore {
     pub fn rename(&self, id: ProjectId, name: &str) -> io::Result<Project> {
         let name = project_name(name)?;
         self.update(id, |project| project.name = name)
+    }
+
+    pub fn check_directory(directory: &Path) -> io::Result<()> {
+        if !directory.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "请选择工作目录的完整路径",
+            ));
+        }
+        fs::read_dir(directory).map(drop)
+    }
+
+    pub fn set_default_directory(
+        &self,
+        id: ProjectId,
+        directory: Option<PathBuf>,
+    ) -> io::Result<Project> {
+        if let Some(path) = &directory {
+            Self::check_directory(path)?;
+        }
+        self.update(id, |project| project.default_directory = directory)
     }
 
     fn update(&self, id: ProjectId, edit: impl FnOnce(&mut Project)) -> io::Result<Project> {

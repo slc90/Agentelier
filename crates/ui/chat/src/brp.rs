@@ -17,6 +17,7 @@ pub(super) fn install(app: &mut App) {
             ("ChatComposer", "composer"),
             ("ChatTranscript", "transcript"),
             ("ChatModelFooter", "footer"),
+            ("ChatDraftDirectory", "draft.directory"),
             ("ChatFeedback", "feedback"),
             ("RecentChats", "recent.toggle"),
             ("RecentChatList", "recent.list"),
@@ -109,6 +110,7 @@ fn send(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
 struct View {
     session: Option<String>,
     project_id: Option<String>,
+    draft_directory: Option<std::path::PathBuf>,
     read_only: bool,
     turns: usize,
     waiting: bool,
@@ -126,13 +128,18 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
     };
     let chat = world.resource::<Chat>();
     let session = chat.session();
-    let project_id = match &chat.state {
-        crate::ChatState::Preparing { project_id, .. } => *project_id,
-        crate::ChatState::Open(session) => session.project_id,
+    let (project_id, draft_directory) = match &chat.state {
+        crate::ChatState::Preparing {
+            project_id,
+            directory,
+            ..
+        } => (*project_id, directory.clone()),
+        crate::ChatState::Open(session) => (session.project_id, None),
     };
     Ok(View {
         session: session.map(|session| session.id.to_string()),
         project_id: project_id.map(|id| id.to_string()),
+        draft_directory,
         read_only: session.is_some(),
         waiting: session.is_some_and(|session| {
             world
