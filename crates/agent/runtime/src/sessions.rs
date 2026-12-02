@@ -4,7 +4,7 @@ use crate::{
     record_files::{RecordFiles, now},
 };
 use serde::{Deserialize, Serialize};
-use std::{io, path::PathBuf};
+use std::{io, path::PathBuf, sync::Arc};
 pub use uuid::Uuid as SessionId;
 
 mod summary;
@@ -19,7 +19,7 @@ pub struct Session {
     #[serde(default)]
     pub archived: bool,
     pub selection: ModelSelection,
-    pub turns: Vec<Turn>,
+    pub turns: Vec<Arc<Turn>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<u64>,
     pub updated_at: u64,
@@ -124,11 +124,15 @@ impl Turn {
 
 impl Session {
     pub fn interrupt_pending(&mut self, active_turn: Option<usize>) -> bool {
-        let mut changed = false;
+        !self.mark_interrupted(active_turn).is_empty()
+    }
+
+    fn mark_interrupted(&mut self, active_turn: Option<usize>) -> Vec<usize> {
+        let mut changed = Vec::new();
         for (index, turn) in self.turns.iter_mut().enumerate() {
             if turn.status == ReplyStatus::Pending && Some(index) != active_turn {
-                turn.status = ReplyStatus::Interrupted;
-                changed = true;
+                Arc::make_mut(turn).status = ReplyStatus::Interrupted;
+                changed.push(index);
             }
         }
         changed
@@ -193,7 +197,7 @@ impl SessionStore {
             selection,
             name: Some(SessionName::temporary(&user)),
             archived: false,
-            turns: vec![Turn::pending(user)],
+            turns: vec![Arc::new(Turn::pending(user))],
             created_at: Some(accepted_at),
             updated_at: accepted_at,
         };
@@ -201,13 +205,20 @@ impl SessionStore {
         Ok(session)
     }
 
-    pub fn accept_next(&self, id: SessionId, user: String) -> io::Result<Session> {
-        let mut next = self.load(id)?;
-        next.interrupt_pending(None);
-        next.turns.push(Turn::pending(user));
-        next.updated_at = now();
-        self.save(&next)?;
-        Ok(next)
+    pub fn accept_next(&self, session: &mut Session, user: String) -> io::Result<()> {
+        let interrupted = session.mark_interrupted(None);
+        let previous_time = session.updated_at;
+        session.turns.push(Arc::new(Turn::pending(user)));
+        session.updated_at = now();
+        if let Err(error) = self.save(session) {
+            session.turns.pop();
+            session.updated_at = previous_time;
+            for index in interrupted {
+                Arc::make_mut(&mut session.turns[index]).status = ReplyStatus::Pending;
+            }
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub fn rename(&self, id: SessionId, name: &str) -> io::Result<Session> {

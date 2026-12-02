@@ -5,30 +5,36 @@ use crate::{
 };
 use reqwest::Response;
 use serde_json::{Value, json};
+use std::sync::Arc;
+
+fn reply_payload(session: &Session, operation_id: u64) -> Value {
+    let selected = &session.selection;
+    let tier = if selected.fast { "priority" } else { "default" };
+    let mut input = Vec::new();
+    for turn in &session.turns {
+        input.push(json!({"role":"user","content":turn.user}));
+        if !turn.assistant.is_empty() {
+            input.push(json!({"role":"assistant","content":turn.assistant}));
+        }
+    }
+    tracing::debug!(operation_id, session = %session.id, turn = session.turns.len(), directory = ?session.directory, model = selected.model,
+        effort = selected.effort, fast = selected.fast, service_tier = tier, "发送会话模型请求");
+    json!({
+        "model":selected.model, "reasoning":{"effort":selected.effort}, "service_tier":tier,
+        "instructions":"", "input":input, "stream":true, "store":false,
+    })
+}
 
 impl Agent {
     pub(crate) async fn reply(
         &self,
         operation_id: u64,
-        session: &Session,
+        session: Arc<Session>,
         assistant: &mut String,
         report: impl FnMut(&str),
     ) -> Result<(), String> {
-        let selected = &session.selection;
-        let tier = if selected.fast { "priority" } else { "default" };
-        let mut input = Vec::new();
-        for turn in &session.turns {
-            input.push(json!({"role":"user","content":turn.user}));
-            if !turn.assistant.is_empty() {
-                input.push(json!({"role":"assistant","content":turn.assistant}));
-            }
-        }
-        let payload = json!({
-            "model":selected.model, "reasoning":{"effort":selected.effort}, "service_tier":tier,
-            "instructions":"", "input":input, "stream":true, "store":false,
-        });
-        tracing::debug!(operation_id, session = %session.id, turn = session.turns.len(), directory = ?session.directory, model = selected.model,
-            effort = selected.effort, fast = selected.fast, service_tier = tier, "发送会话模型请求");
+        let payload = reply_payload(&session, operation_id);
+        drop(session);
         self.stream_response(&payload, assistant, report).await
     }
 

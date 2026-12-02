@@ -17,7 +17,7 @@ use tracing::debug;
 pub enum WorkerCommand {
     Reply {
         operation_id: u64,
-        session: Session,
+        session: Arc<Session>,
     },
     NameSession {
         session_id: SessionId,
@@ -293,9 +293,10 @@ fn dispatch(
             let shared = Arc::clone(shared);
             tasks.spawn_local(async move {
                 let before = shared.agent.account_state();
+                let session_id = session.id;
                 let mut assistant = String::new();
                 let report = |body: &str| deliver(WorkerEvent::ChatProgress {
-                    session_id: session.id,
+                    session_id,
                     operation_id,
                     assistant: body.to_owned(),
                 });
@@ -303,7 +304,7 @@ fn dispatch(
                     biased;
                     () = shared.shutdown.cancelled() => return,
                     () = signal.cancelled() => ReplyStatus::Stopped,
-                    result = shared.agent.reply(operation_id, &session, &mut assistant, report) => match result {
+                    result = shared.agent.reply(operation_id, session, &mut assistant, report) => match result {
                         Ok(()) => ReplyStatus::Completed,
                         Err(reason) => ReplyStatus::Failed(reason),
                     },
@@ -314,7 +315,7 @@ fn dispatch(
                     deliver(WorkerEvent::AccountChanged(after));
                 }
                 deliver(WorkerEvent::ChatFinished {
-                    session_id: session.id,
+                    session_id,
                     operation_id,
                     assistant,
                     status,

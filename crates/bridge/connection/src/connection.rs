@@ -66,7 +66,7 @@ impl Connection {
             .unwrap_or_else(|_| panic!("Bridge operation identifiers exhausted"))
     }
 
-    pub fn reply(&self, session: crate::Session) -> Result<u64, SubmitError> {
+    pub fn reply(&self, session: Arc<crate::Session>) -> Result<u64, SubmitError> {
         let operation_id = self.allocate_operation();
         self.worker().submit(WorkerCommand::Reply {
             operation_id,

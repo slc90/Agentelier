@@ -14,7 +14,7 @@ use bevy::{
 use bevy_widgetry::job::{
     JobManager, JobManagerPlugin, ShutdownHandle, ShutdownMessage, ShutdownPhase,
 };
-use std::time::Duration;
+use std::{sync::Arc, time::Duration};
 use tracing::{debug, error, info, warn};
 
 const RESULTS_PER_UPDATE: usize = 32;
@@ -117,7 +117,7 @@ impl AgentHost {
 
     pub fn reply(
         &self,
-        session: agentelier_bridge_connection::Session,
+        session: Arc<agentelier_bridge_connection::Session>,
     ) -> Result<u64, SubmitError> {
         if !matches!(self.lifecycle, Lifecycle::Running) {
             return Err(SubmitError::Closed);

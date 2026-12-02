@@ -422,7 +422,7 @@ pub(super) fn refresh_name(world: &mut World, session: Session) {
     if let crate::ChatState::Open(open) = &mut chat.bypass_change_detection().state
         && open.id == session.id
     {
-        open.name = session.name;
+        std::sync::Arc::make_mut(open).name = session.name;
         chat.set_changed();
     }
 }

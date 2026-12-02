@@ -4,7 +4,7 @@ use agentelier_bridge_connection::{
 };
 use agentelier_ui_runtime::{AgentHost, AgentMessage};
 use bevy::prelude::*;
-use std::{collections::HashMap, io};
+use std::{collections::HashMap, io, sync::Arc};
 
 struct Active {
     assistant: String,
@@ -24,6 +24,7 @@ impl Finished {
             .turns
             .get_mut(self.turn)
             .unwrap_or_else(|| panic!("Missing turn {} in session {}", self.turn, session.id));
+        let turn = Arc::make_mut(turn);
         turn.assistant.clone_from(&self.assistant);
         turn.status.clone_from(&self.status);
     }
@@ -70,17 +71,16 @@ pub(super) fn retry_save(world: &mut World, id: SessionId) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn start(world: &mut World, session: Session) {
+pub(super) fn start(world: &mut World, session: Arc<Session>) {
     world
         .resource_mut::<crate::history::History>()
-        .record((&session).into());
+        .record(session.as_ref().into());
     let id = session.id;
     let turn = session
         .turns
         .len()
         .checked_sub(1)
         .unwrap_or_else(|| panic!("Accepted session {id} has no turns"));
-    *world.resource_mut::<Chat>() = Chat::opened(session.clone());
     match world.resource::<AgentHost>().reply(session) {
         Ok(operation) => {
             let previous = world.resource_mut::<Requests>().active.insert(
@@ -124,7 +124,7 @@ fn finish(
     if let ChatState::Open(session) = &mut chat.bypass_change_detection().state
         && session.id == id
     {
-        result.apply(session);
+        result.apply(Arc::make_mut(session));
         chat.set_changed();
     }
     if let Err(reason) = result.save(store, id) {

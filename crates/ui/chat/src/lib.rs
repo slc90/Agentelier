@@ -24,7 +24,11 @@ use agentelier_ui_runtime::{
 };
 use bevy::prelude::*;
 use bevy_widgetry::text_field::{WidgetryTextFieldHeadless, WidgetryTextFieldPlugin};
-use std::path::{Path, PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 pub use workspace::{chat_area, chat_sidebar};
 
 pub struct ChatPlugin(PathBuf);
@@ -58,7 +62,7 @@ enum ChatState {
         directory: Option<PathBuf>,
         selection: Option<ModelSelection>,
     },
-    Open(Session),
+    Open(Arc<Session>),
 }
 
 impl Default for ChatState {
@@ -74,7 +78,7 @@ impl Default for ChatState {
 impl Chat {
     fn opened(session: Session) -> Self {
         Self {
-            state: ChatState::Open(session),
+            state: ChatState::Open(Arc::new(session)),
             feedback: String::new(),
         }
     }
@@ -84,6 +88,34 @@ impl Chat {
             ChatState::Preparing { .. } => None,
             ChatState::Open(session) => Some(session),
         }
+    }
+
+    fn accept(&mut self, store: &SessionStore, user: String) -> io::Result<Arc<Session>> {
+        let snapshot = match &mut self.state {
+            ChatState::Open(session) => {
+                store.accept_next(Arc::make_mut(session), user)?;
+                Arc::clone(session)
+            }
+            ChatState::Preparing {
+                project_id,
+                directory,
+                selection,
+            } => {
+                let selection = selection
+                    .clone()
+                    .unwrap_or_else(|| panic!("Missing accepted model selection"));
+                let session = Arc::new(store.accept_first(
+                    *project_id,
+                    directory.clone(),
+                    selection,
+                    user,
+                )?);
+                self.state = ChatState::Open(Arc::clone(&session));
+                session
+            }
+        };
+        self.feedback.clear();
+        Ok(snapshot)
     }
 
     fn selection(&self) -> Option<&ModelSelection> {
@@ -257,20 +289,14 @@ fn submit(world: &mut World) -> bool {
         world.resource_mut::<Chat>().feedback = format!("无法保存上一轮回复：{error}");
         return false;
     }
-    let records = &world.resource::<Records>().sessions;
     let chat = world.resource::<Chat>();
+    if chat.selection().is_none() {
+        return false;
+    }
     let first = matches!(chat.state, ChatState::Preparing { .. });
-    let result = match &chat.state {
-        ChatState::Open(session) => records.accept_next(session.id, text),
-        ChatState::Preparing {
-            project_id,
-            selection: Some(selection),
-            directory,
-        } => records.accept_first(*project_id, directory.clone(), selection.clone(), text),
-        ChatState::Preparing {
-            selection: None, ..
-        } => return false,
-    };
+    let result = world.resource_scope(|world, mut chat: Mut<Chat>| {
+        chat.accept(&world.resource::<Records>().sessions, text)
+    });
     let session = match result {
         Ok(session) => session,
         Err(reason) => {
