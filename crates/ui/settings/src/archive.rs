@@ -1,7 +1,7 @@
 use crate::window::SettingsWindow;
 use agentelier_ui_runtime::{
     AgentHost,
-    archive::{ArchiveList, ArchiveQuery, ArchivedSession, ProjectId, SessionId},
+    archive::{ArchiveAction, ArchiveList, ArchiveQuery, ArchivedSession, ProjectId, SessionId},
     window::{FinishWindowClosing, WindowClosePhase, modal},
 };
 use bevy::{
@@ -18,7 +18,7 @@ use bevy_widgetry::{
     scroll_area::WidgetryScrollArea,
     text::WidgetryText,
     text_field::{WidgetryTextField, WidgetryTextFieldHeadless},
-    window::widgetry_window_target,
+    window::{WidgetryModalWindow, widgetry_window_target},
 };
 use std::collections::HashMap;
 use time::{OffsetDateTime, UtcOffset};
@@ -383,7 +383,8 @@ fn row(session: &ArchivedSession) -> impl Scene + use<> {
         Children [
             Text({title.clone()}) WidgetryText Node { flex_grow: 1.0, min_width: px(0) }--
             Text({date.clone()}) WidgetryText Node { flex_shrink: 0.0 }--
-            @actions::unarchive_button(row.0)
+            @actions::button(row.0, ArchiveAction::Unarchive)--
+            @actions::button(row.0, ArchiveAction::Delete)
         ]
     }
 }
@@ -409,6 +410,14 @@ fn native_close(
 
 fn close(world: &mut World, root: Entity) -> bool {
     if world.get::<Manager>(root).is_none() || world.get::<WindowClosePhase>(root).is_some() {
+        return false;
+    }
+    if let Some(window) = widgetry_window_target(world, root)
+        && world
+            .query::<&WidgetryModalWindow>()
+            .iter(world)
+            .any(|dialog| dialog.parent == window)
+    {
         return false;
     }
     world.entity_mut(root).insert(WindowClosePhase::Requested);

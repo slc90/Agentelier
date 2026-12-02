@@ -14,8 +14,11 @@ pub(super) struct Pending(HashSet<SessionId>);
 #[derive(Component)]
 pub(super) struct Feedback;
 
-#[derive(Component)]
-pub(super) struct Unarchive(pub(super) SessionId);
+#[derive(Component, Clone, Copy)]
+pub(super) struct ActionButton {
+    pub(super) id: SessionId,
+    pub(super) action: ArchiveAction,
+}
 
 pub(super) fn install(app: &mut App) {
     app.add_systems(Update, receive);
@@ -28,21 +31,25 @@ pub(super) fn feedback() -> impl Scene {
     }
 }
 
-pub(super) fn unarchive_button(id: SessionId) -> impl Scene {
+pub(super) fn button(id: SessionId, action: ArchiveAction) -> impl Scene {
+    let label = match action {
+        ArchiveAction::Unarchive => "取消归档",
+        ArchiveAction::Delete => "删除",
+    };
     bsn! {
-        template(move |_| Ok(Unarchive(id)))
+        template(move |_| Ok(ActionButton { id, action }))
         @WidgetryButton {
-            @children: {Some(Box::new(bsn_list! { Text("取消归档") WidgetryText }) as Box<dyn SceneList>)},
+            @children: {Some(Box::new(bsn_list! { Text(label) WidgetryText }) as Box<dyn SceneList>)},
         }
         Node { width: Val::Auto, flex_shrink: 0.0 }
-        on(|event: On<Activate>, buttons: Query<&Unarchive>, mut commands: Commands| {
-            let id = buttons.get(event.entity).unwrap_or_else(|reason| panic!("Missing unarchive target: {reason}")).0;
-            commands.queue(move |world: &mut World| { unarchive(world, id); });
+        on(|event: On<Activate>, buttons: Query<&ActionButton>, mut commands: Commands| {
+            let button = *buttons.get(event.entity).unwrap_or_else(|reason| panic!("Missing archive action target: {reason}"));
+            commands.queue(move |world: &mut World| { request(world, button.id, button.action); });
         })
     }
 }
 
-pub(super) fn unarchive(world: &mut World, id: SessionId) -> bool {
+pub(super) fn request(world: &mut World, id: SessionId, action: ArchiveAction) -> bool {
     if world.resource::<AgentHost>().is_closing()
         || !world.query::<&Row>().iter(world).any(|row| row.0 == id)
     {
@@ -63,11 +70,7 @@ pub(super) fn unarchive(world: &mut World, id: SessionId) -> bool {
         .unwrap_or_else(|reason| panic!("Missing archive feedback: {reason}"));
     text.0.clear();
     node.display = Display::None;
-    world.write_message(ArchiveRequest {
-        window,
-        id,
-        action: ArchiveAction::Unarchive,
-    });
+    world.write_message(ArchiveRequest { window, id, action });
     true
 }
 

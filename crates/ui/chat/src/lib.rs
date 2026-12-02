@@ -4,6 +4,8 @@ compile_error!("This application supports Windows x64 only");
 #[cfg(feature = "brp")]
 mod brp;
 mod composer;
+mod delete_dialog;
+mod deletion;
 mod directory;
 mod history;
 mod naming;
@@ -119,6 +121,7 @@ impl Plugin for ChatPlugin {
                     .after(AgentHostSystems),
             );
         composer::install(app);
+        delete_dialog::install(app);
         directory::install(app);
         history::install(app);
         reading::install(app);

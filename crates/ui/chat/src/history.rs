@@ -389,6 +389,15 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
     true
 }
 
+pub(super) fn forget(world: &mut World, id: SessionId) {
+    world
+        .resource_mut::<History>()
+        .entries
+        .retain(|entry| entry.id != id);
+    world.resource_mut::<SessionViews>().0.remove(&id);
+    world.resource_mut::<Unread>().0.remove(&id);
+}
+
 pub(super) fn rename(world: &mut World, id: SessionId, name: &str) -> std::io::Result<()> {
     let session = match world.resource::<Records>().sessions.rename(id, name) {
         Ok(session) => session,

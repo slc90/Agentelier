@@ -1,6 +1,6 @@
 use super::{Choice, Filter, Manager, Row, Selector};
 use agentelier_ui_runtime::{
-    archive::{ProjectId, SessionId},
+    archive::{ArchiveAction, ProjectId, SessionId},
     brp::{
         BrpEntity, BrpError, BrpRegistrationPlugin, Request, register_close_button,
         register_method, track_named_entities,
@@ -46,16 +46,20 @@ pub(super) fn install(app: &mut App) {
             },
         );
     app.add_observer(
-        |event: On<Insert<super::actions::Unarchive>>,
-         buttons: Query<&super::actions::Unarchive>,
+        |event: On<Insert<super::actions::ActionButton>>,
+         buttons: Query<&super::actions::ActionButton>,
          mut commands: Commands| {
-            let id = buttons
+            let button = buttons
                 .get(event.entity)
-                .unwrap_or_else(|reason| panic!("Missing archive restore button: {reason}"))
-                .0;
-            commands
-                .entity(event.entity)
-                .insert(BrpEntity::new(SCOPE, format!("session/{id}/unarchive")));
+                .unwrap_or_else(|reason| panic!("Missing archive action button: {reason}"));
+            let action = match button.action {
+                ArchiveAction::Unarchive => "unarchive",
+                ArchiveAction::Delete => "delete",
+            };
+            commands.entity(event.entity).insert(BrpEntity::new(
+                SCOPE,
+                format!("session/{}/{action}", button.id),
+            ));
         },
     );
     register_method(
@@ -63,7 +67,23 @@ pub(super) fn install(app: &mut App) {
         "settings_archive_unarchive",
         "Request restoring a visible archived session. Returns whether the request was submitted.",
         |In(params): Request<SessionParams>, world: &mut World| {
-            Ok(super::actions::unarchive(world, params?.id))
+            Ok(super::actions::request(
+                world,
+                params?.id,
+                ArchiveAction::Unarchive,
+            ))
+        },
+    );
+    register_method(
+        app,
+        "settings_archive_delete",
+        "Request deletion confirmation for a visible archived session. Returns whether the request was submitted.",
+        |In(params): Request<SessionParams>, world: &mut World| {
+            Ok(super::actions::request(
+                world,
+                params?.id,
+                ArchiveAction::Delete,
+            ))
         },
     );
     register_method(

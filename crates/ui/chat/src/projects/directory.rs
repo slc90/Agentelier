@@ -67,7 +67,11 @@ pub(super) fn install(app: &mut App) {
 
 pub(crate) fn editor_open(world: &mut World) -> bool {
     world
-        .query_filtered::<Entity, Or<(With<NameDialog>, With<DirectoryDialog>)>>()
+        .query_filtered::<Entity, Or<(
+            With<NameDialog>,
+            With<DirectoryDialog>,
+            With<crate::delete_dialog::DeleteDialog>,
+        )>>()
         .iter(world)
         .next()
         .is_some()

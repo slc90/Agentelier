@@ -166,6 +166,10 @@ impl SessionStore {
         Ok(entries)
     }
 
+    pub fn delete(&self, id: SessionId) -> io::Result<()> {
+        self.files.remove(id)
+    }
+
     pub fn accept_first(
         &self,
         project_id: Option<ProjectId>,

@@ -52,6 +52,10 @@ impl RecordFiles {
         Ok(())
     }
 
+    pub(super) fn remove(&self, id: Uuid) -> io::Result<()> {
+        fs::remove_file(self.path(id))
+    }
+
     fn path(&self, id: Uuid) -> PathBuf {
         self.0.join(format!("{id}.json"))
     }

@@ -19,10 +19,25 @@ fn handle_requests(
     mut results: MessageWriter<ArchiveResult>,
     records: Res<Records>,
     mut history: ResMut<History>,
+    mut commands: Commands,
 ) {
     for request in requests.read() {
         let id = request.id;
         let result = match request.action {
+            ArchiveAction::Delete => {
+                let root = request.window;
+                commands.queue(move |world: &mut World| {
+                    let result = bevy_widgetry::window::widgetry_window_target(world, root)
+                        .ok_or_else(|| "归档管理窗口已关闭。".to_owned())
+                        .and_then(|parent| crate::delete_dialog::open(world, id, parent));
+                    world.write_message(ArchiveResult {
+                        window: root,
+                        id,
+                        result,
+                    });
+                });
+                continue;
+            }
             ArchiveAction::Unarchive => match records.sessions.set_archived(id, false) {
                 Ok(summary) => {
                     history.record(summary);

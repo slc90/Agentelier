@@ -7,6 +7,7 @@ pub struct ArchiveQuery(pub Entity);
 #[derive(Clone, Copy)]
 pub enum ArchiveAction {
     Unarchive,
+    Delete,
 }
 
 #[derive(Message)]
