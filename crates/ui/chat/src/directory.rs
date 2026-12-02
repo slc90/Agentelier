@@ -1,7 +1,4 @@
-use crate::{
-    Chat, ChatState,
-    history::{flat_button, label},
-};
+use crate::{Chat, ChatState, history::flat_button};
 use agentelier_bridge_connection::ProjectStore;
 use agentelier_ui_runtime::{AgentHost, window::fixed_window};
 use bevy::{
@@ -16,10 +13,12 @@ use bevy_widgetry::{
         WidgetryFileDialogMode, WidgetryFileDialogResult, WidgetryFileDialogResultEvent,
         WidgetryFileDialogWindow,
     },
+    icon::WidgetryIcon,
     path_display::display_path,
     scene::spawn_scene,
     text::WidgetryText,
 };
+use bevy_widgetry_asset::BuiltinIcon;
 use std::path::PathBuf;
 
 #[derive(Resource, Default)]
@@ -87,8 +86,12 @@ pub(super) fn scene() -> impl Scene {
             template(|_| Ok(AccessibleLabel::new("选择工作目录")))
             on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { browse(world); }))--
             Name("ChatClearDirectory") template(|_| Ok(Clear))
-            @flat_button(JustifyContent::Center, bsn_list! { @label("×") })
-            Node { width: px(32), display: Display::None }
+            @flat_button(JustifyContent::Center, bsn_list! {
+                @WidgetryIcon { @path: {BuiltinIcon::WindowClose.path()}, @max_size: {Some(UVec2::splat(16))} }
+                Node { width: px(16), height: px(16), flex_shrink: 0.0 }
+                template(|_| Ok(Pickable::IGNORE))
+            })
+            Node { width: px(32), height: px(32), padding: UiRect::ZERO, display: Display::None }
             template(|_| Ok(AccessibleLabel::new("清除工作目录")))
             on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { clear(world); }))
         ]
