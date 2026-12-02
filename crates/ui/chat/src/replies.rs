@@ -73,7 +73,7 @@ pub(super) fn retry_save(world: &mut World, id: SessionId) -> io::Result<()> {
 pub(super) fn start(world: &mut World, session: Session) {
     world
         .resource_mut::<crate::history::History>()
-        .record(&session);
+        .record((&session).into());
     let id = session.id;
     let turn = session
         .turns

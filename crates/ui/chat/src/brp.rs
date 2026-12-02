@@ -50,13 +50,13 @@ pub(super) fn install(app: &mut App) {
     register_method(
         app,
         "chat_open",
-        "Open a stored chat by its session UUID.",
+        "Open an unarchived chat by its session UUID.",
         open,
     );
     register_method(
         app,
         "chat_sessions",
-        "List sessions by most recent chat time, including their project IDs.",
+        "List all session summaries by most recent chat time, including project IDs and archive status.",
         sessions,
     );
 }
@@ -67,11 +67,12 @@ struct OpenParams {
 }
 
 #[derive(Serialize, JsonSchema)]
-struct RecentSession {
+struct SessionView {
     id: String,
     project_id: Option<String>,
     title: String,
     name_source: &'static str,
+    archived: bool,
     updated_at: u64,
     waiting: bool,
     naming_operation_id: Option<u64>,
@@ -92,15 +93,16 @@ fn sessions(
     requests: Res<crate::replies::Requests>,
     naming: Res<crate::titles::NamingRequests>,
     unread: Res<crate::history::Unread>,
-) -> Result<Vec<RecentSession>, BrpError> {
+) -> Result<Vec<SessionView>, BrpError> {
     params?;
     Ok(history
         .entries
         .iter()
-        .map(|entry| RecentSession {
+        .map(|entry| SessionView {
             id: entry.id.to_string(),
             project_id: entry.project_id.map(|id| id.to_string()),
             title: entry.title.clone(),
+            archived: entry.archived,
             name_source: match entry.name_source {
                 agentelier_bridge_connection::NameSource::Temporary => "temporary",
                 agentelier_bridge_connection::NameSource::Manual => "manual",

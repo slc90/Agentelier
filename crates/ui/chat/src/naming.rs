@@ -87,7 +87,11 @@ impl NameDialog {
             }
             Self::RenameSession(id) => {
                 let history = world.resource::<crate::history::History>();
-                let Some(entry) = history.entries.iter().find(|entry| entry.id == id) else {
+                let Some(entry) = history
+                    .entries
+                    .iter()
+                    .find(|entry| entry.id == id && !entry.archived)
+                else {
                     return false;
                 };
                 entry.title.clone()

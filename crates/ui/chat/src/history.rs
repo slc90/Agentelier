@@ -71,15 +71,19 @@ struct Entry(SessionId);
 struct Selected(SessionId);
 
 impl History {
-    pub(super) fn project_unread(&self, id: ProjectId, unread: &Unread) -> bool {
+    fn visible_in(&self, project_id: Option<ProjectId>) -> impl Iterator<Item = &SessionSummary> {
         self.entries
             .iter()
-            .any(|entry| entry.project_id == Some(id) && unread.contains(entry.id))
+            .filter(move |entry| !entry.archived && entry.project_id == project_id)
     }
 
-    pub(super) fn record(&mut self, session: &Session) {
-        self.entries.retain(|entry| entry.id != session.id);
-        let entry = SessionSummary::from(session);
+    pub(super) fn project_unread(&self, id: ProjectId, unread: &Unread) -> bool {
+        self.visible_in(Some(id))
+            .any(|entry| unread.contains(entry.id))
+    }
+
+    pub(super) fn record(&mut self, entry: SessionSummary) {
+        self.entries.retain(|other| other.id != entry.id);
         let position = self
             .entries
             .partition_point(|other| other.newest_first() < entry.newest_first());
@@ -101,9 +105,9 @@ pub(super) fn install(app: &mut App) {
 }
 
 fn load_history(records: Res<Records>, mut history: ResMut<History>, mut chat: ResMut<Chat>) {
-    match records.sessions.recent() {
+    match records.sessions.summaries() {
         Ok(entries) => history.entries = entries,
-        Err(error) => chat.feedback = format!("无法读取最近会话：{error}"),
+        Err(error) => chat.feedback = format!("无法读取会话摘要：{error}"),
     }
 }
 
@@ -252,11 +256,7 @@ pub(super) fn populate(
             Group::Project(id) => Some(id),
         };
         commands.entity(root).despawn_children();
-        for entry in history
-            .entries
-            .iter()
-            .filter(|entry| entry.project_id == project_id)
-        {
+        for entry in history.visible_in(project_id) {
             let id = entry.id;
             let indicators = indicator::session(id);
             commands.spawn_scene_with_error_handler(bsn! {
@@ -347,6 +347,7 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
         return false;
     };
     let mut session = match world.resource::<Records>().sessions.load(id) {
+        Ok(session) if session.archived => return false,
         Ok(session) => session,
         Err(error) => {
             world.resource_mut::<Chat>().feedback = format!("无法打开会话 {id}：{error}");
@@ -401,7 +402,7 @@ pub(super) fn rename(world: &mut World, id: SessionId, name: &str) -> std::io::R
 }
 
 pub(super) fn refresh_name(world: &mut World, session: Session) {
-    world.resource_mut::<History>().record(&session);
+    world.resource_mut::<History>().record((&session).into());
     let mut chat = world.resource_mut::<Chat>();
     if let crate::ChatState::Open(open) = &mut chat.bypass_change_detection().state
         && open.id == session.id

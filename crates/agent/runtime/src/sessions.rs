@@ -4,8 +4,11 @@ use crate::{
     record_files::{RecordFiles, now},
 };
 use serde::{Deserialize, Serialize};
-use std::{cmp::Reverse, io, path::PathBuf};
+use std::{io, path::PathBuf};
 pub use uuid::Uuid as SessionId;
+
+mod summary;
+pub use summary::SessionSummary;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
@@ -13,6 +16,8 @@ pub struct Session {
     pub project_id: Option<ProjectId>,
     pub directory: Option<PathBuf>,
     pub name: Option<SessionName>,
+    #[serde(default)]
+    pub archived: bool,
     pub selection: ModelSelection,
     pub turns: Vec<Turn>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -152,10 +157,10 @@ impl SessionStore {
         Ok(session)
     }
 
-    pub fn recent(&self) -> io::Result<Vec<SessionSummary>> {
+    pub fn summaries(&self) -> io::Result<Vec<SessionSummary>> {
         let mut entries = Vec::new();
         for id in self.files.ids()? {
-            entries.push(SessionSummary::from(&self.load(id)?));
+            entries.push(SessionSummary::read(&self.files, id)?);
         }
         entries.sort_unstable_by_key(SessionSummary::newest_first);
         Ok(entries)
@@ -183,6 +188,7 @@ impl SessionStore {
             directory,
             selection,
             name: Some(SessionName::temporary(&user)),
+            archived: false,
             turns: vec![Turn::pending(user)],
             created_at: Some(accepted_at),
             updated_at: accepted_at,
@@ -238,38 +244,5 @@ impl SessionStore {
 
     pub fn save(&self, session: &Session) -> io::Result<()> {
         self.files.replace(session.id, session)
-    }
-}
-
-pub struct SessionSummary {
-    pub id: SessionId,
-    pub project_id: Option<ProjectId>,
-    pub title: String,
-    pub name_source: NameSource,
-    pub updated_at: u64,
-}
-
-impl SessionSummary {
-    pub fn newest_first(&self) -> Reverse<(u64, SessionId)> {
-        Reverse((self.updated_at, self.id))
-    }
-}
-
-impl From<&Session> for SessionSummary {
-    fn from(session: &Session) -> Self {
-        let name = session.name.clone().unwrap_or_else(|| {
-            let first = session
-                .turns
-                .first()
-                .unwrap_or_else(|| panic!("Session {} has no turns", session.id));
-            SessionName::temporary(&first.user)
-        });
-        Self {
-            id: session.id,
-            project_id: session.project_id,
-            title: name.text,
-            name_source: name.source,
-            updated_at: session.updated_at,
-        }
     }
 }
