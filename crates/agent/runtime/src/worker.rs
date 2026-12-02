@@ -29,6 +29,11 @@ pub enum WorkerCommand {
 }
 
 pub enum WorkerEvent {
+    ChatProgress {
+        session_id: SessionId,
+        operation_id: u64,
+        assistant: String,
+    },
     ChatFinished {
         session_id: SessionId,
         operation_id: u64,
@@ -239,17 +244,23 @@ fn dispatch(
             let shared = Arc::clone(shared);
             tasks.spawn_local(async move {
                 let before = shared.agent.account_state();
+                let mut assistant = String::new();
+                let report = |body: &str| deliver(WorkerEvent::ChatProgress {
+                    session_id: session.id,
+                    operation_id,
+                    assistant: body.to_owned(),
+                });
                 let result = tokio::select! {
                     () = shared.shutdown.cancelled() => return,
-                    result = shared.agent.reply(operation_id, &session) => result,
+                    result = shared.agent.reply(operation_id, &session, &mut assistant, report) => result,
                 };
                 let after = shared.agent.account_state();
                 if before != after {
                     deliver(WorkerEvent::AccountChanged(after));
                 }
-                let (assistant, status) = match result {
-                    Ok(assistant) => (assistant, ReplyStatus::Completed),
-                    Err(reason) => (String::new(), ReplyStatus::Failed(reason)),
+                let status = match result {
+                    Ok(()) => ReplyStatus::Completed,
+                    Err(reason) => ReplyStatus::Failed(reason),
                 };
                 deliver(WorkerEvent::ChatFinished {
                     session_id: session.id,

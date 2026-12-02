@@ -107,7 +107,12 @@ impl Plugin for ChatPlugin {
             })
             .add_systems(
                 Update,
-                (bind_footer, transcript::render).after(AgentHostSystems),
+                (
+                    bind_footer,
+                    transcript::render,
+                    transcript::show_progress.after(replies::receive),
+                )
+                    .after(AgentHostSystems),
             );
         composer::install(app);
         directory::install(app);

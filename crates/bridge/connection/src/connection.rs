@@ -2,14 +2,24 @@ use crate::{ConnectionEvent, DeliveryError, SubmitError, WakeFailed};
 use agentelier_agent_runtime::worker::{Worker, WorkerCommand};
 use agentelier_bridge_delivery::ResultQueue;
 use std::{
+    collections::HashMap,
     io,
     path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
 };
+
+enum Queued {
+    Event(ConnectionEvent),
+    Progress(u64),
+}
 
 pub struct Connection {
     worker: Option<Worker>,
-    results: ResultQueue<ConnectionEvent>,
+    results: ResultQueue<Queued>,
+    progress: Arc<Mutex<HashMap<u64, ConnectionEvent>>>,
     next_operation: AtomicU64,
 }
 
@@ -18,10 +28,26 @@ impl Connection {
         wake: impl Fn() -> Result<(), WakeFailed> + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let (results, deliver) = ResultQueue::channel(wake);
-        let worker = Worker::spawn(deliver)?;
+        let progress = Arc::new(Mutex::new(HashMap::new()));
+        let pending = Arc::clone(&progress);
+        let worker = Worker::spawn(move |event| {
+            if let ConnectionEvent::ChatProgress { operation_id, .. } = &event {
+                let id = *operation_id;
+                let previous = pending
+                    .lock()
+                    .unwrap_or_else(|_| panic!("Chat progress lock was poisoned"))
+                    .insert(id, event);
+                if previous.is_none() {
+                    deliver(Queued::Progress(id));
+                }
+            } else {
+                deliver(Queued::Event(event));
+            }
+        })?;
         Ok(Self {
             worker: Some(worker),
             results,
+            progress,
             next_operation: AtomicU64::new(1),
         })
     }
@@ -63,7 +89,15 @@ impl Connection {
     }
 
     pub fn try_receive(&self) -> Result<Option<ConnectionEvent>, DeliveryError> {
-        self.results.try_receive()
+        Ok(self.results.try_receive()?.map(|queued| match queued {
+            Queued::Event(event) => event,
+            Queued::Progress(id) => self
+                .progress
+                .lock()
+                .unwrap_or_else(|_| panic!("Chat progress lock was poisoned"))
+                .remove(&id)
+                .unwrap_or_else(|| panic!("Missing progress for chat operation {id}")),
+        }))
     }
 
     pub fn take_delivery_error(&self) -> Option<DeliveryError> {

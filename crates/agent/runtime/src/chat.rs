@@ -11,7 +11,9 @@ impl Agent {
         &self,
         operation_id: u64,
         session: &Session,
-    ) -> Result<String, String> {
+        assistant: &mut String,
+        mut report: impl FnMut(&str),
+    ) -> Result<(), String> {
         let selected = &session.selection;
         let tier = if selected.fast { "priority" } else { "default" };
         let mut input = Vec::new();
@@ -32,7 +34,7 @@ impl Agent {
             let request = client.post("https://chatgpt.com/backend-api/codex/responses")
                 .header(reqwest::header::ACCEPT, "text/event-stream").json(body);
             let response = service::send(service::authorize(request, credential)).await?;
-            read_reply(response, boundary).await
+            read_reply(response, boundary, assistant, &mut report).await
         }).await.map_err(service::request_error)
     }
 }
@@ -47,10 +49,11 @@ fn protocol(cause: impl Into<String>) -> ModelSendError<String> {
 async fn read_reply(
     mut response: Response,
     boundary: &mut OutputBoundary,
-) -> Result<String, ModelSendError<String>> {
+    text: &mut String,
+    report: &mut impl FnMut(&str),
+) -> Result<(), ModelSendError<String>> {
     let mut buffered = Vec::new();
     let mut data = String::new();
-    let mut text = String::new();
     while let Some(chunk) = response.chunk().await.map_err(service::transport_error)? {
         buffered.extend_from_slice(&chunk);
         let mut consumed = 0;
@@ -60,9 +63,8 @@ async fn read_reply(
             let line = std::str::from_utf8(bytes.strip_suffix(b"\r").unwrap_or(bytes))
                 .map_err(|error| protocol(error.to_string()))?;
             if line.is_empty() && !data.is_empty() {
-                if let Some(reply) = handle_event(data.trim_end_matches('\n'), &mut text, boundary)?
-                {
-                    return Ok(reply);
+                if handle_event(data.trim_end_matches('\n'), text, boundary, report)? {
+                    return Ok(());
                 }
                 data.clear();
             } else if let Some(value) = line.strip_prefix("data:") {
@@ -79,19 +81,22 @@ fn handle_event(
     data: &str,
     text: &mut String,
     boundary: &mut OutputBoundary,
-) -> Result<Option<String>, ModelSendError<String>> {
+    report: &mut impl FnMut(&str),
+) -> Result<bool, ModelSendError<String>> {
     if data == "[DONE]" {
         return Err(protocol("服务未返回模型完成事件"));
     }
     let value: Value = serde_json::from_str(data).map_err(|error| protocol(error.to_string()))?;
     match value["type"].as_str() {
         Some("response.output_text.delta" | "response.refusal.delta") => {
-            boundary.mark_started();
-            text.push_str(
-                value["delta"]
-                    .as_str()
-                    .ok_or_else(|| protocol("回复增量缺少文本"))?,
-            );
+            let delta = value["delta"]
+                .as_str()
+                .ok_or_else(|| protocol("回复增量缺少文本"))?;
+            if !delta.is_empty() {
+                boundary.mark_started();
+                text.push_str(delta);
+                report(text);
+            }
         }
         Some("response.completed") => {
             let mut parts = Vec::new();
@@ -107,15 +112,17 @@ fn handle_event(
                         }),
                 );
             }
-            let answer = if parts.is_empty() {
-                std::mem::take(text)
-            } else {
-                parts.join("\n")
-            };
-            if answer.is_empty() {
+            if !parts.is_empty() {
+                let final_text = parts.join("\n");
+                if final_text.is_empty() {
+                    return Err(protocol("模型完成事件中的回复正文为空"));
+                }
+                *text = final_text;
+            }
+            if text.is_empty() {
                 return Err(protocol("模型完成了请求，但未返回回复文本"));
             }
-            return Ok(Some(answer));
+            return Ok(true);
         }
         Some("response.failed" | "response.incomplete" | "error") => {
             let reason = [
@@ -134,5 +141,5 @@ fn handle_event(
         }
         _ => (),
     }
-    Ok(None)
+    Ok(false)
 }

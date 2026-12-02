@@ -7,6 +7,7 @@ use bevy::prelude::*;
 use std::{collections::HashMap, io};
 
 struct Active {
+    assistant: String,
     operation: u64,
     turn: usize,
 }
@@ -45,6 +46,13 @@ impl Requests {
         self.active.get(&id).map(|active| active.operation)
     }
 
+    pub(super) fn progress(&self, id: SessionId, turn: usize) -> Option<&str> {
+        self.active
+            .get(&id)
+            .filter(|active| active.turn == turn)
+            .map(|active| active.assistant.as_str())
+    }
+
     pub(super) fn contains(&self, id: SessionId) -> bool {
         self.active.contains_key(&id)
     }
@@ -71,10 +79,14 @@ pub(super) fn start(world: &mut World, session: Session) {
     *world.resource_mut::<Chat>() = Chat::opened(session.clone());
     match world.resource::<AgentHost>().reply(session) {
         Ok(operation) => {
-            let previous = world
-                .resource_mut::<Requests>()
-                .active
-                .insert(id, Active { operation, turn });
+            let previous = world.resource_mut::<Requests>().active.insert(
+                id,
+                Active {
+                    operation,
+                    turn,
+                    assistant: String::new(),
+                },
+            );
             assert!(previous.is_none(), "Concurrent requests for session {id}");
         }
         Err(reason) => {
@@ -124,6 +136,19 @@ pub(super) fn receive(
     mut chat: ResMut<Chat>,
 ) {
     for event in events.read() {
+        if let ConnectionEvent::ChatProgress {
+            session_id,
+            operation_id,
+            assistant,
+        } = &event.0
+        {
+            if let Some(active) = requests.active.get_mut(session_id)
+                && active.operation == *operation_id
+            {
+                active.assistant.clone_from(assistant);
+            }
+            continue;
+        }
         let ConnectionEvent::ChatFinished {
             session_id,
             operation_id,

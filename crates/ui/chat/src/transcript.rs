@@ -1,13 +1,51 @@
-use crate::Chat;
+use crate::{Chat, replies::Requests};
+use agentelier_bridge_connection::{ReplyStatus, SessionId};
 use bevy::prelude::*;
 use bevy_widgetry::{
     scene::WidgetrySceneCommandsExt, scroll_area::WidgetryScrollArea, text::WidgetryText,
 };
+use std::borrow::Cow;
 
 #[derive(Component)]
 pub(super) struct Transcript;
 #[derive(Component)]
 pub(super) struct Feedback;
+
+#[derive(Component)]
+pub(super) struct LiveReply(SessionId, usize);
+
+const WAITING: &str = "正在等待回复…";
+
+fn with_notice<'a>(assistant: &str, notice: &'a str) -> Cow<'a, str> {
+    if assistant.is_empty() {
+        Cow::Borrowed(notice)
+    } else {
+        Cow::Owned(format!("{assistant}\n{notice}"))
+    }
+}
+
+pub(super) fn show_progress(
+    requests: Res<Requests>,
+    replies: Query<(&LiveReply, &Children)>,
+    mut texts: Query<&mut Text>,
+) {
+    if !requests.is_changed() {
+        return;
+    }
+    for (live, children) in &replies {
+        if let Some(assistant) = requests
+            .progress(live.0, live.1)
+            .filter(|text| !text.is_empty())
+        {
+            let mut text = texts
+                .get_mut(children[0])
+                .unwrap_or_else(|reason| panic!("Missing streaming reply text: {reason}"));
+            if text.0 != assistant {
+                text.0 = assistant.to_owned();
+            }
+        }
+    }
+}
 
 pub(super) fn scene() -> impl Scene {
     bsn! {
@@ -36,20 +74,21 @@ pub(super) fn render(
                 commands
                     .spawn_scene_with_error_handler(bubble(&turn.user, true))
                     .insert(ChildOf(root));
-                use agentelier_bridge_connection::ReplyStatus;
+                let progress = requests.progress(session.id, index);
                 let answer = match &turn.status {
-                    ReplyStatus::Completed => &turn.assistant,
-                    ReplyStatus::Failed(reason) => reason,
-                    ReplyStatus::Pending
-                        if index + 1 == session.turns.len() && requests.contains(session.id) =>
-                    {
-                        "正在等待回复…"
-                    }
-                    ReplyStatus::Pending => "本轮回复已中断",
+                    ReplyStatus::Completed => Cow::Borrowed(turn.assistant.as_str()),
+                    ReplyStatus::Failed(reason) => with_notice(&turn.assistant, reason),
+                    ReplyStatus::Pending => Cow::Borrowed(match progress {
+                        Some("") => WAITING,
+                        Some(text) => text,
+                        None => "本轮回复已中断",
+                    }),
                 };
-                commands
-                    .spawn_scene_with_error_handler(bubble(answer, false))
-                    .insert(ChildOf(root));
+                let mut reply = commands.spawn_scene_with_error_handler(bubble(&answer, false));
+                reply.insert(ChildOf(root));
+                if progress.is_some() {
+                    reply.insert(LiveReply(session.id, index));
+                }
             }
         }
     }

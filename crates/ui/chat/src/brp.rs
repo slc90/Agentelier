@@ -115,6 +115,7 @@ struct View {
     turns: usize,
     waiting: bool,
     operation_id: Option<u64>,
+    assistant: Option<String>,
     reply: Option<Result<String, String>>,
     selection: Option<SelectionView>,
     draft: String,
@@ -146,6 +147,16 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
             world
                 .resource::<crate::replies::Requests>()
                 .contains(session.id)
+        }),
+        assistant: session.and_then(|s| {
+            let index = s.turns.len().checked_sub(1)?;
+            Some(
+                world
+                    .resource::<crate::replies::Requests>()
+                    .progress(s.id, index)
+                    .unwrap_or(&s.turns[index].assistant)
+                    .to_owned(),
+            )
         }),
         operation_id: session
             .and_then(|s| world.resource::<crate::replies::Requests>().operation(s.id)),
