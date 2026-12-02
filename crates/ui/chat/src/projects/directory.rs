@@ -23,6 +23,7 @@ use bevy_widgetry::{
     },
     path_display::display_path,
     scene::spawn_scene,
+    scroll_area::WidgetryScrollArea,
     text::WidgetryText,
     window::widgetry_window_target,
 };
@@ -32,7 +33,7 @@ use tracing::{error, info};
 #[cfg(feature = "brp")]
 mod brp;
 
-const WINDOW_SIZE: (u32, u32) = (520, 300);
+const WINDOW_SIZE: (u32, u32) = (520, 224);
 
 #[derive(Component)]
 struct DirectoryDialog {
@@ -42,10 +43,10 @@ struct DirectoryDialog {
     feedback: String,
 }
 
-#[derive(Component, FromTemplate)]
-struct Fields {
-    path: Entity,
-    feedback: Entity,
+#[derive(Component)]
+enum DirectoryText {
+    Path,
+    Feedback,
 }
 
 pub(super) fn install(app: &mut App) {
@@ -94,18 +95,25 @@ fn dialog(parent: Entity, project_id: ProjectId, pending: Option<PathBuf>) -> im
         Name("ProjectDirectoryDialog")
         template(move |_| Ok(DirectoryDialog { project_id, pending: pending.clone(), picker: None, feedback: String::new() }))
         @modal(parent, "设置工作目录", WINDOW_SIZE, bsn_list! {
-            Fields { path: #Path, feedback: #Feedback }
-            Node { width: percent(100), height: percent(100), flex_direction: FlexDirection::Column, padding: UiRect::all(px(20)), row_gap: px(8) }
+            Node { width: percent(100), height: percent(100), flex_direction: FlexDirection::Column, padding: UiRect::all(px(16)), row_gap: px(8) }
             Children [
-                Text("默认工作目录") WidgetryText--
-                #Path Name("ProjectDirectoryPath") Text("") WidgetryText TextLayout { linebreak: LineBreak::WordOrCharacter }
-                Node { flex_grow: 1.0, min_height: px(0), overflow: Overflow::clip() }--
-                Node { column_gap: px(8), flex_shrink: 0.0 }
-                Children [
-                    Name("ProjectDirectoryBrowse") @action_button("浏览", browse)--
-                    Name("ProjectDirectoryClear") @action_button("清除", clear)
-                ]--
-                #Feedback Name("ProjectDirectoryFeedback") Text("") WidgetryText TextLayout { linebreak: LineBreak::WordOrCharacter }--
+                @WidgetryScrollArea { @children: bsn_list! {
+                    Node { width: percent(100), flex_direction: FlexDirection::Column, flex_shrink: 0.0, row_gap: px(6) }
+                    Children [
+                        Text("默认工作目录") WidgetryText--
+                        Name("ProjectDirectoryPath") template(|_| Ok(DirectoryText::Path))
+                        Text("") WidgetryText TextLayout { linebreak: LineBreak::WordOrCharacter }--
+                        Node { column_gap: px(8) }
+                        Children [
+                            Name("ProjectDirectoryBrowse") @action_button("浏览", browse)--
+                            Name("ProjectDirectoryClear") @action_button("清除", clear)
+                        ]
+                    ]
+                } }
+                Node { flex_grow: 1.0, min_height: px(0) }--
+                Name("ProjectDirectoryFeedback") template(|_| Ok(DirectoryText::Feedback))
+                Text("") WidgetryText TextLayout { linebreak: LineBreak::WordOrCharacter }
+                Node { display: Display::None, flex_shrink: 0.0 }--
                 Node { justify_content: JustifyContent::End, column_gap: px(8), flex_shrink: 0.0 }
                 Children [
                     Name("ProjectDirectoryCancel") @action_button("取消", cancel)--
@@ -129,23 +137,29 @@ fn action_button(title: &'static str, action: fn(&mut World) -> bool) -> impl Sc
 
 fn display(
     dialogs: Query<&DirectoryDialog, Changed<DirectoryDialog>>,
-    forms: Query<&Fields>,
-    mut texts: Query<&mut Text>,
+    mut texts: Query<(&DirectoryText, &mut Text, &mut Node)>,
 ) {
     let Ok(dialog) = dialogs.single() else {
         return;
     };
-    let form = forms
-        .single()
-        .unwrap_or_else(|reason| panic!("Missing project directory controls: {reason}"));
-    let [mut path, mut feedback] = texts
-        .get_many_mut([form.path, form.feedback])
-        .unwrap_or_else(|reason| panic!("Missing project directory text: {reason}"));
-    path.0 = dialog
-        .pending
-        .as_deref()
-        .map_or_else(|| "未设置工作目录".into(), display_path);
-    feedback.0.clone_from(&dialog.feedback);
+    for (field, mut text, mut node) in &mut texts {
+        match field {
+            DirectoryText::Path => {
+                text.0 = dialog
+                    .pending
+                    .as_deref()
+                    .map_or_else(|| "未设置工作目录".into(), display_path);
+            }
+            DirectoryText::Feedback => {
+                text.0.clone_from(&dialog.feedback);
+                node.display = if dialog.feedback.is_empty() {
+                    Display::None
+                } else {
+                    Display::Flex
+                };
+            }
+        }
+    }
 }
 
 fn editable(world: &mut World) -> Option<Entity> {
