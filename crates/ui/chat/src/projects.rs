@@ -1,8 +1,8 @@
 use crate::{
     Records,
     history::{
-        CollapsedGroups, Group, GroupContent, flat_button, group_button, section_button,
-        sidebar_icon,
+        CollapsedGroups, Group, GroupContent, SIDEBAR_LEVEL_INDENT, group_button, section_button,
+        sidebar_action, sidebar_icon,
     },
 };
 use agentelier_bridge_connection::{Project, ProjectId};
@@ -118,15 +118,10 @@ pub(super) fn section(
 ) -> impl SceneList {
     let new_chat_icon = add_icon.clone();
     bsn_list! {
-        Node { width: percent(100), align_items: AlignItems::Center, column_gap: px(4) }
+        Name("ProjectsToggle") @section_button(Group::Projects, "项目")
         Children [
-            Name("ProjectsToggle") @section_button(Group::Projects, "项目")
-            Node { width: Val::Auto, flex_grow: 1.0 }--
-            Name("ProjectCreate") @flat_button(JustifyContent::Center, bsn_list! {
-                @sidebar_icon(add_icon, 16)
-            })
+            Name("ProjectCreate") @sidebar_action(add_icon)
             template(|_| Ok(AccessibleLabel::new("创建项目")))
-            Node { width: px(32), height: px(32), padding: UiRect::ZERO }
             on(crate::naming::open_clicked)
         ]--
         Name("ProjectList") template(move |_| Ok(Rows {
@@ -170,25 +165,21 @@ fn populate(
             let new_chat_label = format!("在「{}」中新建聊天", project.name);
             commands
                 .spawn_scene_with_error_handler(bsn! {
-                    Node { flex_direction: FlexDirection::Column, flex_shrink: 0.0, padding: UiRect::left(px(12)) }
+                    Node { flex_direction: FlexDirection::Column, flex_shrink: 0.0,
+                        padding: UiRect::left(px(SIDEBAR_LEVEL_INDENT)) }
                     Children [
-                        Node { width: percent(100), align_items: AlignItems::Center, column_gap: px(4) }
+                        @group_button(group, &project.name, icon)
                         Children [
-                            @group_button(group, &project.name, icon)
-                            Node { width: Val::Auto, flex_grow: 1.0, flex_shrink: 1.0 }--
                             @crate::history::indicator::project(id)--
                             @crate::row_menu::button(crate::row_menu::Target::Project(id), &project.name)--
-                            @flat_button(JustifyContent::Center, bsn_list! {
-                                @sidebar_icon(rows.add_icon.clone(), 16)
-                            })
+                            @sidebar_action(rows.add_icon.clone())
                             template(move |_| Ok(NewChat(id)))
                             template(move |_| Ok(AccessibleLabel::new(new_chat_label.clone())))
-                            Node { width: px(32), height: px(32), padding: UiRect::ZERO }
                             on(new_chat_clicked)
                         ]--
                         template(move |_| Ok(GroupContent(group)))
                         Node { flex_direction: FlexDirection::Column, flex_shrink: 0.0,
-                            row_gap: px(3), padding: UiRect::left(px(12)) }
+                            row_gap: px(3), padding: UiRect::left(px(SIDEBAR_LEVEL_INDENT)) }
                     ]
                 })
                 .insert(ChildOf(root));

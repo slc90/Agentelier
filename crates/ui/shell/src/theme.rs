@@ -1,5 +1,7 @@
 use bevy::prelude::*;
 use bevy_widgetry::{
+    button::{WidgetryButton, WidgetryButtonColorOverrides, WidgetryButtonStateColorOverrides},
+    text::{WidgetryTextColorOverrides, WidgetryTextStateColorOverrides},
     theme::{
         WIDGETRY_DARK_THEME, WidgetryButtonColors, WidgetryButtonStateColors,
         WidgetryCheckBoxColors, WidgetryCheckBoxInteractionColors, WidgetryCheckBoxStateColors,
@@ -46,6 +48,21 @@ const DANGER: Color = Color::srgb_u8(0x93, 0x42, 0x4A);
 const DANGER_HOVER: Color = Color::srgb_u8(0xA0, 0x47, 0x50);
 const DANGER_PRESSED: Color = Color::srgb_u8(0x77, 0x35, 0x3C);
 const DANGER_TEXT: Color = gray(0xFA);
+const DELETE_TEXT: Color = Color::srgb_u8(0xFF, 0x87, 0x91);
+
+pub fn delete_text_colors() -> WidgetryTextColorOverrides {
+    let state = WidgetryTextStateColorOverrides {
+        foreground: Some(DELETE_TEXT),
+    };
+    WidgetryTextColorOverrides {
+        normal: state.clone(),
+        disabled: state,
+    }
+}
+
+pub fn destructive_button_colors() -> WidgetryButtonColorOverrides {
+    button_color_overrides(secondary_button_colors(DELETE_TEXT, DELETE_TEXT))
+}
 
 const fn gray(value: u8) -> Color {
     Color::srgb_u8(value, value, value)
@@ -75,7 +92,7 @@ pub(super) fn main_window_colors() -> WidgetryWindowColorOverrides {
 fn app_theme() -> WidgetryTheme {
     let window = window_colors();
     let primary = filled_button(PRIMARY, PRIMARY_HOVER, PRIMARY_PRESSED, PRIMARY_TEXT);
-    let secondary = secondary_button();
+    let secondary = secondary_button_colors(TEXT, DISABLED_TEXT);
     let list_view = list_colors();
     let text_field = text_field_colors();
     let combo_box = combo_box_colors(list_view);
@@ -216,12 +233,36 @@ fn button_state(background: Color, border: Color, foreground: Color) -> Widgetry
     }
 }
 
-pub(super) fn secondary_button() -> WidgetryButtonColors {
+fn secondary_button_colors(foreground: Color, disabled_foreground: Color) -> WidgetryButtonColors {
     WidgetryButtonColors {
-        normal: button_state(CONTROL, CONTROL_BORDER, TEXT),
-        hovered: button_state(HOVER, CONTROL_BORDER, TEXT),
-        pressed: button_state(SELECTED, CONTROL_BORDER, TEXT),
-        disabled: button_state(DISABLED, DIVIDER, DISABLED_TEXT),
+        normal: button_state(CONTROL, CONTROL_BORDER, foreground),
+        hovered: button_state(HOVER, CONTROL_BORDER, foreground),
+        pressed: button_state(SELECTED, CONTROL_BORDER, foreground),
+        disabled: button_state(DISABLED, DIVIDER, disabled_foreground),
+    }
+}
+
+fn button_color_overrides(colors: WidgetryButtonColors) -> WidgetryButtonColorOverrides {
+    let state = |colors: WidgetryButtonStateColors| WidgetryButtonStateColorOverrides {
+        background: Some(colors.background),
+        border: Some(colors.border),
+        foreground: Some(colors.foreground),
+    };
+    WidgetryButtonColorOverrides {
+        normal: state(colors.normal),
+        hovered: state(colors.hovered),
+        pressed: state(colors.pressed),
+        disabled: state(colors.disabled),
+    }
+}
+
+pub fn secondary_button(children: impl SceneList + 'static) -> impl Scene {
+    let colors = button_color_overrides(secondary_button_colors(TEXT, DISABLED_TEXT));
+    bsn! {
+        @WidgetryButton {
+            @colors: colors,
+            @children: {Some(Box::new(children) as Box<dyn SceneList>)},
+        }
     }
 }
 

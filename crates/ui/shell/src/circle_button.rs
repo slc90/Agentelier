@@ -9,10 +9,8 @@ use bevy::{
     ui::{InteractionDisabled, UiSystems},
 };
 use bevy_widgetry::{
-    button::{WidgetryButton, WidgetryButtonColorOverrides, WidgetryButtonStateColorOverrides},
     disabled::WidgetryEffectiveDisabled,
     icon::{WidgetryIcon, WidgetryIconColorOverrides, WidgetryIconStateColorOverrides},
-    theme::WidgetryButtonStateColors,
 };
 
 const DIAMETER: f32 = 28.0;
@@ -37,23 +35,8 @@ pub(super) fn install(app: &mut App) {
 }
 
 pub fn button(children: impl SceneList + 'static) -> impl Scene {
-    let colors = theme::secondary_button();
-    let state = |colors: WidgetryButtonStateColors| WidgetryButtonStateColorOverrides {
-        background: Some(colors.background),
-        border: Some(colors.border),
-        foreground: Some(colors.foreground),
-    };
-    let colors = WidgetryButtonColorOverrides {
-        normal: state(colors.normal),
-        hovered: state(colors.hovered),
-        pressed: state(colors.pressed),
-        disabled: state(colors.disabled),
-    };
     bsn! {
-        @WidgetryButton {
-            @children: {Some(Box::new(children) as Box<dyn SceneList>)},
-            @colors: colors,
-        }
+        @theme::secondary_button(children)
         template(|_| Ok(CircleButton))
         template(|_| Ok(Outline::new(px(FOCUS_WIDTH), px(-FOCUS_WIDTH), Color::NONE)))
         TabIndex(TABBABLE)

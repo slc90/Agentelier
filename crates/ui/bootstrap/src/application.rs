@@ -1,6 +1,7 @@
 use crate::{main_window_visibility, system_tray, window_startup};
 use agentelier_ui_assets as assets;
 use agentelier_ui_login::{LoginUiPlugin, login_avatar, login_entry};
+use agentelier_ui_model_controls::ModelControlsPlugin;
 #[cfg(feature = "brp")]
 use agentelier_ui_runtime::brp::{
     BrpEntity, BrpRegistrationPlugin, register_close_button, track_named_entities,
@@ -112,6 +113,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             WidgetryWindowPlugin,
             AgentHostPlugin,
             LoginUiPlugin::new(&executable),
+            ModelControlsPlugin::new(assets::fast_icon(false), assets::fast_icon(true)),
             SettingsPlugin,
             agentelier_ui_chat::ChatPlugin::new(&executable),
         ))

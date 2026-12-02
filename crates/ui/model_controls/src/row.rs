@@ -1,6 +1,6 @@
 use crate::{fast, picker};
 use agentelier_ui_runtime::{ModelDirectory, ModelEdit, ModelSelection};
-use bevy::{prelude::*, ui::UiSystems};
+use bevy::{asset::AssetPath, prelude::*, scene::SceneScope, ui::UiSystems};
 use bevy_widgetry::{
     combo_box::WidgetryComboBoxAppExt, list_view::WidgetryListModel,
     scene::WidgetrySceneCommandsExt, text::WidgetryText, toggle_button::WidgetryToggleButtonPlugin,
@@ -26,7 +26,16 @@ pub fn model_controls(scope: &'static str) -> impl Scene {
     }
 }
 
-pub struct ModelControlsPlugin;
+pub struct ModelControlsPlugin(fast::Icons);
+
+impl ModelControlsPlugin {
+    pub fn new(fast_off: AssetPath<'static>, fast_on: AssetPath<'static>) -> Self {
+        Self(fast::Icons {
+            off: fast_off,
+            on: fast_on,
+        })
+    }
+}
 
 impl Plugin for ModelControlsPlugin {
     fn build(&self, app: &mut App) {
@@ -35,11 +44,19 @@ impl Plugin for ModelControlsPlugin {
         if !app.is_plugin_added::<WidgetryToggleButtonPlugin>() {
             app.add_plugins(WidgetryToggleButtonPlugin);
         }
-        app.add_systems(Update, build_rows).add_systems(
-            PostUpdate,
-            (sync_status, picker::sync, fast::sync, crate::readout::sync)
-                .before(UiSystems::Prepare),
-        );
+        app.insert_resource(self.0.clone())
+            .add_systems(Update, build_rows)
+            .add_systems(
+                PostUpdate,
+                (
+                    sync_status,
+                    picker::sync,
+                    fast::sync,
+                    fast::sync_icons,
+                    crate::readout::sync,
+                )
+                    .before(UiSystems::Prepare),
+            );
         #[cfg(feature = "brp")]
         picker::register_parts(app);
     }
@@ -51,11 +68,15 @@ struct Status(Entity);
 #[derive(Component)]
 struct Fields(Entity);
 
-fn build_rows(rows: Query<(Entity, &ModelControls), Added<ModelControls>>, mut commands: Commands) {
+fn build_rows(
+    rows: Query<(Entity, &ModelControls), Added<ModelControls>>,
+    icons: Res<fast::Icons>,
+    mut commands: Commands,
+) {
     for (row, controls) in &rows {
         let scope = controls.scope;
         commands
-            .spawn_scene_with_error_handler(crate::readout::scene(row, scope))
+            .spawn_scene_with_error_handler(crate::readout::scene(row, scope, &icons))
             .insert(ChildOf(row));
         let models = commands
             .spawn((WidgetryListModel::<String>::default(), ChildOf(row)))
@@ -63,6 +84,7 @@ fn build_rows(rows: Query<(Entity, &ModelControls), Added<ModelControls>>, mut c
         let efforts = commands
             .spawn((WidgetryListModel::<String>::default(), ChildOf(row)))
             .id();
+        let fast = fast::field(row, scope, &icons);
         commands
             .spawn_scene_with_error_handler(bsn! {
                 template(move |_| Ok(Status(row)))
@@ -78,7 +100,7 @@ fn build_rows(rows: Query<(Entity, &ModelControls), Added<ModelControls>>, mut c
                 Children [
                     @picker::field(row, scope, models, picker::Kind::Model)--
                     @picker::field(row, scope, efforts, picker::Kind::Effort)--
-                    @fast::field(row, scope)
+                    {SceneScope(fast)}
                 ]
             })
             .insert(ChildOf(row));

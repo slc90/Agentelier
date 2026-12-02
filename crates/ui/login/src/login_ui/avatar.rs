@@ -3,6 +3,7 @@ use agentelier_ui_runtime::{
     AgentHost, AgentHostSystems, AppConfig, AvatarSettings, ConfigFile,
     window::{FinishWindowClosing, WindowClosePhase, fixed_window, modal},
 };
+use agentelier_ui_shell::secondary_button;
 use bevy::{
     diagnostic::FrameCount,
     prelude::*,
@@ -186,7 +187,10 @@ fn popup(parent: Entity) -> impl Scene {
             }
             Children [
                 @face(Face::Popup, FACE_SIZE, "PopupAvatarImage")--
-                @button("AvatarChoose", "选择图片")
+                Name("AvatarChoose") @secondary_button(bsn_list! {
+                    Text("选择图片") WidgetryText template(|_| Ok(Pickable::IGNORE))
+                })
+                Node { min_height: px(34), padding: UiRect::horizontal(px(14)), align_items: AlignItems::Center }
                 template(|_| Ok(Control::Choose)) on(choose_pressed)--
                 @feedback("AvatarPopupFeedback", Feedback::Popup)
             ]

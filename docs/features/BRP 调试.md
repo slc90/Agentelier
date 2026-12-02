@@ -23,7 +23,7 @@
 | `session.rename` | 会话重命名窗口、预填名称的输入框、保存、取消、标题栏关闭按钮和失败原因 |
 | `project.directory` | 工作目录设置窗口、待保存路径、浏览、清除、保存、取消和失败原因 |
 | `project.directory.picker` | 项目文件夹选择窗口、地址栏、目录列表、导航、确认和取消 |
-| `settings` | 设置窗口、通用与聊天分类、归档管理按钮、缩放控件、下拉层、已绑定的选项和状态反馈 |
+| `settings` | 设置窗口、归档管理按钮、缩放控件、下拉层、已绑定的选项和状态反馈 |
 | `settings.archive` | 归档管理窗口、名称搜索框、项目筛选器、分组和会话行 |
 | `login.directory` | 登录目录选择器、路径和搜索输入框、目录内容、导航、状态和确认或取消入口 |
 | `login.authorization` | 浏览器授权窗口、状态、链接控件和复制入口 |
@@ -37,17 +37,17 @@
 
 会话行的操作按钮和重命名项位于 `chat` 作用域，键为 `session/<会话标识>/menu` 和 `session/<会话标识>/rename`。`agentelier/session_open_rename` 接收 `session_id` 并打开名称编辑框。`agentelier/session_confirm_rename` 保存当前输入，`agentelier/session_cancel_rename` 放弃修改。
 
-在项目行菜单中用 `project/<项目标识>/directory` 定位「设置工作目录」，也可以用 `agentelier/project_open_directory` 传入 `project_id` 打开。`agentelier/project_directory_state` 返回当前编辑状态。浏览、清除、保存和取消分别对应 `project_browse_directory`、`project_clear_directory`、`project_save_directory` 和 `project_cancel_directory`，均位于 `agentelier/` 下。进入项目新聊天后，`agentelier/chat_state` 的 `draft_directory` 返回准备时复制的路径，`chat` 下的 `draft.directory` 对应其显示文本。
+在项目行菜单中用 `project/<项目标识>/directory` 定位「设置工作目录」，也可以用 `agentelier/project_open_directory` 传入 `project_id` 打开。`agentelier/project_directory_state` 返回当前编辑状态。浏览、清除、保存和取消分别对应 `project_browse_directory`、`project_clear_directory`、`project_save_directory` 和 `project_cancel_directory`，均位于 `agentelier/` 下。进入项目新聊天后，`agentelier/chat_state` 的 `draft_directory` 返回准备时复制的路径，`chat` 下的 `draft.directory` 对应其显示文本。打开会话后用 `session.directory` 定位只读路径。
 
 `agentelier/chat_prepare` 可带 `project_id` 准备项目聊天，省略时准备独立聊天。`agentelier/chat_state` 返回当前项目归属、会话、输入和接纳错误。`agentelier/chat_submit` 发送输入框中的消息。`agentelier/chat_sessions` 按最近聊天时间倒序返回摘要，每条包含归属项目 ID、等待状态 `waiting` 和未读状态 `unread`。独立会话的 `project_id` 为 `null`。`chat_projects` 的每个项目用 `unread` 汇总其子会话的未读提示。
 
 在 `chat` 作用域中，`transcript.scroll` 对应聊天滚动区。用 `agentelier/chat_reading_position` 读取布局后的垂直偏移、最大偏移（逻辑像素）及是否跟随底部。
 
-在设置窗口点击 `category.chat` 和 `archives.manage` 打开归档管理。也可调用 `agentelier/settings_archive_open` 打开，再用 `agentelier/settings_archive_state` 查看当前筛选条件和可见会话。
+在设置窗口点击 `archives.manage` 打开归档管理。也可调用 `agentelier/settings_archive_open` 打开，再用 `agentelier/settings_archive_state` 查看当前筛选条件和可见会话。
 
 在 `settings.archive` 作用域点击 `session/<会话标识>/unarchive` 可取消该行归档。`agentelier/settings_archive_unarchive` 接受同一行的 `id`，写入错误显示在管理窗口的 `feedback` 中。
 
-用 `brp_list_agent_tools` 查看方法名、参数与返回值，再用 `brp_execute` 调用。例如 `agentelier/settings_open` 打开设置，`agentelier/settings_set_scale` 接收 `{"scale_factor":1.25}` 并保存缩放。缩放仅接受 `1.0`、`1.25`、`1.5` 和 `2.0`，值不合规时返回参数错误，保存失败时返回错误并保留原比例。
+用 `brp_list_agent_tools` 查看方法名、参数与返回值，再用 `brp_execute` 调用。例如 `agentelier/settings_open` 打开设置或请求激活现有窗口，`agentelier/settings_set_scale` 接收 `{"scale_factor":1.25}` 并保存缩放。缩放仅接受 `1.0`、`1.25`、`1.5` 和 `2.0`，值不合规时返回参数错误，保存失败时返回错误并保留原比例。
 
 登录方法使用同一套目录选择、浏览器授权和取消流程。`agentelier/login_state` 返回账号和流程状态。`agentelier/ui_focus` 返回当前 keyboard focus 对应的 Entity ID，`agentelier/agent_state` 返回后台 Agent 的生命周期状态。`agentelier/tray_status` 返回 Windows 托盘的初始化状态。`agentelier/app_close` 与托盘关机项共用正常退出请求，等待后台任务收尾后退出应用。
 

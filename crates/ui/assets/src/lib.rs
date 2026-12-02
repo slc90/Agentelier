@@ -23,6 +23,8 @@ pub fn install(app: &mut App) {
     embedded_asset!(app, "assets/navigation/add.svg");
     embedded_asset!(app, "assets/navigation/folder-open.svg");
     embedded_asset!(app, "assets/navigation/settings.svg");
+    embedded_asset!(app, "assets/model/fast-on.svg");
+    embedded_asset!(app, "assets/model/fast-off.svg");
 }
 
 pub fn main_window_background() -> AssetPath<'static> {
@@ -53,6 +55,15 @@ pub fn open_folder_icon() -> AssetPath<'static> {
 pub fn settings_gear() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/navigation/settings.svg"))
         .with_source("embedded")
+}
+
+pub fn fast_icon(enabled: bool) -> AssetPath<'static> {
+    let path = if enabled {
+        embedded_path!("assets/model/fast-on.svg")
+    } else {
+        embedded_path!("assets/model/fast-off.svg")
+    };
+    AssetPath::from_path_buf(path).with_source("embedded")
 }
 
 pub fn asset_plugin() -> AssetPlugin {

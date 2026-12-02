@@ -4,25 +4,25 @@ use agentelier_ui_runtime::{
     ALLOWED_SCALE_FACTORS, AgentHost, AppConfig, ConfigFile,
     window::{FIXED_WINDOW_CONTROLS, FinishWindowClosing, WindowClosePhase, fixed_window},
 };
+use agentelier_ui_shell::secondary_button;
 use bevy::{
     prelude::*,
     ui::UiSystems,
     ui_widgets::{Activate, ValueChange},
     window::{CursorSystems, MonitorSelection, WindowCloseRequested, WindowPosition},
+    winit::WINIT_WINDOWS,
 };
 use bevy_widgetry::{
-    button::WidgetryButton,
     combo_box::{WidgetryComboBox, WidgetryComboBoxAppExt, WidgetryComboBoxParts},
     list_view::{
         WidgetryListItemId, WidgetryListModel, WidgetryListViewItem, WidgetryListViewRenderer,
     },
-    scene::WidgetrySceneCommandsExt,
-    tabs::{WidgetryTab, WidgetryTabs, WidgetryTabsPlugin},
+    scene::spawn_scene,
     text::WidgetryText,
     theme::WidgetryTheme,
     ui_scale::WidgetryUiScale,
     window::{
-        WidgetryWindowBackground, WidgetryWindowTitle, owned_widgetry_window,
+        WidgetryModalWindow, WidgetryWindowBackground, WidgetryWindowTitle, owned_widgetry_window,
         widgetry_window_target,
     },
 };
@@ -64,9 +64,6 @@ struct ScaleFeedback;
 struct ScaleSelectionMark(f32);
 
 pub(super) fn install(app: &mut App) {
-    if !app.is_plugin_added::<WidgetryTabsPlugin>() {
-        app.add_plugins(WidgetryTabsPlugin);
-    }
     app.register_widgetry_combo_box::<f32>()
         .unwrap_or_else(|error| panic!("Could not register the UI scale combo box: {error}"));
     let mut model = WidgetryListModel::default();
@@ -105,24 +102,47 @@ pub(super) fn install(app: &mut App) {
     brp::install(app);
 }
 
-fn open_window(
-    _: On<OpenSettings>,
-    host: Res<AgentHost>,
-    mut settings: ResMut<SettingsUi>,
-    mut commands: Commands,
-) {
-    open_settings(&host, &mut settings, &mut commands);
+fn open_window(_: On<OpenSettings>, mut commands: Commands) {
+    commands.queue(|world: &mut World| {
+        open_settings(world);
+    });
 }
 
-fn open_settings(host: &AgentHost, settings: &mut SettingsUi, commands: &mut Commands) -> bool {
-    if settings.window.is_some() || host.is_closing() {
+fn open_settings(world: &mut World) -> bool {
+    if world.resource::<AgentHost>().is_closing() {
         return false;
     }
-    settings.window = Some(
-        commands
-            .spawn_scene_with_error_handler(window(settings.scales))
-            .id(),
-    );
+    let settings = world.resource::<SettingsUi>();
+    if let Some(root) = settings.window {
+        return focus_settings(world, root);
+    }
+    let root = spawn_scene(world, window(settings.scales))
+        .unwrap_or_else(|error| panic!("Cannot open Settings: {error}"));
+    world.resource_mut::<SettingsUi>().window = Some(root);
+    true
+}
+
+fn focus_settings(world: &mut World, root: Entity) -> bool {
+    if world.get::<WindowClosePhase>(root).is_some() {
+        return false;
+    }
+    let Some(mut target) = widgetry_window_target(world, root) else {
+        return false;
+    };
+    let mut modals =
+        world.query_filtered::<(Entity, &WidgetryModalWindow), Without<WindowClosePhase>>();
+    while let Some(child) = modals.iter(world).find_map(|(root, modal)| {
+        (modal.parent == target)
+            .then(|| widgetry_window_target(world, root))
+            .flatten()
+    }) {
+        target = child;
+    }
+    WINIT_WINDOWS.with_borrow(|windows| {
+        if let Some(window) = windows.get_window(target) {
+            window.focus_window();
+        }
+    });
     true
 }
 
@@ -145,47 +165,12 @@ fn window(scales: Entity) -> impl Scene {
                 Node { margin: UiRect::left(px(CONTENT_PADDING)) }
                 template(|_| Ok(Pickable::IGNORE))
             },
-            bsn_list! {
-                @WidgetryTabs { @children: {Some(Box::new(bsn_list! {
-                    @category("SettingsGeneralTab", "通用", general(scales))--
-                    @category("SettingsChatTab", "聊天", chat_settings())
-                }) as Box<dyn SceneList>)} }
-                Node { width: percent(100), height: percent(100) }
-            }
+            bsn_list! { @settings_content(scales) }
         )
     }
 }
 
-fn category(name: &'static str, label: &'static str, content: impl Scene + 'static) -> impl Scene {
-    bsn! {
-        Name(name)
-        @WidgetryTab {
-            @header: {Some(Box::new(bsn! {
-                template(move |_| Ok(AccessibleLabel::new(label)))
-                Children [Text(label) WidgetryText]
-            }) as Box<dyn Scene>)},
-            @content: {Some(Box::new(content) as Box<dyn Scene>)},
-        }
-    }
-}
-
-fn chat_settings() -> impl Scene {
-    bsn! {
-        Node { width: percent(100), padding: UiRect::all(px(CONTENT_PADDING)), align_items: AlignItems::Start }
-        Children [
-            Node { align_items: AlignItems::Center }
-            Children [
-                @row_label("已归档的聊天")--
-                Name("SettingsManageArchives")
-                @WidgetryButton { @children: {Some(Box::new(bsn_list! { Text("管理") WidgetryText }) as Box<dyn SceneList>)} }
-                template(|_| Ok(AccessibleLabel::new("管理已归档的聊天")))
-                on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { crate::archive::open(world); }))
-            ]
-        ]
-    }
-}
-
-fn general(scales: Entity) -> impl Scene {
+fn settings_content(scales: Entity) -> impl Scene {
     bsn! {
         Node {
             width: percent(100), height: percent(100), padding: UiRect::all(px(CONTENT_PADDING)),
@@ -220,7 +205,15 @@ fn general(scales: Entity) -> impl Scene {
             template(|_| Ok(ModelFeedback))
             Node { margin: UiRect::left(px(LABEL_WIDTH)) }
             Text("") WidgetryText
-            TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
+            TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }--
+            Node { align_items: AlignItems::Center }
+            Children [
+                @row_label("已归档的聊天")--
+                Name("SettingsManageArchives")
+                @secondary_button(bsn_list! { Text("管理") WidgetryText })
+                template(|_| Ok(AccessibleLabel::new("管理已归档的聊天")))
+                on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { crate::archive::open(world); }))
+            ]
         ]
     }
 }

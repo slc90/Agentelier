@@ -3,7 +3,6 @@ use agentelier_bridge_connection::ProjectStore;
 use agentelier_ui_runtime::{AgentHost, window::fixed_window};
 use bevy::{
     prelude::*,
-    ui::InteractionDisabled,
     ui_widgets::Activate,
     window::{MonitorSelection, PrimaryWindow, WindowPosition},
 };
@@ -21,6 +20,28 @@ use bevy_widgetry::{
 use bevy_widgetry_asset::BuiltinIcon;
 use std::path::PathBuf;
 
+const DIRECTORY_COLORS: [Color; 8] = [
+    Color::srgb_u8(0xce, 0xb9, 0xed),
+    Color::srgb_u8(0xb2, 0xd7, 0xb2),
+    Color::srgb_u8(0xad, 0xd4, 0xf4),
+    Color::srgb_u8(0xff, 0xcd, 0xa6),
+    Color::srgb_u8(0xf3, 0xb9, 0xd2),
+    Color::srgb_u8(0xf3, 0xda, 0xa1),
+    Color::srgb_u8(0x9e, 0xdd, 0xd7),
+    Color::srgb_u8(0xc3, 0xca, 0xf6),
+];
+
+pub(super) fn readout_color(previous: Option<Color>) -> Color {
+    loop {
+        let random = getrandom::u32()
+            .unwrap_or_else(|error| panic!("Cannot select a directory color: {error}"));
+        let color = DIRECTORY_COLORS[random as usize % DIRECTORY_COLORS.len()];
+        if Some(color) != previous {
+            return color;
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 struct DraftPicker(Option<Entity>);
 
@@ -28,10 +49,11 @@ struct DraftPicker(Option<Entity>);
 struct PathLabel;
 
 #[derive(Component)]
-struct Browse;
-
-#[derive(Component)]
-struct Clear;
+enum DirectoryControl {
+    Browse,
+    Clear,
+    Readout,
+}
 
 pub(super) fn install(app: &mut App) {
     app.init_resource::<DraftPicker>()
@@ -74,9 +96,9 @@ pub(super) fn install(app: &mut App) {
 
 pub(super) fn scene() -> impl Scene {
     bsn! {
-        Node { min_width: px(0), align_items: AlignItems::Center, column_gap: px(4), flex_shrink: 1.0 }
+        Node { min_width: px(0), align_items: AlignItems::Center, column_gap: px(4), overflow: Overflow::clip() }
         Children [
-            Name("ChatBrowseDirectory") template(|_| Ok(Browse))
+            Name("ChatBrowseDirectory") template(|_| Ok(DirectoryControl::Browse))
             @flat_button(JustifyContent::End, bsn_list! {
                 Name("ChatDraftDirectory") template(|_| Ok(PathLabel))
                 Text("未设置工作目录") WidgetryText
@@ -85,7 +107,7 @@ pub(super) fn scene() -> impl Scene {
             Node { min_width: px(0), width: Val::Auto, flex_shrink: 1.0 }
             template(|_| Ok(AccessibleLabel::new("选择工作目录")))
             on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { browse(world); }))--
-            Name("ChatClearDirectory") template(|_| Ok(Clear))
+            Name("ChatClearDirectory") template(|_| Ok(DirectoryControl::Clear))
             @flat_button(JustifyContent::Center, bsn_list! {
                 @WidgetryIcon { @path: {BuiltinIcon::WindowClose.path()}, @max_size: {Some(UVec2::splat(16))} }
                 Node { width: px(16), height: px(16), flex_shrink: 0.0 }
@@ -93,7 +115,12 @@ pub(super) fn scene() -> impl Scene {
             })
             Node { width: px(32), height: px(32), padding: UiRect::ZERO, display: Display::None }
             template(|_| Ok(AccessibleLabel::new("清除工作目录")))
-            on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { clear(world); }))
+            on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { clear(world); }))--
+            Name("ChatFixedDirectory") template(|_| Ok(DirectoryControl::Readout))
+            template(|_| Ok(PathLabel)) template(|_| Ok(Pickable::IGNORE))
+            Text("")
+            TextLayout { justify: bevy::text::Justify::Right, linebreak: bevy::text::LineBreak::NoWrap }
+            Node { min_width: px(0), display: Display::None }
         ]
     }
 }
@@ -101,9 +128,7 @@ pub(super) fn scene() -> impl Scene {
 fn display(
     chat: Res<Chat>,
     mut labels: Query<(Ref<PathLabel>, &mut Text)>,
-    browse: Query<(Entity, Has<InteractionDisabled>), With<Browse>>,
-    mut clears: Query<&mut Node, With<Clear>>,
-    mut commands: Commands,
+    mut controls: Query<(&DirectoryControl, &mut Node, Option<&mut TextColor>)>,
 ) {
     let (directory, read_only) = match &chat.state {
         ChatState::Preparing { directory, .. } => (directory, false),
@@ -116,20 +141,21 @@ fn display(
                 .map_or_else(|| "未设置工作目录".into(), display_path);
         }
     }
-    for (entity, disabled) in &browse {
-        if disabled != read_only {
-            if read_only {
-                commands.entity(entity).insert(InteractionDisabled);
-            } else {
-                commands.entity(entity).remove::<InteractionDisabled>();
-            }
+    for (control, mut node, color) in &mut controls {
+        let visible = match control {
+            DirectoryControl::Browse => !read_only,
+            DirectoryControl::Clear => !read_only && directory.is_some(),
+            DirectoryControl::Readout => read_only,
+        };
+        if let (DirectoryControl::Readout, true, Some(mut color)) = (control, visible, color) {
+            color.set_if_neq(TextColor(
+                chat.directory_color
+                    .unwrap_or_else(|| panic!("Missing session directory color")),
+            ));
         }
-    }
-    for mut clear in &mut clears {
-        clear
-            .reborrow()
+        node.reborrow()
             .map_unchanged(|node| &mut node.display)
-            .set_if_neq(if !read_only && directory.is_some() {
+            .set_if_neq(if visible {
                 Display::Flex
             } else {
                 Display::None

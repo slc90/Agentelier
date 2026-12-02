@@ -11,6 +11,7 @@ use background::WindowBackground;
 use bevy::{asset::AssetPath, prelude::*};
 
 pub use main_window::main_window;
+pub use theme::{delete_text_colors, destructive_button_colors, secondary_button};
 
 pub struct ShellPlugin;
 

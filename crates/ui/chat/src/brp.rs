@@ -18,6 +18,7 @@ pub(super) fn install(app: &mut App) {
             ("ChatTranscript", "transcript"),
             ("ChatModelFooter", "footer"),
             ("ChatDraftDirectory", "draft.directory"),
+            ("ChatFixedDirectory", "session.directory"),
             ("ChatFeedback", "feedback"),
             ("RecentChats", "recent.toggle"),
             ("RecentChatList", "recent.list"),

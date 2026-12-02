@@ -56,6 +56,7 @@ struct Chat {
     state: ChatState,
     cache: cache::SessionCache,
     feedback: String,
+    directory_color: Option<Color>,
 }
 
 enum ChatState {
@@ -81,6 +82,7 @@ impl Chat {
     fn open(&mut self, session: Arc<Session>) {
         self.state = ChatState::Open(session.id);
         self.cache.opened(session);
+        self.directory_color = Some(directory::readout_color(self.directory_color));
     }
 
     fn selected(&self, id: SessionId) -> &Session {

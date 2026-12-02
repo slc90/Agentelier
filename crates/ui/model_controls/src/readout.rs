@@ -3,7 +3,7 @@ use crate::{
     row::{ModelControls, address},
 };
 use agentelier_ui_runtime::ModelDirectory;
-use bevy::{prelude::*, text::FontWeight};
+use bevy::{prelude::*, scene::SceneScope};
 use bevy_widgetry::text::WidgetryText;
 
 #[derive(Component)]
@@ -15,7 +15,8 @@ pub(super) enum Value {
     Fast(Entity),
 }
 
-pub(super) fn scene(row: Entity, scope: &'static str) -> impl Scene {
+pub(super) fn scene(row: Entity, scope: &'static str, icons: &fast::Icons) -> impl Scene + use<> {
+    let icon = fast::icon(row, icons);
     bsn! {
         template(move |_| Ok(Readout(row)))
         Node { display: Display::None, align_items: AlignItems::Center, column_gap: px(12) }
@@ -26,10 +27,8 @@ pub(super) fn scene(row: Entity, scope: &'static str) -> impl Scene {
             Text("") WidgetryText--
             @address(scope, "model.fixed_fast") template(move |_| Ok(Value::Fast(row)))
             template(|_| Ok(AccessibleLabel::new("Fast")))
-            Node { width: px(66), min_height: px(32), align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center, border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(18)) }
-            template(|_| Ok(BorderColor::all(fast::OFF.border))) BackgroundColor({fast::OFF.background})
-            Children [ Text("Fast") ]
+            Node Pickable::IGNORE
+            Children [ {SceneScope(icon)} ]
         ]
     }
 }
@@ -38,10 +37,8 @@ pub(super) fn sync(
     directory: Res<ModelDirectory>,
     rows: Query<&ModelControls>,
     mut roots: Query<(&Readout, &mut Node)>,
-    values: Query<(Entity, &Value, Option<&Children>)>,
+    values: Query<(Entity, &Value)>,
     mut texts: Query<&mut Text>,
-    mut surfaces: Query<(&mut BackgroundColor, &mut BorderColor)>,
-    mut labels: Query<(&mut TextColor, &mut TextFont)>,
     accessible: Query<&AccessibleLabel>,
     mut commands: Commands,
 ) {
@@ -58,7 +55,7 @@ pub(super) fn sync(
                 Display::None
             });
     }
-    for (entity, kind, children) in &values {
+    for (entity, kind) in &values {
         let owner = match *kind {
             Value::Model(row) | Value::Effort(row) | Value::Fast(row) => row,
         };
@@ -92,23 +89,6 @@ pub(super) fn sync(
                     };
                     if label.0 != name {
                         commands.entity(entity).insert(AccessibleLabel::new(name));
-                    }
-                }
-                let colors = if selected.fast { fast::ON } else { fast::OFF };
-                let (mut bg, mut border) = surfaces
-                    .get_mut(entity)
-                    .unwrap_or_else(|e| panic!("Missing Fast readout surface: {e}"));
-                bg.set_if_neq(BackgroundColor(colors.background));
-                border.set_if_neq(BorderColor::all(colors.border));
-                for child in children.into_iter().flat_map(|children| children.iter()) {
-                    if let Ok((mut color, font)) = labels.get_mut(child) {
-                        color.set_if_neq(TextColor(colors.foreground));
-                        font.map_unchanged(|font| &mut font.weight)
-                            .set_if_neq(if selected.fast {
-                                FontWeight::BOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            });
                     }
                 }
             }

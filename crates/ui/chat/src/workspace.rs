@@ -1,8 +1,8 @@
 use crate::{Composer, Footer, edit_draft, prepare};
 use agentelier_ui_model_controls::model_controls;
+use agentelier_ui_shell::secondary_button;
 use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{
-    button::WidgetryButton,
     text::WidgetryText,
     text_field::{AutoSize, WidgetryTextField},
 };
@@ -15,7 +15,7 @@ pub fn chat_sidebar(
         Name("ChatSidebar") Node { width: percent(100), height: percent(100), flex_direction: FlexDirection::Column, padding: UiRect::all(px(12)), row_gap: px(8) }
         Children [
             Name("NewChat")
-            @WidgetryButton { @children: {Some(Box::new(bsn_list! { Text("新聊天") WidgetryText }) as Box<dyn SceneList>)} }
+            @secondary_button(bsn_list! { Text("新聊天") WidgetryText })
             template(|_| Ok(AccessibleLabel::new("新聊天")))
             on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { prepare(world, None); }))--
             @crate::history::sidebar(crate::projects::section(add_icon, open_folder))

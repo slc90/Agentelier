@@ -8,6 +8,7 @@ use agentelier_ui_runtime::{
     AgentHost,
     window::{FinishWindowClosing, WindowClosePhase, modal},
 };
+use agentelier_ui_shell::destructive_button_colors;
 use bevy::{
     prelude::*,
     text::LineBreak,
@@ -122,6 +123,7 @@ fn dialog(parent: Entity, target: DeleteDialog, title: &'static str, prompt: Str
                     Node { width: Val::Auto }
                     on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { cancel(world); }))--
                     Name("DeleteConfirm") @WidgetryButton {
+                        @colors: {destructive_button_colors()},
                         @children: {Some(Box::new(bsn_list! { @label("永久删除") }) as Box<dyn SceneList>)}
                     }
                     on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { confirm(world); }))

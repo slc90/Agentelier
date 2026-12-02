@@ -14,6 +14,7 @@ brp = ["agentelier_ui_runtime/brp", "dep:schemars", "dep:serde"]
 agentelier_bridge_connection = { path = "../../bridge/connection" }
 agentelier_ui_assets = { path = "../assets" }
 agentelier_ui_runtime = { path = "../runtime" }
+agentelier_ui_shell = { path = "../shell" }
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = [
   "button",

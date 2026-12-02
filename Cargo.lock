@@ -160,6 +160,7 @@ dependencies = [
  "agentelier_ui_assets",
  "agentelier_ui_chat",
  "agentelier_ui_login",
+ "agentelier_ui_model_controls",
  "agentelier_ui_runtime",
  "agentelier_ui_settings",
  "agentelier_ui_shell",
@@ -177,9 +178,11 @@ dependencies = [
  "agentelier_bridge_connection",
  "agentelier_ui_model_controls",
  "agentelier_ui_runtime",
+ "agentelier_ui_shell",
  "bevy",
  "bevy_widgetry",
  "bevy_widgetry_asset",
+ "getrandom",
  "schemars",
  "serde",
  "tracing",
@@ -192,6 +195,7 @@ dependencies = [
  "agentelier_bridge_connection",
  "agentelier_ui_assets",
  "agentelier_ui_runtime",
+ "agentelier_ui_shell",
  "bevy",
  "bevy_widgetry",
  "image",
@@ -235,6 +239,7 @@ version = "0.1.0"
 dependencies = [
  "agentelier_ui_model_controls",
  "agentelier_ui_runtime",
+ "agentelier_ui_shell",
  "bevy",
  "bevy_widgetry",
  "schemars",
@@ -1992,7 +1997,6 @@ dependencies = [
  "bevy_widgetry_path_display",
  "bevy_widgetry_scroll_area",
  "bevy_widgetry_slider",
- "bevy_widgetry_tabs",
  "bevy_widgetry_text_field",
  "bevy_widgetry_theme",
  "bevy_widgetry_toggle_button",
@@ -2211,19 +2215,6 @@ dependencies = [
  "bevy_widgetry_core",
  "bevy_widgetry_diagnostics",
  "bevy_widgetry_internal_log",
- "bevy_widgetry_theme",
-]
-
-[[package]]
-name = "bevy_widgetry_tabs"
-version = "0.1.0"
-source = "git+https://github.com/slc90/bevy_widgetry#20d508b662b9a0443634f72e985ab32231fe0912"
-dependencies = [
- "bevy",
- "bevy_widgetry_core",
- "bevy_widgetry_diagnostics",
- "bevy_widgetry_internal_log",
- "bevy_widgetry_scroll_area",
  "bevy_widgetry_theme",
 ]
 

@@ -1,5 +1,10 @@
-use crate::{history::label, naming::NameDialog, projects::directory};
+use crate::{
+    history::{ACTION_HOVER, label},
+    naming::NameDialog,
+    projects::directory,
+};
 use agentelier_bridge_connection::{ProjectId, SessionId};
+use agentelier_ui_shell::delete_text_colors;
 use bevy::{
     input_focus::{
         FocusCause, InputFocus, IsFocused, IsFocusedHelper,
@@ -14,7 +19,7 @@ use bevy::{
         popover::{Popover, PopoverAlign, PopoverPlacement, PopoverPlugin, PopoverSide},
     },
 };
-use bevy_widgetry::scene::WidgetrySceneCommandsExt;
+use bevy_widgetry::{scene::WidgetrySceneCommandsExt, text::WidgetryText};
 
 #[derive(Clone, Copy)]
 pub(super) enum Target {
@@ -56,7 +61,8 @@ pub(super) fn button(target: Target, name: &str) -> impl Scene + use<> {
         template(move |_| Ok(AccessibleLabel::new(accessible.clone())))
         template(move |_| Ok(Control::Button(target)))
         Node { width: px(32), height: px(32), flex_shrink: 0.0,
-            align_items: AlignItems::Center, justify_content: JustifyContent::Center }
+            align_items: AlignItems::Center, justify_content: JustifyContent::Center,
+            border_radius: BorderRadius::all(px(4)) }
         Children [ @label("…") ]
         on(menu_event)
     }
@@ -125,11 +131,19 @@ fn popup_menu(target: Target, nav: NavAction) -> impl Scene {
 }
 
 fn item(control: Control, title: &'static str) -> impl Scene {
+    let text_colors = if matches!(control, Control::Delete(_)) {
+        delete_text_colors()
+    } else {
+        Default::default()
+    };
     bsn! {
         MenuItem TabIndex(0) Hovered BackgroundColor
         template(move |_| Ok(control)) template(move |_| Ok(AccessibleLabel::new(title)))
         Node { min_height: px(32), align_items: AlignItems::Center, padding: UiRect::horizontal(px(8)) }
-        Children [ @label(title) ]
+        Children [
+            Text(title) @WidgetryText { @colors: text_colors }
+            TextLayout { linebreak: bevy::text::LineBreak::NoWrap } Pickable::IGNORE
+        ]
         on(activate)
     }
 }
@@ -185,16 +199,18 @@ fn reveal_session_buttons(
 
 fn highlight(
     focus: Res<InputFocus>,
-    mut controls: Query<(Entity, &Hovered, &mut BackgroundColor), With<Control>>,
+    mut controls: Query<(Entity, &Control, &Hovered, &mut BackgroundColor)>,
 ) {
-    for (entity, hovered, mut color) in &mut controls {
-        color.set_if_neq(BackgroundColor(
-            if hovered.0 || focus.get() == Some(entity) {
-                Color::srgb_u8(48, 48, 48)
-            } else {
-                Color::NONE
-            },
-        ));
+    for (entity, control, hovered, mut color) in &mut controls {
+        let background = if hovered.get() || focus.get() == Some(entity) {
+            match control {
+                Control::Button(_) => ACTION_HOVER,
+                _ => Color::srgb_u8(48, 48, 48),
+            }
+        } else {
+            Color::NONE
+        };
+        color.set_if_neq(BackgroundColor(background));
     }
 }
 

@@ -30,8 +30,6 @@ pub(super) fn install(app: &mut App) {
         SCOPE,
         &[
             ("SettingsWindow", "window.root"),
-            ("SettingsGeneralTab", "category.general"),
-            ("SettingsChatTab", "category.chat"),
             ("SettingsManageArchives", "archives.manage"),
             ("SettingsScaleSelector", "scale.selector"),
             ("SettingsScaleFeedback", "scale.feedback"),
@@ -42,7 +40,7 @@ pub(super) fn install(app: &mut App) {
     register_method(
         app,
         "settings_open",
-        "Open the Settings window. Returns whether it was opened.",
+        "Open Settings or request focus for its existing window. Returns whether the request was accepted.",
         open,
     );
     register_method(
@@ -145,14 +143,9 @@ fn track_scale_options(
     }
 }
 
-fn open(
-    In(params): Request,
-    host: Res<AgentHost>,
-    mut settings: ResMut<SettingsUi>,
-    mut commands: Commands,
-) -> Result<bool, BrpError> {
+fn open(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
     params?;
-    Ok(open_settings(&host, &mut settings, &mut commands))
+    Ok(open_settings(world))
 }
 
 fn edit_model(

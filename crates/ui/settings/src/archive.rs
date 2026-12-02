@@ -4,6 +4,7 @@ use agentelier_ui_runtime::{
     archive::{ArchiveAction, ArchiveList, ArchiveQuery, ArchivedSession, ProjectId, SessionId},
     window::{FinishWindowClosing, WindowClosePhase, modal},
 };
+use agentelier_ui_shell::secondary_button;
 use bevy::{
     prelude::*,
     text::EditableText,
@@ -11,7 +12,6 @@ use bevy::{
     window::{CursorSystems, WindowCloseRequested},
 };
 use bevy_widgetry::{
-    button::WidgetryButton,
     combo_box::{WidgetryComboBox, WidgetryComboBoxAppExt},
     list_view::{WidgetryListItemId, WidgetryListModel, WidgetryListViewRenderer},
     scene::{WidgetrySceneCommandsExt, spawn_scene},
@@ -26,6 +26,10 @@ use time::{OffsetDateTime, UtcOffset};
 mod actions;
 #[cfg(feature = "brp")]
 mod brp;
+mod project_option;
+
+const WINDOW_SIZE: (u32, u32) = (960, 600);
+const PROJECT_FILTER_WIDTH: f32 = 280.0;
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 enum Filter {
@@ -61,6 +65,10 @@ pub(super) fn install(app: &mut App) {
     app.register_widgetry_combo_box::<Choice>()
         .unwrap_or_else(|reason| panic!("Cannot register archive project selector: {reason}"))
         .add_systems(Update, (receive, search, render).chain())
+        .add_systems(
+            PostUpdate,
+            project_option::fit.after(bevy::ui::UiSystems::Layout),
+        )
         .add_systems(
             Last,
             native_close
@@ -107,7 +115,7 @@ fn dialog(parent: Entity, model: Entity) -> impl Scene {
         Name("ArchiveManager")
         template(move |_| Ok(Manager { model, data: None, search: String::new(), filter: Filter::All }))
         template(|_| Ok(actions::Pending::default()))
-        @modal(parent, "已归档的聊天", (720, 500), bsn_list! {
+        @modal(parent, "已归档的聊天", WINDOW_SIZE, bsn_list! {
             Node { width: percent(100), height: percent(100), flex_direction: FlexDirection::Column,
                 padding: UiRect::all(px(16)), row_gap: px(12) }
             Children [
@@ -122,15 +130,10 @@ fn dialog(parent: Entity, model: Entity) -> impl Scene {
                     template(|_| Ok(AccessibleLabel::new("按项目筛选")))
                     @WidgetryComboBox::<Choice> {
                         @source: model,
-                        @renderer: {WidgetryListViewRenderer::new(|choice: &Choice| {
-                            let label = choice.1.clone();
-                            bsn_list! { Text({label.clone()}) WidgetryText }
-                        })},
+                        @renderer: {WidgetryListViewRenderer::new(project_option::scene)},
                     }
-                    Node { width: px(194) } on(change_project)--
-                    Name("ArchiveClearFilters") @WidgetryButton {
-                        @children: {Some(Box::new(bsn_list! { Text("清除筛选") WidgetryText }) as Box<dyn SceneList>)},
-                    }
+                    Node { width: px(PROJECT_FILTER_WIDTH), flex_shrink: 0.0 } on(change_project)--
+                    Name("ArchiveClearFilters") @secondary_button(bsn_list! { Text("清除筛选") WidgetryText })
                     Node { width: Val::Auto }
                     on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { clear_filters(world); }))
                 ]--
@@ -146,7 +149,10 @@ fn dialog(parent: Entity, model: Entity) -> impl Scene {
     }
 }
 
-fn project_labels(data: &ArchiveList) -> impl Iterator<Item = (ProjectId, String)> {
+fn project_labels(
+    data: &ArchiveList,
+    number_duplicate: fn(&str, usize) -> String,
+) -> impl Iterator<Item = (ProjectId, String)> {
     let mut names = HashMap::new();
     for project in &data.projects {
         names.entry(project.name.as_str()).or_insert((0, 0)).0 += 1;
@@ -157,7 +163,7 @@ fn project_labels(data: &ArchiveList) -> impl Iterator<Item = (ProjectId, String
             .unwrap_or_else(|| panic!("Missing archive project name count"));
         *ordinal += 1;
         let name = if *count > 1 {
-            format!("{}（{}）", project.name, ordinal)
+            number_duplicate(&project.name, *ordinal)
         } else {
             project.name.clone()
         };
@@ -170,7 +176,8 @@ fn choices(data: &ArchiveList) -> Vec<Choice> {
         Choice(Filter::All, "所有项目".into()),
         Choice(Filter::Independent, "独立会话".into()),
     ];
-    choices.extend(project_labels(data).map(|(id, label)| Choice(Filter::Project(id), label)));
+    let projects = project_labels(data, |name, ordinal| format!("（{ordinal}）{name}"));
+    choices.extend(projects.map(|(id, label)| Choice(Filter::Project(id), label)));
     choices
 }
 
@@ -304,7 +311,7 @@ impl Manager {
                 groups.entry(session.project_id).or_default().push(session);
             }
         }
-        let projects = project_labels(data)
+        let projects = project_labels(data, |name, ordinal| format!("{name}（{ordinal}）"))
             .map(|(id, name)| (Some(id), name))
             .chain(std::iter::once((None, "独立会话".into())));
         projects

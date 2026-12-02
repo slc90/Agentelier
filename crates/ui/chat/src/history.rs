@@ -22,6 +22,12 @@ use std::{
 mod archive_list;
 pub(super) mod indicator;
 
+pub(super) const SIDEBAR_LEVEL_INDENT: f32 = 12.0;
+pub(super) const ACTION_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
+const ACTION_PRESSED: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
+const ROW_HOVER: Color = Color::srgb_u8(48, 48, 48);
+const ROW_PRESSED: Color = Color::srgb_u8(60, 60, 60);
+
 #[derive(Default, Resource)]
 pub(super) struct Unread(HashSet<SessionId>);
 
@@ -77,9 +83,6 @@ struct Chevron(Group);
 
 #[derive(Component)]
 struct Entry(SessionId);
-
-#[derive(Component)]
-struct Selected(SessionId);
 
 impl History {
     fn visible_in(&self, project_id: Option<ProjectId>) -> impl Iterator<Item = &SessionSummary> {
@@ -137,7 +140,8 @@ pub(super) fn sidebar(projects: impl SceneList) -> impl Scene {
                 {projects}--
                 Name("RecentChats") @section_button(Group::Recent, "最近")--
                 Name("RecentChatList") template(|_| Ok(GroupContent(Group::Recent)))
-                Node { width: percent(100), flex_direction: FlexDirection::Column, row_gap: px(3), flex_shrink: 0.0 }
+                Node { width: percent(100), flex_direction: FlexDirection::Column, row_gap: px(3),
+                    flex_shrink: 0.0, padding: UiRect::left(px(2.0 * SIDEBAR_LEVEL_INDENT)) }
             ]
         } }
         Node { width: percent(100), flex_grow: 1.0, min_height: px(0) }
@@ -161,7 +165,7 @@ pub(super) fn group_button<Icon: SceneList + 'static>(
 ) -> impl Scene + use<Icon> {
     let title = title.to_owned();
     bsn! {
-        @flat_button(JustifyContent::Start, bsn_list! {
+        @sidebar_row(bsn_list! {
             {icon}--
             @label(&title)
         })
@@ -235,17 +239,22 @@ pub(super) fn flat_button(
     alignment: JustifyContent,
     children: impl SceneList + 'static,
 ) -> impl Scene {
-    let state = |background| WidgetryButtonStateColorOverrides {
-        background: Some(background),
-        border: Some(Color::NONE),
-        foreground: Some(Color::srgb_u8(230, 230, 230)),
-    };
-    let colors = WidgetryButtonColorOverrides {
-        normal: state(Color::NONE),
-        hovered: state(Color::srgb_u8(48, 48, 48)),
-        pressed: state(Color::srgb_u8(60, 60, 60)),
-        ..default()
-    };
+    flat_button_scene(alignment, children, row_colors(false))
+}
+
+pub(super) fn sidebar_action(path: AssetPath<'static>) -> impl Scene {
+    let colors = flat_colors(Color::NONE, ACTION_HOVER, ACTION_PRESSED);
+    bsn! {
+        @flat_button_scene(JustifyContent::Center, bsn_list! { @sidebar_icon(path, 16) }, colors)
+        Node { width: px(32), height: px(32), padding: UiRect::ZERO }
+    }
+}
+
+fn flat_button_scene(
+    alignment: JustifyContent,
+    children: impl SceneList + 'static,
+    colors: WidgetryButtonColorOverrides,
+) -> impl Scene {
     bsn! {
         @WidgetryButton {
             @colors: colors,
@@ -255,6 +264,42 @@ pub(super) fn flat_button(
             @children: {Some(Box::new(children) as Box<dyn SceneList>)},
         }
         Node { width: percent(100), min_width: px(0), flex_shrink: 0.0, overflow: Overflow::clip() }
+    }
+}
+
+fn row_colors(selected: bool) -> WidgetryButtonColorOverrides {
+    if selected {
+        flat_colors(
+            Color::srgb_u8(0x4e, 0x65, 0x54),
+            Color::srgb_u8(0x59, 0x70, 0x5e),
+            Color::srgb_u8(0x65, 0x7c, 0x6a),
+        )
+    } else {
+        flat_colors(Color::NONE, ROW_HOVER, ROW_PRESSED)
+    }
+}
+
+fn flat_colors(normal: Color, hovered: Color, pressed: Color) -> WidgetryButtonColorOverrides {
+    let state = |background| WidgetryButtonStateColorOverrides {
+        background: Some(background),
+        border: Some(Color::NONE),
+        foreground: Some(Color::srgb_u8(230, 230, 230)),
+    };
+    WidgetryButtonColorOverrides {
+        normal: state(normal),
+        hovered: state(hovered),
+        pressed: state(pressed),
+        ..default()
+    }
+}
+
+fn sidebar_row(content: impl SceneList + 'static) -> impl Scene {
+    bsn! {
+        @flat_button(JustifyContent::Start, content)
+        Node {
+            min_height: px(36), align_items: AlignItems::Center, column_gap: px(4),
+            padding: UiRect { left: px(12), right: px(6), top: px(1), bottom: px(1) },
+        }
     }
 }
 
@@ -276,27 +321,21 @@ pub(super) fn populate(
         for entry in history.visible_in(project_id) {
             let id = entry.id;
             let indicators = indicator::session(id);
-            commands.spawn_scene_with_error_handler(bsn! {
-                bevy::picking::hover::Hovered
-                Node { width: percent(100), align_items: AlignItems::Center, flex_shrink: 0.0 }
-                Children [
-                    @flat_button(JustifyContent::Start, bsn_list! {
+            commands
+                .spawn_scene_with_error_handler(bsn! {
+                    @sidebar_row(bsn_list! {
                         @label(&entry.title)
                         Node { min_width: px(0), flex_grow: 1.0, overflow: Overflow::clip() }--
                         {indicators}
                     })
-                    Node { width: Val::Auto, flex_grow: 1.0, flex_shrink: 1.0 }
                     template(move |_| Ok(Entry(id)))
                     on(open_clicked)
                     Children [
-                        template(move |_| Ok(Selected(id))) template(|_| Ok(Pickable::IGNORE))
-                        Node { position_type: PositionType::Absolute, width: px(2), left: px(2), top: px(5), bottom: px(5) }
-                        BackgroundColor
-                    ]--
-                    @crate::row_menu::button(crate::row_menu::Target::Session(id), &entry.title)
-                    template(|_| Ok(Visibility::Hidden))
-                ]
-            }).insert(ChildOf(root));
+                        @crate::row_menu::button(crate::row_menu::Target::Session(id), &entry.title)
+                        template(|_| Ok(Visibility::Hidden))
+                    ]
+                })
+                .insert(ChildOf(root));
         }
     }
 }
@@ -314,15 +353,20 @@ fn register_entry(event: On<Insert<Entry>>, entries: Query<&Entry>, mut commands
         ));
 }
 
-fn highlight(chat: Res<Chat>, mut items: Query<(&Selected, &mut BackgroundColor)>) {
-    for (entry, mut color) in &mut items {
-        let active = chat.session().is_some_and(|session| session.id == entry.0);
-        color.set_if_neq(BackgroundColor(if active {
-            Color::WHITE
-        } else {
-            Color::NONE
-        }));
+fn highlight(
+    chat: Res<Chat>,
+    rows: Query<(Entity, Ref<Entry>)>,
+    mut previous: Local<Option<SessionId>>,
+    mut commands: Commands,
+) {
+    let selected = chat.session().map(|session| session.id);
+    for (entity, entry) in &rows {
+        let active = selected == Some(entry.0);
+        if (entry.is_added() && active) || active != (*previous == Some(entry.0)) {
+            WidgetryButtonColorOverrides::set(&mut commands, entity, row_colors(active));
+        }
     }
+    *previous = selected;
 }
 
 fn open_clicked(event: On<Activate>, entries: Query<&Entry>, mut commands: Commands) {
