@@ -1,9 +1,8 @@
-use super::{create, directory};
-use crate::history::label;
-use agentelier_bridge_connection::ProjectId;
+use crate::{history::label, naming::NameDialog, projects::directory};
+use agentelier_bridge_connection::{ProjectId, SessionId};
 use bevy::{
     input_focus::{
-        FocusCause, InputFocus,
+        FocusCause, InputFocus, IsFocused, IsFocusedHelper,
         tab_navigation::{NavAction, TabIndex},
     },
     picking::hover::Hovered,
@@ -17,10 +16,16 @@ use bevy::{
 };
 use bevy_widgetry::scene::WidgetrySceneCommandsExt;
 
+#[derive(Clone, Copy)]
+pub(super) enum Target {
+    Project(ProjectId),
+    Session(SessionId),
+}
+
 #[derive(Clone, Copy, Component)]
 enum Control {
-    Button(ProjectId),
-    Rename(ProjectId),
+    Button(Target),
+    Rename(Target),
     Directory(ProjectId),
 }
 
@@ -34,17 +39,20 @@ pub(super) fn install(app: &mut App) {
     if !app.is_plugin_added::<PopoverPlugin>() {
         app.add_plugins(PopoverPlugin);
     }
-    app.add_systems(Update, highlight);
+    app.add_systems(Update, (highlight, reveal_session_buttons));
     #[cfg(feature = "brp")]
     app.add_observer(register_control);
 }
 
-pub(super) fn button(id: ProjectId, name: &str) -> impl Scene + use<> {
-    let accessible = format!("「{name}」的项目操作");
+pub(super) fn button(target: Target, name: &str) -> impl Scene + use<> {
+    let accessible = match target {
+        Target::Project(_) => format!("「{name}」的项目操作"),
+        Target::Session(_) => format!("「{name}」的会话操作"),
+    };
     bsn! {
         MenuButton TabIndex(0) Hovered BackgroundColor
         template(move |_| Ok(AccessibleLabel::new(accessible.clone())))
-        template(move |_| Ok(Control::Button(id)))
+        template(move |_| Ok(Control::Button(target)))
         Node { width: px(32), height: px(32), flex_shrink: 0.0,
             align_items: AlignItems::Center, justify_content: JustifyContent::Center }
         Children [ @label("…") ]
@@ -60,11 +68,11 @@ fn menu_event(
     mut commands: Commands,
 ) {
     let anchor = event.source;
-    let (Control::Button(id), children) = controls
+    let (Control::Button(target), children) = controls
         .get(anchor)
-        .unwrap_or_else(|error| panic!("Missing project menu button: {error}"))
+        .unwrap_or_else(|error| panic!("Missing row menu button: {error}"))
     else {
-        unreachable!("Project menu event reached a menu item");
+        unreachable!("Row menu event reached a menu item");
     };
     let popup = children.iter().find(|entity| popups.contains(*entity));
     event.propagate(false);
@@ -82,11 +90,18 @@ fn menu_event(
         _ => return,
     };
     commands
-        .spawn_scene_with_error_handler(popup_menu(*id, nav))
+        .spawn_scene_with_error_handler(popup_menu(*target, nav))
         .insert(ChildOf(anchor));
 }
 
-fn popup_menu(id: ProjectId, nav: NavAction) -> impl Scene {
+fn popup_menu(target: Target, nav: NavAction) -> impl Scene {
+    let items = match target {
+        Target::Project(id) => vec![
+            item(Control::Rename(target), "重命名项目"),
+            item(Control::Directory(id), "设置工作目录"),
+        ],
+        Target::Session(_) => vec![item(Control::Rename(target), "重命名")],
+    };
     bsn! {
         MenuPopup template(move |_| Ok(MenuFocusState::Opening(nav)))
         GlobalZIndex(1) OverrideClip
@@ -98,10 +113,7 @@ fn popup_menu(id: ProjectId, nav: NavAction) -> impl Scene {
             padding: UiRect::all(px(4)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(5)) }
         BackgroundColor(Color::srgb_u8(37, 37, 37))
         template(|_| Ok(BorderColor::all(Color::srgb_u8(65, 65, 65))))
-        Children [
-            @item(Control::Rename(id), "重命名项目")--
-            @item(Control::Directory(id), "设置工作目录")
-        ]
+        Children [ {items} ]
     }
 }
 
@@ -118,16 +130,44 @@ fn item(control: Control, title: &'static str) -> impl Scene {
 fn activate(event: On<Activate>, controls: Query<&Control>, mut commands: Commands) {
     let control = *controls
         .get(event.entity)
-        .unwrap_or_else(|error| panic!("Missing project menu action: {error}"));
+        .unwrap_or_else(|error| panic!("Missing row menu action: {error}"));
     commands.queue(move |world: &mut World| match control {
-        Control::Rename(id) => {
-            create::open_rename(world, id);
+        Control::Rename(Target::Project(id)) => {
+            NameDialog::RenameProject(id).open(world);
+        }
+        Control::Rename(Target::Session(id)) => {
+            NameDialog::RenameSession(id).open(world);
         }
         Control::Directory(id) => {
             directory::open(world, id);
         }
         Control::Button(_) => unreachable!("Menu action expected"),
     });
+}
+
+fn reveal_session_buttons(
+    focus: IsFocusedHelper,
+    rows: Query<&Hovered>,
+    popups: Query<(), With<MenuPopup>>,
+    mut buttons: Query<(&Control, &ChildOf, &Children, &mut Visibility), With<MenuButton>>,
+) {
+    for (control, parent, children, mut visibility) in &mut buttons {
+        if !matches!(control, Control::Button(Target::Session(_))) {
+            continue;
+        }
+        let row = parent.parent();
+        let hovered = rows
+            .get(row)
+            .unwrap_or_else(|reason| panic!("Missing session row hover: {reason}"));
+        let shown = hovered.get()
+            || focus.is_focus_within_visible(row)
+            || children.iter().any(|child| popups.contains(child));
+        visibility.set_if_neq(if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
 }
 
 fn highlight(
@@ -149,10 +189,12 @@ fn highlight(
 fn register_control(event: On<Insert<Control>>, controls: Query<&Control>, mut commands: Commands) {
     let control = controls
         .get(event.entity)
-        .unwrap_or_else(|error| panic!("Missing project menu control: {error}"));
+        .unwrap_or_else(|error| panic!("Missing row menu control: {error}"));
     let key = match control {
-        Control::Button(id) => format!("project/{id}/menu"),
-        Control::Rename(id) => format!("project/{id}/rename"),
+        Control::Button(Target::Project(id)) => format!("project/{id}/menu"),
+        Control::Button(Target::Session(id)) => format!("session/{id}/menu"),
+        Control::Rename(Target::Project(id)) => format!("project/{id}/rename"),
+        Control::Rename(Target::Session(id)) => format!("session/{id}/rename"),
         Control::Directory(id) => format!("project/{id}/directory"),
     };
     commands

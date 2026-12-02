@@ -1,18 +1,12 @@
-use super::{NewChat, Projects, create};
+use super::{NewChat, Projects};
 use crate::history::{CollapsedGroups, Group, GroupContent};
-use agentelier_bridge_connection::ProjectId;
 use agentelier_ui_runtime::brp::{
-    BrpEntity, BrpError, BrpRegistrationPlugin, Request, register_close_button, register_method,
-    track_named_entities,
+    BrpEntity, BrpError, BrpRegistrationPlugin, Request, register_method, track_named_entities,
 };
 use bevy::prelude::*;
-use bevy_widgetry::window::widgetry_window_target;
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::path::PathBuf;
-
-const CREATE: &str = "project.create";
-const RENAME: &str = "project.rename";
 
 pub(super) fn install(app: &mut App) {
     if !app.is_plugin_added::<BrpRegistrationPlugin>() {
@@ -29,73 +23,14 @@ pub(super) fn install(app: &mut App) {
             ("ProjectCreate", "projects.create"),
         ],
     );
-    track_named_entities(
-        app,
-        CREATE,
-        &[
-            ("ProjectCreateDialog", "window.root"),
-            ("ProjectName", "name"),
-            ("ProjectCreateConfirm", "confirm"),
-            ("ProjectCreateCancel", "cancel"),
-            ("ProjectCreateFeedback", "feedback"),
-        ],
-    );
-    track_named_entities(
-        app,
-        RENAME,
-        &[
-            ("ProjectRenameDialog", "window.root"),
-            ("ProjectRenameName", "name"),
-            ("ProjectRenameConfirm", "confirm"),
-            ("ProjectRenameCancel", "cancel"),
-            ("ProjectRenameFeedback", "feedback"),
-        ],
-    );
     app.add_observer(track_project)
         .add_observer(track_new_chat)
-        .add_observer(track_sessions)
-        .add_systems(Last, track_dialog);
+        .add_observer(track_sessions);
     register_method(
         app,
         "chat_projects",
         "List projects in sidebar order with their directories and expansion state.",
         list,
-    );
-    register_method(
-        app,
-        "project_open_create",
-        "Open the project creation dialog.",
-        open,
-    );
-    register_method(
-        app,
-        "project_confirm_create",
-        "Create a project using the open dialog's name. Returns whether it was saved.",
-        confirm::<false>,
-    );
-    register_method(
-        app,
-        "project_cancel_create",
-        "Discard the open project name and close the dialog.",
-        cancel::<false>,
-    );
-    register_method(
-        app,
-        "project_open_rename",
-        "Edit the current name of the specified project.",
-        open_rename,
-    );
-    register_method(
-        app,
-        "project_confirm_rename",
-        "Save the edited project name.",
-        confirm::<true>,
-    );
-    register_method(
-        app,
-        "project_cancel_rename",
-        "Discard the edited name and close the rename dialog.",
-        cancel::<true>,
     );
 }
 
@@ -126,26 +61,6 @@ fn track_sessions(
         commands
             .entity(event.entity)
             .insert(BrpEntity::new("chat", format!("project/{id}/sessions")));
-    }
-}
-
-fn track_dialog(
-    roots: Query<(Entity, &create::ProjectDialog), Added<create::ProjectDialog>>,
-    mut commands: Commands,
-) {
-    for (root, dialog) in &roots {
-        let scope = match dialog {
-            create::ProjectDialog::Create => CREATE,
-            create::ProjectDialog::Rename(_) => RENAME,
-        };
-        commands.queue(move |world: &mut World| {
-            let native = widgetry_window_target(world, root)
-                .unwrap_or_else(|| panic!("Missing project dialog window"));
-            world
-                .entity_mut(native)
-                .insert(BrpEntity::new(scope, "window.native"));
-            register_close_button(world, root, scope);
-        });
     }
 }
 
@@ -188,41 +103,4 @@ fn list(
             })
             .collect(),
     })
-}
-
-fn open(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
-    params?;
-    Ok(create::open(world))
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-struct RenameParams {
-    #[schemars(with = "String")]
-    project_id: ProjectId,
-}
-
-fn open_rename(In(params): Request<RenameParams>, world: &mut World) -> Result<bool, BrpError> {
-    Ok(create::open_rename(world, params?.project_id))
-}
-
-fn dialog_matches(world: &mut World, rename: bool) -> bool {
-    create::active_dialog(world)
-        .is_some_and(|(_, mode)| matches!(mode, create::ProjectDialog::Rename(_)) == rename)
-}
-
-fn confirm<const RENAME_DIALOG: bool>(
-    In(params): Request,
-    world: &mut World,
-) -> Result<bool, BrpError> {
-    params?;
-    Ok(dialog_matches(world, RENAME_DIALOG) && create::confirm(world))
-}
-
-fn cancel<const RENAME_DIALOG: bool>(
-    In(params): Request,
-    world: &mut World,
-) -> Result<bool, BrpError> {
-    params?;
-    Ok(dialog_matches(world, RENAME_DIALOG) && create::cancel(world))
 }

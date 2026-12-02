@@ -12,11 +12,40 @@ pub struct Session {
     pub id: SessionId,
     pub project_id: Option<ProjectId>,
     pub directory: Option<PathBuf>,
+    pub name: Option<SessionName>,
     pub selection: ModelSelection,
     pub turns: Vec<Turn>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<u64>,
     pub updated_at: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SessionName {
+    pub text: String,
+    pub source: NameSource,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum NameSource {
+    Temporary,
+    Manual,
+    Model,
+}
+
+impl SessionName {
+    fn temporary(user: &str) -> Self {
+        const TITLE_CHARACTERS: usize = 40;
+        Self {
+            text: user
+                .trim()
+                .chars()
+                .take(TITLE_CHARACTERS)
+                .map(|c| if c.is_whitespace() { ' ' } else { c })
+                .collect(),
+            source: NameSource::Temporary,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -153,6 +182,7 @@ impl SessionStore {
             project_id,
             directory,
             selection,
+            name: Some(SessionName::temporary(&user)),
             turns: vec![Turn::pending(user)],
             created_at: Some(accepted_at),
             updated_at: accepted_at,
@@ -170,6 +200,22 @@ impl SessionStore {
         Ok(next)
     }
 
+    pub fn rename(&self, id: SessionId, name: &str) -> io::Result<Session> {
+        if name.trim().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "会话名称不能为空",
+            ));
+        }
+        let mut session = self.load(id)?;
+        session.name = Some(SessionName {
+            text: name.to_owned(),
+            source: NameSource::Manual,
+        });
+        self.save(&session)?;
+        Ok(session)
+    }
+
     pub fn save(&self, session: &Session) -> io::Result<()> {
         self.files.replace(session.id, session)
     }
@@ -179,6 +225,7 @@ pub struct SessionSummary {
     pub id: SessionId,
     pub project_id: Option<ProjectId>,
     pub title: String,
+    pub name_source: NameSource,
     pub updated_at: u64,
 }
 
@@ -190,21 +237,18 @@ impl SessionSummary {
 
 impl From<&Session> for SessionSummary {
     fn from(session: &Session) -> Self {
-        let first = session
-            .turns
-            .first()
-            .unwrap_or_else(|| panic!("Session {} has no turns", session.id));
-        let title = first
-            .user
-            .trim()
-            .chars()
-            .take(40)
-            .map(|c| if c.is_whitespace() { ' ' } else { c })
-            .collect();
+        let name = session.name.clone().unwrap_or_else(|| {
+            let first = session
+                .turns
+                .first()
+                .unwrap_or_else(|| panic!("Session {} has no turns", session.id));
+            SessionName::temporary(&first.user)
+        });
         Self {
             id: session.id,
             project_id: session.project_id,
-            title,
+            title: name.text,
+            name_source: name.source,
             updated_at: session.updated_at,
         }
     }

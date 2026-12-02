@@ -88,6 +88,8 @@ impl History {
 }
 
 pub(super) fn install(app: &mut App) {
+    #[cfg(feature = "brp")]
+    app.add_observer(register_entry);
     indicator::install(app);
     app.init_resource::<Unread>()
         .init_resource::<History>()
@@ -257,28 +259,42 @@ pub(super) fn populate(
         {
             let id = entry.id;
             let indicators = indicator::session(id);
-            let mut button = commands.spawn_scene_with_error_handler(bsn! {
-                @flat_button(JustifyContent::Start, bsn_list! {
-                    @label(&entry.title)
-                    Node { min_width: px(0), flex_grow: 1.0, overflow: Overflow::clip() }--
-                    {indicators}
-                })
-                template(move |_| Ok(Entry(id)))
-                on(open_clicked)
+            commands.spawn_scene_with_error_handler(bsn! {
+                bevy::picking::hover::Hovered
+                Node { width: percent(100), align_items: AlignItems::Center, flex_shrink: 0.0 }
                 Children [
-                    template(move |_| Ok(Selected(id))) template(|_| Ok(Pickable::IGNORE))
-                    Node { position_type: PositionType::Absolute, width: px(2), left: px(2), top: px(5), bottom: px(5) }
-                    BackgroundColor
+                    @flat_button(JustifyContent::Start, bsn_list! {
+                        @label(&entry.title)
+                        Node { min_width: px(0), flex_grow: 1.0, overflow: Overflow::clip() }--
+                        {indicators}
+                    })
+                    Node { width: Val::Auto, flex_grow: 1.0, flex_shrink: 1.0 }
+                    template(move |_| Ok(Entry(id)))
+                    on(open_clicked)
+                    Children [
+                        template(move |_| Ok(Selected(id))) template(|_| Ok(Pickable::IGNORE))
+                        Node { position_type: PositionType::Absolute, width: px(2), left: px(2), top: px(5), bottom: px(5) }
+                        BackgroundColor
+                    ]--
+                    @crate::row_menu::button(crate::row_menu::Target::Session(id), &entry.title)
+                    template(|_| Ok(Visibility::Hidden))
                 ]
-            });
-            button.insert(ChildOf(root));
-            #[cfg(feature = "brp")]
-            button.insert(agentelier_ui_runtime::brp::BrpEntity::new(
-                "chat",
-                format!("session/{id}"),
-            ));
+            }).insert(ChildOf(root));
         }
     }
+}
+
+#[cfg(feature = "brp")]
+fn register_entry(event: On<Insert<Entry>>, entries: Query<&Entry>, mut commands: Commands) {
+    let entry = entries
+        .get(event.entity)
+        .unwrap_or_else(|reason| panic!("Missing session row: {reason}"));
+    commands
+        .entity(event.entity)
+        .insert(agentelier_ui_runtime::brp::BrpEntity::new(
+            "chat",
+            format!("session/{}", entry.0),
+        ));
 }
 
 fn highlight(chat: Res<Chat>, mut items: Query<(&Selected, &mut BackgroundColor)>) {
@@ -368,4 +384,24 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
     *world.resource_mut::<Chat>() = chat;
     world.resource_mut::<Unread>().0.remove(&id);
     true
+}
+
+pub(super) fn rename(world: &mut World, id: SessionId, name: &str) -> std::io::Result<()> {
+    let session = match world.resource::<Records>().sessions.rename(id, name) {
+        Ok(session) => session,
+        Err(reason) => {
+            world.resource_mut::<Chat>().feedback = format!("无法保存会话名称：{reason}");
+            return Err(reason);
+        }
+    };
+    tracing::info!(session = %id, "已保存会话名称");
+    world.resource_mut::<History>().record(&session);
+    let mut chat = world.resource_mut::<Chat>();
+    chat.feedback.clear();
+    if let crate::ChatState::Open(open) = &mut chat.state
+        && open.id == id
+    {
+        open.name = session.name;
+    }
+    Ok(())
 }

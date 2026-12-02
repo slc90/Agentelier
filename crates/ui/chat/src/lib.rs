@@ -6,9 +6,11 @@ mod brp;
 mod composer;
 mod directory;
 mod history;
+mod naming;
 mod projects;
 mod reading;
 mod replies;
+mod row_menu;
 mod transcript;
 mod workspace;
 
@@ -120,6 +122,8 @@ impl Plugin for ChatPlugin {
         history::install(app);
         reading::install(app);
         projects::install(app);
+        naming::install(app);
+        row_menu::install(app);
         app.add_systems(
             Update,
             replies::receive

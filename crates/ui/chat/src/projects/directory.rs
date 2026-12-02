@@ -1,4 +1,5 @@
-use super::{Projects, create::ProjectDialog};
+use super::Projects;
+use crate::naming::NameDialog;
 use crate::{
     Records,
     history::{flat_button, label},
@@ -63,15 +64,15 @@ pub(super) fn install(app: &mut App) {
     brp::install(app);
 }
 
-pub(super) fn editor_open(world: &mut World) -> bool {
+pub(crate) fn editor_open(world: &mut World) -> bool {
     world
-        .query_filtered::<Entity, Or<(With<ProjectDialog>, With<DirectoryDialog>)>>()
+        .query_filtered::<Entity, Or<(With<NameDialog>, With<DirectoryDialog>)>>()
         .iter(world)
         .next()
         .is_some()
 }
 
-pub(super) fn open(world: &mut World, project_id: ProjectId) -> bool {
+pub(crate) fn open(world: &mut World, project_id: ProjectId) -> bool {
     if world.resource::<AgentHost>().is_closing() || editor_open(world) {
         return false;
     }

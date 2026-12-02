@@ -1,9 +1,8 @@
-use super::Projects;
 use crate::{
-    Records,
     history::{flat_button, label},
+    projects,
 };
-use agentelier_bridge_connection::ProjectId;
+use agentelier_bridge_connection::{ProjectId, SessionId};
 use agentelier_ui_runtime::{
     AgentHost,
     window::{FinishWindowClosing, WindowClosePhase, WindowClosingPlugin, modal},
@@ -24,19 +23,24 @@ use bevy_widgetry::{
 };
 use tracing::{error, info};
 
+#[cfg(feature = "brp")]
+mod brp;
+
 const WINDOW_SIZE: (u32, u32) = (440, 250);
 
 #[derive(Component, Clone, Copy)]
-pub(super) enum ProjectDialog {
-    Create,
-    Rename(ProjectId),
+pub(super) enum NameDialog {
+    CreateProject,
+    RenameProject(ProjectId),
+    RenameSession(SessionId),
 }
 
-impl ProjectDialog {
+impl NameDialog {
     fn title(self) -> &'static str {
         match self {
-            Self::Create => "创建项目",
-            Self::Rename(_) => "重命名项目",
+            Self::CreateProject => "创建项目",
+            Self::RenameProject(_) => "重命名项目",
+            Self::RenameSession(_) => "重命名会话",
         }
     }
 }
@@ -52,6 +56,8 @@ pub(super) fn install(app: &mut App) {
     if !app.is_plugin_added::<WindowClosingPlugin>() {
         app.add_plugins(WindowClosingPlugin);
     }
+    #[cfg(feature = "brp")]
+    brp::install(app);
     app.add_systems(Update, enable_confirm).add_systems(
         Last,
         native_close
@@ -62,39 +68,46 @@ pub(super) fn install(app: &mut App) {
 
 pub(super) fn open_clicked(_: On<Activate>, mut commands: Commands) {
     commands.queue(|world: &mut World| {
-        open(world);
+        NameDialog::CreateProject.open(world);
     });
 }
 
-pub(super) fn open(world: &mut World) -> bool {
-    open_dialog(world, ProjectDialog::Create, String::new())
-}
-
-pub(super) fn open_rename(world: &mut World, id: ProjectId) -> bool {
-    let Some(project) = world.resource::<Projects>().get(id) else {
-        return false;
-    };
-    let name = project.name.clone();
-    open_dialog(world, ProjectDialog::Rename(id), name)
-}
-
-fn open_dialog(world: &mut World, mode: ProjectDialog, name: String) -> bool {
-    if world.resource::<AgentHost>().is_closing() || super::directory::editor_open(world) {
-        return false;
+impl NameDialog {
+    pub(super) fn open(self, world: &mut World) -> bool {
+        if world.resource::<AgentHost>().is_closing() || projects::directory::editor_open(world) {
+            return false;
+        }
+        let name = match self {
+            Self::CreateProject => String::new(),
+            Self::RenameProject(id) => {
+                let Some(project) = projects::get(world, id) else {
+                    return false;
+                };
+                project.name.clone()
+            }
+            Self::RenameSession(id) => {
+                let history = world.resource::<crate::history::History>();
+                let Some(entry) = history.entries.iter().find(|entry| entry.id == id) else {
+                    return false;
+                };
+                entry.title.clone()
+            }
+        };
+        let parent = world
+            .query_filtered::<Entity, With<PrimaryWindow>>()
+            .single(world)
+            .unwrap_or_else(|reason| panic!("Cannot find the primary window: {reason}"));
+        spawn_scene(world, dialog(parent, self, name))
+            .unwrap_or_else(|reason| panic!("Cannot open the name dialog: {reason}"));
+        true
     }
-    let parent = world
-        .query_filtered::<Entity, With<PrimaryWindow>>()
-        .single(world)
-        .unwrap_or_else(|reason| panic!("Cannot find the primary window: {reason}"));
-    spawn_scene(world, dialog(parent, mode, name))
-        .unwrap_or_else(|reason| panic!("Cannot open the project dialog: {reason}"));
-    true
 }
 
-fn dialog(parent: Entity, mode: ProjectDialog, name: String) -> impl Scene {
-    let (prefix, field_name, confirm_label) = match mode {
-        ProjectDialog::Create => ("ProjectCreate", "ProjectName", "创建"),
-        ProjectDialog::Rename(_) => ("ProjectRename", "ProjectRenameName", "保存"),
+fn dialog(parent: Entity, mode: NameDialog, name: String) -> impl Scene {
+    let (prefix, field_name, field_label, confirm_label) = match mode {
+        NameDialog::CreateProject => ("ProjectCreate", "ProjectName", "项目名称", "创建"),
+        NameDialog::RenameProject(_) => ("ProjectRename", "ProjectRenameName", "项目名称", "保存"),
+        NameDialog::RenameSession(_) => ("SessionRename", "SessionRenameName", "会话名称", "保存"),
     };
     bsn! {
         Name({format!("{prefix}Dialog")}) template(move |_| Ok(mode))
@@ -102,9 +115,9 @@ fn dialog(parent: Entity, mode: ProjectDialog, name: String) -> impl Scene {
             Form { name: #Field, confirm: #Confirm, feedback: #Feedback }
             Node { width: percent(100), height: percent(100), flex_direction: FlexDirection::Column, padding: UiRect::all(px(20)), row_gap: px(8) }
             Children [
-                Text("项目名称") WidgetryText--
+                Text(field_label) WidgetryText--
                 #Field Name(field_name) @WidgetryTextField { @value: {name.clone()} }
-                WidgetryWindowInitialFocus(0) template(|_| Ok(AccessibleLabel::new("项目名称")))
+                WidgetryWindowInitialFocus(0) template(move |_| Ok(AccessibleLabel::new(field_label)))
                 Node { width: percent(100) }--
                 #Feedback Name({format!("{prefix}Feedback")}) Text("") WidgetryText
                 Node { flex_grow: 1.0, min_height: px(0) }--
@@ -134,10 +147,10 @@ fn enable_confirm(
     for form in &forms {
         let field = fields
             .get(form.name)
-            .unwrap_or_else(|reason| panic!("Missing project name field: {reason}"));
+            .unwrap_or_else(|reason| panic!("Missing name field: {reason}"));
         let editor = editors
             .get(field.editor)
-            .unwrap_or_else(|reason| panic!("Missing project name editor: {reason}"));
+            .unwrap_or_else(|reason| panic!("Missing name editor: {reason}"));
         let blank = editor.value().chars().all(char::is_whitespace);
         if blank != disabled.contains(form.confirm) {
             if blank {
@@ -151,15 +164,15 @@ fn enable_confirm(
     }
 }
 
-pub(super) fn active_dialog(world: &mut World) -> Option<(Entity, ProjectDialog)> {
+fn active_dialog(world: &mut World) -> Option<(Entity, NameDialog)> {
     world
-        .query_filtered::<(Entity, &ProjectDialog), Without<WindowClosePhase>>()
+        .query_filtered::<(Entity, &NameDialog), Without<WindowClosePhase>>()
         .single(world)
         .ok()
         .map(|(root, mode)| (root, *mode))
 }
 
-pub(super) fn confirm(world: &mut World) -> bool {
+fn confirm(world: &mut World) -> bool {
     let Some((root, mode)) = active_dialog(world) else {
         return false;
     };
@@ -169,50 +182,39 @@ pub(super) fn confirm(world: &mut World) -> bool {
     let form = *world
         .query::<&Form>()
         .single(world)
-        .unwrap_or_else(|reason| panic!("Missing project form: {reason}"));
+        .unwrap_or_else(|reason| panic!("Missing name form: {reason}"));
     let name = WidgetryTextFieldHeadless::text(world, form.name)
-        .unwrap_or_else(|reason| panic!("Cannot read project name: {reason}"));
+        .unwrap_or_else(|reason| panic!("Cannot read name: {reason}"));
     if name.trim().is_empty() {
         return false;
     }
-    let records = &world.resource::<Records>().projects;
     let saved = match mode {
-        ProjectDialog::Create => records.create(&name),
-        ProjectDialog::Rename(id) => records.rename(id, &name),
+        NameDialog::CreateProject => projects::create(world, &name),
+        NameDialog::RenameProject(id) => projects::rename(world, id, &name),
+        NameDialog::RenameSession(id) => crate::history::rename(world, id, &name),
     };
     match saved {
-        Ok(project) => {
-            let mut projects = world.resource_mut::<Projects>();
-            match mode {
-                ProjectDialog::Create => {
-                    info!(project_id = %project.id, "已创建项目");
-                    projects.insert(project);
-                }
-                ProjectDialog::Rename(id) => {
-                    info!(project_id = %id, "已保存项目名称");
-                    projects.replace(project);
-                }
-            }
+        Ok(()) => {
             world.entity_mut(root).insert(WindowClosePhase::Requested);
             true
         }
         Err(reason) => {
-            error!(action = mode.title(), error = %reason, "保存项目名称失败");
+            error!(action = mode.title(), error = %reason, "保存名称失败");
             world
                 .get_mut::<Text>(form.feedback)
-                .unwrap_or_else(|| panic!("Missing project name feedback"))
+                .unwrap_or_else(|| panic!("Missing name feedback"))
                 .0 = format!("无法{}：{reason}", mode.title());
             false
         }
     }
 }
 
-pub(super) fn cancel(world: &mut World) -> bool {
+fn cancel(world: &mut World) -> bool {
     let Some((root, mode)) = active_dialog(world) else {
         return false;
     };
     world.entity_mut(root).insert(WindowClosePhase::Requested);
-    info!(action = mode.title(), "已取消项目名称编辑");
+    info!(action = mode.title(), "已取消名称编辑");
     true
 }
 

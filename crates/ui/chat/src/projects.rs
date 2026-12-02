@@ -13,9 +13,7 @@ use tracing::error;
 
 #[cfg(feature = "brp")]
 mod brp;
-mod create;
-mod directory;
-mod menu;
+pub(super) mod directory;
 
 #[derive(Default, Resource)]
 struct Projects {
@@ -47,6 +45,20 @@ impl Projects {
 
 pub(super) fn get(world: &World, id: ProjectId) -> Option<&Project> {
     world.resource::<Projects>().get(id)
+}
+
+pub(super) fn create(world: &mut World, name: &str) -> std::io::Result<()> {
+    let project = world.resource::<Records>().projects.create(name)?;
+    tracing::info!(project_id = %project.id, "已创建项目");
+    world.resource_mut::<Projects>().insert(project);
+    Ok(())
+}
+
+pub(super) fn rename(world: &mut World, id: ProjectId, name: &str) -> std::io::Result<()> {
+    let project = world.resource::<Records>().projects.rename(id, name)?;
+    tracing::info!(project_id = %id, "已保存项目名称");
+    world.resource_mut::<Projects>().replace(project);
+    Ok(())
 }
 
 #[derive(Component)]
@@ -85,9 +97,7 @@ pub(super) fn install(app: &mut App) {
             )
                 .chain(),
         );
-    create::install(app);
     directory::install(app);
-    menu::install(app);
     #[cfg(feature = "brp")]
     brp::install(app);
 }
@@ -117,7 +127,7 @@ pub(super) fn section(
             })
             template(|_| Ok(AccessibleLabel::new("创建项目")))
             Node { width: px(32), height: px(32), padding: UiRect::ZERO }
-            on(create::open_clicked)
+            on(crate::naming::open_clicked)
         ]--
         Name("ProjectList") template(move |_| Ok(Rows {
             open_folder: open_folder.clone(),
@@ -167,7 +177,7 @@ fn populate(
                             @group_button(group, &project.name, icon)
                             Node { width: Val::Auto, flex_grow: 1.0, flex_shrink: 1.0 }--
                             @crate::history::indicator::project(id)--
-                            @menu::button(id, &project.name)--
+                            @crate::row_menu::button(crate::row_menu::Target::Project(id), &project.name)--
                             @flat_button(JustifyContent::Center, bsn_list! {
                                 @sidebar_icon(rows.add_icon.clone(), 16)
                             })

@@ -71,6 +71,8 @@ struct RecentSession {
     id: String,
     project_id: Option<String>,
     title: String,
+    name_source: &'static str,
+    updated_at: u64,
     waiting: bool,
     unread: bool,
 }
@@ -97,6 +99,12 @@ fn sessions(
             id: entry.id.to_string(),
             project_id: entry.project_id.map(|id| id.to_string()),
             title: entry.title.clone(),
+            name_source: match entry.name_source {
+                agentelier_bridge_connection::NameSource::Temporary => "temporary",
+                agentelier_bridge_connection::NameSource::Manual => "manual",
+                agentelier_bridge_connection::NameSource::Model => "model",
+            },
+            updated_at: entry.updated_at,
             waiting: requests.contains(entry.id),
             unread: unread.contains(entry.id),
         })
