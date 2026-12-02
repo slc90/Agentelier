@@ -49,6 +49,7 @@ pub(super) fn show_progress(
 
 pub(super) fn scene() -> impl Scene {
     bsn! {
+        Name("ChatTranscriptScroll") template(|_| Ok(crate::reading::ScrollRoot))
         @WidgetryScrollArea { @children: bsn_list! {
             Name("ChatTranscript") template(|_| Ok(Transcript))
             Node { width: percent(100), padding: UiRect::all(px(14)), flex_direction: FlexDirection::Column, row_gap: px(10) }

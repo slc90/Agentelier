@@ -37,6 +37,8 @@
 
 `agentelier/chat_prepare` 可带 `project_id` 准备项目聊天，省略时准备独立聊天。`agentelier/chat_state` 返回当前项目归属、会话、输入和接纳错误。`agentelier/chat_submit` 发送输入框中的消息。`agentelier/chat_sessions` 按最近聊天时间倒序返回摘要，每条包含归属项目 ID，独立会话的 `project_id` 为 `null`。
 
+在 `chat` 作用域中，`transcript.scroll` 对应聊天滚动区。用 `agentelier/chat_reading_position` 读取布局后的垂直偏移、最大偏移（逻辑像素）及是否跟随底部。
+
 用 `brp_list_agent_tools` 查看方法名、参数与返回值，再用 `brp_execute` 调用。例如 `agentelier/settings_open` 打开设置，`agentelier/settings_set_scale` 接收 `{"scale_factor":1.25}` 并保存缩放。缩放仅接受 `1.0`、`1.25`、`1.5` 和 `2.0`，值不合规时返回参数错误，保存失败时返回错误并保留原比例。
 
 登录方法使用同一套目录选择、浏览器授权和取消流程。`agentelier/login_state` 返回账号和流程状态。`agentelier/ui_focus` 返回当前 keyboard focus 对应的 Entity ID，`agentelier/agent_state` 返回后台 Agent 的生命周期状态。`agentelier/tray_status` 返回 Windows 托盘的初始化状态。`agentelier/app_close` 与托盘关机项共用正常退出请求，等待后台任务收尾后退出应用。

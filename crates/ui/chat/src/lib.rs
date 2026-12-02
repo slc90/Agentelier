@@ -7,6 +7,7 @@ mod composer;
 mod directory;
 mod history;
 mod projects;
+mod reading;
 mod replies;
 mod transcript;
 mod workspace;
@@ -117,6 +118,7 @@ impl Plugin for ChatPlugin {
         composer::install(app);
         directory::install(app);
         history::install(app);
+        reading::install(app);
         projects::install(app);
         app.add_systems(
             Update,
@@ -188,7 +190,10 @@ fn prepare(world: &mut World, project_id: Option<ProjectId>) -> bool {
         return false;
     };
     let defaults = world.resource::<ModelDefaults>().0.clone();
-    history::remember_draft(world, field);
+    history::remember_view(world, field);
+    world
+        .resource_mut::<reading::Reading>()
+        .restore(reading::ReadingPosition::Bottom);
     *world.resource_mut::<Chat>() = Chat {
         state: ChatState::Preparing {
             project_id,
@@ -253,6 +258,9 @@ fn submit(world: &mut World) -> bool {
     };
     WidgetryTextFieldHeadless::set_text_in_world(world, field, "")
         .unwrap_or_else(|reason| panic!("Cannot clear accepted message: {reason}"));
+    world
+        .resource_mut::<reading::Reading>()
+        .restore(reading::ReadingPosition::Bottom);
     replies::start(world, session);
     true
 }

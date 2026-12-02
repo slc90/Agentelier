@@ -19,7 +19,13 @@ pub(super) struct History {
 }
 
 #[derive(Default, Resource)]
-struct Drafts(HashMap<SessionId, String>);
+struct SessionViews(HashMap<SessionId, SessionView>);
+
+#[derive(Default)]
+struct SessionView {
+    draft: String,
+    position: crate::reading::ReadingPosition,
+}
 
 #[derive(Component, Clone, Copy, Eq, Hash, PartialEq)]
 pub(super) enum Group {
@@ -62,7 +68,7 @@ impl History {
 
 pub(super) fn install(app: &mut App) {
     app.init_resource::<History>()
-        .init_resource::<Drafts>()
+        .init_resource::<SessionViews>()
         .init_resource::<CollapsedGroups>()
         .add_systems(Startup, load_history)
         .add_systems(Update, (populate, highlight).chain())
@@ -268,11 +274,18 @@ fn open_clicked(event: On<Activate>, entries: Query<&Entry>, mut commands: Comma
     });
 }
 
-pub(super) fn remember_draft(world: &mut World, field: Entity) {
+pub(super) fn remember_view(world: &mut World, field: Entity) {
     if let Some(id) = world.resource::<Chat>().session().map(|session| session.id) {
         let text = WidgetryTextFieldHeadless::text(world, field)
             .unwrap_or_else(|error| panic!("Cannot read session draft: {error}"));
-        world.resource_mut::<Drafts>().0.insert(id, text);
+        let position = crate::reading::capture(world);
+        world.resource_mut::<SessionViews>().0.insert(
+            id,
+            SessionView {
+                draft: text,
+                position,
+            },
+        );
     }
 }
 
@@ -306,13 +319,16 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
             Err(reason) => feedback = format!("无法保存会话 {id} 的回复：{reason}"),
         }
     }
-    remember_draft(world, field);
-    let draft = world
-        .resource_mut::<Drafts>()
+    remember_view(world, field);
+    let view = world
+        .resource_mut::<SessionViews>()
         .0
         .remove(&id)
         .unwrap_or_default();
-    WidgetryTextFieldHeadless::set_text_in_world(world, field, draft)
+    world
+        .resource_mut::<crate::reading::Reading>()
+        .restore(view.position);
+    WidgetryTextFieldHeadless::set_text_in_world(world, field, view.draft)
         .unwrap_or_else(|error| panic!("Cannot restore chat draft: {error}"));
     let mut chat = Chat::opened(session);
     chat.feedback = feedback;

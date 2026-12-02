@@ -1,0 +1,144 @@
+use bevy::{prelude::*, ui::ScrollPosition, window::RequestRedraw};
+use bevy_widgetry::scroll_area::WidgetryScrollAreaViewport;
+
+#[derive(Component)]
+pub(super) struct ScrollRoot;
+
+#[derive(Clone, Copy, Default)]
+pub(super) enum ReadingPosition {
+    #[default]
+    Bottom,
+    Offset(f32),
+}
+
+#[derive(Resource, Default)]
+pub(super) struct Reading {
+    target: ReadingPosition,
+    applied: Option<(f32, f32)>,
+}
+
+impl Reading {
+    pub(super) fn restore(&mut self, target: ReadingPosition) {
+        self.target = target;
+        self.applied = None;
+    }
+
+    fn observed(&self, offset: f32) -> ReadingPosition {
+        if let Some((previous, limit)) = self.applied
+            && offset != previous
+        {
+            if offset >= limit {
+                return ReadingPosition::Bottom;
+            }
+            return ReadingPosition::Offset(offset);
+        }
+        self.target
+    }
+}
+
+fn limit(node: &ComputedNode) -> f32 {
+    ((node.content_size().y - node.size().y) * node.inverse_scale_factor()).max(0.0)
+}
+
+fn viewport(world: &mut World) -> Option<Entity> {
+    world
+        .query_filtered::<&Children, With<ScrollRoot>>()
+        .single(world)
+        .ok()?
+        .iter()
+        .find(|child| world.get::<WidgetryScrollAreaViewport>(*child).is_some())
+}
+
+pub(super) fn capture(world: &mut World) -> ReadingPosition {
+    let view = viewport(world);
+    let reading = world.resource::<Reading>();
+    view.map_or(reading.target, |entity| {
+        let pos = world
+            .get::<ScrollPosition>(entity)
+            .unwrap_or_else(|| panic!("Transcript viewport {entity} missing scroll position"));
+        reading.observed(pos.y)
+    })
+}
+
+pub(super) fn install(app: &mut App) {
+    app.init_resource::<Reading>().add_systems(
+        PostUpdate,
+        restore_after_layout.after(bevy::ui::UiSystems::Layout),
+    );
+    #[cfg(feature = "brp")]
+    install_brp(app);
+}
+
+fn restore_after_layout(
+    roots: Query<&Children, With<ScrollRoot>>,
+    mut viewports: Query<(&ComputedNode, &mut ScrollPosition), With<WidgetryScrollAreaViewport>>,
+    mut reading: ResMut<Reading>,
+    mut redraw: MessageWriter<RequestRedraw>,
+) {
+    let Ok(children) = roots.single() else { return };
+    let Some(entity) = children.iter().find(|child| viewports.contains(*child)) else {
+        return;
+    };
+    let (node, mut position) = viewports
+        .get_mut(entity)
+        .unwrap_or_else(|reason| panic!("Missing transcript viewport: {reason}"));
+    let maximum = limit(node);
+    let target = reading.observed(position.y);
+    let offset = match target {
+        ReadingPosition::Bottom => maximum,
+        ReadingPosition::Offset(offset) => offset.min(maximum),
+    };
+    reading.target = target;
+    reading.applied = Some((offset, maximum));
+    if position.y != offset {
+        position.y = offset;
+        redraw.write(RequestRedraw);
+    }
+}
+
+#[cfg(feature = "brp")]
+fn install_brp(app: &mut App) {
+    use agentelier_ui_runtime::brp::{BrpError, Request, register_method};
+    use schemars::JsonSchema;
+    use serde::Serialize;
+
+    #[derive(Serialize, JsonSchema)]
+    struct Position {
+        offset: f32,
+        maximum: f32,
+        following: bool,
+    }
+
+    fn state(In(params): Request, world: &mut World) -> Result<Option<Position>, BrpError> {
+        params?;
+        Ok(viewport(world).map(|entity| {
+            let node = world
+                .get::<ComputedNode>(entity)
+                .unwrap_or_else(|| panic!("Transcript viewport {entity} missing layout"));
+            let offset = world
+                .get::<ScrollPosition>(entity)
+                .unwrap_or_else(|| panic!("Transcript viewport {entity} missing scroll position"))
+                .y;
+            Position {
+                offset: node.scroll_position.y * node.inverse_scale_factor(),
+                maximum: limit(node),
+                following: matches!(
+                    world.resource::<Reading>().observed(offset),
+                    ReadingPosition::Bottom
+                ),
+            }
+        }))
+    }
+
+    agentelier_ui_runtime::brp::track_named_entities(
+        app,
+        "chat",
+        &[("ChatTranscriptScroll", "transcript.scroll")],
+    );
+    register_method(
+        app,
+        "chat_reading_position",
+        "Read the visible transcript offset, scroll limit and whether the transcript follows new replies.",
+        state,
+    );
+}
