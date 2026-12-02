@@ -74,6 +74,7 @@ struct RecentSession {
     name_source: &'static str,
     updated_at: u64,
     waiting: bool,
+    naming_operation_id: Option<u64>,
     unread: bool,
 }
 
@@ -89,6 +90,7 @@ fn sessions(
     In(params): Request,
     history: Res<crate::history::History>,
     requests: Res<crate::replies::Requests>,
+    naming: Res<crate::titles::NamingRequests>,
     unread: Res<crate::history::Unread>,
 ) -> Result<Vec<RecentSession>, BrpError> {
     params?;
@@ -106,6 +108,7 @@ fn sessions(
             },
             updated_at: entry.updated_at,
             waiting: requests.contains(entry.id),
+            naming_operation_id: naming.operation(entry.id),
             unread: unread.contains(entry.id),
         })
         .collect())

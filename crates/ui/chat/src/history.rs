@@ -395,13 +395,18 @@ pub(super) fn rename(world: &mut World, id: SessionId, name: &str) -> std::io::R
         }
     };
     tracing::info!(session = %id, "已保存会话名称");
+    world.resource_mut::<Chat>().feedback.clear();
+    refresh_name(world, session);
+    Ok(())
+}
+
+pub(super) fn refresh_name(world: &mut World, session: Session) {
     world.resource_mut::<History>().record(&session);
     let mut chat = world.resource_mut::<Chat>();
-    chat.feedback.clear();
-    if let crate::ChatState::Open(open) = &mut chat.state
-        && open.id == id
+    if let crate::ChatState::Open(open) = &mut chat.bypass_change_detection().state
+        && open.id == session.id
     {
         open.name = session.name;
+        chat.set_changed();
     }
-    Ok(())
 }

@@ -75,6 +75,22 @@ impl Connection {
         Ok(operation_id)
     }
 
+    pub fn name_session(
+        &self,
+        session_id: crate::SessionId,
+        model: String,
+        first_message: String,
+    ) -> Result<u64, SubmitError> {
+        let operation_id = self.allocate_operation();
+        self.worker().submit(WorkerCommand::NameSession {
+            session_id,
+            operation_id,
+            model,
+            first_message,
+        })?;
+        Ok(operation_id)
+    }
+
     pub fn login(&self, directory: PathBuf) -> Result<u64, SubmitError> {
         let operation_id = self.allocate_operation();
         self.worker().submit(WorkerCommand::Login {

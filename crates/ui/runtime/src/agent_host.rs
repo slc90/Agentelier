@@ -3,7 +3,8 @@ use crate::{
     diagnostics,
 };
 use agentelier_bridge_connection::{
-    AccountState, Connection, ConnectionEvent, DeliveryError, Model, SubmitError, WakeFailed,
+    AccountState, Connection, ConnectionEvent, DeliveryError, Model, SessionId, SubmitError,
+    WakeFailed,
 };
 use bevy::{
     prelude::*,
@@ -126,6 +127,19 @@ impl AgentHost {
 
     pub fn stop_reply(&self, operation_id: u64) -> bool {
         matches!(self.lifecycle, Lifecycle::Running) && self.connection().stop_reply(operation_id)
+    }
+
+    pub fn name_session(
+        &self,
+        session_id: SessionId,
+        model: String,
+        first_message: String,
+    ) -> Result<u64, SubmitError> {
+        if !matches!(self.lifecycle, Lifecycle::Running) {
+            return Err(SubmitError::Closed);
+        }
+        self.connection()
+            .name_session(session_id, model, first_message)
     }
 
     fn connection(&self) -> &Connection {

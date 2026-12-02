@@ -216,6 +216,26 @@ impl SessionStore {
         Ok(session)
     }
 
+    pub fn apply_model_name(&self, id: SessionId, candidate: &str) -> io::Result<Option<Session>> {
+        let mut session = match self.load(id) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            result => result?,
+        };
+        if session
+            .name
+            .as_ref()
+            .is_some_and(|name| name.source != NameSource::Temporary)
+        {
+            return Ok(None);
+        }
+        session.name = Some(SessionName {
+            text: candidate.to_owned(),
+            source: NameSource::Model,
+        });
+        self.save(&session)?;
+        Ok(Some(session))
+    }
+
     pub fn save(&self, session: &Session) -> io::Result<()> {
         self.files.replace(session.id, session)
     }

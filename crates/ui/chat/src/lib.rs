@@ -11,6 +11,7 @@ mod projects;
 mod reading;
 mod replies;
 mod row_menu;
+mod titles;
 mod transcript;
 mod workspace;
 
@@ -123,6 +124,7 @@ impl Plugin for ChatPlugin {
         reading::install(app);
         projects::install(app);
         naming::install(app);
+        titles::install(app);
         row_menu::install(app);
         app.add_systems(
             Update,
@@ -241,6 +243,7 @@ fn submit(world: &mut World) -> bool {
     }
     let records = &world.resource::<Records>().sessions;
     let chat = world.resource::<Chat>();
+    let first = matches!(chat.state, ChatState::Preparing { .. });
     let result = match &chat.state {
         ChatState::Open(session) => records.accept_next(session.id, text),
         ChatState::Preparing {
@@ -265,6 +268,9 @@ fn submit(world: &mut World) -> bool {
     world
         .resource_mut::<reading::Reading>()
         .restore(reading::ReadingPosition::Bottom);
+    if first {
+        titles::start(world, &session);
+    }
     replies::start(world, session);
     true
 }

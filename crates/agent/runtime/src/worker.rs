@@ -19,6 +19,12 @@ pub enum WorkerCommand {
         operation_id: u64,
         session: Session,
     },
+    NameSession {
+        session_id: SessionId,
+        operation_id: u64,
+        model: String,
+        first_message: String,
+    },
     LoadModels,
     Restore(Option<PathBuf>),
     Login {
@@ -39,6 +45,11 @@ pub enum WorkerEvent {
         operation_id: u64,
         assistant: String,
         status: ReplyStatus,
+    },
+    SessionNamed {
+        session_id: SessionId,
+        operation_id: u64,
+        result: Result<String, String>,
     },
     ModelsLoaded(Result<Vec<crate::models::Model>, String>),
     Restored(AccountState),
@@ -307,6 +318,36 @@ fn dispatch(
                     operation_id,
                     assistant,
                     status,
+                });
+            });
+        }
+        WorkerCommand::NameSession {
+            session_id,
+            operation_id,
+            model,
+            first_message,
+        } => {
+            let shared = Arc::clone(shared);
+            tasks.spawn_local(async move {
+                debug!(operation_id, %session_id, model, "开始生成会话名称");
+                let before = shared.agent.account_state();
+                let result = tokio::select! {
+                    biased;
+                    () = shared.shutdown.cancelled() => {
+                        debug!(operation_id, %session_id, "应用关闭，取消会话命名");
+                        return;
+                    }
+                    result = shared.agent.name_session(&model, &first_message) => result,
+                };
+                let after = shared.agent.account_state();
+                if before != after {
+                    deliver(WorkerEvent::AccountChanged(after));
+                }
+                debug!(operation_id, %session_id, success = result.is_ok(), "会话命名请求已结束");
+                deliver(WorkerEvent::SessionNamed {
+                    session_id,
+                    operation_id,
+                    result,
                 });
             });
         }
