@@ -14,6 +14,7 @@ use tracing::error;
 #[cfg(feature = "brp")]
 mod brp;
 mod create;
+mod menu;
 
 #[derive(Default, Resource)]
 struct Projects {
@@ -22,6 +23,19 @@ struct Projects {
 }
 
 impl Projects {
+    fn get(&self, id: ProjectId) -> Option<&Project> {
+        self.entries.iter().find(|project| project.id == id)
+    }
+
+    fn replace(&mut self, project: Project) {
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.id == project.id)
+            .unwrap_or_else(|| panic!("Missing updated project {}", project.id));
+        *entry = project;
+    }
+
     fn insert(&mut self, project: Project) {
         let position = self
             .entries
@@ -31,11 +45,7 @@ impl Projects {
 }
 
 pub(super) fn contains(world: &World, id: ProjectId) -> bool {
-    world
-        .resource::<Projects>()
-        .entries
-        .iter()
-        .any(|project| project.id == id)
+    world.resource::<Projects>().get(id).is_some()
 }
 
 #[derive(Component)]
@@ -75,6 +85,7 @@ pub(super) fn install(app: &mut App) {
                 .chain(),
         );
     create::install(app);
+    menu::install(app);
     #[cfg(feature = "brp")]
     brp::install(app);
 }
@@ -153,6 +164,7 @@ fn populate(
                         Children [
                             @group_button(group, &project.name, icon)
                             Node { width: Val::Auto, flex_grow: 1.0, flex_shrink: 1.0 }--
+                            @menu::button(id, &project.name)--
                             @flat_button(JustifyContent::Center, bsn_list! {
                                 @sidebar_icon(rows.add_icon.clone(), 16)
                             })

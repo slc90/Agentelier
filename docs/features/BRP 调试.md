@@ -17,8 +17,9 @@
 | 作用域 | 可定位的 UI |
 | --- | --- |
 | `main` | 主窗口、工作区、登录和设置入口 |
-| `chat` | 侧边栏滚动区、项目区开关、创建入口、项目行 `project/<项目标识>`、项目新聊天按钮 `project/<项目标识>/new`、组内列表 `project/<项目标识>/sessions` 和会话行 `session/<会话标识>` |
+| `chat` | 侧边栏滚动区、项目区开关、创建入口、项目行 `project/<项目标识>`、行内操作菜单 `project/<项目标识>/menu`、重命名项 `project/<项目标识>/rename`、新聊天按钮 `project/<项目标识>/new`、组内列表 `project/<项目标识>/sessions` 和会话行 `session/<会话标识>` |
 | `project.create` | 创建项目窗口、名称输入框、创建、取消、标题栏关闭按钮和失败原因 |
+| `project.rename` | 重命名窗口、预填当前名称的输入框、保存、取消、标题栏关闭按钮和失败原因 |
 | `settings` | 设置窗口、缩放控件、下拉层、已绑定的选项和状态反馈 |
 | `login.directory` | 登录目录选择器、路径和搜索输入框、目录内容、导航、状态和确认或取消入口 |
 | `login.authorization` | 浏览器授权窗口、状态、链接控件和复制入口 |
@@ -27,6 +28,8 @@
 ## 调用方法
 
 `agentelier/chat_projects` 按显示顺序返回项目 ID、名称、创建时间、默认目录，以及项目区和各行的展开状态。`agentelier/project_open_create` 打开创建窗口，`agentelier/project_confirm_create` 提交当前输入，`agentelier/project_cancel_create` 放弃输入并关闭窗口。
+
+`agentelier/project_open_rename` 按项目标识打开重命名窗口，`agentelier/project_confirm_rename` 保存输入的名称，`agentelier/project_cancel_rename` 放弃编辑。
 
 `agentelier/chat_prepare` 可带 `project_id` 准备项目聊天，省略时准备独立聊天。`agentelier/chat_state` 返回当前项目归属、会话、输入和接纳错误。`agentelier/chat_submit` 发送输入框中的消息。`agentelier/chat_sessions` 按最近聊天时间倒序返回摘要，每条包含归属项目 ID，独立会话的 `project_id` 为 `null`。
 

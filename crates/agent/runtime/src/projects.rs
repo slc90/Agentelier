@@ -39,16 +39,9 @@ impl ProjectStore {
     }
 
     pub fn create(&self, name: &str) -> io::Result<Project> {
-        let name = name.trim();
-        if name.is_empty() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "项目名称不能为空",
-            ));
-        }
         let project = Project {
             id: ProjectId(Uuid::now_v7()),
-            name: name.to_owned(),
+            name: project_name(name)?,
             created_at: now(),
             default_directory: None,
         };
@@ -59,16 +52,43 @@ impl ProjectStore {
     pub fn list(&self) -> io::Result<Vec<Project>> {
         let mut projects = Vec::new();
         for id in self.files.ids()? {
-            let project: Project = self.files.read(id)?;
-            if project.id.0 != id || project.name.trim().is_empty() {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("无效的项目记录 {id}"),
-                ));
-            }
-            projects.push(project);
+            projects.push(self.load(ProjectId(id))?);
         }
         projects.sort_unstable_by_key(Project::newest_first);
         Ok(projects)
     }
+
+    pub fn rename(&self, id: ProjectId, name: &str) -> io::Result<Project> {
+        let name = project_name(name)?;
+        self.update(id, |project| project.name = name)
+    }
+
+    fn update(&self, id: ProjectId, edit: impl FnOnce(&mut Project)) -> io::Result<Project> {
+        let mut project = self.load(id)?;
+        edit(&mut project);
+        self.files.replace(id.0, &project)?;
+        Ok(project)
+    }
+
+    fn load(&self, id: ProjectId) -> io::Result<Project> {
+        let project: Project = self.files.read(id.0)?;
+        if project.id != id || project.name.trim().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("无效的项目记录 {id}"),
+            ));
+        }
+        Ok(project)
+    }
+}
+
+fn project_name(name: &str) -> io::Result<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "项目名称不能为空",
+        ));
+    }
+    Ok(name.to_owned())
 }
