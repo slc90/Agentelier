@@ -78,12 +78,13 @@ pub(super) fn render(
                 let progress = requests.progress(session.id, index);
                 let answer = match &turn.status {
                     ReplyStatus::Completed => Cow::Borrowed(turn.assistant.as_str()),
+                    ReplyStatus::Interrupted => with_notice(&turn.assistant, "回复已中断"),
                     ReplyStatus::Stopped => with_notice(&turn.assistant, "回复已停止"),
                     ReplyStatus::Failed(reason) => with_notice(&turn.assistant, reason),
                     ReplyStatus::Pending => Cow::Borrowed(match progress {
                         Some("") => WAITING,
                         Some(text) => text,
-                        None => "本轮回复已中断",
+                        None => unreachable!("Open pending turn has no matching request"),
                     }),
                 };
                 let mut reply = commands.spawn_scene_with_error_handler(bubble(&answer, false));

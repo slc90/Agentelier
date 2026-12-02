@@ -33,6 +33,7 @@ pub enum ReplyStatus {
     Completed,
     Failed(String),
     Stopped,
+    Interrupted,
 }
 
 #[derive(Deserialize)]
@@ -84,6 +85,19 @@ impl Turn {
             assistant: String::new(),
             status: ReplyStatus::Pending,
         }
+    }
+}
+
+impl Session {
+    pub fn interrupt_pending(&mut self, active_turn: Option<usize>) -> bool {
+        let mut changed = false;
+        for (index, turn) in self.turns.iter_mut().enumerate() {
+            if turn.status == ReplyStatus::Pending && Some(index) != active_turn {
+                turn.status = ReplyStatus::Interrupted;
+                changed = true;
+            }
+        }
+        changed
     }
 }
 
@@ -149,6 +163,7 @@ impl SessionStore {
 
     pub fn accept_next(&self, id: SessionId, user: String) -> io::Result<Session> {
         let mut next = self.load(id)?;
+        next.interrupt_pending(None);
         next.turns.push(Turn::pending(user));
         next.updated_at = now();
         self.save(&next)?;

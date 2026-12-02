@@ -337,14 +337,19 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
             return false;
         }
     };
-    let mut feedback = String::new();
-    if let Some(result) = world.resource::<Requests>().unsaved.get(&id) {
+    let requests = world.resource::<Requests>();
+    let unsaved = requests.unsaved.get(&id);
+    if let Some(result) = unsaved {
         result.apply(&mut session);
+    }
+    let repaired = session.interrupt_pending(requests.active_turn(id));
+    let mut feedback = String::new();
+    if repaired || unsaved.is_some() {
         match world.resource::<Records>().sessions.save(&session) {
             Ok(()) => {
                 world.resource_mut::<Requests>().unsaved.remove(&id);
             }
-            Err(reason) => feedback = format!("无法保存会话 {id} 的回复：{reason}"),
+            Err(reason) => feedback = format!("无法保存会话 {id} 的回复状态：{reason}"),
         }
     }
     remember_view(world, field);

@@ -46,6 +46,10 @@ impl Requests {
         self.active.get(&id).map(|active| active.operation)
     }
 
+    pub(super) fn active_turn(&self, id: SessionId) -> Option<usize> {
+        self.active.get(&id).map(|active| active.turn)
+    }
+
     pub(super) fn progress(&self, id: SessionId, turn: usize) -> Option<&str> {
         self.active
             .get(&id)

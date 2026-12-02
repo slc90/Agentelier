@@ -179,7 +179,7 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
             match &turn.status {
                 ReplyStatus::Completed => Some(Ok(turn.assistant.clone())),
                 ReplyStatus::Failed(reason) => Some(Err(reason.clone())),
-                ReplyStatus::Stopped | ReplyStatus::Pending => None,
+                ReplyStatus::Interrupted | ReplyStatus::Stopped | ReplyStatus::Pending => None,
             }
         }),
         status: session.and_then(|session| {
@@ -189,6 +189,7 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
                 ReplyStatus::Completed => "completed",
                 ReplyStatus::Failed(_) => "failed",
                 ReplyStatus::Stopped => "stopped",
+                ReplyStatus::Interrupted => "interrupted",
             })
         }),
         turns: session.map_or(0, |session| session.turns.len()),
