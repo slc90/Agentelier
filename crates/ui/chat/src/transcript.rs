@@ -31,7 +31,7 @@ pub(super) fn render(
             continue;
         }
         commands.entity(root).despawn_children();
-        if let Some(session) = &chat.active {
+        if let Some(session) = chat.session() {
             for (index, turn) in session.turns.iter().enumerate() {
                 commands
                     .spawn_scene_with_error_handler(bubble(&turn.user, true))

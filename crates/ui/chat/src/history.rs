@@ -21,9 +21,6 @@ pub(super) struct History {
 #[derive(Default, Resource)]
 struct Drafts(HashMap<SessionId, String>);
 
-#[derive(Component)]
-struct Rows;
-
 #[derive(Component, Clone, Copy, Eq, Hash, PartialEq)]
 pub(super) enum Group {
     Projects,
@@ -55,7 +52,11 @@ struct Selected(SessionId);
 impl History {
     pub(super) fn record(&mut self, session: &Session) {
         self.entries.retain(|entry| entry.id != session.id);
-        self.entries.insert(0, SessionSummary::from(session));
+        let entry = SessionSummary::from(session);
+        let position = self
+            .entries
+            .partition_point(|other| other.newest_first() < entry.newest_first());
+        self.entries.insert(position, entry);
     }
 }
 
@@ -83,8 +84,7 @@ pub(super) fn sidebar(projects: impl SceneList) -> impl Scene {
             Children [
                 {projects}--
                 Name("RecentChats") @section_button(Group::Recent, "最近")--
-                Name("RecentChatList") template(|_| Ok(Rows))
-                template(|_| Ok(GroupContent(Group::Recent)))
+                Name("RecentChatList") template(|_| Ok(GroupContent(Group::Recent)))
                 Node { width: percent(100), flex_direction: FlexDirection::Column, row_gap: px(3), flex_shrink: 0.0 }
             ]
         } }
@@ -206,13 +206,26 @@ pub(super) fn flat_button(
     }
 }
 
-fn populate(history: Res<History>, roots: Query<(Entity, Ref<Rows>)>, mut commands: Commands) {
-    for (root, marker) in &roots {
-        if !history.is_changed() && !marker.is_added() {
+pub(super) fn populate(
+    history: Res<History>,
+    roots: Query<(Entity, Ref<GroupContent>)>,
+    mut commands: Commands,
+) {
+    for (root, group) in &roots {
+        if !history.is_changed() && !group.is_added() {
             continue;
         }
+        let project_id = match group.0 {
+            Group::Projects => continue,
+            Group::Recent => None,
+            Group::Project(id) => Some(id),
+        };
         commands.entity(root).despawn_children();
-        for entry in &history.entries {
+        for entry in history
+            .entries
+            .iter()
+            .filter(|entry| entry.project_id == project_id)
+        {
             let id = entry.id;
             let mut button = commands.spawn_scene_with_error_handler(bsn! {
                 @flat_button(JustifyContent::Start, bsn_list! { @label(&entry.title) })
@@ -236,10 +249,7 @@ fn populate(history: Res<History>, roots: Query<(Entity, Ref<Rows>)>, mut comman
 
 fn highlight(chat: Res<Chat>, mut items: Query<(&Selected, &mut BackgroundColor)>) {
     for (entry, mut color) in &mut items {
-        let active = chat
-            .active
-            .as_ref()
-            .is_some_and(|session| session.id == entry.0);
+        let active = chat.session().is_some_and(|session| session.id == entry.0);
         color.set_if_neq(BackgroundColor(if active {
             Color::WHITE
         } else {
@@ -259,12 +269,7 @@ fn open_clicked(event: On<Activate>, entries: Query<&Entry>, mut commands: Comma
 }
 
 pub(super) fn remember_draft(world: &mut World, field: Entity) {
-    if let Some(id) = world
-        .resource::<Chat>()
-        .active
-        .as_ref()
-        .map(|session| session.id)
-    {
+    if let Some(id) = world.resource::<Chat>().session().map(|session| session.id) {
         let text = WidgetryTextFieldHeadless::text(world, field)
             .unwrap_or_else(|error| panic!("Cannot read session draft: {error}"));
         world.resource_mut::<Drafts>().0.insert(id, text);
@@ -275,8 +280,7 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
     if world.resource::<AgentHost>().is_closing()
         || world
             .resource::<Chat>()
-            .active
-            .as_ref()
+            .session()
             .is_some_and(|session| session.id == id)
     {
         return false;
@@ -302,9 +306,6 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
         .unwrap_or_default();
     WidgetryTextFieldHeadless::set_text_in_world(world, field, draft)
         .unwrap_or_else(|error| panic!("Cannot restore chat draft: {error}"));
-    *world.resource_mut::<Chat>() = Chat {
-        active: Some(session),
-        ..default()
-    };
+    *world.resource_mut::<Chat>() = Chat::opened(session);
     true
 }

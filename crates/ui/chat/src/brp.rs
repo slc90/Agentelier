@@ -1,4 +1,5 @@
 use crate::{Chat, composer_entity, prepare, submit};
+use agentelier_bridge_connection::ProjectId;
 use agentelier_ui_runtime::brp::{
     BrpError, Request, SelectionView, register_method, track_named_entities,
 };
@@ -24,7 +25,7 @@ pub(super) fn install(app: &mut App) {
     register_method(
         app,
         "chat_prepare",
-        "Start a new chat draft using the effective defaults.",
+        "Start a new chat draft in the specified project or independently using the effective defaults.",
         new_chat,
     );
     register_method(
@@ -48,7 +49,7 @@ pub(super) fn install(app: &mut App) {
     register_method(
         app,
         "chat_sessions",
-        "List recent sessions in display order.",
+        "List sessions by most recent chat time, including their project IDs.",
         sessions,
     );
 }
@@ -61,6 +62,7 @@ struct OpenParams {
 #[derive(Serialize, JsonSchema)]
 struct RecentSession {
     id: String,
+    project_id: Option<String>,
     title: String,
 }
 
@@ -82,14 +84,21 @@ fn sessions(
         .iter()
         .map(|entry| RecentSession {
             id: entry.id.to_string(),
+            project_id: entry.project_id.map(|id| id.to_string()),
             title: entry.title.clone(),
         })
         .collect())
 }
 
-fn new_chat(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
-    params?;
-    Ok(prepare(world))
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct PrepareParams {
+    #[schemars(with = "Option<String>")]
+    project_id: Option<ProjectId>,
+}
+
+fn new_chat(In(params): Request<PrepareParams>, world: &mut World) -> Result<bool, BrpError> {
+    Ok(prepare(world, params?.project_id))
 }
 fn send(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
     params?;
@@ -99,12 +108,14 @@ fn send(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
 #[derive(Serialize, JsonSchema)]
 struct View {
     session: Option<String>,
+    project_id: Option<String>,
     read_only: bool,
     turns: usize,
     waiting: bool,
     reply: Option<Result<String, String>>,
     selection: Option<SelectionView>,
     draft: String,
+    feedback: String,
 }
 
 fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
@@ -114,23 +125,24 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         None => String::new(),
     };
     let chat = world.resource::<Chat>();
+    let session = chat.session();
+    let project_id = match &chat.state {
+        crate::ChatState::Preparing { project_id, .. } => *project_id,
+        crate::ChatState::Open(session) => session.project_id,
+    };
     Ok(View {
-        session: chat.active.as_ref().map(|session| session.id.to_string()),
-        read_only: chat.active.is_some(),
-        waiting: chat.active.as_ref().is_some_and(|session| {
+        session: session.map(|session| session.id.to_string()),
+        project_id: project_id.map(|id| id.to_string()),
+        read_only: session.is_some(),
+        waiting: session.is_some_and(|session| {
             world
                 .resource::<crate::replies::Requests>()
                 .contains(session.id)
         }),
-        reply: chat
-            .active
-            .as_ref()
-            .and_then(|session| session.turns.last()?.reply.clone()),
-        turns: chat
-            .active
-            .as_ref()
-            .map_or(0, |session| session.turns.len()),
+        reply: session.and_then(|session| session.turns.last()?.reply.clone()),
+        turns: session.map_or(0, |session| session.turns.len()),
         selection: chat.selection().map(SelectionView::from),
         draft,
+        feedback: chat.feedback.clone(),
     })
 }

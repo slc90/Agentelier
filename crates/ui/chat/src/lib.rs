@@ -10,7 +10,7 @@ mod replies;
 mod transcript;
 mod workspace;
 
-use agentelier_bridge_connection::{ProjectStore, Session, SessionStore};
+use agentelier_bridge_connection::{ProjectId, ProjectStore, Session, SessionStore};
 use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged};
 use agentelier_ui_runtime::{
     AgentHost, AgentHostSystems, ModelDefaults, ModelDirectory, ModelSelection,
@@ -41,16 +41,46 @@ struct Records {
 
 #[derive(Resource, Default)]
 struct Chat {
-    draft_selection: Option<ModelSelection>,
-    active: Option<Session>,
+    state: ChatState,
     feedback: String,
 }
 
+enum ChatState {
+    Preparing {
+        project_id: Option<ProjectId>,
+        selection: Option<ModelSelection>,
+    },
+    Open(Session),
+}
+
+impl Default for ChatState {
+    fn default() -> Self {
+        Self::Preparing {
+            project_id: None,
+            selection: None,
+        }
+    }
+}
+
 impl Chat {
+    fn opened(session: Session) -> Self {
+        Self {
+            state: ChatState::Open(session),
+            feedback: String::new(),
+        }
+    }
+
+    fn session(&self) -> Option<&Session> {
+        match &self.state {
+            ChatState::Preparing { .. } => None,
+            ChatState::Open(session) => Some(session),
+        }
+    }
+
     fn selection(&self) -> Option<&ModelSelection> {
-        match &self.active {
-            Some(session) => Some(&session.selection),
-            None => self.draft_selection.as_ref(),
+        match &self.state {
+            ChatState::Open(session) => Some(&session.selection),
+            ChatState::Preparing { selection, .. } => selection.as_ref(),
         }
     }
 }
@@ -95,15 +125,18 @@ fn bind_footer(
     mut chat: ResMut<Chat>,
     mut fields: Query<&mut ModelControls, With<Footer>>,
 ) {
-    if chat.active.is_none() && chat.draft_selection.is_none() && defaults.0.is_some() {
-        chat.draft_selection.clone_from(&defaults.0);
+    if chat.selection().is_none()
+        && defaults.0.is_some()
+        && let ChatState::Preparing { selection, .. } = &mut chat.state
+    {
+        selection.clone_from(&defaults.0);
     }
     for mut field in &mut fields {
         if field.selection.as_ref() != chat.selection() {
             field.selection = chat.selection().cloned();
         }
-        if field.read_only != chat.active.is_some() {
-            field.read_only = chat.active.is_some();
+        if field.read_only != chat.session().is_some() {
+            field.read_only = chat.session().is_some();
         }
     }
 }
@@ -113,12 +146,12 @@ fn edit_draft(
     mut chat: ResMut<Chat>,
     mut fields: Query<&mut ModelControls, With<Footer>>,
 ) {
-    if chat.active.is_some() {
+    let ChatState::Preparing { selection, .. } = &mut chat.state else {
         return;
-    }
-    chat.draft_selection = Some(event.selection.clone());
+    };
+    *selection = Some(event.selection.clone());
     if let Ok(mut field) = fields.get_mut(event.entity) {
-        field.selection.clone_from(&chat.draft_selection);
+        field.selection.clone_from(selection);
     }
 }
 
@@ -129,8 +162,10 @@ fn composer_entity(world: &mut World) -> Option<Entity> {
         .ok()
 }
 
-fn prepare(world: &mut World) -> bool {
-    if world.resource::<AgentHost>().is_closing() {
+fn prepare(world: &mut World, project_id: Option<ProjectId>) -> bool {
+    if world.resource::<AgentHost>().is_closing()
+        || project_id.is_some_and(|id| !projects::contains(world, id))
+    {
         return false;
     }
     let Some(field) = composer_entity(world) else {
@@ -139,8 +174,11 @@ fn prepare(world: &mut World) -> bool {
     let defaults = world.resource::<ModelDefaults>().0.clone();
     history::remember_draft(world, field);
     *world.resource_mut::<Chat>() = Chat {
-        draft_selection: defaults,
-        ..default()
+        state: ChatState::Preparing {
+            project_id,
+            selection: defaults,
+        },
+        feedback: String::new(),
     };
     WidgetryTextFieldHeadless::set_text_in_world(world, field, "")
         .unwrap_or_else(|error| panic!("Cannot clear chat draft: {error}"));
@@ -155,8 +193,7 @@ fn submit(world: &mut World) -> bool {
     }
     let chat = world.resource::<Chat>();
     if chat
-        .active
-        .as_ref()
+        .session()
         .is_some_and(|session| world.resource::<replies::Requests>().contains(session.id))
     {
         return false;
@@ -171,24 +208,26 @@ fn submit(world: &mut World) -> bool {
     }
     let records = &world.resource::<Records>().sessions;
     let chat = world.resource::<Chat>();
-    let result = match &chat.active {
-        Some(session) => records.accept_next(session, text),
-        None => {
-            let Some(selection) = chat.draft_selection.clone() else {
-                return false;
-            };
-            records.accept_first(selection, text)
-        }
+    let result = match &chat.state {
+        ChatState::Open(session) => records.accept_next(session, text),
+        ChatState::Preparing {
+            project_id,
+            selection: Some(selection),
+        } => records.accept_first(*project_id, selection.clone(), text),
+        ChatState::Preparing {
+            selection: None, ..
+        } => return false,
     };
     let session = match result {
         Ok(session) => session,
         Err(reason) => {
+            tracing::error!(error = %reason, "接纳聊天消息失败");
             world.resource_mut::<Chat>().feedback = format!("无法接纳消息：{reason}");
             return false;
         }
     };
-    replies::start(world, session);
     WidgetryTextFieldHeadless::set_text_in_world(world, field, "")
         .unwrap_or_else(|reason| panic!("Cannot clear accepted message: {reason}"));
+    replies::start(world, session);
     true
 }

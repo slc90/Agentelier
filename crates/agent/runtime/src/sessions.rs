@@ -1,16 +1,20 @@
 use crate::{
     models::ModelSelection,
+    projects::ProjectId,
     record_files::{RecordFiles, now},
 };
 use serde::{Deserialize, Serialize};
-use std::{io, path::PathBuf};
+use std::{cmp::Reverse, io, path::PathBuf};
 pub use uuid::Uuid as SessionId;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
     pub id: SessionId,
+    pub project_id: Option<ProjectId>,
     pub selection: ModelSelection,
     pub turns: Vec<Turn>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<u64>,
     pub updated_at: u64,
 }
 
@@ -48,16 +52,24 @@ impl SessionStore {
         for id in self.files.ids()? {
             entries.push(SessionSummary::from(&self.load(id)?));
         }
-        entries.sort_by_key(|item| std::cmp::Reverse((item.updated_at, item.id)));
+        entries.sort_unstable_by_key(SessionSummary::newest_first);
         Ok(entries)
     }
 
-    pub fn accept_first(&self, selection: ModelSelection, user: String) -> io::Result<Session> {
+    pub fn accept_first(
+        &self,
+        project_id: Option<ProjectId>,
+        selection: ModelSelection,
+        user: String,
+    ) -> io::Result<Session> {
+        let accepted_at = now();
         let session = Session {
             id: SessionId::new_v4(),
+            project_id,
             selection,
             turns: vec![Turn { user, reply: None }],
-            updated_at: now(),
+            created_at: Some(accepted_at),
+            updated_at: accepted_at,
         };
         self.files.create(session.id, &session)?;
         Ok(session)
@@ -78,8 +90,15 @@ impl SessionStore {
 
 pub struct SessionSummary {
     pub id: SessionId,
+    pub project_id: Option<ProjectId>,
     pub title: String,
     pub updated_at: u64,
+}
+
+impl SessionSummary {
+    pub fn newest_first(&self) -> Reverse<(u64, SessionId)> {
+        Reverse((self.updated_at, self.id))
+    }
 }
 
 impl From<&Session> for SessionSummary {
@@ -97,6 +116,7 @@ impl From<&Session> for SessionSummary {
             .collect();
         Self {
             id: session.id,
+            project_id: session.project_id,
             title,
             updated_at: session.updated_at,
         }

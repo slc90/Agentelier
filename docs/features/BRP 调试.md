@@ -17,7 +17,7 @@
 | 作用域 | 可定位的 UI |
 | --- | --- |
 | `main` | 主窗口、工作区、登录和设置入口 |
-| `chat` | 侧边栏滚动区、项目区开关、创建入口、按 `project/<项目标识>` 寻址的项目行，以及最近会话 |
+| `chat` | 侧边栏滚动区、项目区开关、创建入口、项目行 `project/<项目标识>`、项目新聊天按钮 `project/<项目标识>/new`、组内列表 `project/<项目标识>/sessions` 和会话行 `session/<会话标识>` |
 | `project.create` | 创建项目窗口、名称输入框、创建、取消、标题栏关闭按钮和失败原因 |
 | `settings` | 设置窗口、缩放控件、下拉层、已绑定的选项和状态反馈 |
 | `login.directory` | 登录目录选择器、路径和搜索输入框、目录内容、导航、状态和确认或取消入口 |
@@ -27,6 +27,8 @@
 ## 调用方法
 
 `agentelier/chat_projects` 按显示顺序返回项目 ID、名称、创建时间、默认目录，以及项目区和各行的展开状态。`agentelier/project_open_create` 打开创建窗口，`agentelier/project_confirm_create` 提交当前输入，`agentelier/project_cancel_create` 放弃输入并关闭窗口。
+
+`agentelier/chat_prepare` 可带 `project_id` 准备项目聊天，省略时准备独立聊天。`agentelier/chat_state` 返回当前项目归属、会话、输入和接纳错误。`agentelier/chat_submit` 发送输入框中的消息。`agentelier/chat_sessions` 按最近聊天时间倒序返回摘要，每条包含归属项目 ID，独立会话的 `project_id` 为 `null`。
 
 用 `brp_list_agent_tools` 查看方法名、参数与返回值，再用 `brp_execute` 调用。例如 `agentelier/settings_open` 打开设置，`agentelier/settings_set_scale` 接收 `{"scale_factor":1.25}` 并保存缩放。缩放仅接受 `1.0`、`1.25`、`1.5` 和 `2.0`，值不合规时返回参数错误，保存失败时返回错误并保留原比例。
 

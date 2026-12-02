@@ -1,5 +1,5 @@
-use super::{Projects, create};
-use crate::history::{CollapsedGroups, Group};
+use super::{NewChat, Projects, create};
+use crate::history::{CollapsedGroups, Group, GroupContent};
 use agentelier_ui_runtime::brp::{
     BrpEntity, BrpError, BrpRegistrationPlugin, Request, register_close_button, register_method,
     track_named_entities,
@@ -39,6 +39,8 @@ pub(super) fn install(app: &mut App) {
         ],
     );
     app.add_observer(track_project)
+        .add_observer(track_new_chat)
+        .add_observer(track_sessions)
         .add_systems(Last, track_dialog);
     register_method(
         app,
@@ -71,6 +73,28 @@ fn track_project(event: On<Insert<Group>>, groups: Query<&Group>, mut commands: 
         commands
             .entity(event.entity)
             .insert(BrpEntity::new("chat", format!("project/{id}")));
+    }
+}
+
+fn track_new_chat(event: On<Insert<NewChat>>, buttons: Query<&NewChat>, mut commands: Commands) {
+    let id = buttons
+        .get(event.entity)
+        .unwrap_or_else(|reason| panic!("Missing project chat button: {reason}"))
+        .0;
+    commands
+        .entity(event.entity)
+        .insert(BrpEntity::new("chat", format!("project/{id}/new")));
+}
+
+fn track_sessions(
+    event: On<Insert<GroupContent>>,
+    contents: Query<&GroupContent>,
+    mut commands: Commands,
+) {
+    if let Ok(GroupContent(Group::Project(id))) = contents.get(event.entity) {
+        commands
+            .entity(event.entity)
+            .insert(BrpEntity::new("chat", format!("project/{id}/sessions")));
     }
 }
 

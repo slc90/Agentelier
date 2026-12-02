@@ -6,7 +6,7 @@ use crate::{
     },
 };
 use agentelier_bridge_connection::{Project, ProjectId};
-use bevy::{asset::AssetPath, prelude::*};
+use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{icon::WidgetryIcon, scene::WidgetrySceneCommandsExt, text::WidgetryText};
 use bevy_widgetry_asset::BuiltinIcon;
 use tracing::error;
@@ -30,10 +30,22 @@ impl Projects {
     }
 }
 
+pub(super) fn contains(world: &World, id: ProjectId) -> bool {
+    world
+        .resource::<Projects>()
+        .entries
+        .iter()
+        .any(|project| project.id == id)
+}
+
 #[derive(Component)]
 struct Rows {
     open_folder: AssetPath<'static>,
+    add_icon: AssetPath<'static>,
 }
+
+#[derive(Component)]
+struct NewChat(ProjectId);
 
 #[derive(Component, Clone)]
 struct ProjectFolder {
@@ -57,7 +69,7 @@ pub(super) fn install(app: &mut App) {
         .add_systems(
             Update,
             (
-                populate,
+                populate.before(crate::history::populate),
                 sync_folders.run_if(resource_changed::<CollapsedGroups>),
             )
                 .chain(),
@@ -81,6 +93,7 @@ pub(super) fn section(
     add_icon: AssetPath<'static>,
     open_folder: AssetPath<'static>,
 ) -> impl SceneList {
+    let new_chat_icon = add_icon.clone();
     bsn_list! {
         Node { width: percent(100), align_items: AlignItems::Center, column_gap: px(4) }
         Children [
@@ -93,7 +106,10 @@ pub(super) fn section(
             Node { width: px(32), height: px(32), padding: UiRect::ZERO }
             on(create::open_clicked)
         ]--
-        Name("ProjectList") template(move |_| Ok(Rows { open_folder: open_folder.clone() }))
+        Name("ProjectList") template(move |_| Ok(Rows {
+            open_folder: open_folder.clone(),
+            add_icon: new_chat_icon.clone(),
+        }))
         template(|_| Ok(GroupContent(Group::Projects)))
         Node { width: percent(100), flex_direction: FlexDirection::Column, flex_shrink: 0.0, row_gap: px(3) }
     }
@@ -118,7 +134,8 @@ fn populate(
                 .insert(ChildOf(root));
         }
         for project in &projects.entries {
-            let group = Group::Project(project.id);
+            let id = project.id;
+            let group = Group::Project(id);
             let folder = ProjectFolder {
                 project: project.id,
                 open: rows.open_folder.clone(),
@@ -127,18 +144,41 @@ fn populate(
             let icon = bsn_list! {
                 @sidebar_icon(path, 16) template(move |_| Ok(folder.clone()))
             };
+            let new_chat_label = format!("在「{}」中新建聊天", project.name);
             commands
                 .spawn_scene_with_error_handler(bsn! {
                     Node { flex_direction: FlexDirection::Column, flex_shrink: 0.0, padding: UiRect::left(px(12)) }
                     Children [
-                        @group_button(group, &project.name, icon)--
+                        Node { width: percent(100), align_items: AlignItems::Center, column_gap: px(4) }
+                        Children [
+                            @group_button(group, &project.name, icon)
+                            Node { width: Val::Auto, flex_grow: 1.0, flex_shrink: 1.0 }--
+                            @flat_button(JustifyContent::Center, bsn_list! {
+                                @sidebar_icon(rows.add_icon.clone(), 16)
+                            })
+                            template(move |_| Ok(NewChat(id)))
+                            template(move |_| Ok(AccessibleLabel::new(new_chat_label.clone())))
+                            Node { width: px(32), height: px(32), padding: UiRect::ZERO }
+                            on(new_chat_clicked)
+                        ]--
                         template(move |_| Ok(GroupContent(group)))
-                        Node { flex_direction: FlexDirection::Column, flex_shrink: 0.0 }
+                        Node { flex_direction: FlexDirection::Column, flex_shrink: 0.0,
+                            row_gap: px(3), padding: UiRect::left(px(12)) }
                     ]
                 })
                 .insert(ChildOf(root));
         }
     }
+}
+
+fn new_chat_clicked(event: On<Activate>, buttons: Query<&NewChat>, mut commands: Commands) {
+    let id = buttons
+        .get(event.entity)
+        .unwrap_or_else(|reason| panic!("Missing project chat button: {reason}"))
+        .0;
+    commands.queue(move |world: &mut World| {
+        crate::prepare(world, Some(id));
+    });
 }
 
 fn sync_folders(
