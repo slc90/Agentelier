@@ -1,6 +1,6 @@
 use crate::{Chat, ChatState, Records};
 use agentelier_bridge_connection::{
-    ConnectionEvent, ReplyStatus, Session, SessionId, SessionStore,
+    ConnectionEvent, ReplyStatus, Session, SessionId, SessionStore, Turn,
 };
 use agentelier_ui_runtime::{AgentHost, AgentMessage};
 use bevy::prelude::*;
@@ -19,20 +19,34 @@ pub(super) struct Finished {
 }
 
 impl Finished {
-    pub(super) fn apply(&self, session: &mut Session) {
+    pub(super) fn save(&self, store: &SessionStore, session: &mut Session) -> io::Result<()> {
         let turn = session
             .turns
             .get_mut(self.turn)
             .unwrap_or_else(|| panic!("Missing turn {} in session {}", self.turn, session.id));
         let turn = Arc::make_mut(turn);
-        turn.assistant.clone_from(&self.assistant);
-        turn.status.clone_from(&self.status);
+        let assistant = std::mem::replace(&mut turn.assistant, self.assistant.clone());
+        let status = std::mem::replace(&mut turn.status, self.status.clone());
+        if let Err(error) = store.save(session) {
+            let turn = Arc::make_mut(&mut session.turns[self.turn]);
+            turn.assistant = assistant;
+            turn.status = status;
+            return Err(error);
+        }
+        Ok(())
     }
 
-    fn save(&self, store: &SessionStore, id: SessionId) -> io::Result<()> {
-        let mut session = store.load(id)?;
-        self.apply(&mut session);
-        store.save(&session)
+    fn persist(&self, id: SessionId, store: &SessionStore, mut chat: Mut<Chat>) -> io::Result<()> {
+        let selected = matches!(chat.state, ChatState::Open(open) if open == id);
+        if let Some(cached) = chat.bypass_change_detection().cache.get_mut(id) {
+            let result = self.save(store, Arc::make_mut(cached));
+            if selected {
+                chat.set_changed();
+            }
+            result
+        } else {
+            self.save(store, &mut store.load(id)?)
+        }
     }
 }
 
@@ -58,14 +72,42 @@ impl Requests {
             .map(|active| active.assistant.as_str())
     }
 
+    pub(super) fn displayed<'a>(
+        &'a self,
+        id: SessionId,
+        index: usize,
+        turn: &'a Turn,
+    ) -> (&'a ReplyStatus, &'a str) {
+        if let Some(finished) = self
+            .unsaved
+            .get(&id)
+            .filter(|finished| finished.turn == index)
+        {
+            return (&finished.status, &finished.assistant);
+        }
+        if turn.status == ReplyStatus::Pending {
+            return match self.progress(id, index) {
+                Some(progress) => (&turn.status, progress),
+                None => (&ReplyStatus::Interrupted, &turn.assistant),
+            };
+        }
+        (&turn.status, &turn.assistant)
+    }
+
     pub(super) fn contains(&self, id: SessionId) -> bool {
         self.active.contains_key(&id)
     }
 }
 
 pub(super) fn retry_save(world: &mut World, id: SessionId) -> io::Result<()> {
-    if let Some(result) = world.resource::<Requests>().unsaved.get(&id) {
-        result.save(&world.resource::<Records>().sessions, id)?;
+    if world.resource::<Requests>().unsaved.contains_key(&id) {
+        world.resource_scope(|world, chat: Mut<Chat>| {
+            world.resource::<Requests>().unsaved[&id].persist(
+                id,
+                &world.resource::<Records>().sessions,
+                chat,
+            )
+        })?;
         world.resource_mut::<Requests>().unsaved.remove(&id);
     }
     Ok(())
@@ -121,13 +163,7 @@ fn finish(
     store: &SessionStore,
     mut chat: Mut<Chat>,
 ) -> bool {
-    if let ChatState::Open(session) = &mut chat.bypass_change_detection().state
-        && session.id == id
-    {
-        result.apply(Arc::make_mut(session));
-        chat.set_changed();
-    }
-    if let Err(reason) = result.save(store, id) {
+    if let Err(reason) = result.persist(id, store, chat.reborrow()) {
         tracing::error!(session = %id, error = %reason, "保存回复失败");
         chat.feedback = format!("无法保存会话 {id} 的回复：{reason}");
         requests.unsaved.insert(id, result);

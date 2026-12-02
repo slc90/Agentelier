@@ -13,7 +13,11 @@ use bevy_widgetry::{
     text_field::WidgetryTextFieldHeadless,
 };
 use bevy_widgetry_asset::BuiltinIcon;
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+    sync::Arc,
+};
 
 mod archive_list;
 pub(super) mod indicator;
@@ -352,29 +356,23 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
     let Some(field) = navigation_composer(world) else {
         return false;
     };
-    let mut session = match world.resource::<Records>().sessions.load(id) {
-        Ok(session) if session.archived => return false,
-        Ok(session) => session,
-        Err(error) => {
-            world.resource_mut::<Chat>().feedback = format!("无法打开会话 {id}：{error}");
-            return false;
-        }
-    };
-    let requests = world.resource::<Requests>();
-    let unsaved = requests.unsaved.get(&id);
-    if let Some(result) = unsaved {
-        result.apply(&mut session);
-    }
-    let repaired = session.interrupt_pending(requests.active_turn(id));
-    let mut feedback = String::new();
-    if repaired || unsaved.is_some() {
-        match world.resource::<Records>().sessions.save(&session) {
-            Ok(()) => {
-                world.resource_mut::<Requests>().unsaved.remove(&id);
+    let mut session = match world.resource::<Chat>().cache.get(id) {
+        Some(session) => Arc::clone(session),
+        None => match world.resource::<Records>().sessions.load(id) {
+            Ok(session) => Arc::new(session),
+            Err(error) => {
+                world.resource_mut::<Chat>().feedback = format!("无法打开会话 {id}：{error}");
+                return false;
             }
-            Err(reason) => feedback = format!("无法保存会话 {id} 的回复状态：{reason}"),
-        }
+        },
+    };
+    if session.archived {
+        return false;
     }
+    let feedback = restore_results(world, &mut session)
+        .err()
+        .map(|reason| format!("无法保存会话 {id} 的回复状态：{reason}"))
+        .unwrap_or_default();
     remember_view(world, field);
     let view = world
         .resource_mut::<SessionViews>()
@@ -386,14 +384,36 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
         .restore(view.position);
     WidgetryTextFieldHeadless::set_text_in_world(world, field, view.draft)
         .unwrap_or_else(|error| panic!("Cannot restore chat draft: {error}"));
-    let mut chat = Chat::opened(session);
+    let mut chat = world.resource_mut::<Chat>();
+    chat.open(session);
     chat.feedback = feedback;
-    *world.resource_mut::<Chat>() = chat;
     world.resource_mut::<Unread>().0.remove(&id);
     true
 }
 
+fn restore_results(world: &mut World, session: &mut Arc<Session>) -> io::Result<()> {
+    let id = session.id;
+    if let Some(result) = world.resource::<Requests>().unsaved.get(&id) {
+        result.save(
+            &world.resource::<Records>().sessions,
+            Arc::make_mut(session),
+        )?;
+        world.resource_mut::<Requests>().unsaved.remove(&id);
+    }
+    let active = world.resource::<Requests>().active_turn(id);
+    if session.turns.iter().enumerate().any(|(index, turn)| {
+        turn.status == agentelier_bridge_connection::ReplyStatus::Pending && active != Some(index)
+    }) {
+        let mut repaired = session.as_ref().clone();
+        repaired.interrupt_pending(active);
+        world.resource::<Records>().sessions.save(&repaired)?;
+        *session = Arc::new(repaired);
+    }
+    Ok(())
+}
+
 pub(super) fn forget(world: &mut World, id: SessionId) {
+    world.resource_mut::<Chat>().cache.remove(id);
     world
         .resource_mut::<History>()
         .entries
@@ -412,18 +432,22 @@ pub(super) fn rename(world: &mut World, id: SessionId, name: &str) -> std::io::R
     };
     tracing::info!(session = %id, "已保存会话名称");
     world.resource_mut::<Chat>().feedback.clear();
-    refresh_name(world, session);
+    record_saved(world, session);
     Ok(())
 }
 
-pub(super) fn refresh_name(world: &mut World, session: Session) {
+pub(super) fn record_saved(world: &mut World, session: Session) {
     world.resource_mut::<History>().record((&session).into());
-    let mut chat = world.resource_mut::<Chat>();
-    if let crate::ChatState::Open(open) = &mut chat.bypass_change_detection().state
-        && open.id == session.id
-    {
-        std::sync::Arc::make_mut(open).name = session.name;
-        chat.set_changed();
+    refresh_cached(world.resource_mut::<Chat>(), session);
+}
+
+fn refresh_cached(mut chat: Mut<Chat>, session: Session) {
+    let selected = matches!(chat.state, crate::ChatState::Open(id) if id == session.id);
+    if let Some(cached) = chat.bypass_change_detection().cache.get_mut(session.id) {
+        *cached = Arc::new(session);
+        if selected {
+            chat.set_changed();
+        }
     }
 }
 
@@ -448,8 +472,8 @@ pub(super) fn archive(world: &mut World, id: SessionId) -> bool {
     let result = replies::retry_save(world, id)
         .and_then(|()| world.resource::<Records>().sessions.set_archived(id, true));
     match result {
-        Ok(summary) => {
-            world.resource_mut::<History>().record(summary);
+        Ok(session) => {
+            record_saved(world, session);
             if world
                 .resource::<Chat>()
                 .session()

@@ -3,6 +3,7 @@ compile_error!("This application supports Windows x64 only");
 
 #[cfg(feature = "brp")]
 mod brp;
+mod cache;
 mod composer;
 mod delete_dialog;
 mod deletion;
@@ -17,7 +18,7 @@ mod titles;
 mod transcript;
 mod workspace;
 
-use agentelier_bridge_connection::{ProjectId, ProjectStore, Session, SessionStore};
+use agentelier_bridge_connection::{ProjectId, ProjectStore, Session, SessionId, SessionStore};
 use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged};
 use agentelier_ui_runtime::{
     AgentHost, AgentHostSystems, ModelDefaults, ModelDirectory, ModelSelection,
@@ -53,6 +54,7 @@ struct Records {
 #[derive(Resource, Default)]
 struct Chat {
     state: ChatState,
+    cache: cache::SessionCache,
     feedback: String,
 }
 
@@ -62,7 +64,7 @@ enum ChatState {
         directory: Option<PathBuf>,
         selection: Option<ModelSelection>,
     },
-    Open(Arc<Session>),
+    Open(SessionId),
 }
 
 impl Default for ChatState {
@@ -76,23 +78,31 @@ impl Default for ChatState {
 }
 
 impl Chat {
-    fn opened(session: Session) -> Self {
-        Self {
-            state: ChatState::Open(Arc::new(session)),
-            feedback: String::new(),
-        }
+    fn open(&mut self, session: Arc<Session>) {
+        self.state = ChatState::Open(session.id);
+        self.cache.opened(session);
+    }
+
+    fn selected(&self, id: SessionId) -> &Session {
+        self.cache
+            .get(id)
+            .unwrap_or_else(|| panic!("Missing selected session {id}"))
     }
 
     fn session(&self) -> Option<&Session> {
         match &self.state {
             ChatState::Preparing { .. } => None,
-            ChatState::Open(session) => Some(session),
+            ChatState::Open(id) => Some(self.selected(*id)),
         }
     }
 
     fn accept(&mut self, store: &SessionStore, user: String) -> io::Result<Arc<Session>> {
         let snapshot = match &mut self.state {
-            ChatState::Open(session) => {
+            ChatState::Open(id) => {
+                let session = self
+                    .cache
+                    .get_mut(*id)
+                    .unwrap_or_else(|| panic!("Missing selected session {id}"));
                 store.accept_next(Arc::make_mut(session), user)?;
                 Arc::clone(session)
             }
@@ -110,7 +120,7 @@ impl Chat {
                     selection,
                     user,
                 )?);
-                self.state = ChatState::Open(Arc::clone(&session));
+                self.open(Arc::clone(&session));
                 session
             }
         };
@@ -120,7 +130,7 @@ impl Chat {
 
     fn selection(&self) -> Option<&ModelSelection> {
         match &self.state {
-            ChatState::Open(session) => Some(&session.selection),
+            ChatState::Open(id) => Some(&self.selected(*id).selection),
             ChatState::Preparing { selection, .. } => selection.as_ref(),
         }
     }
@@ -249,14 +259,13 @@ fn show_draft(
     world
         .resource_mut::<reading::Reading>()
         .restore(reading::ReadingPosition::Bottom);
-    *world.resource_mut::<Chat>() = Chat {
-        state: ChatState::Preparing {
-            project_id,
-            directory,
-            selection: defaults,
-        },
-        feedback: String::new(),
+    let mut chat = world.resource_mut::<Chat>();
+    chat.state = ChatState::Preparing {
+        project_id,
+        directory,
+        selection: defaults,
     };
+    chat.feedback.clear();
     WidgetryTextFieldHeadless::set_text_in_world(world, field, "")
         .unwrap_or_else(|error| panic!("Cannot clear chat draft: {error}"));
 }

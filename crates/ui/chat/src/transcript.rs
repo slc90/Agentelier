@@ -75,21 +75,18 @@ pub(super) fn render(
                 commands
                     .spawn_scene_with_error_handler(bubble(&turn.user, true))
                     .insert(ChildOf(root));
-                let progress = requests.progress(session.id, index);
-                let answer = match &turn.status {
-                    ReplyStatus::Completed => Cow::Borrowed(turn.assistant.as_str()),
-                    ReplyStatus::Interrupted => with_notice(&turn.assistant, "回复已中断"),
-                    ReplyStatus::Stopped => with_notice(&turn.assistant, "回复已停止"),
-                    ReplyStatus::Failed(reason) => with_notice(&turn.assistant, reason),
-                    ReplyStatus::Pending => Cow::Borrowed(match progress {
-                        Some("") => WAITING,
-                        Some(text) => text,
-                        None => unreachable!("Open pending turn has no matching request"),
-                    }),
+                let (status, assistant) = requests.displayed(session.id, index, turn);
+                let answer = match status {
+                    ReplyStatus::Completed => Cow::Borrowed(assistant),
+                    ReplyStatus::Interrupted => with_notice(assistant, "回复已中断"),
+                    ReplyStatus::Stopped => with_notice(assistant, "回复已停止"),
+                    ReplyStatus::Failed(reason) => with_notice(assistant, reason),
+                    ReplyStatus::Pending if assistant.is_empty() => Cow::Borrowed(WAITING),
+                    ReplyStatus::Pending => Cow::Borrowed(assistant),
                 };
                 let mut reply = commands.spawn_scene_with_error_handler(bubble(&answer, false));
                 reply.insert(ChildOf(root));
-                if progress.is_some() {
+                if *status == ReplyStatus::Pending {
                     reply.insert(LiveReply(session.id, index));
                 }
             }

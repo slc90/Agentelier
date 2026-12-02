@@ -68,7 +68,7 @@ fn receive(
                 commands.queue(move |world: &mut World| {
                     match world.resource::<Records>().sessions.apply_model_name(id, &candidate) {
                         Ok(Some(session)) => {
-                            history::refresh_name(world, session);
+                            history::record_saved(world, session);
                             tracing::info!(session = %id, "已保存模型生成的会话名称");
                         }
                         Ok(None) => tracing::debug!(session = %id, "会话已移除或已有正式名称"),

@@ -1,5 +1,5 @@
 use crate::{Chat, composer_entity, prepare, submit};
-use agentelier_bridge_connection::ProjectId;
+use agentelier_bridge_connection::{ProjectId, ReplyStatus};
 use agentelier_ui_runtime::brp::{
     BrpError, Request, SelectionView, register_method, track_named_entities,
 };
@@ -64,6 +64,19 @@ pub(super) fn install(app: &mut App) {
         "chat_sessions",
         "List all session summaries by most recent chat time, including project IDs and archive status.",
         sessions,
+    );
+    register_method(
+        app,
+        "chat_session_cache",
+        "List the cached full session IDs from most recently opened to least recently opened.",
+        |In(params): Request, chat: Res<Chat>| {
+            params?;
+            Ok(chat
+                .cache
+                .ids()
+                .map(|id| id.to_string())
+                .collect::<Vec<_>>())
+        },
     );
 }
 
@@ -169,48 +182,35 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
             directory,
             ..
         } => (*project_id, directory.clone()),
-        crate::ChatState::Open(session) => (session.project_id, session.directory.clone()),
+        crate::ChatState::Open(id) => {
+            let open = chat.selected(*id);
+            (open.project_id, open.directory.clone())
+        }
     };
+    let requests = world.resource::<crate::replies::Requests>();
+    let last = session.and_then(|s| {
+        let (index, turn) = s.turns.iter().enumerate().next_back()?;
+        Some(requests.displayed(s.id, index, turn))
+    });
     Ok(View {
         session: session.map(|session| session.id.to_string()),
         project_id: project_id.map(|id| id.to_string()),
         draft_directory,
         read_only: session.is_some(),
-        waiting: session.is_some_and(|session| {
-            world
-                .resource::<crate::replies::Requests>()
-                .contains(session.id)
+        waiting: session.is_some_and(|s| requests.contains(s.id)),
+        assistant: last.map(|(_, assistant)| assistant.to_owned()),
+        operation_id: session.and_then(|s| requests.operation(s.id)),
+        reply: last.and_then(|(status, assistant)| match status {
+            ReplyStatus::Completed => Some(Ok(assistant.to_owned())),
+            ReplyStatus::Failed(reason) => Some(Err(reason.clone())),
+            ReplyStatus::Interrupted | ReplyStatus::Stopped | ReplyStatus::Pending => None,
         }),
-        assistant: session.and_then(|s| {
-            let index = s.turns.len().checked_sub(1)?;
-            Some(
-                world
-                    .resource::<crate::replies::Requests>()
-                    .progress(s.id, index)
-                    .unwrap_or(&s.turns[index].assistant)
-                    .to_owned(),
-            )
-        }),
-        operation_id: session
-            .and_then(|s| world.resource::<crate::replies::Requests>().operation(s.id)),
-        reply: session.and_then(|session| {
-            let turn = session.turns.last()?;
-            use agentelier_bridge_connection::ReplyStatus;
-            match &turn.status {
-                ReplyStatus::Completed => Some(Ok(turn.assistant.clone())),
-                ReplyStatus::Failed(reason) => Some(Err(reason.clone())),
-                ReplyStatus::Interrupted | ReplyStatus::Stopped | ReplyStatus::Pending => None,
-            }
-        }),
-        status: session.and_then(|session| {
-            use agentelier_bridge_connection::ReplyStatus;
-            Some(match session.turns.last()?.status {
-                ReplyStatus::Pending => "pending",
-                ReplyStatus::Completed => "completed",
-                ReplyStatus::Failed(_) => "failed",
-                ReplyStatus::Stopped => "stopped",
-                ReplyStatus::Interrupted => "interrupted",
-            })
+        status: last.map(|(status, _)| match status {
+            ReplyStatus::Pending => "pending",
+            ReplyStatus::Completed => "completed",
+            ReplyStatus::Failed(_) => "failed",
+            ReplyStatus::Stopped => "stopped",
+            ReplyStatus::Interrupted => "interrupted",
         }),
         turns: session.map_or(0, |session| session.turns.len()),
         selection: chat.selection().map(SelectionView::from),

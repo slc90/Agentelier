@@ -107,7 +107,7 @@ fn display(
 ) {
     let (directory, read_only) = match &chat.state {
         ChatState::Preparing { directory, .. } => (directory, false),
-        ChatState::Open(session) => (&session.directory, true),
+        ChatState::Open(id) => (&chat.selected(*id).directory, true),
     };
     for (marker, mut label) in &mut labels {
         if chat.is_changed() || marker.is_added() {

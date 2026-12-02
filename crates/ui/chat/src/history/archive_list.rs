@@ -1,5 +1,5 @@
 use super::History;
-use crate::{Records, projects::Projects};
+use crate::{Chat, Records, projects::Projects};
 use agentelier_ui_runtime::archive::{
     ArchiveAction, ArchiveList, ArchiveProject, ArchiveQuery, ArchiveRequest, ArchiveResult,
     ArchivedSession,
@@ -19,6 +19,7 @@ fn handle_requests(
     mut results: MessageWriter<ArchiveResult>,
     records: Res<Records>,
     mut history: ResMut<History>,
+    mut chat: ResMut<Chat>,
     mut commands: Commands,
 ) {
     for request in requests.read() {
@@ -45,8 +46,9 @@ fn handle_requests(
                 continue;
             }
             ArchiveAction::Unarchive => match records.sessions.set_archived(id, false) {
-                Ok(summary) => {
-                    history.record(summary);
+                Ok(session) => {
+                    history.record((&session).into());
+                    super::refresh_cached(chat.reborrow(), session);
                     tracing::info!(session = %id, "已取消会话归档");
                     Ok(())
                 }
