@@ -4,10 +4,18 @@ use crate::{
     record_files::{RecordFiles, now},
 };
 use serde::{Deserialize, Serialize};
-use std::{io, path::PathBuf, sync::Arc};
+use std::{
+    collections::HashMap,
+    io,
+    path::PathBuf,
+    sync::{Arc, Mutex, MutexGuard},
+};
 pub use uuid::Uuid as SessionId;
 
+mod journal;
+mod removal;
 mod summary;
+use journal::Entry;
 pub use summary::SessionSummary;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -23,9 +31,11 @@ pub struct Session {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<u64>,
     pub updated_at: u64,
+    #[serde(skip)]
+    log_bytes: u64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionName {
     pub text: String,
     pub source: NameSource,
@@ -122,56 +132,83 @@ impl Turn {
     }
 }
 
-impl Session {
-    pub fn interrupt_pending(&mut self, active_turn: Option<usize>) -> bool {
-        !self.mark_interrupted(active_turn).is_empty()
-    }
-
-    fn mark_interrupted(&mut self, active_turn: Option<usize>) -> Vec<usize> {
-        let mut changed = Vec::new();
-        for (index, turn) in self.turns.iter_mut().enumerate() {
-            if turn.status == ReplyStatus::Pending && Some(index) != active_turn {
-                Arc::make_mut(turn).status = ReplyStatus::Interrupted;
-                changed.push(index);
-            }
-        }
-        changed
-    }
-}
-
 pub struct SessionStore {
     files: RecordFiles,
+    // Serialize storage operations and retain the intended turn across an uncertain append.
+    unconfirmed_users: Mutex<HashMap<SessionId, usize>>,
+}
+
+pub struct SessionListing {
+    pub entries: Vec<SessionSummary>,
+    pub errors: Vec<String>,
 }
 
 impl SessionStore {
     pub fn new(directory: PathBuf) -> Self {
         Self {
             files: RecordFiles(directory),
+            unconfirmed_users: Mutex::default(),
         }
     }
 
     pub fn load(&self, id: SessionId) -> io::Result<Session> {
-        let session: Session = self.files.read(id)?;
+        let _guard = self.lock();
+        self.load_unlocked(id)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<SessionId, usize>> {
+        self.unconfirmed_users
+            .lock()
+            .unwrap_or_else(|_| panic!("Session store lock was poisoned"))
+    }
+
+    fn load_unlocked(&self, id: SessionId) -> io::Result<Session> {
+        removal::recover(self, id)?;
+        let mut session: Session = self.files.read(id)?;
         if session.id != id || session.turns.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("无效的会话记录 {id}"),
             ));
         }
+        self.replay_log(&mut session)?;
         Ok(session)
     }
 
-    pub fn summaries(&self) -> io::Result<Vec<SessionSummary>> {
+    pub fn summaries(&self) -> io::Result<SessionListing> {
+        let _guard = self.lock();
+        let mut failures = removal::recover_all(self)?;
         let mut entries = Vec::new();
         for id in self.files.ids()? {
-            entries.push(SessionSummary::read(&self.files, id)?);
+            if let std::collections::hash_map::Entry::Vacant(slot) = failures.entry(id) {
+                match self.read_summary(id) {
+                    Ok(summary) => entries.push(summary),
+                    Err(reason) => {
+                        slot.insert(reason);
+                    }
+                }
+            }
         }
         entries.sort_unstable_by_key(SessionSummary::newest_first);
-        Ok(entries)
+        let errors = failures
+            .into_iter()
+            .map(|(id, reason)| format!("{id}：{reason}"))
+            .collect();
+        Ok(SessionListing { entries, errors })
     }
 
     pub fn delete(&self, id: SessionId) -> io::Result<()> {
-        self.files.remove(id)
+        let mut pending = self.lock();
+        let result = removal::delete(self, id);
+        if result.is_ok() || matches!(self.files.path(id).try_exists(), Ok(false)) {
+            pending.remove(&id);
+        }
+        result
+    }
+
+    pub fn contains(&self, id: SessionId) -> io::Result<bool> {
+        let _guard = self.lock();
+        self.files.path(id).try_exists()
     }
 
     pub fn accept_first(
@@ -200,23 +237,82 @@ impl SessionStore {
             turns: vec![Arc::new(Turn::pending(user))],
             created_at: Some(accepted_at),
             updated_at: accepted_at,
+            log_bytes: 0,
         };
+        let _guard = self.lock();
         self.files.create(session.id, &session)?;
+        self.publish_summary(&session);
         Ok(session)
     }
 
     pub fn accept_next(&self, session: &mut Session, user: String) -> io::Result<()> {
-        let interrupted = session.mark_interrupted(None);
-        let previous_time = session.updated_at;
-        session.turns.push(Arc::new(Turn::pending(user)));
-        session.updated_at = now();
-        if let Err(error) = self.save(session) {
-            session.turns.pop();
-            session.updated_at = previous_time;
-            for index in interrupted {
-                Arc::make_mut(&mut session.turns[index]).status = ReplyStatus::Pending;
+        let mut pending = self.lock();
+        let turn = pending
+            .get(&session.id)
+            .copied()
+            .unwrap_or(session.turns.len());
+        self.interrupt_unlocked(session, Some(turn))?;
+        let result = self.commit_entry(
+            session,
+            Entry::User {
+                turn,
+                user,
+                updated_at: now(),
+            },
+        );
+        if result.is_ok() {
+            pending.remove(&session.id);
+        } else {
+            pending.insert(session.id, turn);
+        }
+        result
+    }
+
+    pub fn finish_turn(
+        &self,
+        session: &mut Session,
+        turn: usize,
+        assistant: &str,
+        status: &ReplyStatus,
+    ) -> io::Result<()> {
+        let _guard = self.lock();
+        self.commit_entry(
+            session,
+            Entry::Finished {
+                turn,
+                assistant: assistant.to_owned(),
+                status: status.clone(),
+            },
+        )
+    }
+
+    pub fn interrupt_pending(
+        &self,
+        session: &mut Session,
+        active_turn: Option<usize>,
+    ) -> io::Result<()> {
+        let pending = self.lock();
+        self.interrupt_unlocked(
+            session,
+            active_turn.or_else(|| pending.get(&session.id).copied()),
+        )
+    }
+
+    fn interrupt_unlocked(
+        &self,
+        session: &mut Session,
+        active_turn: Option<usize>,
+    ) -> io::Result<()> {
+        for index in 0..session.turns.len() {
+            let turn = &session.turns[index];
+            if Some(index) != active_turn && turn.status == ReplyStatus::Pending {
+                let entry = Entry::Finished {
+                    turn: index,
+                    assistant: turn.assistant.clone(),
+                    status: ReplyStatus::Interrupted,
+                };
+                self.commit_entry(session, entry)?;
             }
-            return Err(error);
         }
         Ok(())
     }
@@ -228,17 +324,23 @@ impl SessionStore {
                 "会话名称不能为空",
             ));
         }
-        let mut session = self.load(id)?;
-        session.name = Some(SessionName {
-            text: name.to_owned(),
-            source: NameSource::Manual,
-        });
-        self.save(&session)?;
+        let _guard = self.lock();
+        let mut session = self.load_unlocked(id)?;
+        self.commit_entry(
+            &mut session,
+            Entry::Name {
+                name: SessionName {
+                    text: name.to_owned(),
+                    source: NameSource::Manual,
+                },
+            },
+        )?;
         Ok(session)
     }
 
     pub fn apply_model_name(&self, id: SessionId, candidate: &str) -> io::Result<Option<Session>> {
-        let mut session = match self.load(id) {
+        let _guard = self.lock();
+        let mut session = match self.load_unlocked(id) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             result => result?,
         };
@@ -249,22 +351,22 @@ impl SessionStore {
         {
             return Ok(None);
         }
-        session.name = Some(SessionName {
-            text: candidate.to_owned(),
-            source: NameSource::Model,
-        });
-        self.save(&session)?;
+        self.commit_entry(
+            &mut session,
+            Entry::Name {
+                name: SessionName {
+                    text: candidate.to_owned(),
+                    source: NameSource::Model,
+                },
+            },
+        )?;
         Ok(Some(session))
     }
 
     pub fn set_archived(&self, id: SessionId, archived: bool) -> io::Result<Session> {
-        let mut session = self.load(id)?;
-        session.archived = archived;
-        self.save(&session)?;
+        let _guard = self.lock();
+        let mut session = self.load_unlocked(id)?;
+        self.commit_entry(&mut session, Entry::Archive { archived })?;
         Ok(session)
-    }
-
-    pub fn save(&self, session: &Session) -> io::Result<()> {
-        self.files.replace(session.id, session)
     }
 }

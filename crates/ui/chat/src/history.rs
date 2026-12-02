@@ -118,7 +118,12 @@ pub(super) fn install(app: &mut App) {
 
 fn load_history(records: Res<Records>, mut history: ResMut<History>, mut chat: ResMut<Chat>) {
     match records.sessions.summaries() {
-        Ok(entries) => history.entries = entries,
+        Ok(listing) => {
+            history.entries = listing.entries;
+            if !listing.errors.is_empty() {
+                chat.feedback = format!("部分会话无法恢复：{}", listing.errors.join("\n"));
+            }
+        }
         Err(error) => chat.feedback = format!("无法读取会话摘要：{error}"),
     }
 }
@@ -404,10 +409,10 @@ fn restore_results(world: &mut World, session: &mut Arc<Session>) -> io::Result<
     if session.turns.iter().enumerate().any(|(index, turn)| {
         turn.status == agentelier_bridge_connection::ReplyStatus::Pending && active != Some(index)
     }) {
-        let mut repaired = session.as_ref().clone();
-        repaired.interrupt_pending(active);
-        world.resource::<Records>().sessions.save(&repaired)?;
-        *session = Arc::new(repaired);
+        world
+            .resource::<Records>()
+            .sessions
+            .interrupt_pending(Arc::make_mut(session), active)?;
     }
     Ok(())
 }

@@ -26,12 +26,17 @@ pub(super) fn delete(world: &mut World, id: SessionId) -> Result<(), String> {
 }
 
 fn remove_session(world: &mut World, id: SessionId) -> Result<(), String> {
-    if let Err(reason) = world.resource::<Records>().sessions.delete(id)
-        && reason.kind() != std::io::ErrorKind::NotFound
-    {
-        tracing::error!(session = %id, error = %reason, "删除会话失败");
-        return Err(format!("无法删除会话：{reason}"));
-    }
+    let store = &world.resource::<Records>().sessions;
+    let cleanup = match store.delete(id) {
+        Ok(()) => Ok(()),
+        Err(reason) => {
+            tracing::error!(session = %id, error = %reason, "删除会话存档失败");
+            if !matches!(store.contains(id), Ok(false)) {
+                return Err(format!("无法删除会话：{reason}"));
+            }
+            Err(format!("会话已移除，清理剩余存档失败：{reason}"))
+        }
+    };
     if world
         .resource::<Chat>()
         .session()
@@ -43,19 +48,29 @@ fn remove_session(world: &mut World, id: SessionId) -> Result<(), String> {
     }
     history::forget(world, id);
     world.resource_mut::<Requests>().unsaved.remove(&id);
-    tracing::info!(session = %id, "已永久删除会话");
-    Ok(())
+    if cleanup.is_ok() {
+        tracing::info!(session = %id, "已永久删除会话");
+    }
+    cleanup
 }
 
 fn project_members(world: &World, id: ProjectId) -> Result<Vec<SessionId>, String> {
     if projects::get(world, id).is_none() {
         return Err("找不到要删除的项目。".into());
     }
-    let members: Vec<_> = world
+    let listing = world
         .resource::<Records>()
         .sessions
         .summaries()
-        .map_err(|reason| format!("无法读取项目会话：{reason}"))?
+        .map_err(|reason| format!("无法读取项目会话：{reason}"))?;
+    if !listing.errors.is_empty() {
+        return Err(format!(
+            "无法核对项目的全部会话：{}",
+            listing.errors.join("\n")
+        ));
+    }
+    let members: Vec<_> = listing
+        .entries
         .into_iter()
         .filter(|entry| entry.project_id == Some(id))
         .map(|entry| entry.id)

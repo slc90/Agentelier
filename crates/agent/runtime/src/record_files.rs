@@ -56,11 +56,11 @@ impl RecordFiles {
         fs::remove_file(self.path(id))
     }
 
-    fn path(&self, id: Uuid) -> PathBuf {
+    pub(super) fn path(&self, id: Uuid) -> PathBuf {
         self.0.join(format!("{id}.json"))
     }
 
-    fn temporary(&self, record: &impl Serialize) -> io::Result<NamedTempFile> {
+    pub(super) fn temporary(&self, record: &impl Serialize) -> io::Result<NamedTempFile> {
         let mut file = NamedTempFile::new_in(&self.0)?;
         serde_json::to_writer(&mut file, record)?;
         file.flush()?;

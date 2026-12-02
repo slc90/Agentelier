@@ -1,0 +1,206 @@
+use super::{ReplyStatus, Session, SessionId, SessionName, SessionStore, Turn, removal};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{File, OpenOptions},
+    io::{self, BufRead, BufReader, Seek, SeekFrom, Write},
+    os::windows::fs::OpenOptionsExt,
+    path::PathBuf,
+    sync::Arc,
+};
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum Entry {
+    User {
+        turn: usize,
+        user: String,
+        updated_at: u64,
+    },
+    Finished {
+        turn: usize,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        assistant: String,
+        status: ReplyStatus,
+    },
+    Name {
+        name: SessionName,
+    },
+    Archive {
+        archived: bool,
+    },
+}
+
+impl Entry {
+    fn changes(&self, session: &Session) -> io::Result<bool> {
+        match self {
+            Self::User { turn, user, .. } => {
+                if *turn == session.turns.len() {
+                    Ok(true)
+                } else if session
+                    .turns
+                    .get(*turn)
+                    .is_some_and(|item| &item.user == user)
+                {
+                    Ok(false)
+                } else {
+                    Err(invalid(format!("用户消息与已有轮次 {turn} 冲突")))
+                }
+            }
+            Self::Finished {
+                turn,
+                status,
+                assistant,
+            } => {
+                let target = session
+                    .turns
+                    .get(*turn)
+                    .ok_or_else(|| invalid(format!("找不到终态对应的轮次 {turn}")))?;
+                if status == &ReplyStatus::Pending {
+                    Err(invalid(format!("轮次 {turn} 的结束记录缺少终态")))
+                } else if target.status == ReplyStatus::Pending {
+                    Ok(true)
+                } else if &target.status == status && &target.assistant == assistant {
+                    Ok(false)
+                } else {
+                    Err(invalid(format!("轮次 {turn} 的终态与已保存的结果冲突")))
+                }
+            }
+            Self::Name { name } => Ok(session.name.as_ref() != Some(name)),
+            Self::Archive { archived } => Ok(session.archived != *archived),
+        }
+    }
+
+    fn apply(self, session: &mut Session) {
+        match self {
+            Self::User {
+                user, updated_at, ..
+            } => {
+                session.turns.push(Arc::new(Turn::pending(user)));
+                session.updated_at = updated_at;
+            }
+            Self::Finished {
+                turn,
+                status,
+                assistant,
+            } => {
+                let target = Arc::make_mut(&mut session.turns[turn]);
+                target.assistant = assistant;
+                target.status = status;
+            }
+            Self::Name { name } => session.name = Some(name),
+            Self::Archive { archived } => session.archived = archived,
+        }
+    }
+}
+
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
+
+fn replay(file: &mut File, session: &mut Session) -> io::Result<()> {
+    file.seek(SeekFrom::Start(session.log_bytes))?;
+    let mut reader = BufReader::new(file);
+    let mut bytes = Vec::new();
+    loop {
+        bytes.clear();
+        reader.read_until(b'\n', &mut bytes)?;
+        if bytes.last() != Some(&b'\n') {
+            return Ok(());
+        }
+        let entry: Entry = serde_json::from_slice(&bytes).map_err(|error| {
+            invalid(format!(
+                "会话 {} 在日志位置 {} 的记录无效：{error}",
+                session.id, session.log_bytes
+            ))
+        })?;
+        if !entry.changes(session)? {
+            return Err(invalid(format!(
+                "会话 {} 在日志位置 {} 出现重复记录",
+                session.id, session.log_bytes
+            )));
+        }
+        entry.apply(session);
+        session.log_bytes += bytes.len() as u64;
+    }
+}
+
+impl SessionStore {
+    pub(super) fn log_path(&self, id: SessionId) -> PathBuf {
+        self.files.path(id).with_extension("jsonl")
+    }
+
+    pub(super) fn replay_log(&self, session: &mut Session) -> io::Result<()> {
+        match File::open(self.log_path(session.id)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+            Ok(mut file) => replay(&mut file, session),
+        }
+    }
+
+    pub(super) fn commit_entry(&self, session: &mut Session, entry: Entry) -> io::Result<()> {
+        removal::recover(self, session.id)?;
+        const FILE_SHARE_READ: u32 = 1;
+        let _base = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(self.files.path(session.id))?;
+        let path = self.log_path(session.id);
+        let mut open = OpenOptions::new();
+        open.read(true).write(true).share_mode(FILE_SHARE_READ);
+        let mut file = match open.open(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            result => Some(result?),
+        };
+        let len = match &file {
+            Some(file) => file.metadata()?.len(),
+            None => 0,
+        };
+        if len < session.log_bytes {
+            return Err(invalid(format!(
+                "会话 {} 的日志短于缓存中的记录位置",
+                session.id
+            )));
+        }
+        let mut restored = None;
+        if len > session.log_bytes {
+            let mut latest = session.clone();
+            let file = file
+                .as_mut()
+                .unwrap_or_else(|| panic!("Nonempty journal has no file handle"));
+            replay(file, &mut latest)?;
+            restored = Some(latest);
+        }
+        let current = restored.as_ref().unwrap_or(session);
+        let changed = entry.changes(current)?;
+        let mut end = current.log_bytes;
+        if changed {
+            let mut bytes = serde_json::to_vec(&entry)?;
+            bytes.push(b'\n');
+            if file.is_none() {
+                file = Some(open.create_new(true).open(path)?);
+            }
+            let writer = file
+                .as_mut()
+                .unwrap_or_else(|| panic!("Journal opened for append disappeared"));
+            if len != end {
+                writer.set_len(end)?;
+            }
+            writer.seek(SeekFrom::Start(end))?;
+            writer.write_all(&bytes)?;
+            end += bytes.len() as u64;
+        }
+        if let Some(mut file) = file {
+            file.flush()?;
+            file.sync_all()?;
+        }
+        if let Some(restored) = restored {
+            *session = restored;
+        }
+        if changed {
+            entry.apply(session);
+            session.log_bytes = end;
+        }
+        self.publish_summary(session);
+        Ok(())
+    }
+}

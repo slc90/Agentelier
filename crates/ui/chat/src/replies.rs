@@ -20,20 +20,7 @@ pub(super) struct Finished {
 
 impl Finished {
     pub(super) fn save(&self, store: &SessionStore, session: &mut Session) -> io::Result<()> {
-        let turn = session
-            .turns
-            .get_mut(self.turn)
-            .unwrap_or_else(|| panic!("Missing turn {} in session {}", self.turn, session.id));
-        let turn = Arc::make_mut(turn);
-        let assistant = std::mem::replace(&mut turn.assistant, self.assistant.clone());
-        let status = std::mem::replace(&mut turn.status, self.status.clone());
-        if let Err(error) = store.save(session) {
-            let turn = Arc::make_mut(&mut session.turns[self.turn]);
-            turn.assistant = assistant;
-            turn.status = status;
-            return Err(error);
-        }
-        Ok(())
+        store.finish_turn(session, self.turn, &self.assistant, &self.status)
     }
 
     fn persist(&self, id: SessionId, store: &SessionStore, mut chat: Mut<Chat>) -> io::Result<()> {
