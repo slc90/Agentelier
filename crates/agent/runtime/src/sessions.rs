@@ -20,10 +20,70 @@ pub struct Session {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(from = "StoredTurn")]
 pub struct Turn {
     pub user: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reply: Option<Result<String, String>>,
+    pub assistant: String,
+    pub status: ReplyStatus,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub enum ReplyStatus {
+    Pending,
+    Completed,
+    Failed(String),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+enum StoredTurn {
+    Current {
+        user: String,
+        assistant: String,
+        status: ReplyStatus,
+    },
+    Legacy {
+        user: String,
+        reply: Option<Result<String, String>>,
+    },
+}
+
+impl From<StoredTurn> for Turn {
+    fn from(stored: StoredTurn) -> Self {
+        match stored {
+            StoredTurn::Current {
+                user,
+                assistant,
+                status,
+            } => Self {
+                user,
+                assistant,
+                status,
+            },
+            StoredTurn::Legacy { user, reply } => match reply {
+                Some(Ok(assistant)) => Self {
+                    user,
+                    assistant,
+                    status: ReplyStatus::Completed,
+                },
+                Some(Err(reason)) => Self {
+                    status: ReplyStatus::Failed(reason),
+                    ..Self::pending(user)
+                },
+                None => Self::pending(user),
+            },
+        }
+    }
+}
+
+impl Turn {
+    fn pending(user: String) -> Self {
+        Self {
+            user,
+            assistant: String::new(),
+            status: ReplyStatus::Pending,
+        }
+    }
 }
 
 pub struct SessionStore {
@@ -78,7 +138,7 @@ impl SessionStore {
             project_id,
             directory,
             selection,
-            turns: vec![Turn { user, reply: None }],
+            turns: vec![Turn::pending(user)],
             created_at: Some(accepted_at),
             updated_at: accepted_at,
         };
@@ -86,9 +146,9 @@ impl SessionStore {
         Ok(session)
     }
 
-    pub fn accept_next(&self, current: &Session, user: String) -> io::Result<Session> {
-        let mut next = current.clone();
-        next.turns.push(Turn { user, reply: None });
+    pub fn accept_next(&self, id: SessionId, user: String) -> io::Result<Session> {
+        let mut next = self.load(id)?;
+        next.turns.push(Turn::pending(user));
         next.updated_at = now();
         self.save(&next)?;
         Ok(next)

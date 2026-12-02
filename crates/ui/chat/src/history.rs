@@ -289,16 +289,23 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
     let Some(field) = composer_entity(world) else {
         return false;
     };
-    let session = match world.resource::<Requests>().unsaved.get(&id) {
-        Some(session) => session.clone(),
-        None => match world.resource::<Records>().sessions.load(id) {
-            Ok(session) => session,
-            Err(error) => {
-                world.resource_mut::<Chat>().feedback = format!("无法打开会话 {id}：{error}");
-                return false;
-            }
-        },
+    let mut session = match world.resource::<Records>().sessions.load(id) {
+        Ok(session) => session,
+        Err(error) => {
+            world.resource_mut::<Chat>().feedback = format!("无法打开会话 {id}：{error}");
+            return false;
+        }
     };
+    let mut feedback = String::new();
+    if let Some(result) = world.resource::<Requests>().unsaved.get(&id) {
+        result.apply(&mut session);
+        match world.resource::<Records>().sessions.save(&session) {
+            Ok(()) => {
+                world.resource_mut::<Requests>().unsaved.remove(&id);
+            }
+            Err(reason) => feedback = format!("无法保存会话 {id} 的回复：{reason}"),
+        }
+    }
     remember_draft(world, field);
     let draft = world
         .resource_mut::<Drafts>()
@@ -307,6 +314,8 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
         .unwrap_or_default();
     WidgetryTextFieldHeadless::set_text_in_world(world, field, draft)
         .unwrap_or_else(|error| panic!("Cannot restore chat draft: {error}"));
-    *world.resource_mut::<Chat>() = Chat::opened(session);
+    let mut chat = Chat::opened(session);
+    chat.feedback = feedback;
+    *world.resource_mut::<Chat>() = chat;
     true
 }

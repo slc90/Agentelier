@@ -36,12 +36,16 @@ pub(super) fn render(
                 commands
                     .spawn_scene_with_error_handler(bubble(&turn.user, true))
                     .insert(ChildOf(root));
-                let answer = match &turn.reply {
-                    Some(Ok(text)) | Some(Err(text)) => text.as_str(),
-                    None if index + 1 == session.turns.len() && requests.contains(session.id) => {
+                use agentelier_bridge_connection::ReplyStatus;
+                let answer = match &turn.status {
+                    ReplyStatus::Completed => &turn.assistant,
+                    ReplyStatus::Failed(reason) => reason,
+                    ReplyStatus::Pending
+                        if index + 1 == session.turns.len() && requests.contains(session.id) =>
+                    {
                         "正在等待回复…"
                     }
-                    None => "本轮回复已中断",
+                    ReplyStatus::Pending => "本轮回复已中断",
                 };
                 commands
                     .spawn_scene_with_error_handler(bubble(answer, false))

@@ -219,10 +219,16 @@ fn submit(world: &mut World) -> bool {
     if text.trim().is_empty() {
         return false;
     }
+    if let Some(id) = world.resource::<Chat>().session().map(|session| session.id)
+        && let Err(error) = replies::retry_save(world, id)
+    {
+        world.resource_mut::<Chat>().feedback = format!("无法保存上一轮回复：{error}");
+        return false;
+    }
     let records = &world.resource::<Records>().sessions;
     let chat = world.resource::<Chat>();
     let result = match &chat.state {
-        ChatState::Open(session) => records.accept_next(session, text),
+        ChatState::Open(session) => records.accept_next(session.id, text),
         ChatState::Preparing {
             project_id,
             selection: Some(selection),

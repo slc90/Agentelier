@@ -34,15 +34,23 @@ impl Connection {
         self.worker().submit(WorkerCommand::LoadModels)
     }
 
-    pub fn reply(&self, session: crate::Session) -> Result<(), SubmitError> {
-        self.worker().submit(WorkerCommand::Reply(session))
+    fn allocate_operation(&self) -> u64 {
+        self.next_operation
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+            .unwrap_or_else(|_| panic!("Bridge operation identifiers exhausted"))
+    }
+
+    pub fn reply(&self, session: crate::Session) -> Result<u64, SubmitError> {
+        let operation_id = self.allocate_operation();
+        self.worker().submit(WorkerCommand::Reply {
+            operation_id,
+            session,
+        })?;
+        Ok(operation_id)
     }
 
     pub fn login(&self, directory: PathBuf) -> Result<u64, SubmitError> {
-        let operation_id = self
-            .next_operation
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
-            .unwrap_or_else(|_| panic!("Bridge operation identifiers exhausted"));
+        let operation_id = self.allocate_operation();
         self.worker().submit(WorkerCommand::Login {
             operation_id,
             directory,

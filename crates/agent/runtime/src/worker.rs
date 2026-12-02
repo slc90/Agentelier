@@ -1,4 +1,5 @@
 use crate::account::{AccessCredential, AccessError, AccountState, Agent, LoginError};
+use crate::sessions::{ReplyStatus, Session, SessionId};
 use std::{
     collections::{HashMap, hash_map::Entry},
     fmt, io,
@@ -14,7 +15,10 @@ use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
 pub enum WorkerCommand {
-    Reply(crate::sessions::Session),
+    Reply {
+        operation_id: u64,
+        session: Session,
+    },
     LoadModels,
     Restore(Option<PathBuf>),
     Login {
@@ -25,7 +29,12 @@ pub enum WorkerCommand {
 }
 
 pub enum WorkerEvent {
-    ChatFinished(crate::sessions::Session),
+    ChatFinished {
+        session_id: SessionId,
+        operation_id: u64,
+        assistant: String,
+        status: ReplyStatus,
+    },
     ModelsLoaded(Result<Vec<crate::models::Model>, String>),
     Restored(AccountState),
     AuthorizationLink {
@@ -223,24 +232,31 @@ fn dispatch(
 ) {
     let deliver = Arc::clone(deliver);
     match command {
-        WorkerCommand::Reply(mut session) => {
+        WorkerCommand::Reply {
+            operation_id,
+            session,
+        } => {
             let shared = Arc::clone(shared);
             tasks.spawn_local(async move {
                 let before = shared.agent.account_state();
                 let result = tokio::select! {
                     () = shared.shutdown.cancelled() => return,
-                    result = shared.agent.reply(&session) => result,
+                    result = shared.agent.reply(operation_id, &session) => result,
                 };
                 let after = shared.agent.account_state();
                 if before != after {
                     deliver(WorkerEvent::AccountChanged(after));
                 }
-                let turn = session
-                    .turns
-                    .last_mut()
-                    .unwrap_or_else(|| panic!("Cannot reply to an empty session"));
-                turn.reply = Some(result);
-                deliver(WorkerEvent::ChatFinished(session));
+                let (assistant, status) = match result {
+                    Ok(assistant) => (assistant, ReplyStatus::Completed),
+                    Err(reason) => (String::new(), ReplyStatus::Failed(reason)),
+                };
+                deliver(WorkerEvent::ChatFinished {
+                    session_id: session.id,
+                    operation_id,
+                    assistant,
+                    status,
+                });
             });
         }
         WorkerCommand::LoadModels => {

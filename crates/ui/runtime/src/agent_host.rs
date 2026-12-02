@@ -114,7 +114,10 @@ impl AgentHost {
         matches!(self.lifecycle, Lifecycle::Running) && self.connection().cancel_login(operation_id)
     }
 
-    pub fn reply(&self, session: agentelier_bridge_connection::Session) -> Result<(), SubmitError> {
+    pub fn reply(
+        &self,
+        session: agentelier_bridge_connection::Session,
+    ) -> Result<u64, SubmitError> {
         if !matches!(self.lifecycle, Lifecycle::Running) {
             return Err(SubmitError::Closed);
         }

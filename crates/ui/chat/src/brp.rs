@@ -114,6 +114,7 @@ struct View {
     read_only: bool,
     turns: usize,
     waiting: bool,
+    operation_id: Option<u64>,
     reply: Option<Result<String, String>>,
     selection: Option<SelectionView>,
     draft: String,
@@ -146,7 +147,17 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
                 .resource::<crate::replies::Requests>()
                 .contains(session.id)
         }),
-        reply: session.and_then(|session| session.turns.last()?.reply.clone()),
+        operation_id: session
+            .and_then(|s| world.resource::<crate::replies::Requests>().operation(s.id)),
+        reply: session.and_then(|session| {
+            let turn = session.turns.last()?;
+            use agentelier_bridge_connection::ReplyStatus;
+            match &turn.status {
+                ReplyStatus::Completed => Some(Ok(turn.assistant.clone())),
+                ReplyStatus::Failed(reason) => Some(Err(reason.clone())),
+                ReplyStatus::Pending => None,
+            }
+        }),
         turns: session.map_or(0, |session| session.turns.len()),
         selection: chat.selection().map(SelectionView::from),
         draft,

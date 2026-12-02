@@ -7,14 +7,18 @@ use reqwest::Response;
 use serde_json::{Value, json};
 
 impl Agent {
-    pub(crate) async fn reply(&self, session: &Session) -> Result<String, String> {
+    pub(crate) async fn reply(
+        &self,
+        operation_id: u64,
+        session: &Session,
+    ) -> Result<String, String> {
         let selected = &session.selection;
         let tier = if selected.fast { "priority" } else { "default" };
         let mut input = Vec::new();
         for turn in &session.turns {
             input.push(json!({"role":"user","content":turn.user}));
-            if let Some(Ok(reply)) = &turn.reply {
-                input.push(json!({"role":"assistant","content":reply}));
+            if !turn.assistant.is_empty() {
+                input.push(json!({"role":"assistant","content":turn.assistant}));
             }
         }
         let payload = json!({
@@ -23,7 +27,7 @@ impl Agent {
         });
         let client = service::client()?;
         self.send_model_request(&payload, async |body, credential, boundary| {
-            tracing::debug!(session = %session.id, turn = session.turns.len(), directory = ?session.directory, model = selected.model,
+            tracing::debug!(operation_id, session = %session.id, turn = session.turns.len(), directory = ?session.directory, model = selected.model,
                 effort = selected.effort, fast = selected.fast, service_tier = tier, "发送会话模型请求");
             let request = client.post("https://chatgpt.com/backend-api/codex/responses")
                 .header(reqwest::header::ACCEPT, "text/event-stream").json(body);

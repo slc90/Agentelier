@@ -1,19 +1,61 @@
-use crate::{Chat, Records};
-use agentelier_bridge_connection::{ConnectionEvent, Session, SessionId};
+use crate::{Chat, ChatState, Records};
+use agentelier_bridge_connection::{
+    ConnectionEvent, ReplyStatus, Session, SessionId, SessionStore,
+};
 use agentelier_ui_runtime::{AgentHost, AgentMessage};
 use bevy::prelude::*;
-use std::collections::HashMap;
+use std::{collections::HashMap, io};
+
+struct Active {
+    operation: u64,
+    turn: usize,
+}
+
+pub(super) struct Finished {
+    turn: usize,
+    assistant: String,
+    status: ReplyStatus,
+}
+
+impl Finished {
+    pub(super) fn apply(&self, session: &mut Session) {
+        let turn = session
+            .turns
+            .get_mut(self.turn)
+            .unwrap_or_else(|| panic!("Missing turn {} in session {}", self.turn, session.id));
+        turn.assistant.clone_from(&self.assistant);
+        turn.status.clone_from(&self.status);
+    }
+
+    fn save(&self, store: &SessionStore, id: SessionId) -> io::Result<()> {
+        let mut session = store.load(id)?;
+        self.apply(&mut session);
+        store.save(&session)
+    }
+}
 
 #[derive(Resource, Default)]
 pub(super) struct Requests {
-    active: HashMap<SessionId, usize>,
-    pub(super) unsaved: HashMap<SessionId, Session>,
+    active: HashMap<SessionId, Active>,
+    pub(super) unsaved: HashMap<SessionId, Finished>,
 }
 
 impl Requests {
+    pub(super) fn operation(&self, id: SessionId) -> Option<u64> {
+        self.active.get(&id).map(|active| active.operation)
+    }
+
     pub(super) fn contains(&self, id: SessionId) -> bool {
         self.active.contains_key(&id)
     }
+}
+
+pub(super) fn retry_save(world: &mut World, id: SessionId) -> io::Result<()> {
+    if let Some(result) = world.resource::<Requests>().unsaved.get(&id) {
+        result.save(&world.resource::<Records>().sessions, id)?;
+        world.resource_mut::<Requests>().unsaved.remove(&id);
+    }
+    Ok(())
 }
 
 pub(super) fn start(world: &mut World, session: Session) {
@@ -21,33 +63,57 @@ pub(super) fn start(world: &mut World, session: Session) {
         .resource_mut::<crate::history::History>()
         .record(&session);
     let id = session.id;
-    let turn = session.turns.len();
+    let turn = session
+        .turns
+        .len()
+        .checked_sub(1)
+        .unwrap_or_else(|| panic!("Accepted session {id} has no turns"));
     *world.resource_mut::<Chat>() = Chat::opened(session.clone());
-    if let Err(error) = world.resource::<AgentHost>().reply(session) {
-        world.resource_scope(|world, mut chat: Mut<Chat>| {
-            let crate::ChatState::Open(session) = &mut chat.state else {
-                unreachable!("Accepted session {id} is missing");
+    match world.resource::<AgentHost>().reply(session) {
+        Ok(operation) => {
+            let previous = world
+                .resource_mut::<Requests>()
+                .active
+                .insert(id, Active { operation, turn });
+            assert!(previous.is_none(), "Concurrent requests for session {id}");
+        }
+        Err(reason) => {
+            let finished = Finished {
+                turn,
+                assistant: String::new(),
+                status: ReplyStatus::Failed(reason.to_string()),
             };
-            session
-                .turns
-                .last_mut()
-                .unwrap_or_else(|| panic!("Empty accepted session"))
-                .reply = Some(Err(error.to_string()));
-            if let Err(error) = world.resource::<Records>().sessions.save(session) {
-                world
-                    .resource_mut::<Requests>()
-                    .unsaved
-                    .insert(id, session.clone());
-                chat.feedback = format!("无法保存会话 {id} 的回复：{error}");
-            }
-        });
-    } else {
-        let mut requests = world.resource_mut::<Requests>();
-        requests.unsaved.remove(&id);
-        assert!(
-            requests.active.insert(id, turn).is_none(),
-            "Two concurrent requests for session {id}"
-        );
+            world.resource_scope(|world, mut requests: Mut<Requests>| {
+                world.resource_scope(|world, mut chat: Mut<Chat>| {
+                    finish(
+                        id,
+                        finished,
+                        &mut requests,
+                        &world.resource::<Records>().sessions,
+                        &mut chat,
+                    );
+                });
+            });
+        }
+    }
+}
+
+fn finish(
+    id: SessionId,
+    result: Finished,
+    requests: &mut Requests,
+    store: &SessionStore,
+    chat: &mut Chat,
+) {
+    if let ChatState::Open(session) = &mut chat.state
+        && session.id == id
+    {
+        result.apply(session);
+    }
+    if let Err(reason) = result.save(store, id) {
+        tracing::error!(session = %id, error = %reason, "保存回复失败");
+        chat.feedback = format!("无法保存会话 {id} 的回复：{reason}");
+        requests.unsaved.insert(id, result);
     }
 }
 
@@ -58,24 +124,32 @@ pub(super) fn receive(
     mut chat: ResMut<Chat>,
 ) {
     for event in events.read() {
-        let ConnectionEvent::ChatFinished(session) = &event.0 else {
+        let ConnectionEvent::ChatFinished {
+            session_id,
+            operation_id,
+            assistant,
+            status,
+        } = &event.0
+        else {
             continue;
         };
-        assert_eq!(
-            requests.active.remove(&session.id),
-            Some(session.turns.len()),
-            "Unexpected model reply for session {}",
-            session.id
+        if requests.operation(*session_id) != Some(*operation_id) {
+            continue;
+        }
+        let active = requests
+            .active
+            .remove(session_id)
+            .unwrap_or_else(|| panic!("Matched operation {operation_id} disappeared"));
+        finish(
+            *session_id,
+            Finished {
+                turn: active.turn,
+                assistant: assistant.clone(),
+                status: status.clone(),
+            },
+            &mut requests,
+            &records.sessions,
+            &mut chat,
         );
-        if let Err(error) = records.sessions.save(session) {
-            chat.feedback = format!("无法保存会话 {} 的回复：{error}", session.id);
-            requests.unsaved.insert(session.id, session.clone());
-        }
-        if chat
-            .session()
-            .is_some_and(|current| current.id == session.id)
-        {
-            chat.state = crate::ChatState::Open(session.clone());
-        }
     }
 }
