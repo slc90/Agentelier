@@ -1,5 +1,5 @@
-use super::{DeleteDialog, cancel, confirm, from_sidebar};
-use agentelier_bridge_connection::SessionId;
+use super::{DeleteDialog, Target, cancel, confirm, from_sidebar};
+use agentelier_bridge_connection::{ProjectId, SessionId};
 use agentelier_ui_runtime::brp::{
     BrpEntity, BrpRegistrationPlugin, Request, register_close_button, register_method,
     track_named_entities,
@@ -16,6 +16,13 @@ const SCOPE: &str = "chat.delete";
 struct SessionParams {
     #[schemars(with = "String")]
     id: SessionId,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ProjectParams {
+    #[schemars(with = "String")]
+    project_id: ProjectId,
 }
 
 pub(super) fn install(app: &mut App) {
@@ -38,7 +45,17 @@ pub(super) fn install(app: &mut App) {
         app,
         "chat_open_delete",
         "Open permanent deletion confirmation for a sidebar session.",
-        |In(params): Request<SessionParams>, world: &mut World| Ok(from_sidebar(world, params?.id)),
+        |In(params): Request<SessionParams>, world: &mut World| {
+            Ok(from_sidebar(world, Target::Session(params?.id)))
+        },
+    );
+    register_method(
+        app,
+        "project_open_delete",
+        "Open confirmation to permanently delete a project and all its chats.",
+        |In(params): Request<ProjectParams>, world: &mut World| {
+            Ok(from_sidebar(world, Target::Project(params?.project_id)))
+        },
     );
     register_method(
         app,

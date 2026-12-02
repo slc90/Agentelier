@@ -2,8 +2,8 @@ use crate::{
     Chat, deletion,
     history::{History, flat_button, label},
     projects::directory::editor_open,
+    row_menu::Target,
 };
-use agentelier_bridge_connection::SessionId;
 use agentelier_ui_runtime::{
     AgentHost,
     window::{FinishWindowClosing, WindowClosePhase, modal},
@@ -26,7 +26,7 @@ use bevy_widgetry::{
 mod brp;
 
 #[derive(Component, Clone, Copy)]
-pub(super) struct DeleteDialog(SessionId);
+pub(super) struct DeleteDialog(Target);
 
 #[derive(Component)]
 struct Feedback;
@@ -42,12 +42,13 @@ pub(super) fn install(app: &mut App) {
     brp::install(app);
 }
 
-pub(super) fn from_sidebar(world: &mut World, id: SessionId) -> bool {
-    if !world
-        .resource::<History>()
-        .entries
-        .iter()
-        .any(|entry| entry.id == id && !entry.archived)
+pub(super) fn from_sidebar(world: &mut World, target: Target) -> bool {
+    if let Target::Session(id) = target
+        && !world
+            .resource::<History>()
+            .entries
+            .iter()
+            .any(|entry| entry.id == id && !entry.archived)
     {
         return false;
     }
@@ -55,7 +56,7 @@ pub(super) fn from_sidebar(world: &mut World, id: SessionId) -> bool {
         .query_filtered::<Entity, With<PrimaryWindow>>()
         .single(world)
         .unwrap_or_else(|reason| panic!("Cannot find the primary window: {reason}"));
-    match open(world, id, parent) {
+    match open(world, target, parent) {
         Ok(()) => true,
         Err(reason) => {
             world.resource_mut::<Chat>().feedback = reason;
@@ -64,27 +65,46 @@ pub(super) fn from_sidebar(world: &mut World, id: SessionId) -> bool {
     }
 }
 
-pub(super) fn open(world: &mut World, id: SessionId, parent: Entity) -> Result<(), String> {
+pub(super) fn open(world: &mut World, target: Target, parent: Entity) -> Result<(), String> {
     if world.resource::<AgentHost>().is_closing() || editor_open(world) {
         return Err("目前无法打开删除确认窗口".into());
     }
-    deletion::check(world, id)?;
-    let entry = world
-        .resource::<History>()
-        .entries
-        .iter()
-        .find(|entry| entry.id == id)
-        .ok_or_else(|| "找不到要删除的会话".to_owned())?;
-    let prompt = format!("确定永久删除「{}」及其全部聊天记录吗？", entry.title);
-    spawn_scene(world, dialog(parent, DeleteDialog(id), prompt))
+    let (title, prompt) = match target {
+        Target::Session(id) => {
+            deletion::check(world, id)?;
+            let entry = world
+                .resource::<History>()
+                .entries
+                .iter()
+                .find(|entry| entry.id == id)
+                .ok_or_else(|| "找不到要删除的会话".to_owned())?;
+            (
+                "永久删除会话",
+                format!("确定永久删除「{}」及其全部聊天记录吗？", entry.title),
+            )
+        }
+        Target::Project(id) => {
+            deletion::check_project(world, id)?;
+            let project =
+                crate::projects::get(world, id).ok_or_else(|| "找不到要删除的项目".to_owned())?;
+            (
+                "永久删除项目",
+                format!(
+                    "确定永久删除项目「{}」吗？项目中的所有聊天（包括已归档的聊天）都将一并删除。",
+                    project.name
+                ),
+            )
+        }
+    };
+    spawn_scene(world, dialog(parent, DeleteDialog(target), title, prompt))
         .unwrap_or_else(|reason| panic!("Cannot open delete confirmation: {reason}"));
     Ok(())
 }
 
-fn dialog(parent: Entity, target: DeleteDialog, prompt: String) -> impl Scene {
+fn dialog(parent: Entity, target: DeleteDialog, title: &'static str, prompt: String) -> impl Scene {
     bsn! {
         Name("DeleteDialog") template(move |_| Ok(target))
-        @modal(parent, "永久删除会话", (440, 220), bsn_list! {
+        @modal(parent, title, (440, 220), bsn_list! {
             Node { width: percent(100), height: percent(100), flex_direction: FlexDirection::Column, padding: UiRect::all(px(16)), row_gap: px(8) }
             Children [
                 @WidgetryScrollArea { @children: bsn_list! {
@@ -124,7 +144,10 @@ fn cancel(world: &mut World) -> bool {
         return false;
     };
     world.entity_mut(root).insert(WindowClosePhase::Requested);
-    tracing::info!(session = %target.0, "已取消删除会话");
+    match target.0 {
+        Target::Session(id) => tracing::info!(session = %id, "已取消删除会话"),
+        Target::Project(id) => tracing::info!(project_id = %id, "已取消删除项目"),
+    }
     true
 }
 
@@ -135,7 +158,11 @@ fn confirm(world: &mut World) -> bool {
     if world.resource::<AgentHost>().is_closing() {
         return false;
     }
-    match deletion::delete(world, target.0) {
+    let result = match target.0 {
+        Target::Session(id) => deletion::delete(world, id),
+        Target::Project(id) => deletion::delete_project(world, id),
+    };
+    match result {
         Ok(()) => {
             world.entity_mut(root).insert(WindowClosePhase::Requested);
             true

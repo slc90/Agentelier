@@ -56,6 +56,10 @@ pub(super) enum Group {
 pub(super) struct CollapsedGroups(HashSet<Group>);
 
 impl CollapsedGroups {
+    pub(super) fn forget_project(&mut self, id: ProjectId) {
+        self.0.remove(&Group::Project(id));
+    }
+
     pub(super) fn expanded(&self, group: Group) -> bool {
         !self.0.contains(&group)
     }

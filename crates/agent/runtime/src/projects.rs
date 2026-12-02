@@ -62,6 +62,10 @@ impl ProjectStore {
         Ok(projects)
     }
 
+    pub fn delete(&self, id: ProjectId) -> io::Result<()> {
+        self.files.remove(id.0)
+    }
+
     pub fn rename(&self, id: ProjectId, name: &str) -> io::Result<Project> {
         let name = project_name(name)?;
         self.update(id, |project| project.name = name)

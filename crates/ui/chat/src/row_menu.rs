@@ -27,7 +27,7 @@ enum Control {
     Button(Target),
     Rename(Target),
     Archive(SessionId),
-    Delete(SessionId),
+    Delete(Target),
     Directory(ProjectId),
 }
 
@@ -101,11 +101,12 @@ fn popup_menu(target: Target, nav: NavAction) -> impl Scene {
         Target::Project(id) => vec![
             item(Control::Rename(target), "重命名项目"),
             item(Control::Directory(id), "设置工作目录"),
+            item(Control::Delete(target), "删除项目"),
         ],
         Target::Session(id) => vec![
             item(Control::Rename(target), "重命名"),
             item(Control::Archive(id), "归档"),
-            item(Control::Delete(id), "永久删除"),
+            item(Control::Delete(target), "永久删除"),
         ],
     };
     bsn! {
@@ -147,8 +148,8 @@ fn activate(event: On<Activate>, controls: Query<&Control>, mut commands: Comman
         Control::Archive(id) => {
             crate::history::archive(world, id);
         }
-        Control::Delete(id) => {
-            crate::delete_dialog::from_sidebar(world, id);
+        Control::Delete(target) => {
+            crate::delete_dialog::from_sidebar(world, target);
         }
         Control::Directory(id) => {
             directory::open(world, id);
@@ -208,7 +209,8 @@ fn register_control(event: On<Insert<Control>>, controls: Query<&Control>, mut c
         Control::Rename(Target::Project(id)) => format!("project/{id}/rename"),
         Control::Rename(Target::Session(id)) => format!("session/{id}/rename"),
         Control::Archive(id) => format!("session/{id}/archive"),
-        Control::Delete(id) => format!("session/{id}/delete"),
+        Control::Delete(Target::Session(id)) => format!("session/{id}/delete"),
+        Control::Delete(Target::Project(id)) => format!("project/{id}/delete"),
         Control::Directory(id) => format!("project/{id}/directory"),
     };
     commands

@@ -29,7 +29,13 @@ fn handle_requests(
                 commands.queue(move |world: &mut World| {
                     let result = bevy_widgetry::window::widgetry_window_target(world, root)
                         .ok_or_else(|| "归档管理窗口已关闭。".to_owned())
-                        .and_then(|parent| crate::delete_dialog::open(world, id, parent));
+                        .and_then(|parent| {
+                            crate::delete_dialog::open(
+                                world,
+                                crate::row_menu::Target::Session(id),
+                                parent,
+                            )
+                        });
                     world.write_message(ArchiveResult {
                         window: root,
                         id,
