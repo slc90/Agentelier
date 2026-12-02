@@ -25,7 +25,6 @@ mod authorization;
 mod avatar;
 #[cfg(feature = "brp")]
 mod brp;
-mod dialog;
 mod errors;
 
 pub use avatar::login_avatar;

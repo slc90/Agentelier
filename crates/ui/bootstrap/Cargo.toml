@@ -15,7 +15,6 @@ brp = [
   "agentelier_ui_settings/brp",
   "agentelier_ui_shell/brp",
   "dep:bevy_brp_runtime",
-  "dep:bevy_widgetry_asset",
 ]
 dev = [
   "brp",
@@ -34,7 +33,6 @@ agentelier_ui_shell = { path = "../shell" }
 bevy.workspace = true
 bevy_brp_runtime = { workspace = true, optional = true }
 bevy_widgetry = { workspace = true, features = ["tray"] }
-bevy_widgetry_asset = { workspace = true, optional = true }
 tracing.workspace = true
 winit.workspace = true
 

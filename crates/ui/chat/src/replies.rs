@@ -30,7 +30,7 @@ pub(super) fn start(world: &mut World, mut session: Session) {
             .last_mut()
             .unwrap_or_else(|| panic!("Empty accepted session"))
             .reply = Some(Err(error.to_string()));
-        if let Err(error) = world.resource::<Records>().0.save(&session) {
+        if let Err(error) = world.resource::<Records>().sessions.save(&session) {
             feedback = format!("无法保存会话 {id} 的回复：{error}");
             world
                 .resource_mut::<Requests>()
@@ -68,7 +68,7 @@ pub(super) fn receive(
             "Unexpected model reply for session {}",
             session.id
         );
-        if let Err(error) = records.0.save(session) {
+        if let Err(error) = records.sessions.save(session) {
             chat.feedback = format!("无法保存会话 {} 的回复：{error}", session.id);
             requests.unsaved.insert(session.id, session.clone());
         }

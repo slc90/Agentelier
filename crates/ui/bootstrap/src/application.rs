@@ -2,7 +2,9 @@ use crate::{main_window_visibility, system_tray, window_startup};
 use agentelier_ui_assets as assets;
 use agentelier_ui_login::{LoginUiPlugin, login_avatar, login_entry};
 #[cfg(feature = "brp")]
-use agentelier_ui_runtime::brp::{BrpEntity, BrpRegistrationPlugin, track_named_entities};
+use agentelier_ui_runtime::brp::{
+    BrpEntity, BrpRegistrationPlugin, register_close_button, track_named_entities,
+};
 use agentelier_ui_runtime::{AgentHostPlugin, diagnostics, load_config};
 use agentelier_ui_settings::{OpenSettings, SettingsPlugin};
 use agentelier_ui_shell::{ShellPlugin, circle_button, circle_icon_button, main_window};
@@ -138,7 +140,10 @@ fn setup(
             @login_entry(circle_button(bsn_list! { @login_avatar(LOGIN_AVATAR_SIZE) }))--
             @settings_entry()
         }),
-        Box::new(agentelier_ui_chat::chat_sidebar()),
+        Box::new(agentelier_ui_chat::chat_sidebar(
+            assets::add_icon(),
+            assets::open_folder_icon(),
+        )),
         Box::new(agentelier_ui_chat::chat_area()),
     );
     #[cfg(feature = "brp")]
@@ -148,7 +153,7 @@ fn setup(
             .insert(BrpEntity::new("main", "window.root"))
             .id();
         commands.queue(move |world: &mut World| {
-            main_window_visibility::register_close_button(world, root);
+            register_close_button(world, root, "main");
         });
         commands
             .entity(target)

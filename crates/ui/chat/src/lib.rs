@@ -5,11 +5,12 @@ compile_error!("This application supports Windows x64 only");
 mod brp;
 mod composer;
 mod history;
+mod projects;
 mod replies;
 mod transcript;
 mod workspace;
 
-use agentelier_bridge_connection::{Session, SessionStore};
+use agentelier_bridge_connection::{ProjectStore, Session, SessionStore};
 use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged};
 use agentelier_ui_runtime::{
     AgentHost, AgentHostSystems, ModelDefaults, ModelDirectory, ModelSelection,
@@ -23,12 +24,20 @@ pub struct ChatPlugin(PathBuf);
 
 impl ChatPlugin {
     pub fn new(executable: &Path) -> Self {
-        Self(executable.with_file_name("sessions"))
+        Self(
+            executable
+                .parent()
+                .unwrap_or_else(|| panic!("Executable has no parent directory"))
+                .to_owned(),
+        )
     }
 }
 
 #[derive(Resource)]
-struct Records(SessionStore);
+struct Records {
+    sessions: SessionStore,
+    projects: ProjectStore,
+}
 
 #[derive(Resource, Default)]
 struct Chat {
@@ -59,13 +68,17 @@ impl Plugin for ChatPlugin {
         }
         app.init_resource::<Chat>()
             .init_resource::<replies::Requests>()
-            .insert_resource(Records(SessionStore::new(self.0.clone())))
+            .insert_resource(Records {
+                sessions: SessionStore::new(self.0.join("sessions")),
+                projects: ProjectStore::new(self.0.join("projects")),
+            })
             .add_systems(
                 Update,
                 (bind_footer, transcript::render).after(AgentHostSystems),
             );
         composer::install(app);
         history::install(app);
+        projects::install(app);
         app.add_systems(
             Update,
             replies::receive
@@ -156,7 +169,7 @@ fn submit(world: &mut World) -> bool {
     if text.trim().is_empty() {
         return false;
     }
-    let records = &world.resource::<Records>().0;
+    let records = &world.resource::<Records>().sessions;
     let chat = world.resource::<Chat>();
     let result = match &chat.active {
         Some(session) => records.accept_next(session, text),

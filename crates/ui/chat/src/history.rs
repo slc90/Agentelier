@@ -1,15 +1,17 @@
 use crate::{Chat, Records, composer_entity, replies::Requests};
-use agentelier_bridge_connection::{Session, SessionId, SessionSummary};
+use agentelier_bridge_connection::{ProjectId, Session, SessionId, SessionSummary};
 use agentelier_ui_runtime::AgentHost;
-use bevy::{prelude::*, ui_widgets::Activate};
+use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{
     button::{WidgetryButton, WidgetryButtonColorOverrides, WidgetryButtonStateColorOverrides},
+    icon::WidgetryIcon,
     scene::WidgetrySceneCommandsExt,
     scroll_area::WidgetryScrollArea,
     text::WidgetryText,
     text_field::WidgetryTextFieldHeadless,
 };
-use std::collections::HashMap;
+use bevy_widgetry_asset::BuiltinIcon;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Default, Resource)]
 pub(super) struct History {
@@ -22,8 +24,27 @@ struct Drafts(HashMap<SessionId, String>);
 #[derive(Component)]
 struct Rows;
 
+#[derive(Component, Clone, Copy, Eq, Hash, PartialEq)]
+pub(super) enum Group {
+    Projects,
+    Project(ProjectId),
+    Recent,
+}
+
+#[derive(Default, Resource)]
+pub(super) struct CollapsedGroups(HashSet<Group>);
+
+impl CollapsedGroups {
+    pub(super) fn expanded(&self, group: Group) -> bool {
+        !self.0.contains(&group)
+    }
+}
+
 #[derive(Component)]
-struct RecentArea;
+pub(super) struct GroupContent(pub(super) Group);
+
+#[derive(Component)]
+struct Chevron(Group);
 
 #[derive(Component)]
 struct Entry(SessionId);
@@ -41,40 +62,127 @@ impl History {
 pub(super) fn install(app: &mut App) {
     app.init_resource::<History>()
         .init_resource::<Drafts>()
+        .init_resource::<CollapsedGroups>()
         .add_systems(Startup, load_history)
-        .add_systems(Update, (populate, highlight).chain());
+        .add_systems(Update, (populate, highlight).chain())
+        .add_systems(PostUpdate, sync_groups.before(bevy::ui::UiSystems::Layout));
 }
 
 fn load_history(records: Res<Records>, mut history: ResMut<History>, mut chat: ResMut<Chat>) {
-    match records.0.recent() {
+    match records.sessions.recent() {
         Ok(entries) => history.entries = entries,
         Err(error) => chat.feedback = format!("无法读取最近会话：{error}"),
     }
 }
 
-pub(super) fn sidebar() -> impl Scene {
+pub(super) fn sidebar(projects: impl SceneList) -> impl Scene {
     bsn! {
-        Node { flex_direction: FlexDirection::Column, flex_grow: 1.0, min_height: px(0) }
-        Children [
-            Name("RecentChats")
-            @navigation_button("最近")
-            on(|_: On<Activate>, mut lists: Query<&mut Node, With<RecentArea>>| {
-                for mut list in &mut lists {
-                    list.display = if list.display == Display::None { Display::Flex } else { Display::None };
-                }
-            })--
-            template(|_| Ok(RecentArea))
-            @WidgetryScrollArea { @children: bsn_list! {
+        Name("ChatNavigation")
+        @WidgetryScrollArea { @children: bsn_list! {
+            Node { width: percent(100), flex_direction: FlexDirection::Column, flex_shrink: 0.0 }
+            Children [
+                {projects}--
+                Name("RecentChats") @section_button(Group::Recent, "最近")--
                 Name("RecentChatList") template(|_| Ok(Rows))
-                Node { width: percent(100), flex_direction: FlexDirection::Column, row_gap: px(3) }
-            } }
-            Node { width: percent(100), flex_grow: 1.0, min_height: px(0) }
-        ]
+                template(|_| Ok(GroupContent(Group::Recent)))
+                Node { width: percent(100), flex_direction: FlexDirection::Column, row_gap: px(3), flex_shrink: 0.0 }
+            ]
+        } }
+        Node { width: percent(100), flex_grow: 1.0, min_height: px(0) }
     }
 }
 
-fn navigation_button(label: &str) -> impl Scene {
-    let label = label.to_owned();
+pub(super) fn section_button(group: Group, title: &str) -> impl Scene + use<> {
+    group_button(
+        group,
+        title,
+        bsn_list! {
+            @sidebar_icon(BuiltinIcon::TreeExpand.path(), 12) template(move |_| Ok(Chevron(group)))
+        },
+    )
+}
+
+pub(super) fn group_button<Icon: SceneList + 'static>(
+    group: Group,
+    title: &str,
+    icon: Icon,
+) -> impl Scene + use<Icon> {
+    let title = title.to_owned();
+    bsn! {
+        @flat_button(JustifyContent::Start, bsn_list! {
+            {icon}--
+            @label(&title)
+        })
+        template(move |_| Ok(AccessibleLabel::new(title.clone())))
+        template(move |_| Ok(group))
+        on(toggle_group)
+    }
+}
+
+fn toggle_group(
+    event: On<Activate>,
+    groups: Query<&Group>,
+    mut collapsed: ResMut<CollapsedGroups>,
+) {
+    let group = *groups
+        .get(event.entity)
+        .unwrap_or_else(|reason| panic!("Missing sidebar group: {reason}"));
+    if !collapsed.0.remove(&group) {
+        collapsed.0.insert(group);
+    }
+}
+
+pub(super) fn sidebar_icon(path: AssetPath<'static>, size: u32) -> impl Scene {
+    bsn! {
+        @WidgetryIcon { @path: path, @max_size: {Some(UVec2::splat(size))} }
+        Node { width: px(size as f32), height: px(size as f32), flex_shrink: 0.0 }
+        template(|_| Ok(Pickable::IGNORE))
+    }
+}
+
+fn sync_groups(
+    collapsed: Res<CollapsedGroups>,
+    mut contents: Query<(Ref<GroupContent>, &mut Node, &mut Visibility)>,
+    mut arrows: Query<(Ref<Chevron>, &mut UiTransform)>,
+) {
+    for (group, mut node, mut visibility) in &mut contents {
+        if collapsed.is_changed() || group.is_added() {
+            let expanded = collapsed.expanded(group.0);
+            node.display = if expanded {
+                Display::Flex
+            } else {
+                Display::None
+            };
+            *visibility = if expanded {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+        }
+    }
+    for (group, mut transform) in &mut arrows {
+        if collapsed.is_changed() || group.is_added() {
+            transform.rotation = if collapsed.expanded(group.0) {
+                Rot2::FRAC_PI_2
+            } else {
+                Rot2::IDENTITY
+            };
+        }
+    }
+}
+
+pub(super) fn label(text: &str) -> impl Scene + use<> {
+    let label = text.to_owned();
+    bsn! {
+        Text({label.clone()}) WidgetryText TextLayout { linebreak: bevy::text::LineBreak::NoWrap }
+        template(|_| Ok(Pickable::IGNORE))
+    }
+}
+
+pub(super) fn flat_button(
+    alignment: JustifyContent,
+    children: impl SceneList + 'static,
+) -> impl Scene {
     let state = |background| WidgetryButtonStateColorOverrides {
         background: Some(background),
         border: Some(Color::NONE),
@@ -87,10 +195,14 @@ fn navigation_button(label: &str) -> impl Scene {
         ..default()
     };
     bsn! {
-        @WidgetryButton { @colors: colors, @children: {Some(Box::new(bsn_list! {
-            Text({label.clone()}) WidgetryText TextLayout { linebreak: bevy::text::LineBreak::NoWrap } template(|_| Ok(Pickable::IGNORE))
-        }) as Box<dyn SceneList>)} }
-        Node { width: percent(100), justify_content: JustifyContent::Start, overflow: Overflow::clip() }
+        @WidgetryButton {
+            @colors: colors,
+            @content: {Some(Box::new(bsn! {
+                Node { justify_content: alignment, column_gap: px(6), overflow: Overflow::clip() }
+            }) as Box<dyn Scene>)},
+            @children: {Some(Box::new(children) as Box<dyn SceneList>)},
+        }
+        Node { width: percent(100), min_width: px(0), flex_shrink: 0.0, overflow: Overflow::clip() }
     }
 }
 
@@ -103,7 +215,7 @@ fn populate(history: Res<History>, roots: Query<(Entity, Ref<Rows>)>, mut comman
         for entry in &history.entries {
             let id = entry.id;
             let mut button = commands.spawn_scene_with_error_handler(bsn! {
-                @navigation_button(&entry.title)
+                @flat_button(JustifyContent::Start, bsn_list! { @label(&entry.title) })
                 template(move |_| Ok(Entry(id)))
                 on(open_clicked)
                 Children [
@@ -174,7 +286,7 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
     };
     let session = match world.resource::<Requests>().unsaved.get(&id) {
         Some(session) => session.clone(),
-        None => match world.resource::<Records>().0.load(id) {
+        None => match world.resource::<Records>().sessions.load(id) {
             Ok(session) => session,
             Err(error) => {
                 world.resource_mut::<Chat>().feedback = format!("无法打开会话 {id}：{error}");

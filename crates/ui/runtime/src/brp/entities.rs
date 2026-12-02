@@ -2,7 +2,10 @@ use super::{BrpError, Request, register_method};
 use bevy::{
     ecs::{lifecycle::HookContext, world::DeferredWorld},
     prelude::*,
+    ui_widgets::Button,
 };
+use bevy_widgetry::icon::WidgetryIcon;
+use bevy_widgetry_asset::BuiltinIcon;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, collections::HashMap};
@@ -21,6 +24,26 @@ impl BrpEntity {
             key: key.into(),
         }
     }
+}
+
+pub fn register_close_button(world: &mut World, root: Entity, scope: &'static str) {
+    let close_icon = BuiltinIcon::WindowClose.path();
+    let button = world
+        .query::<(&WidgetryIcon, &ChildOf)>()
+        .iter(world)
+        .filter(|(icon, _)| icon.path() == Some(&close_icon))
+        .map(|(_, parent)| parent.parent())
+        .find(|&button| {
+            world.get::<Button>(button).is_some()
+                && std::iter::successors(Some(button), |&entity| {
+                    world.get::<ChildOf>(entity).map(ChildOf::parent)
+                })
+                .any(|entity| entity == root)
+        })
+        .unwrap_or_else(|| panic!("Window {root} has no Widgetry close button"));
+    world
+        .entity_mut(button)
+        .insert(BrpEntity::new(scope, "window.close"));
 }
 
 #[derive(Default, Resource)]

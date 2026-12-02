@@ -1,12 +1,11 @@
 use super::{
     DirectorySelectionFailed, LoginFlow, LoginSystems, LoginUi,
     authorization::{self, AuthorizationFailed},
-    dialog,
 };
 use agentelier_bridge_connection::{AccountState, AccountUnavailable, ConnectionEvent};
 use agentelier_ui_runtime::{
     AgentMessage,
-    window::{FinishWindowClosing, WindowClosePhase, WindowClosingPlugin},
+    window::{FinishWindowClosing, WindowClosePhase, WindowClosingPlugin, modal},
 };
 use bevy::{
     prelude::*,
@@ -139,7 +138,7 @@ fn on_native_close(
 fn error_window(parent: Entity, reason: String) -> impl Scene {
     bsn! {
         Name("LoginErrorWindow")
-        @dialog::modal(parent, "登录错误", (480, 220), bsn_list! {
+        @modal(parent, "登录错误", (480, 220), bsn_list! {
             Node {
                 width: percent(100),
                 padding: UiRect::all(px(24)),

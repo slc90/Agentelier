@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
 pub use bevy_remote::BrpError;
-pub use entities::{BrpEntity, track_named_entities};
+pub use entities::{BrpEntity, register_close_button, track_named_entities};
 
 pub type Request<T = EmptyParams> = In<Result<T, BrpError>>;
 

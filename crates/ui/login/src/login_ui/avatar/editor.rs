@@ -1,5 +1,5 @@
 use super::{AvatarUi, Control, Feedback, cancel_edit, save};
-use crate::login_ui::dialog;
+use agentelier_ui_runtime::window::modal;
 use bevy::{
     camera::NormalizedRenderTarget,
     picking::{events::PointerDrag, pointer::PointerButton},
@@ -117,7 +117,7 @@ pub(super) fn scene(parent: Entity, picture: Picture) -> impl Scene {
     let extent = area.size() * display_scale;
     bsn! {
         Name("AvatarEditor")
-        @dialog::modal(parent, "编辑头像", (520, 520), bsn_list! {
+        @modal(parent, "编辑头像", (520, 520), bsn_list! {
             Node {
                 width: percent(100), flex_direction: FlexDirection::Column,
                 row_gap: px(10), padding: UiRect::all(px(16)),

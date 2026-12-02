@@ -1,9 +1,18 @@
 use bevy::{
     diagnostic::{FrameCount, update_frame_count},
     prelude::*,
-    window::{CursorSystems, EnabledButtons, ExitSystems, RequestRedraw, WindowClosing},
+    window::{
+        CursorSystems, EnabledButtons, ExitSystems, MonitorSelection, RequestRedraw, WindowClosing,
+        WindowPosition,
+    },
 };
-use bevy_widgetry::window::{WidgetryWindowControlsConfig, widgetry_window_target};
+use bevy_widgetry::{
+    text::WidgetryText,
+    window::{
+        WidgetryModalWindow, WidgetryWindowBackground, WidgetryWindowControlsConfig,
+        WidgetryWindowTitle, owned_widgetry_window, widgetry_window_target,
+    },
+};
 use tracing::debug;
 
 pub const FIXED_WINDOW_CONTROLS: WidgetryWindowControlsConfig = WidgetryWindowControlsConfig {
@@ -22,6 +31,34 @@ pub fn fixed_window(mut window: Window) -> Window {
         close: true,
     };
     window
+}
+
+pub fn modal(
+    parent: Entity,
+    title: &'static str,
+    resolution: (u32, u32),
+    body: impl SceneList,
+) -> impl Scene {
+    bsn! {
+        template(move |_| Ok(WidgetryModalWindow { parent }))
+        @owned_widgetry_window(
+            fixed_window(Window {
+                title: title.into(),
+                resolution: resolution.into(),
+                position: WindowPosition::Centered(MonitorSelection::Current),
+                ..default()
+            }),
+            FIXED_WINDOW_CONTROLS,
+            WidgetryWindowBackground::Theme,
+            Default::default(),
+            bsn_list! {
+                WidgetryWindowTitle WidgetryText
+                Node { margin: UiRect::left(px(12)) }
+                template(|_| Ok(Pickable::IGNORE))
+            },
+            body
+        )
+    }
 }
 
 #[derive(Component, Clone, Copy)]

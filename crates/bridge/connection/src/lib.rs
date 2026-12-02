@@ -6,6 +6,7 @@ mod connection;
 use agentelier_agent_codex_oauth::CredentialStore;
 use std::path::Path;
 
+pub use agentelier_agent_runtime::projects::{Project, ProjectId, ProjectStore};
 pub use agentelier_agent_runtime::sessions::{
     Session, SessionId, SessionStore, SessionSummary, Turn,
 };

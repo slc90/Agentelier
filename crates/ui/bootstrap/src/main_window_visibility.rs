@@ -1,21 +1,15 @@
 #[cfg(feature = "brp")]
-use agentelier_ui_runtime::brp::{BrpEntity, BrpError, Request, register_method};
+use agentelier_ui_runtime::brp::{BrpError, Request, register_method};
 use agentelier_ui_runtime::{AgentHost, AgentHostSystems};
-#[cfg(feature = "brp")]
-use bevy::{ecs::hierarchy::ChildOf, ui_widgets::Button};
 use bevy::{
     prelude::*,
     window::{PrimaryWindow, RequestRedraw, WindowCloseRequested},
     winit::WINIT_WINDOWS,
 };
-#[cfg(feature = "brp")]
-use bevy_widgetry::icon::WidgetryIcon;
 use bevy_widgetry::{
     tray::WidgetryTrayClick,
     window::{WidgetryModalWindow, widgetry_window_target},
 };
-#[cfg(feature = "brp")]
-use bevy_widgetry_asset::BuiltinIcon;
 use tracing::info;
 use winit::platform::windows::WindowExtWindows;
 
@@ -133,27 +127,6 @@ fn restore_main_window(world: &mut World) {
     });
     world.write_message(RequestRedraw);
     info!(window = %entity, focus_requested, "已从系统托盘恢复主窗口");
-}
-
-#[cfg(feature = "brp")]
-pub(crate) fn register_close_button(world: &mut World, root: Entity) {
-    let close_icon = BuiltinIcon::WindowClose.path();
-    let button = world
-        .query::<(&WidgetryIcon, &ChildOf)>()
-        .iter(world)
-        .filter(|(icon, _)| icon.path() == Some(&close_icon))
-        .map(|(_, parent)| parent.parent())
-        .find(|&button| {
-            world.get::<Button>(button).is_some()
-                && std::iter::successors(Some(button), |&entity| {
-                    world.get::<ChildOf>(entity).map(ChildOf::parent)
-                })
-                .any(|entity| entity == root)
-        })
-        .unwrap_or_else(|| panic!("Main window {root} has no Widgetry close button"));
-    world
-        .entity_mut(button)
-        .insert(BrpEntity::new("main", "window.close"));
 }
 
 #[cfg(feature = "brp")]

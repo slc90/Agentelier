@@ -11,6 +11,7 @@ crate-type = ["rlib", "dylib"]
 brp = [
   "dep:bevy_brp_extras",
   "dep:bevy_remote",
+  "dep:bevy_widgetry_asset",
   "dep:schemars",
   "dep:serde_json",
 ]
@@ -22,6 +23,7 @@ bevy.workspace = true
 bevy_brp_extras = { workspace = true, optional = true }
 bevy_remote = { workspace = true, optional = true }
 bevy_widgetry = { workspace = true, features = ["job", "path_display"] }
+bevy_widgetry_asset = { workspace = true, optional = true }
 ron.workspace = true
 schemars = { workspace = true, optional = true }
 serde.workspace = true

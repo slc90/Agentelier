@@ -20,6 +20,8 @@ pub fn install(app: &mut App) {
     embedded_asset!(app, "assets/backgrounds/main-window-background.png");
     embedded_asset!(app, "assets/backgrounds/window-background.wesl");
     embedded_asset!(app, "assets/avatars/user.svg");
+    embedded_asset!(app, "assets/navigation/add.svg");
+    embedded_asset!(app, "assets/navigation/folder-open.svg");
     embedded_asset!(app, "assets/navigation/settings.svg");
 }
 
@@ -37,6 +39,15 @@ pub fn window_background_shader() -> AssetPath<'static> {
 
 pub fn user_avatar() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/avatars/user.svg")).with_source("embedded")
+}
+
+pub fn add_icon() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/navigation/add.svg")).with_source("embedded")
+}
+
+pub fn open_folder_icon() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/navigation/folder-open.svg"))
+        .with_source("embedded")
 }
 
 pub fn settings_gear() -> AssetPath<'static> {

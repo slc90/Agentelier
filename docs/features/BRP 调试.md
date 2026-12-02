@@ -17,12 +17,16 @@
 | 作用域 | 可定位的 UI |
 | --- | --- |
 | `main` | 主窗口、工作区、登录和设置入口 |
+| `chat` | 侧边栏滚动区、项目区开关、创建入口、按 `project/<项目标识>` 寻址的项目行，以及最近会话 |
+| `project.create` | 创建项目窗口、名称输入框、创建、取消、标题栏关闭按钮和失败原因 |
 | `settings` | 设置窗口、缩放控件、下拉层、已绑定的选项和状态反馈 |
 | `login.directory` | 登录目录选择器、路径和搜索输入框、目录内容、导航、状态和确认或取消入口 |
 | `login.authorization` | 浏览器授权窗口、状态、链接控件和复制入口 |
 | `login.error` | 登录错误窗口、错误提示和关闭入口 |
 
 ## 调用方法
+
+`agentelier/chat_projects` 按显示顺序返回项目 ID、名称、创建时间、默认目录，以及项目区和各行的展开状态。`agentelier/project_open_create` 打开创建窗口，`agentelier/project_confirm_create` 提交当前输入，`agentelier/project_cancel_create` 放弃输入并关闭窗口。
 
 用 `brp_list_agent_tools` 查看方法名、参数与返回值，再用 `brp_execute` 调用。例如 `agentelier/settings_open` 打开设置，`agentelier/settings_set_scale` 接收 `{"scale_factor":1.25}` 并保存缩放。缩放仅接受 `1.0`、`1.25`、`1.5` 和 `2.0`，值不合规时返回参数错误，保存失败时返回错误并保留原比例。
 

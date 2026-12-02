@@ -1,6 +1,9 @@
-use super::{DirectoryConfirmed, LoginFlow, LoginSystems, LoginUi, dialog};
+use super::{DirectoryConfirmed, LoginFlow, LoginSystems, LoginUi};
 use agentelier_bridge_connection::{ConnectionEvent, LoginError, SubmitError};
-use agentelier_ui_runtime::{AgentHost, AgentHostSystems, AgentMessage, window::WindowClosePhase};
+use agentelier_ui_runtime::{
+    AgentHost, AgentHostSystems, AgentMessage,
+    window::{WindowClosePhase, modal},
+};
 use bevy::{
     clipboard::Clipboard,
     prelude::*,
@@ -261,7 +264,7 @@ fn authorization_window(parent: Entity) -> impl Scene {
     bsn! {
         Name("BrowserAuthorizationWindow")
         template(|_| Ok(Phase::Preparing))
-        @dialog::modal(
+        @modal(
             parent, "Codex 浏览器授权", (640, 270),
             bsn_list! {
                 Node {

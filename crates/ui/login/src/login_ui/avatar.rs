@@ -1,7 +1,7 @@
-use super::{LoginUi, dialog, errors};
+use super::{LoginUi, errors};
 use agentelier_ui_runtime::{
     AgentHost, AgentHostSystems, AppConfig, AvatarSettings, ConfigFile,
-    window::{FinishWindowClosing, WindowClosePhase, fixed_window},
+    window::{FinishWindowClosing, WindowClosePhase, fixed_window, modal},
 };
 use bevy::{
     diagnostic::FrameCount,
@@ -179,7 +179,7 @@ fn popup(parent: Entity) -> impl Scene {
     const FACE_SIZE: u32 = 72;
     bsn! {
         Name("AvatarPopup")
-        @dialog::modal(parent, "用户头像", (340, 240), bsn_list! {
+        @modal(parent, "用户头像", (340, 240), bsn_list! {
             Node {
                 width: percent(100), flex_direction: FlexDirection::Column,
                 align_items: AlignItems::Center, row_gap: px(12), padding: UiRect::all(px(16)),

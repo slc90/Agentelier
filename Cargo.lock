@@ -166,7 +166,6 @@ dependencies = [
  "bevy",
  "bevy_brp_runtime",
  "bevy_widgetry",
- "bevy_widgetry_asset",
  "tracing",
  "winit",
 ]
@@ -180,8 +179,10 @@ dependencies = [
  "agentelier_ui_runtime",
  "bevy",
  "bevy_widgetry",
+ "bevy_widgetry_asset",
  "schemars",
  "serde",
+ "tracing",
 ]
 
 [[package]]
@@ -218,6 +219,7 @@ dependencies = [
  "bevy_brp_extras",
  "bevy_remote",
  "bevy_widgetry",
+ "bevy_widgetry_asset",
  "ron",
  "schemars",
  "serde",
