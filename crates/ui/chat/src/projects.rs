@@ -16,8 +16,8 @@ mod brp;
 pub(super) mod directory;
 
 #[derive(Default, Resource)]
-struct Projects {
-    entries: Vec<Project>,
+pub(super) struct Projects {
+    pub(super) entries: Vec<Project>,
     load_error: Option<String>,
 }
 

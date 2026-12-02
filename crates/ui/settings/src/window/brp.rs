@@ -30,6 +30,9 @@ pub(super) fn install(app: &mut App) {
         SCOPE,
         &[
             ("SettingsWindow", "window.root"),
+            ("SettingsGeneralTab", "category.general"),
+            ("SettingsChatTab", "category.chat"),
+            ("SettingsManageArchives", "archives.manage"),
             ("SettingsScaleSelector", "scale.selector"),
             ("SettingsScaleFeedback", "scale.feedback"),
             ("SettingsModelFeedback", "model.feedback"),
@@ -41,6 +44,15 @@ pub(super) fn install(app: &mut App) {
         "settings_open",
         "Open the Settings window. Returns whether it was opened.",
         open,
+    );
+    register_method(
+        app,
+        "settings_archive_open",
+        "Open the archived chat manager from Settings.",
+        |In(params): Request, world: &mut World| {
+            params?;
+            Ok(crate::archive::open(world))
+        },
     );
     register_method(
         app,

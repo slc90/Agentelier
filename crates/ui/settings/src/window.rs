@@ -7,15 +7,17 @@ use agentelier_ui_runtime::{
 use bevy::{
     prelude::*,
     ui::UiSystems,
-    ui_widgets::ValueChange,
+    ui_widgets::{Activate, ValueChange},
     window::{CursorSystems, MonitorSelection, WindowCloseRequested, WindowPosition},
 };
 use bevy_widgetry::{
+    button::WidgetryButton,
     combo_box::{WidgetryComboBox, WidgetryComboBoxAppExt, WidgetryComboBoxParts},
     list_view::{
         WidgetryListItemId, WidgetryListModel, WidgetryListViewItem, WidgetryListViewRenderer,
     },
     scene::WidgetrySceneCommandsExt,
+    tabs::{WidgetryTab, WidgetryTabs, WidgetryTabsPlugin},
     text::WidgetryText,
     theme::WidgetryTheme,
     ui_scale::WidgetryUiScale,
@@ -44,7 +46,7 @@ struct SettingsUi {
 }
 
 #[derive(Component)]
-struct SettingsWindow;
+pub(super) struct SettingsWindow;
 
 #[derive(Component)]
 struct ScaleSelector;
@@ -62,6 +64,9 @@ struct ScaleFeedback;
 struct ScaleSelectionMark(f32);
 
 pub(super) fn install(app: &mut App) {
+    if !app.is_plugin_added::<WidgetryTabsPlugin>() {
+        app.add_plugins(WidgetryTabsPlugin);
+    }
     app.register_widgetry_combo_box::<f32>()
         .unwrap_or_else(|error| panic!("Could not register the UI scale combo box: {error}"));
     let mut model = WidgetryListModel::default();
@@ -141,43 +146,82 @@ fn window(scales: Entity) -> impl Scene {
                 template(|_| Ok(Pickable::IGNORE))
             },
             bsn_list! {
-                Node {
-                    width: percent(100), height: percent(100), padding: UiRect::all(px(CONTENT_PADDING)),
-                    flex_direction: FlexDirection::Column, row_gap: px(FIELD_GAP),
-                }
-                Children [
-                    Node { align_items: AlignItems::Center }
-                    Children [
-                    @row_label("界面缩放")--
-                    Name("SettingsScaleSelector")
-                    @WidgetryComboBox::<f32> {
-                        @source: scales,
-                        @renderer: {WidgetryListViewRenderer::new(|scale: &f32| scale_option(*scale))},
-                    }
-                    template(|_| Ok(ScaleSelector))
-                    template(|_| Ok(AccessibleLabel::new("界面缩放")))
-                    Node { width: px(SCALE_FIELD_WIDTH) }
-                    on(change_scale)
-                    ]--
-                    Name("SettingsScaleFeedback")
-                    template(|_| Ok(ScaleFeedback))
-                    Text("") WidgetryText
-                    TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }--
-                    Node { align_items: AlignItems::Center }
-                    Children [
-                        @row_label("默认模型与推理设置")--
-                        @model_controls("settings")
-                        template(|_| Ok(DefaultModelField))
-                        on(change_defaults)
-                    ]--
-                    Name("SettingsModelFeedback")
-                    template(|_| Ok(ModelFeedback))
-                    Node { margin: UiRect::left(px(LABEL_WIDTH)) }
-                    Text("") WidgetryText
-                    TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
-                ]
+                @WidgetryTabs { @children: {Some(Box::new(bsn_list! {
+                    @category("SettingsGeneralTab", "通用", general(scales))--
+                    @category("SettingsChatTab", "聊天", chat_settings())
+                }) as Box<dyn SceneList>)} }
+                Node { width: percent(100), height: percent(100) }
             }
         )
+    }
+}
+
+fn category(name: &'static str, label: &'static str, content: impl Scene + 'static) -> impl Scene {
+    bsn! {
+        Name(name)
+        @WidgetryTab {
+            @header: {Some(Box::new(bsn! {
+                template(move |_| Ok(AccessibleLabel::new(label)))
+                Children [Text(label) WidgetryText]
+            }) as Box<dyn Scene>)},
+            @content: {Some(Box::new(content) as Box<dyn Scene>)},
+        }
+    }
+}
+
+fn chat_settings() -> impl Scene {
+    bsn! {
+        Node { width: percent(100), padding: UiRect::all(px(CONTENT_PADDING)), align_items: AlignItems::Start }
+        Children [
+            Node { align_items: AlignItems::Center }
+            Children [
+                @row_label("已归档的聊天")--
+                Name("SettingsManageArchives")
+                @WidgetryButton { @children: {Some(Box::new(bsn_list! { Text("管理") WidgetryText }) as Box<dyn SceneList>)} }
+                template(|_| Ok(AccessibleLabel::new("管理已归档的聊天")))
+                on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { crate::archive::open(world); }))
+            ]
+        ]
+    }
+}
+
+fn general(scales: Entity) -> impl Scene {
+    bsn! {
+        Node {
+            width: percent(100), height: percent(100), padding: UiRect::all(px(CONTENT_PADDING)),
+            flex_direction: FlexDirection::Column, row_gap: px(FIELD_GAP),
+        }
+        Children [
+            Node { align_items: AlignItems::Center }
+            Children [
+                @row_label("界面缩放")--
+                Name("SettingsScaleSelector")
+                @WidgetryComboBox::<f32> {
+                    @source: scales,
+                    @renderer: {WidgetryListViewRenderer::new(|scale: &f32| scale_option(*scale))},
+                }
+                template(|_| Ok(ScaleSelector))
+                template(|_| Ok(AccessibleLabel::new("界面缩放")))
+                Node { width: px(SCALE_FIELD_WIDTH) }
+                on(change_scale)
+            ]--
+            Name("SettingsScaleFeedback")
+            template(|_| Ok(ScaleFeedback))
+            Text("") WidgetryText
+            TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }--
+            Node { align_items: AlignItems::Center }
+            Children [
+                @row_label("默认模型与推理设置")--
+                @model_controls("settings")
+                template(|_| Ok(DefaultModelField))
+                on(change_defaults)
+            ]--
+            Name("SettingsModelFeedback")
+            template(|_| Ok(ModelFeedback))
+            Node { margin: UiRect::left(px(LABEL_WIDTH)) }
+            Text("") WidgetryText
+            TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
+        ]
     }
 }
 
@@ -362,7 +406,7 @@ fn on_native_close(
 }
 
 fn request_window_close(world: &mut World, root: Entity) -> bool {
-    if world.get::<WindowClosePhase>(root).is_some() {
+    if world.get::<WindowClosePhase>(root).is_some() || crate::archive::is_open(world) {
         return false;
     }
     world.entity_mut(root).insert(WindowClosePhase::Requested);

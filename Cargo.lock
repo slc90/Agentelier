@@ -239,6 +239,7 @@ dependencies = [
  "bevy_widgetry",
  "schemars",
  "serde",
+ "time",
  "tracing",
 ]
 
@@ -1991,6 +1992,7 @@ dependencies = [
  "bevy_widgetry_path_display",
  "bevy_widgetry_scroll_area",
  "bevy_widgetry_slider",
+ "bevy_widgetry_tabs",
  "bevy_widgetry_text_field",
  "bevy_widgetry_theme",
  "bevy_widgetry_toggle_button",
@@ -2209,6 +2211,19 @@ dependencies = [
  "bevy_widgetry_core",
  "bevy_widgetry_diagnostics",
  "bevy_widgetry_internal_log",
+ "bevy_widgetry_theme",
+]
+
+[[package]]
+name = "bevy_widgetry_tabs"
+version = "0.1.0"
+source = "git+https://github.com/slc90/bevy_widgetry#20d508b662b9a0443634f72e985ab32231fe0912"
+dependencies = [
+ "bevy",
+ "bevy_widgetry_core",
+ "bevy_widgetry_diagnostics",
+ "bevy_widgetry_internal_log",
+ "bevy_widgetry_scroll_area",
  "bevy_widgetry_theme",
 ]
 

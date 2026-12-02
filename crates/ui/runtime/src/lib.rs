@@ -2,6 +2,7 @@
 compile_error!("This application supports Windows x64 only");
 
 mod agent_host;
+pub mod archive;
 #[cfg(feature = "brp")]
 pub mod brp;
 mod config;

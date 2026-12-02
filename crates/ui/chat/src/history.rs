@@ -15,6 +15,7 @@ use bevy_widgetry::{
 use bevy_widgetry_asset::BuiltinIcon;
 use std::collections::{HashMap, HashSet};
 
+mod archive_list;
 pub(super) mod indicator;
 
 #[derive(Default, Resource)]
@@ -97,6 +98,7 @@ pub(super) fn install(app: &mut App) {
     #[cfg(feature = "brp")]
     app.add_observer(register_entry);
     indicator::install(app);
+    archive_list::install(app);
     app.init_resource::<Unread>()
         .init_resource::<History>()
         .init_resource::<SessionViews>()
