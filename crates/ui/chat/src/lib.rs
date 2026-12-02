@@ -4,6 +4,7 @@ compile_error!("This application supports Windows x64 only");
 #[cfg(feature = "brp")]
 mod brp;
 mod composer;
+mod directory;
 mod history;
 mod projects;
 mod replies;
@@ -106,14 +107,10 @@ impl Plugin for ChatPlugin {
             })
             .add_systems(
                 Update,
-                (
-                    bind_footer,
-                    workspace::show_draft_directory,
-                    transcript::render,
-                )
-                    .after(AgentHostSystems),
+                (bind_footer, transcript::render).after(AgentHostSystems),
             );
         composer::install(app);
+        directory::install(app);
         history::install(app);
         projects::install(app);
         app.add_systems(
@@ -170,7 +167,7 @@ fn composer_entity(world: &mut World) -> Option<Entity> {
 }
 
 fn prepare(world: &mut World, project_id: Option<ProjectId>) -> bool {
-    if world.resource::<AgentHost>().is_closing() {
+    if directory::picking(world) || world.resource::<AgentHost>().is_closing() {
         return false;
     }
     let directory = match project_id {
@@ -201,7 +198,8 @@ fn prepare(world: &mut World, project_id: Option<ProjectId>) -> bool {
 }
 
 fn submit(world: &mut World) -> bool {
-    if world.resource::<AgentHost>().is_closing()
+    if directory::picking(world)
+        || world.resource::<AgentHost>().is_closing()
         || !matches!(world.resource::<ModelDirectory>(), ModelDirectory::Ready(_))
     {
         return false;
@@ -228,8 +226,8 @@ fn submit(world: &mut World) -> bool {
         ChatState::Preparing {
             project_id,
             selection: Some(selection),
-            ..
-        } => records.accept_first(*project_id, selection.clone(), text),
+            directory,
+        } => records.accept_first(*project_id, directory.clone(), selection.clone(), text),
         ChatState::Preparing {
             selection: None, ..
         } => return false,

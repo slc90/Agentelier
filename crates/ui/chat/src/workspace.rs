@@ -1,15 +1,11 @@
-use crate::{Chat, ChatState, Composer, Footer, edit_draft, prepare};
+use crate::{Composer, Footer, edit_draft, prepare};
 use agentelier_ui_model_controls::model_controls;
 use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{
     button::WidgetryButton,
-    path_display::display_path,
     text::WidgetryText,
     text_field::{AutoSize, WidgetryTextField},
 };
-
-#[derive(Component)]
-pub(super) struct DraftDirectory;
 
 pub fn chat_sidebar(
     add_icon: AssetPath<'static>,
@@ -48,32 +44,9 @@ pub fn chat_area() -> impl SceneList {
                     Name("ChatModelFooter") @model_controls("chat") template(|_| Ok(Footer))
                     Node { flex_shrink: 0.0 }
                     on(edit_draft)--
-                    Name("ChatDraftDirectory") template(|_| Ok(DraftDirectory))
-                    Text("未设置工作目录") WidgetryText
-                    TextLayout { justify: bevy::text::Justify::Right, linebreak: bevy::text::LineBreak::NoWrap }
-                    Node { min_width: px(0), flex_shrink: 1.0, overflow: Overflow::clip() }
+                    @crate::directory::scene()
                 ]
             ]
         ]
-    }
-}
-
-pub(super) fn show_draft_directory(
-    chat: Res<Chat>,
-    mut labels: Query<(Ref<DraftDirectory>, &mut Text, &mut Node)>,
-) {
-    for (marker, mut label, mut node) in &mut labels {
-        if !chat.is_changed() && !marker.is_added() {
-            continue;
-        }
-        match &chat.state {
-            ChatState::Preparing { directory, .. } => {
-                node.display = Display::Flex;
-                label.0 = directory
-                    .as_deref()
-                    .map_or_else(|| "未设置工作目录".to_owned(), display_path);
-            }
-            ChatState::Open(_) => node.display = Display::None,
-        }
     }
 }

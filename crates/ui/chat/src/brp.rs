@@ -134,7 +134,7 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
             directory,
             ..
         } => (*project_id, directory.clone()),
-        crate::ChatState::Open(session) => (session.project_id, None),
+        crate::ChatState::Open(session) => (session.project_id, session.directory.clone()),
     };
     Ok(View {
         session: session.map(|session| session.id.to_string()),

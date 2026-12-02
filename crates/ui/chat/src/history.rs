@@ -277,7 +277,8 @@ pub(super) fn remember_draft(world: &mut World, field: Entity) {
 }
 
 pub(super) fn open(world: &mut World, id: SessionId) -> bool {
-    if world.resource::<AgentHost>().is_closing()
+    if crate::directory::picking(world)
+        || world.resource::<AgentHost>().is_closing()
         || world
             .resource::<Chat>()
             .session()

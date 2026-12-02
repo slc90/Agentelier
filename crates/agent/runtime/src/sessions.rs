@@ -11,6 +11,7 @@ pub use uuid::Uuid as SessionId;
 pub struct Session {
     pub id: SessionId,
     pub project_id: Option<ProjectId>,
+    pub directory: Option<PathBuf>,
     pub selection: ModelSelection,
     pub turns: Vec<Turn>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -59,13 +60,23 @@ impl SessionStore {
     pub fn accept_first(
         &self,
         project_id: Option<ProjectId>,
+        directory: Option<PathBuf>,
         selection: ModelSelection,
         user: String,
     ) -> io::Result<Session> {
+        if let Some(path) = &directory {
+            crate::projects::ProjectStore::check_directory(path).map_err(|reason| {
+                io::Error::new(
+                    reason.kind(),
+                    format!("工作目录不可用，请重新选择或清除：{reason}"),
+                )
+            })?;
+        }
         let accepted_at = now();
         let session = Session {
             id: SessionId::new_v4(),
             project_id,
+            directory,
             selection,
             turns: vec![Turn { user, reply: None }],
             created_at: Some(accepted_at),

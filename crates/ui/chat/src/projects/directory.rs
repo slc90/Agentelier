@@ -6,22 +6,19 @@ use crate::{
 use agentelier_bridge_connection::{ProjectId, ProjectStore};
 use agentelier_ui_runtime::{
     AgentHost, AgentHostSystems,
-    window::{FinishWindowClosing, WindowClosePhase, fixed_window, modal},
+    window::{FinishWindowClosing, WindowClosePhase, modal},
 };
 use bevy::{
     prelude::*,
     text::LineBreak,
     ui_widgets::Activate,
-    window::{
-        CursorSystems, MonitorSelection, PrimaryWindow, WindowCloseRequested, WindowPosition,
-    },
+    window::{CursorSystems, PrimaryWindow, WindowCloseRequested},
 };
 use bevy_widgetry::{
     button::WidgetryButton,
     file_dialog::{
-        WidgetryFileDialog, WidgetryFileDialogAction, WidgetryFileDialogModality,
-        WidgetryFileDialogMode, WidgetryFileDialogPlugin, WidgetryFileDialogResult,
-        WidgetryFileDialogResultEvent, WidgetryFileDialogWindow,
+        WidgetryFileDialog, WidgetryFileDialogAction, WidgetryFileDialogPlugin,
+        WidgetryFileDialogResult, WidgetryFileDialogResultEvent,
     },
     path_display::display_path,
     scene::spawn_scene,
@@ -171,42 +168,23 @@ fn browse(world: &mut World) -> bool {
     let Some(root) = editable(world) else {
         return false;
     };
-    let fallback = match std::env::current_dir() {
-        Ok(path) => path,
+    let initial = dialog_mut(world, root).pending.clone();
+    let parent = widgetry_window_target(world, root)
+        .unwrap_or_else(|| panic!("Missing project directory window"));
+    let picker = match crate::directory::open_picker(
+        world,
+        parent,
+        initial,
+        "ProjectDirectoryPicker",
+        "project-directory",
+    ) {
+        Ok(picker) => picker,
         Err(reason) => {
             dialog_mut(world, root).feedback = format!("无法打开目录选择窗口：{reason}");
             error!(error = %reason, "无法取得目录选择窗口的起始目录");
             return false;
         }
     };
-    let initial = dialog_mut(world, root)
-        .pending
-        .clone()
-        .unwrap_or_else(|| fallback.clone());
-    let parent = widgetry_window_target(world, root)
-        .unwrap_or_else(|| panic!("Missing project directory window"));
-    let picker = spawn_scene(
-        world,
-        bsn! {
-            Name("ProjectDirectoryPicker")
-            @WidgetryFileDialog {
-                @mode: {WidgetryFileDialogMode::PickDirectory},
-                @initial_directory: {Some(initial)},
-                @fallback_directory: {Some(fallback)},
-                @storage_scope: {Some("project-directory".into())},
-                @window: {Some(WidgetryFileDialogWindow {
-                    native: fixed_window(Window {
-                        title: "选择工作目录".into(),
-                        position: WindowPosition::Centered(MonitorSelection::Current),
-                        ..WidgetryFileDialogWindow::default().native
-                    }),
-                    parent: Some(parent),
-                    modality: WidgetryFileDialogModality::Modal,
-                })},
-            }
-        },
-    )
-    .unwrap_or_else(|reason| panic!("Cannot open project directory picker: {reason}"));
     dialog_mut(world, root).picker = Some(picker);
     true
 }

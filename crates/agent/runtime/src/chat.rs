@@ -23,7 +23,7 @@ impl Agent {
         });
         let client = service::client()?;
         self.send_model_request(&payload, async |body, credential, boundary| {
-            tracing::debug!(session = %session.id, turn = session.turns.len(), model = selected.model,
+            tracing::debug!(session = %session.id, turn = session.turns.len(), directory = ?session.directory, model = selected.model,
                 effort = selected.effort, fast = selected.fast, service_tier = tier, "发送会话模型请求");
             let request = client.post("https://chatgpt.com/backend-api/codex/responses")
                 .header(reqwest::header::ACCEPT, "text/event-stream").json(body);
