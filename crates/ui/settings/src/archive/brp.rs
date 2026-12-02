@@ -1,6 +1,6 @@
 use super::{Choice, Filter, Manager, Row, Selector};
 use agentelier_ui_runtime::{
-    archive::ProjectId,
+    archive::{ProjectId, SessionId},
     brp::{
         BrpEntity, BrpError, BrpRegistrationPlugin, Request, register_close_button,
         register_method, track_named_entities,
@@ -13,7 +13,7 @@ use bevy_widgetry::{
     window::widgetry_window_target,
 };
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 const SCOPE: &str = "settings.archive";
 
@@ -31,6 +31,7 @@ pub(super) fn install(app: &mut App) {
             ("ArchiveResults", "results"),
             ("ArchiveScroll", "scroll"),
             ("ArchiveClearFilters", "clear"),
+            ("ArchiveFeedback", "feedback"),
         ],
     );
     app.add_systems(Last, (track_window, track_selector, track_options))
@@ -44,6 +45,27 @@ pub(super) fn install(app: &mut App) {
                     .insert(BrpEntity::new(SCOPE, format!("session/{}", row.0)));
             },
         );
+    app.add_observer(
+        |event: On<Insert<super::actions::Unarchive>>,
+         buttons: Query<&super::actions::Unarchive>,
+         mut commands: Commands| {
+            let id = buttons
+                .get(event.entity)
+                .unwrap_or_else(|reason| panic!("Missing archive restore button: {reason}"))
+                .0;
+            commands
+                .entity(event.entity)
+                .insert(BrpEntity::new(SCOPE, format!("session/{id}/unarchive")));
+        },
+    );
+    register_method(
+        app,
+        "settings_archive_unarchive",
+        "Request restoring a visible archived session. Returns whether the request was submitted.",
+        |In(params): Request<SessionParams>, world: &mut World| {
+            Ok(super::actions::unarchive(world, params?.id))
+        },
+    );
     register_method(
         app,
         "settings_archive_state",
@@ -147,6 +169,14 @@ struct View {
     search: String,
     filter: String,
     groups: Vec<GroupView>,
+    feedback: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SessionParams {
+    #[schemars(with = "String")]
+    id: SessionId,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -163,11 +193,20 @@ struct SessionView {
     date: String,
 }
 
-fn state(In(params): Request, managers: Query<&Manager>) -> Result<Option<View>, BrpError> {
+fn state(
+    In(params): Request,
+    managers: Query<&Manager>,
+    feedback: Query<&Text, With<super::actions::Feedback>>,
+) -> Result<Option<View>, BrpError> {
     params?;
     Ok(managers.single().ok().map(|manager| View {
         search: manager.search.clone(),
         filter: filter_key(manager.filter),
+        feedback: feedback
+            .single()
+            .unwrap_or_else(|reason| panic!("Missing archive feedback: {reason}"))
+            .0
+            .clone(),
         groups: manager
             .groups()
             .into_iter()

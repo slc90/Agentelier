@@ -242,9 +242,9 @@ impl SessionStore {
         Ok(Some(session))
     }
 
-    pub fn archive(&self, id: SessionId) -> io::Result<SessionSummary> {
+    pub fn set_archived(&self, id: SessionId, archived: bool) -> io::Result<SessionSummary> {
         let mut session = self.load(id)?;
-        session.archived = true;
+        session.archived = archived;
         self.save(&session)?;
         Ok(SessionSummary::from(&session))
     }

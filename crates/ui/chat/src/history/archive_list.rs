@@ -1,12 +1,46 @@
 use super::History;
-use crate::projects::Projects;
-use agentelier_ui_runtime::archive::{ArchiveList, ArchiveProject, ArchiveQuery, ArchivedSession};
+use crate::{Records, projects::Projects};
+use agentelier_ui_runtime::archive::{
+    ArchiveAction, ArchiveList, ArchiveProject, ArchiveQuery, ArchiveRequest, ArchiveResult,
+    ArchivedSession,
+};
 use bevy::prelude::*;
 
 pub(super) fn install(app: &mut App) {
     app.add_message::<ArchiveQuery>()
         .add_message::<ArchiveList>()
-        .add_systems(PostUpdate, publish);
+        .add_message::<ArchiveRequest>()
+        .add_message::<ArchiveResult>()
+        .add_systems(PostUpdate, (handle_requests, publish).chain());
+}
+
+fn handle_requests(
+    mut requests: MessageReader<ArchiveRequest>,
+    mut results: MessageWriter<ArchiveResult>,
+    records: Res<Records>,
+    mut history: ResMut<History>,
+) {
+    for request in requests.read() {
+        let id = request.id;
+        let result = match request.action {
+            ArchiveAction::Unarchive => match records.sessions.set_archived(id, false) {
+                Ok(summary) => {
+                    history.record(summary);
+                    tracing::info!(session = %id, "已取消会话归档");
+                    Ok(())
+                }
+                Err(reason) => {
+                    tracing::error!(session = %id, error = %reason, "取消会话归档失败");
+                    Err(format!("无法取消会话归档：{reason}"))
+                }
+            },
+        };
+        results.write(ArchiveResult {
+            window: request.window,
+            id,
+            result,
+        });
+    }
 }
 
 fn publish(

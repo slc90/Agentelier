@@ -23,6 +23,7 @@ use bevy_widgetry::{
 use std::collections::HashMap;
 use time::{OffsetDateTime, UtcOffset};
 
+mod actions;
 #[cfg(feature = "brp")]
 mod brp;
 
@@ -68,6 +69,7 @@ pub(super) fn install(app: &mut App) {
         );
     #[cfg(feature = "brp")]
     brp::install(app);
+    actions::install(app);
 }
 
 pub(super) fn is_open(world: &mut World) -> bool {
@@ -104,6 +106,7 @@ fn dialog(parent: Entity, model: Entity) -> impl Scene {
     bsn! {
         Name("ArchiveManager")
         template(move |_| Ok(Manager { model, data: None, search: String::new(), filter: Filter::All }))
+        template(|_| Ok(actions::Pending::default()))
         @modal(parent, "已归档的聊天", (720, 500), bsn_list! {
             Node { width: percent(100), height: percent(100), flex_direction: FlexDirection::Column,
                 padding: UiRect::all(px(16)), row_gap: px(12) }
@@ -131,6 +134,7 @@ fn dialog(parent: Entity, model: Entity) -> impl Scene {
                     Node { width: Val::Auto }
                     on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { clear_filters(world); }))
                 ]--
+                @actions::feedback()--
                 Name("ArchiveScroll")
                 @WidgetryScrollArea { @children: bsn_list! {
                     Name("ArchiveResults") template(|_| Ok(Rows))
@@ -378,7 +382,8 @@ fn row(session: &ArchivedSession) -> impl Scene + use<> {
         Node { width: percent(100), align_items: AlignItems::Center, padding: UiRect::axes(px(12), px(6)), column_gap: px(12) }
         Children [
             Text({title.clone()}) WidgetryText Node { flex_grow: 1.0, min_width: px(0) }--
-            Text({date.clone()}) WidgetryText Node { flex_shrink: 0.0 }
+            Text({date.clone()}) WidgetryText Node { flex_shrink: 0.0 }--
+            @actions::unarchive_button(row.0)
         ]
     }
 }

@@ -433,7 +433,7 @@ pub(super) fn archive(world: &mut World, id: SessionId) -> bool {
         return false;
     }
     let result = replies::retry_save(world, id)
-        .and_then(|()| world.resource::<Records>().sessions.archive(id));
+        .and_then(|()| world.resource::<Records>().sessions.set_archived(id, true));
     match result {
         Ok(summary) => {
             world.resource_mut::<History>().record(summary);

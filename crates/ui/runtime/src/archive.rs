@@ -4,6 +4,25 @@ use bevy::prelude::{Entity, Message};
 #[derive(Message)]
 pub struct ArchiveQuery(pub Entity);
 
+#[derive(Clone, Copy)]
+pub enum ArchiveAction {
+    Unarchive,
+}
+
+#[derive(Message)]
+pub struct ArchiveRequest {
+    pub window: Entity,
+    pub id: SessionId,
+    pub action: ArchiveAction,
+}
+
+#[derive(Message)]
+pub struct ArchiveResult {
+    pub window: Entity,
+    pub id: SessionId,
+    pub result: Result<(), String>,
+}
+
 #[derive(Clone, Message)]
 pub struct ArchiveList {
     pub window: Entity,
