@@ -179,10 +179,17 @@ fn composer_entity(world: &mut World) -> Option<Entity> {
         .ok()
 }
 
-fn prepare(world: &mut World, project_id: Option<ProjectId>) -> bool {
+fn navigation_composer(world: &mut World) -> Option<Entity> {
     if directory::picking(world) || world.resource::<AgentHost>().is_closing() {
-        return false;
+        return None;
     }
+    composer_entity(world)
+}
+
+fn prepare(world: &mut World, project_id: Option<ProjectId>) -> bool {
+    let Some(field) = navigation_composer(world) else {
+        return false;
+    };
     let directory = match project_id {
         Some(id) => {
             let Some(project) = projects::get(world, id) else {
@@ -192,9 +199,16 @@ fn prepare(world: &mut World, project_id: Option<ProjectId>) -> bool {
         }
         None => None,
     };
-    let Some(field) = composer_entity(world) else {
-        return false;
-    };
+    show_draft(world, field, project_id, directory);
+    true
+}
+
+fn show_draft(
+    world: &mut World,
+    field: Entity,
+    project_id: Option<ProjectId>,
+    directory: Option<PathBuf>,
+) {
     let defaults = world.resource::<ModelDefaults>().0.clone();
     history::remember_view(world, field);
     world
@@ -210,7 +224,6 @@ fn prepare(world: &mut World, project_id: Option<ProjectId>) -> bool {
     };
     WidgetryTextFieldHeadless::set_text_in_world(world, field, "")
         .unwrap_or_else(|error| panic!("Cannot clear chat draft: {error}"));
-    true
 }
 
 fn submit(world: &mut World) -> bool {

@@ -242,6 +242,13 @@ impl SessionStore {
         Ok(Some(session))
     }
 
+    pub fn archive(&self, id: SessionId) -> io::Result<SessionSummary> {
+        let mut session = self.load(id)?;
+        session.archived = true;
+        self.save(&session)?;
+        Ok(SessionSummary::from(&session))
+    }
+
     pub fn save(&self, session: &Session) -> io::Result<()> {
         self.files.replace(session.id, session)
     }

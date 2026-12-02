@@ -1,6 +1,8 @@
-use crate::{Chat, Records, composer_entity, replies::Requests};
+use crate::{
+    Chat, Records, navigation_composer,
+    replies::{self, Requests},
+};
 use agentelier_bridge_connection::{ProjectId, Session, SessionId, SessionSummary};
-use agentelier_ui_runtime::AgentHost;
 use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{
     button::{WidgetryButton, WidgetryButtonColorOverrides, WidgetryButtonStateColorOverrides},
@@ -334,16 +336,14 @@ pub(super) fn remember_view(world: &mut World, field: Entity) {
 }
 
 pub(super) fn open(world: &mut World, id: SessionId) -> bool {
-    if crate::directory::picking(world)
-        || world.resource::<AgentHost>().is_closing()
-        || world
-            .resource::<Chat>()
-            .session()
-            .is_some_and(|session| session.id == id)
+    if world
+        .resource::<Chat>()
+        .session()
+        .is_some_and(|session| session.id == id)
     {
         return false;
     }
-    let Some(field) = composer_entity(world) else {
+    let Some(field) = navigation_composer(world) else {
         return false;
     };
     let mut session = match world.resource::<Records>().sessions.load(id) {
@@ -409,5 +409,48 @@ pub(super) fn refresh_name(world: &mut World, session: Session) {
     {
         open.name = session.name;
         chat.set_changed();
+    }
+}
+
+pub(super) fn archive(world: &mut World, id: SessionId) -> bool {
+    let Some(field) = navigation_composer(world) else {
+        return false;
+    };
+    if crate::projects::directory::editor_open(world)
+        || !world
+            .resource::<History>()
+            .entries
+            .iter()
+            .any(|entry| entry.id == id && !entry.archived)
+    {
+        return false;
+    }
+    if world.resource::<Requests>().contains(id) {
+        tracing::info!(session = %id, "会话仍在回复，暂不能归档");
+        world.resource_mut::<Chat>().feedback = "请先停止该会话的回复，再归档。".into();
+        return false;
+    }
+    let result = replies::retry_save(world, id)
+        .and_then(|()| world.resource::<Records>().sessions.archive(id));
+    match result {
+        Ok(summary) => {
+            world.resource_mut::<History>().record(summary);
+            if world
+                .resource::<Chat>()
+                .session()
+                .is_some_and(|session| session.id == id)
+            {
+                crate::show_draft(world, field, None, None);
+            } else if !world.resource::<Chat>().feedback.is_empty() {
+                world.resource_mut::<Chat>().feedback.clear();
+            }
+            tracing::info!(session = %id, "已归档会话");
+            true
+        }
+        Err(reason) => {
+            tracing::error!(session = %id, error = %reason, "归档会话失败");
+            world.resource_mut::<Chat>().feedback = format!("无法归档会话 {id}：{reason}");
+            false
+        }
     }
 }

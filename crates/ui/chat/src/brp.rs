@@ -55,6 +55,12 @@ pub(super) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "chat_archive",
+        "Archive the specified session once its reply has ended.",
+        archive,
+    );
+    register_method(
+        app,
         "chat_sessions",
         "List all session summaries by most recent chat time, including project IDs and archive status.",
         sessions,
@@ -62,8 +68,9 @@ pub(super) fn install(app: &mut App) {
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct OpenParams {
-    id: String,
+struct SessionParams {
+    #[schemars(with = "String")]
+    id: agentelier_bridge_connection::SessionId,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -79,12 +86,12 @@ struct SessionView {
     unread: bool,
 }
 
-fn open(In(params): Request<OpenParams>, world: &mut World) -> Result<bool, BrpError> {
-    let id = params?
-        .id
-        .parse()
-        .map_err(agentelier_ui_runtime::brp::invalid_params)?;
-    Ok(crate::history::open(world, id))
+fn open(In(params): Request<SessionParams>, world: &mut World) -> Result<bool, BrpError> {
+    Ok(crate::history::open(world, params?.id))
+}
+
+fn archive(In(params): Request<SessionParams>, world: &mut World) -> Result<bool, BrpError> {
+    Ok(crate::history::archive(world, params?.id))
 }
 
 fn sessions(

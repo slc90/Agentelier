@@ -26,6 +26,7 @@ pub(super) enum Target {
 enum Control {
     Button(Target),
     Rename(Target),
+    Archive(SessionId),
     Directory(ProjectId),
 }
 
@@ -100,7 +101,10 @@ fn popup_menu(target: Target, nav: NavAction) -> impl Scene {
             item(Control::Rename(target), "重命名项目"),
             item(Control::Directory(id), "设置工作目录"),
         ],
-        Target::Session(_) => vec![item(Control::Rename(target), "重命名")],
+        Target::Session(id) => vec![
+            item(Control::Rename(target), "重命名"),
+            item(Control::Archive(id), "归档"),
+        ],
     };
     bsn! {
         MenuPopup template(move |_| Ok(MenuFocusState::Opening(nav)))
@@ -137,6 +141,9 @@ fn activate(event: On<Activate>, controls: Query<&Control>, mut commands: Comman
         }
         Control::Rename(Target::Session(id)) => {
             NameDialog::RenameSession(id).open(world);
+        }
+        Control::Archive(id) => {
+            crate::history::archive(world, id);
         }
         Control::Directory(id) => {
             directory::open(world, id);
@@ -195,6 +202,7 @@ fn register_control(event: On<Insert<Control>>, controls: Query<&Control>, mut c
         Control::Button(Target::Session(id)) => format!("session/{id}/menu"),
         Control::Rename(Target::Project(id)) => format!("project/{id}/rename"),
         Control::Rename(Target::Session(id)) => format!("session/{id}/rename"),
+        Control::Archive(id) => format!("session/{id}/archive"),
         Control::Directory(id) => format!("project/{id}/directory"),
     };
     commands
