@@ -71,6 +71,8 @@ struct RecentSession {
     id: String,
     project_id: Option<String>,
     title: String,
+    waiting: bool,
+    unread: bool,
 }
 
 fn open(In(params): Request<OpenParams>, world: &mut World) -> Result<bool, BrpError> {
@@ -84,6 +86,8 @@ fn open(In(params): Request<OpenParams>, world: &mut World) -> Result<bool, BrpE
 fn sessions(
     In(params): Request,
     history: Res<crate::history::History>,
+    requests: Res<crate::replies::Requests>,
+    unread: Res<crate::history::Unread>,
 ) -> Result<Vec<RecentSession>, BrpError> {
     params?;
     Ok(history
@@ -93,6 +97,8 @@ fn sessions(
             id: entry.id.to_string(),
             project_id: entry.project_id.map(|id| id.to_string()),
             title: entry.title.clone(),
+            waiting: requests.contains(entry.id),
+            unread: unread.contains(entry.id),
         })
         .collect())
 }

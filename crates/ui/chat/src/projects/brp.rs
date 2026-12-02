@@ -162,12 +162,15 @@ struct ProjectView {
     created_at: u64,
     default_directory: Option<PathBuf>,
     expanded: bool,
+    unread: bool,
 }
 
 fn list(
     In(params): Request,
     projects: Res<Projects>,
     groups: Res<CollapsedGroups>,
+    history: Res<crate::history::History>,
+    unread: Res<crate::history::Unread>,
 ) -> Result<ProjectList, BrpError> {
     params?;
     Ok(ProjectList {
@@ -181,6 +184,7 @@ fn list(
                 created_at: p.created_at,
                 default_directory: p.default_directory.clone(),
                 expanded: groups.expanded(Group::Project(p.id)),
+                unread: history.project_unread(p.id, &unread),
             })
             .collect(),
     })

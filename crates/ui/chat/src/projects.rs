@@ -166,6 +166,7 @@ fn populate(
                         Children [
                             @group_button(group, &project.name, icon)
                             Node { width: Val::Auto, flex_grow: 1.0, flex_shrink: 1.0 }--
+                            @crate::history::indicator::project(id)--
                             @menu::button(id, &project.name)--
                             @flat_button(JustifyContent::Center, bsn_list! {
                                 @sidebar_icon(rows.add_icon.clone(), 16)

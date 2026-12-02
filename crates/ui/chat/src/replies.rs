@@ -96,13 +96,13 @@ pub(super) fn start(world: &mut World, session: Session) {
                 status: ReplyStatus::Failed(reason.to_string()),
             };
             world.resource_scope(|world, mut requests: Mut<Requests>| {
-                world.resource_scope(|world, mut chat: Mut<Chat>| {
+                world.resource_scope(|world, chat: Mut<Chat>| {
                     finish(
                         id,
                         finished,
                         &mut requests,
                         &world.resource::<Records>().sessions,
-                        &mut chat,
+                        chat,
                     );
                 });
             });
@@ -115,22 +115,26 @@ fn finish(
     result: Finished,
     requests: &mut Requests,
     store: &SessionStore,
-    chat: &mut Chat,
-) {
-    if let ChatState::Open(session) = &mut chat.state
+    mut chat: Mut<Chat>,
+) -> bool {
+    if let ChatState::Open(session) = &mut chat.bypass_change_detection().state
         && session.id == id
     {
         result.apply(session);
+        chat.set_changed();
     }
     if let Err(reason) = result.save(store, id) {
         tracing::error!(session = %id, error = %reason, "保存回复失败");
         chat.feedback = format!("无法保存会话 {id} 的回复：{reason}");
         requests.unsaved.insert(id, result);
+        return false;
     }
+    true
 }
 
 pub(super) fn receive(
     mut events: MessageReader<AgentMessage>,
+    mut unread: ResMut<crate::history::Unread>,
     mut requests: ResMut<Requests>,
     records: Res<Records>,
     mut chat: ResMut<Chat>,
@@ -165,7 +169,11 @@ pub(super) fn receive(
             .active
             .remove(session_id)
             .unwrap_or_else(|| panic!("Matched operation {operation_id} disappeared"));
-        finish(
+        let background_completion = *status == ReplyStatus::Completed
+            && chat
+                .session()
+                .is_none_or(|session| session.id != *session_id);
+        let saved = finish(
             *session_id,
             Finished {
                 turn: active.turn,
@@ -174,7 +182,10 @@ pub(super) fn receive(
             },
             &mut requests,
             &records.sessions,
-            &mut chat,
+            chat.reborrow(),
         );
+        if saved && background_completion {
+            unread.mark(*session_id);
+        }
     }
 }

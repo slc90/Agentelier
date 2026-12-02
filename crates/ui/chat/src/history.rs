@@ -13,6 +13,21 @@ use bevy_widgetry::{
 use bevy_widgetry_asset::BuiltinIcon;
 use std::collections::{HashMap, HashSet};
 
+pub(super) mod indicator;
+
+#[derive(Default, Resource)]
+pub(super) struct Unread(HashSet<SessionId>);
+
+impl Unread {
+    pub(super) fn mark(&mut self, id: SessionId) {
+        self.0.insert(id);
+    }
+
+    pub(super) fn contains(&self, id: SessionId) -> bool {
+        self.0.contains(&id)
+    }
+}
+
 #[derive(Default, Resource)]
 pub(super) struct History {
     pub(super) entries: Vec<SessionSummary>,
@@ -56,6 +71,12 @@ struct Entry(SessionId);
 struct Selected(SessionId);
 
 impl History {
+    pub(super) fn project_unread(&self, id: ProjectId, unread: &Unread) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.project_id == Some(id) && unread.contains(entry.id))
+    }
+
     pub(super) fn record(&mut self, session: &Session) {
         self.entries.retain(|entry| entry.id != session.id);
         let entry = SessionSummary::from(session);
@@ -67,7 +88,9 @@ impl History {
 }
 
 pub(super) fn install(app: &mut App) {
-    app.init_resource::<History>()
+    indicator::install(app);
+    app.init_resource::<Unread>()
+        .init_resource::<History>()
         .init_resource::<SessionViews>()
         .init_resource::<CollapsedGroups>()
         .add_systems(Startup, load_history)
@@ -233,8 +256,13 @@ pub(super) fn populate(
             .filter(|entry| entry.project_id == project_id)
         {
             let id = entry.id;
+            let indicators = indicator::session(id);
             let mut button = commands.spawn_scene_with_error_handler(bsn! {
-                @flat_button(JustifyContent::Start, bsn_list! { @label(&entry.title) })
+                @flat_button(JustifyContent::Start, bsn_list! {
+                    @label(&entry.title)
+                    Node { min_width: px(0), flex_grow: 1.0, overflow: Overflow::clip() }--
+                    {indicators}
+                })
                 template(move |_| Ok(Entry(id)))
                 on(open_clicked)
                 Children [
@@ -333,5 +361,6 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
     let mut chat = Chat::opened(session);
     chat.feedback = feedback;
     *world.resource_mut::<Chat>() = chat;
+    world.resource_mut::<Unread>().0.remove(&id);
     true
 }
