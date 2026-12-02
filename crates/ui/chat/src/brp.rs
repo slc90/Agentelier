@@ -37,6 +37,12 @@ pub(super) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "chat_stop",
+        "Stop the active reply in the open session.",
+        stop,
+    );
+    register_method(
+        app,
         "chat_state",
         "Read the current chat selection and composer contents.",
         state,
@@ -113,6 +119,7 @@ struct View {
     draft_directory: Option<std::path::PathBuf>,
     read_only: bool,
     turns: usize,
+    status: Option<&'static str>,
     waiting: bool,
     operation_id: Option<u64>,
     assistant: Option<String>,
@@ -166,12 +173,31 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
             match &turn.status {
                 ReplyStatus::Completed => Some(Ok(turn.assistant.clone())),
                 ReplyStatus::Failed(reason) => Some(Err(reason.clone())),
-                ReplyStatus::Pending => None,
+                ReplyStatus::Stopped | ReplyStatus::Pending => None,
             }
+        }),
+        status: session.and_then(|session| {
+            use agentelier_bridge_connection::ReplyStatus;
+            Some(match session.turns.last()?.status {
+                ReplyStatus::Pending => "pending",
+                ReplyStatus::Completed => "completed",
+                ReplyStatus::Failed(_) => "failed",
+                ReplyStatus::Stopped => "stopped",
+            })
         }),
         turns: session.map_or(0, |session| session.turns.len()),
         selection: chat.selection().map(SelectionView::from),
         draft,
         feedback: chat.feedback.clone(),
     })
+}
+
+fn stop(
+    In(params): Request,
+    chat: Res<Chat>,
+    requests: Res<crate::replies::Requests>,
+    host: Res<agentelier_ui_runtime::AgentHost>,
+) -> Result<bool, BrpError> {
+    params?;
+    Ok(crate::composer::stop(&chat, &requests, &host))
 }

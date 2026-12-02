@@ -124,6 +124,10 @@ impl AgentHost {
         self.connection().reply(session)
     }
 
+    pub fn stop_reply(&self, operation_id: u64) -> bool {
+        matches!(self.lifecycle, Lifecycle::Running) && self.connection().stop_reply(operation_id)
+    }
+
     fn connection(&self) -> &Connection {
         self.connection
             .as_ref()

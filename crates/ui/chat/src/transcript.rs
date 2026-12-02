@@ -77,6 +77,7 @@ pub(super) fn render(
                 let progress = requests.progress(session.id, index);
                 let answer = match &turn.status {
                     ReplyStatus::Completed => Cow::Borrowed(turn.assistant.as_str()),
+                    ReplyStatus::Stopped => with_notice(&turn.assistant, "回复已停止"),
                     ReplyStatus::Failed(reason) => with_notice(&turn.assistant, reason),
                     ReplyStatus::Pending => Cow::Borrowed(match progress {
                         Some("") => WAITING,

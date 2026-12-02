@@ -32,6 +32,7 @@ pub enum ReplyStatus {
     Pending,
     Completed,
     Failed(String),
+    Stopped,
 }
 
 #[derive(Deserialize)]

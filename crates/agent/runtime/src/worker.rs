@@ -69,7 +69,7 @@ impl fmt::Display for SubmitError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Closed => "Agent 后台已开始关闭",
-            Self::DuplicateOperation => "Agent 已接收相同编号的登录操作",
+            Self::DuplicateOperation => "Agent 已接收相同编号的操作",
         })
     }
 }
@@ -85,10 +85,17 @@ struct LoginSignal {
 struct Shared {
     agent: Agent,
     logins: Mutex<HashMap<u64, LoginSignal>>,
+    replies: Mutex<HashMap<u64, CancellationToken>>,
     shutdown: CancellationToken,
 }
 
 impl Shared {
+    fn replies(&self) -> MutexGuard<'_, HashMap<u64, CancellationToken>> {
+        self.replies
+            .lock()
+            .unwrap_or_else(|_| panic!("Reply cancellation lock was poisoned"))
+    }
+
     fn logins(&self) -> MutexGuard<'_, HashMap<u64, LoginSignal>> {
         self.logins
             .lock()
@@ -136,6 +143,19 @@ impl Worker {
         if self.shared.shutdown.is_cancelled() {
             return Err(SubmitError::Closed);
         }
+        if let WorkerCommand::Reply { operation_id, .. } = &command {
+            let id = *operation_id;
+            let mut replies = self.shared.replies();
+            let Entry::Vacant(entry) = replies.entry(id) else {
+                return Err(SubmitError::DuplicateOperation);
+            };
+            entry.insert(CancellationToken::new());
+            if self.sender.send(command).is_err() {
+                replies.remove(&id);
+                return Err(SubmitError::Closed);
+            }
+            return Ok(());
+        }
         if let WorkerCommand::Login { operation_id, .. } = &command {
             let operation_id = *operation_id;
             let Entry::Vacant(entry) = logins.entry(operation_id) else {
@@ -152,6 +172,18 @@ impl Worker {
             return Ok(());
         }
         self.sender.send(command).map_err(|_| SubmitError::Closed)
+    }
+
+    pub fn stop_reply(&self, operation_id: u64) -> bool {
+        let replies = self.shared.replies();
+        if let Some(signal) = replies.get(&operation_id)
+            && !signal.is_cancelled()
+        {
+            signal.cancel();
+            debug!(operation_id, "已向回复任务发送停止请求");
+            return true;
+        }
+        false
     }
 
     pub fn cancel_login(&self, operation_id: u64) -> bool {
@@ -227,6 +259,7 @@ async fn run_worker(
             .unwrap_or_else(|reason| panic!("Agent worker task failed during shutdown: {reason}"));
     }
     shared.logins().clear();
+    shared.replies().clear();
 }
 
 fn dispatch(
@@ -241,6 +274,11 @@ fn dispatch(
             operation_id,
             session,
         } => {
+            let signal = shared
+                .replies()
+                .get(&operation_id)
+                .cloned()
+                .unwrap_or_else(|| panic!("Queued reply {operation_id} lost its signal"));
             let shared = Arc::clone(shared);
             tasks.spawn_local(async move {
                 let before = shared.agent.account_state();
@@ -250,18 +288,20 @@ fn dispatch(
                     operation_id,
                     assistant: body.to_owned(),
                 });
-                let result = tokio::select! {
+                let status = tokio::select! {
+                    biased;
                     () = shared.shutdown.cancelled() => return,
-                    result = shared.agent.reply(operation_id, &session, &mut assistant, report) => result,
+                    () = signal.cancelled() => ReplyStatus::Stopped,
+                    result = shared.agent.reply(operation_id, &session, &mut assistant, report) => match result {
+                        Ok(()) => ReplyStatus::Completed,
+                        Err(reason) => ReplyStatus::Failed(reason),
+                    },
                 };
+                shared.replies().remove(&operation_id);
                 let after = shared.agent.account_state();
                 if before != after {
                     deliver(WorkerEvent::AccountChanged(after));
                 }
-                let status = match result {
-                    Ok(()) => ReplyStatus::Completed,
-                    Err(reason) => ReplyStatus::Failed(reason),
-                };
                 deliver(WorkerEvent::ChatFinished {
                     session_id: session.id,
                     operation_id,

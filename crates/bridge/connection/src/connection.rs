@@ -84,6 +84,10 @@ impl Connection {
         Ok(operation_id)
     }
 
+    pub fn stop_reply(&self, operation_id: u64) -> bool {
+        self.worker().stop_reply(operation_id)
+    }
+
     pub fn cancel_login(&self, operation_id: u64) -> bool {
         self.worker().cancel_login(operation_id)
     }

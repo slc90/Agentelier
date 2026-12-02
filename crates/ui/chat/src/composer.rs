@@ -1,4 +1,5 @@
-use crate::{Composer, submit};
+use crate::{Chat, Composer, replies::Requests, submit};
+use agentelier_ui_runtime::AgentHost;
 use bevy::{
     input::{
         ButtonState, InputSystems,
@@ -18,14 +19,14 @@ pub(super) fn install(app: &mut App) {
     app.add_message::<Send>()
         .add_systems(
             PreUpdate,
-            capture_enter
+            capture_shortcuts
                 .after(InputSystems)
                 .before(InputFocusSystems::Dispatch),
         )
         .add_systems(Update, dispatch_send);
 }
 
-fn capture_enter(
+fn capture_shortcuts(
     mut events: MessageMutator<KeyboardInput>,
     focus: Res<InputFocus>,
     keyboard: Res<ButtonInput<KeyCode>>,
@@ -33,18 +34,20 @@ fn capture_enter(
     fields: Query<&WidgetryTextFieldHeadless, With<Composer>>,
     editors: Query<&EditableText>,
     mut send: MessageWriter<Send>,
+    chat: Res<Chat>,
+    requests: Res<Requests>,
+    host: Res<AgentHost>,
 ) {
     let (Ok(window), Ok(field)) = (primary.single(), fields.single()) else {
         events.clear();
         return;
     };
+    let editor = editors
+        .get(field.editor)
+        .unwrap_or_else(|reason| panic!("Missing composer editor: {reason}"));
     if focus.get() != Some(field.editor)
-        || editors
-            .get(field.editor)
-            .is_ok_and(EditableText::is_composing)
+        || editor.is_composing()
         || keyboard.any_pressed([
-            KeyCode::ControlLeft,
-            KeyCode::ControlRight,
             KeyCode::AltLeft,
             KeyCode::AltRight,
             KeyCode::SuperLeft,
@@ -55,7 +58,20 @@ fn capture_enter(
         return;
     }
     let shift = keyboard.any_pressed([KeyCode::ShiftLeft, KeyCode::ShiftRight]);
+    let ctrl = keyboard.any_pressed([KeyCode::ControlLeft, KeyCode::ControlRight]);
     for event in events.read() {
+        if ctrl {
+            if event.window == window
+                && event.key_code == KeyCode::KeyC
+                && !shift
+                && event.state == ButtonState::Pressed
+                && !event.repeat
+                && editor.editor().raw_selection().text_range().is_empty()
+            {
+                stop(&chat, &requests, &host);
+            }
+            continue;
+        }
         if event.window != window
             || !matches!(event.key_code, KeyCode::Enter | KeyCode::NumpadEnter)
         {
@@ -80,4 +96,10 @@ fn dispatch_send(mut send: MessageReader<Send>, mut commands: Commands) {
             submit(world);
         });
     }
+}
+
+pub(super) fn stop(chat: &Chat, requests: &Requests, host: &AgentHost) -> bool {
+    chat.session()
+        .and_then(|session| requests.operation(session.id))
+        .is_some_and(|operation| host.stop_reply(operation))
 }
