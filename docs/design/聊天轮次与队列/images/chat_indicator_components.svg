@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="96" height="60" viewBox="0 0 96 60" fill="none">
+  <title>Chat activity indicator</title>
+  <desc>Speech bubble with three independently named dots.</desc>
+  <g id="bubble" stroke="#A7B8C7" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 6H84A8 8 0 0 1 92 14V36A8 8 0 0 1 84 44H35L21 54L23 44H12A8 8 0 0 1 4 36V14A8 8 0 0 1 12 6Z"/>
+  </g>
+  <g id="dots" fill="#A7B8C7">
+    <circle id="dot-1" cx="28" cy="25" r="5">
+    </circle>
+    <circle id="dot-2" cx="48" cy="25" r="5">
+    </circle>
+    <circle id="dot-3" cx="68" cy="25" r="5">
+    </circle>
+  </g>
+</svg>
