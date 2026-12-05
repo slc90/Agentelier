@@ -1,5 +1,6 @@
-use super::{NameDialog, active_dialog, cancel, confirm};
+use crate::dialog::{NameDialog, active_dialog, cancel, confirm, open};
 use agentelier_bridge_connection::{ProjectId, SessionId};
+use agentelier_ui_chat_session::NameRequest;
 use agentelier_ui_runtime::brp::{
     BrpEntity, BrpError, BrpRegistrationPlugin, Request, register_close_button, register_method,
     track_named_entities,
@@ -13,17 +14,15 @@ const CREATE: &str = "project.create";
 const RENAME: &str = "project.rename";
 const SESSION: &str = "session.rename";
 
-impl NameDialog {
-    fn scope(self) -> &'static str {
-        match self {
-            Self::CreateProject => CREATE,
-            Self::RenameProject(_) => RENAME,
-            Self::RenameSession(_) => SESSION,
-        }
+fn scope(mode: NameRequest) -> &'static str {
+    match mode {
+        NameRequest::CreateProject => CREATE,
+        NameRequest::RenameProject(_) => RENAME,
+        NameRequest::RenameSession(_) => SESSION,
     }
 }
 
-pub(super) fn install(app: &mut App) {
+pub(crate) fn install(app: &mut App) {
     if !app.is_plugin_added::<BrpRegistrationPlugin>() {
         return;
     }
@@ -119,7 +118,7 @@ pub(super) fn install(app: &mut App) {
 
 fn track_dialog(roots: Query<(Entity, &NameDialog), Added<NameDialog>>, mut commands: Commands) {
     for (root, dialog) in &roots {
-        let scope = dialog.scope();
+        let scope = scope(dialog.0);
         commands.queue(move |world: &mut World| {
             let native = widgetry_window_target(world, root)
                 .unwrap_or_else(|| panic!("Missing name dialog window"));
@@ -133,7 +132,7 @@ fn track_dialog(roots: Query<(Entity, &NameDialog), Added<NameDialog>>, mut comm
 
 fn open_create(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
     params?;
-    Ok(NameDialog::CreateProject.open(world))
+    Ok(open(world, NameRequest::CreateProject))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -144,7 +143,7 @@ struct ProjectParams {
 }
 
 fn open_rename(In(params): Request<ProjectParams>, world: &mut World) -> Result<bool, BrpError> {
-    Ok(NameDialog::RenameProject(params?.project_id).open(world))
+    Ok(open(world, NameRequest::RenameProject(params?.project_id)))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -155,15 +154,18 @@ struct SessionParams {
 }
 
 fn open_session(In(params): Request<SessionParams>, world: &mut World) -> Result<bool, BrpError> {
-    Ok(NameDialog::RenameSession(params?.session_id).open(world))
+    Ok(open(world, NameRequest::RenameSession(params?.session_id)))
 }
 
 fn action(
-    scope: &'static str,
+    expected_scope: &'static str,
     apply: fn(&mut World) -> bool,
 ) -> impl Fn(Request, &mut World) -> Result<bool, BrpError> {
     move |In(params), world| {
         params?;
-        Ok(active_dialog(world).is_some_and(|(_, dialog)| dialog.scope() == scope) && apply(world))
+        Ok(
+            active_dialog(world).is_some_and(|(_, dialog)| scope(dialog) == expected_scope)
+                && apply(world),
+        )
     }
 }

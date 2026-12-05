@@ -1,12 +1,12 @@
 use agentelier_bridge_connection::{ProjectId, SessionId};
 use agentelier_ui_chat_session::{Chat, History, open};
 use agentelier_ui_shell::flat_button::{
-    flat_button, flat_button_colors, flat_button_scene, flat_colors,
+    flat_button, flat_button_colors, flat_button_scene, flat_colors, label,
 };
 use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{
     button::WidgetryButtonColorOverrides, icon::WidgetryIcon, scene::WidgetrySceneCommandsExt,
-    scroll_area::WidgetryScrollArea, text::WidgetryText,
+    scroll_area::WidgetryScrollArea,
 };
 use bevy_widgetry_asset::BuiltinIcon;
 use std::collections::HashSet;
@@ -153,14 +153,6 @@ fn sync_groups(
     }
 }
 
-pub(super) fn label(text: &str) -> impl Scene + use<> {
-    let label = text.to_owned();
-    bsn! {
-        Text({label.clone()}) WidgetryText TextLayout { linebreak: bevy::text::LineBreak::NoWrap }
-        template(|_| Ok(Pickable::IGNORE))
-    }
-}
-
 pub(super) fn sidebar_action(path: AssetPath<'static>) -> impl Scene {
     let colors = flat_colors(Color::NONE, ACTION_HOVER, ACTION_PRESSED);
     bsn! {
@@ -265,9 +257,4 @@ fn open_clicked(event: On<Activate>, entries: Query<&Entry>, mut commands: Comma
     commands.queue(move |world: &mut World| {
         open(world, id);
     });
-}
-
-pub(super) fn archive(world: &mut World, id: SessionId) -> bool {
-    !crate::projects::directory::editor_open(world)
-        && agentelier_ui_chat_session::archive_session(world, id)
 }

@@ -1,11 +1,9 @@
-use crate::{history::label, projects};
-use agentelier_bridge_connection::{ProjectId, SessionId};
 use agentelier_ui_agent_host::AgentHost;
-use agentelier_ui_chat_session::History;
+use agentelier_ui_chat_session::{History, NameRequest, RecordEditor, editor_open};
 use agentelier_ui_runtime::window::{
     FinishWindowClosing, WindowClosePhase, WindowClosingPlugin, modal,
 };
-use agentelier_ui_shell::flat_button::flat_button;
+use agentelier_ui_shell::flat_button::{flat_button, label};
 use bevy::{
     prelude::*,
     text::EditableText,
@@ -22,25 +20,16 @@ use bevy_widgetry::{
 };
 use tracing::{error, info};
 
-#[cfg(feature = "brp")]
-mod brp;
-
 const WINDOW_SIZE: (u32, u32) = (440, 250);
 
 #[derive(Component, Clone, Copy)]
-pub(super) enum NameDialog {
-    CreateProject,
-    RenameProject(ProjectId),
-    RenameSession(SessionId),
-}
+pub(crate) struct NameDialog(pub(crate) NameRequest);
 
-impl NameDialog {
-    fn title(self) -> &'static str {
-        match self {
-            Self::CreateProject => "创建项目",
-            Self::RenameProject(_) => "重命名项目",
-            Self::RenameSession(_) => "重命名会话",
-        }
+fn title(mode: NameRequest) -> &'static str {
+    match mode {
+        NameRequest::CreateProject => "创建项目",
+        NameRequest::RenameProject(_) => "重命名项目",
+        NameRequest::RenameSession(_) => "重命名会话",
     }
 }
 
@@ -51,70 +40,70 @@ struct Form {
     feedback: Entity,
 }
 
-pub(super) fn install(app: &mut App) {
+pub(crate) fn install(app: &mut App) {
     if !app.is_plugin_added::<WindowClosingPlugin>() {
         app.add_plugins(WindowClosingPlugin);
     }
-    #[cfg(feature = "brp")]
-    brp::install(app);
-    app.add_systems(Update, enable_confirm).add_systems(
-        Last,
-        native_close
-            .after(CursorSystems::Update)
-            .before(FinishWindowClosing),
-    );
+    app.add_message::<NameRequest>()
+        .add_systems(Update, (open_requested, enable_confirm).chain())
+        .add_systems(
+            Last,
+            native_close
+                .after(CursorSystems::Update)
+                .before(FinishWindowClosing),
+        );
 }
 
-pub(super) fn open_clicked(_: On<Activate>, mut commands: Commands) {
-    commands.queue(|world: &mut World| {
-        NameDialog::CreateProject.open(world);
-    });
-}
-
-impl NameDialog {
-    pub(super) fn open(self, world: &mut World) -> bool {
-        if world.resource::<AgentHost>().is_closing() || projects::directory::editor_open(world) {
-            return false;
-        }
-        let name = match self {
-            Self::CreateProject => String::new(),
-            Self::RenameProject(id) => {
-                let Some(project) = agentelier_ui_chat_session::projects::get(world, id) else {
-                    return false;
-                };
-                project.name.clone()
-            }
-            Self::RenameSession(id) => {
-                let history = world.resource::<History>();
-                let Some(entry) = history
-                    .entries()
-                    .iter()
-                    .find(|entry| entry.id == id && !entry.archived)
-                else {
-                    return false;
-                };
-                entry.title.clone()
-            }
-        };
-        let parent = world
-            .query_filtered::<Entity, With<PrimaryWindow>>()
-            .single(world)
-            .unwrap_or_else(|reason| panic!("Cannot find the primary window: {reason}"));
-        spawn_scene(world, dialog(parent, self, name))
-            .unwrap_or_else(|reason| panic!("Cannot open the name dialog: {reason}"));
-        true
+fn open_requested(mut requests: MessageReader<NameRequest>, mut commands: Commands) {
+    for &mode in requests.read() {
+        commands.queue(move |world: &mut World| {
+            open(world, mode);
+        });
     }
 }
 
-fn dialog(parent: Entity, mode: NameDialog, name: String) -> impl Scene {
+pub(crate) fn open(world: &mut World, mode: NameRequest) -> bool {
+    if world.resource::<AgentHost>().is_closing() || editor_open(world) {
+        return false;
+    }
+    let name = match mode {
+        NameRequest::CreateProject => String::new(),
+        NameRequest::RenameProject(id) => {
+            let Some(project) = agentelier_ui_chat_session::projects::get(world, id) else {
+                return false;
+            };
+            project.name.clone()
+        }
+        NameRequest::RenameSession(id) => {
+            let history = world.resource::<History>();
+            let Some(entry) = history
+                .entries()
+                .iter()
+                .find(|entry| entry.id == id && !entry.archived)
+            else {
+                return false;
+            };
+            entry.title.clone()
+        }
+    };
+    let parent = world
+        .query_filtered::<Entity, With<PrimaryWindow>>()
+        .single(world)
+        .unwrap_or_else(|reason| panic!("Cannot find the primary window: {reason}"));
+    spawn_scene(world, dialog(parent, mode, name))
+        .unwrap_or_else(|reason| panic!("Cannot open the name dialog: {reason}"));
+    true
+}
+
+fn dialog(parent: Entity, mode: NameRequest, name: String) -> impl Scene {
     let (prefix, field_name, field_label, confirm_label) = match mode {
-        NameDialog::CreateProject => ("ProjectCreate", "ProjectName", "项目名称", "创建"),
-        NameDialog::RenameProject(_) => ("ProjectRename", "ProjectRenameName", "项目名称", "保存"),
-        NameDialog::RenameSession(_) => ("SessionRename", "SessionRenameName", "会话名称", "保存"),
+        NameRequest::CreateProject => ("ProjectCreate", "ProjectName", "项目名称", "创建"),
+        NameRequest::RenameProject(_) => ("ProjectRename", "ProjectRenameName", "项目名称", "保存"),
+        NameRequest::RenameSession(_) => ("SessionRename", "SessionRenameName", "会话名称", "保存"),
     };
     bsn! {
-        Name({format!("{prefix}Dialog")}) template(move |_| Ok(mode))
-        @modal(parent, mode.title(), WINDOW_SIZE, bsn_list! {
+        Name({format!("{prefix}Dialog")}) RecordEditor template(move |_| Ok(NameDialog(mode)))
+        @modal(parent, title(mode), WINDOW_SIZE, bsn_list! {
             Form { name: #Field, confirm: #Confirm, feedback: #Feedback }
             Node { width: percent(100), height: percent(100), flex_direction: FlexDirection::Column, padding: UiRect::all(px(20)), row_gap: px(8) }
             Children [
@@ -167,15 +156,15 @@ fn enable_confirm(
     }
 }
 
-fn active_dialog(world: &mut World) -> Option<(Entity, NameDialog)> {
+pub(crate) fn active_dialog(world: &mut World) -> Option<(Entity, NameRequest)> {
     world
         .query_filtered::<(Entity, &NameDialog), Without<WindowClosePhase>>()
         .single(world)
         .ok()
-        .map(|(root, mode)| (root, *mode))
+        .map(|(root, mode)| (root, mode.0))
 }
 
-fn confirm(world: &mut World) -> bool {
+pub(crate) fn confirm(world: &mut World) -> bool {
     let Some((root, mode)) = active_dialog(world) else {
         return false;
     };
@@ -192,11 +181,11 @@ fn confirm(world: &mut World) -> bool {
         return false;
     }
     let saved = match mode {
-        NameDialog::CreateProject => agentelier_ui_chat_session::projects::create(world, &name),
-        NameDialog::RenameProject(id) => {
+        NameRequest::CreateProject => agentelier_ui_chat_session::projects::create(world, &name),
+        NameRequest::RenameProject(id) => {
             agentelier_ui_chat_session::projects::rename(world, id, &name)
         }
-        NameDialog::RenameSession(id) => agentelier_ui_chat_session::rename(world, id, &name),
+        NameRequest::RenameSession(id) => agentelier_ui_chat_session::rename(world, id, &name),
     };
     match saved {
         Ok(()) => {
@@ -204,22 +193,22 @@ fn confirm(world: &mut World) -> bool {
             true
         }
         Err(reason) => {
-            error!(action = mode.title(), error = %reason, "保存名称失败");
+            error!(action = title(mode), error = %reason, "保存名称失败");
             world
                 .get_mut::<Text>(form.feedback)
                 .unwrap_or_else(|| panic!("Missing name feedback"))
-                .0 = format!("无法{}：{reason}", mode.title());
+                .0 = format!("无法{}：{reason}", title(mode));
             false
         }
     }
 }
 
-fn cancel(world: &mut World) -> bool {
+pub(crate) fn cancel(world: &mut World) -> bool {
     let Some((root, mode)) = active_dialog(world) else {
         return false;
     };
     world.entity_mut(root).insert(WindowClosePhase::Requested);
-    info!(action = mode.title(), "已取消名称编辑");
+    info!(action = title(mode), "已取消名称编辑");
     true
 }
 

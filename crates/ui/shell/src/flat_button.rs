@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use bevy_widgetry::button::{
     WidgetryButton, WidgetryButtonColorOverrides, WidgetryButtonStateColorOverrides,
 };
+use bevy_widgetry::text::WidgetryText;
 
 const ROW_HOVER: Color = Color::srgb_u8(48, 48, 48);
 const ROW_PRESSED: Color = Color::srgb_u8(60, 60, 60);
@@ -42,5 +43,13 @@ pub fn flat_colors(normal: Color, hovered: Color, pressed: Color) -> WidgetryBut
         hovered: state(hovered),
         pressed: state(pressed),
         ..default()
+    }
+}
+
+pub fn label(text: &str) -> impl Scene + use<> {
+    let label = text.to_owned();
+    bsn! {
+        Text({label.clone()}) WidgetryText TextLayout { linebreak: bevy::text::LineBreak::NoWrap }
+        template(|_| Ok(Pickable::IGNORE))
     }
 }

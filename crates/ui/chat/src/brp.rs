@@ -118,7 +118,9 @@ fn open(In(params): Request<SessionParams>, world: &mut World) -> Result<bool, B
 }
 
 fn archive(In(params): Request<SessionParams>, world: &mut World) -> Result<bool, BrpError> {
-    Ok(crate::history::archive(world, params?.id))
+    Ok(agentelier_ui_chat_session::archive_session(
+        world, params?.id,
+    ))
 }
 
 fn sessions(

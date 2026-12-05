@@ -120,6 +120,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             ModelControlsPlugin::new(assets::fast_icon(false), assets::fast_icon(true)),
             SettingsPlugin,
             agentelier_ui_chat::ChatPlugin::new(&executable),
+            agentelier_ui_navigation_naming::NamingPlugin,
         ))
         .add_systems(Startup, setup);
     debug!("应用装配完成，进入主循环");

@@ -1,10 +1,8 @@
-use crate::history::label;
-use crate::naming::NameDialog;
 use agentelier_bridge_connection::{ProjectId, ProjectStore};
 use agentelier_ui_agent_host::{AgentHost, AgentHostSystems};
-use agentelier_ui_chat_session::Projects;
+use agentelier_ui_chat_session::{Projects, RecordEditor, editor_open};
 use agentelier_ui_runtime::window::{FinishWindowClosing, WindowClosePhase, modal};
-use agentelier_ui_shell::flat_button::flat_button;
+use agentelier_ui_shell::flat_button::{flat_button, label};
 use bevy::{
     prelude::*,
     text::LineBreak,
@@ -61,18 +59,6 @@ pub(super) fn install(app: &mut App) {
     brp::install(app);
 }
 
-pub(crate) fn editor_open(world: &mut World) -> bool {
-    world
-        .query_filtered::<Entity, Or<(
-            With<NameDialog>,
-            With<DirectoryDialog>,
-            With<crate::delete_dialog::DeleteDialog>,
-        )>>()
-        .iter(world)
-        .next()
-        .is_some()
-}
-
 pub(crate) fn open(world: &mut World, project_id: ProjectId) -> bool {
     if world.resource::<AgentHost>().is_closing() || editor_open(world) {
         return false;
@@ -92,7 +78,7 @@ pub(crate) fn open(world: &mut World, project_id: ProjectId) -> bool {
 
 fn dialog(parent: Entity, project_id: ProjectId, pending: Option<PathBuf>) -> impl Scene {
     bsn! {
-        Name("ProjectDirectoryDialog")
+        Name("ProjectDirectoryDialog") RecordEditor
         template(move |_| Ok(DirectoryDialog { project_id, pending: pending.clone(), picker: None, feedback: String::new() }))
         @modal(parent, "设置工作目录", WINDOW_SIZE, bsn_list! {
             Node { width: percent(100), height: percent(100), flex_direction: FlexDirection::Column, padding: UiRect::all(px(16)), row_gap: px(8) }

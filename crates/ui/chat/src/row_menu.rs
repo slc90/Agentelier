@@ -1,10 +1,6 @@
-use crate::{
-    history::{ACTION_HOVER, label},
-    naming::NameDialog,
-    projects::directory,
-};
+use crate::{history::ACTION_HOVER, projects::directory};
 use agentelier_bridge_connection::{ProjectId, SessionId};
-use agentelier_ui_shell::delete_text_colors;
+use agentelier_ui_shell::{delete_text_colors, flat_button::label};
 use bevy::{
     input_focus::{
         FocusCause, InputFocus, IsFocused, IsFocusedHelper,
@@ -154,13 +150,13 @@ fn activate(event: On<Activate>, controls: Query<&Control>, mut commands: Comman
         .unwrap_or_else(|error| panic!("Missing row menu action: {error}"));
     commands.queue(move |world: &mut World| match control {
         Control::Rename(Target::Project(id)) => {
-            NameDialog::RenameProject(id).open(world);
+            world.write_message(agentelier_ui_chat_session::NameRequest::RenameProject(id));
         }
         Control::Rename(Target::Session(id)) => {
-            NameDialog::RenameSession(id).open(world);
+            world.write_message(agentelier_ui_chat_session::NameRequest::RenameSession(id));
         }
         Control::Archive(id) => {
-            crate::history::archive(world, id);
+            agentelier_ui_chat_session::archive_session(world, id);
         }
         Control::Delete(target) => {
             crate::delete_dialog::from_sidebar(world, target);

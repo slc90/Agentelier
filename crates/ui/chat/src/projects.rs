@@ -61,7 +61,9 @@ pub(super) fn section(
         Children [
             Name("ProjectCreate") @sidebar_action(add_icon)
             template(|_| Ok(AccessibleLabel::new("创建项目")))
-            on(crate::naming::open_clicked)
+            on(|_: On<Activate>, mut names: MessageWriter<agentelier_ui_chat_session::NameRequest>| {
+                names.write(agentelier_ui_chat_session::NameRequest::CreateProject);
+            })
         ]--
         Name("ProjectList") template(move |_| Ok(Rows {
             open_folder: open_folder.clone(),

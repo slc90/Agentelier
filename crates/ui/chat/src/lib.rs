@@ -6,7 +6,6 @@ mod brp;
 mod delete_dialog;
 mod deletion;
 mod history;
-mod naming;
 mod projects;
 mod row_menu;
 mod workspace;
@@ -42,7 +41,6 @@ impl Plugin for ChatPlugin {
         delete_dialog::install(app);
         history::install(app);
         projects::install(app);
-        naming::install(app);
         row_menu::install(app);
         #[cfg(feature = "brp")]
         brp::install(app);

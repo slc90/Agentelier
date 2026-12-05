@@ -350,6 +350,9 @@ pub(crate) fn refresh_cached(mut chat: Mut<Chat>, session: Arc<Session>) {
 }
 
 pub fn archive(world: &mut World, id: SessionId) -> bool {
+    if crate::editor_open(world) {
+        return false;
+    }
     let Some(field) = navigation_composer(world) else {
         return false;
     };

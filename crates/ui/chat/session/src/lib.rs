@@ -5,6 +5,7 @@ pub mod archive;
 mod cache;
 mod history;
 pub mod projects;
+mod record_editor;
 mod records;
 mod replies;
 mod selection;
@@ -17,6 +18,7 @@ use std::{path::Path, path::PathBuf};
 
 pub use history::History;
 pub use projects::Projects;
+pub use record_editor::{NameRequest, RecordEditor, editor_open};
 pub use records::Records;
 pub use selection::{
     Chat, ChatState, archive as archive_session, forget, open, prepare, rename, reset, submit,

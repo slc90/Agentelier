@@ -1,10 +1,10 @@
-use crate::{deletion, history::label, projects::directory::editor_open, row_menu::Target};
+use crate::{deletion, row_menu::Target};
 use agentelier_ui_agent_host::AgentHost;
-use agentelier_ui_chat_session::Chat;
 use agentelier_ui_chat_session::History;
+use agentelier_ui_chat_session::{Chat, RecordEditor, editor_open};
 use agentelier_ui_runtime::window::{FinishWindowClosing, WindowClosePhase, modal};
 use agentelier_ui_shell::destructive_button_colors;
-use agentelier_ui_shell::flat_button::flat_button;
+use agentelier_ui_shell::flat_button::{flat_button, label};
 use bevy::{
     prelude::*,
     text::LineBreak,
@@ -100,7 +100,7 @@ pub(super) fn open(world: &mut World, target: Target, parent: Entity) -> Result<
 
 fn dialog(parent: Entity, target: DeleteDialog, title: &'static str, prompt: String) -> impl Scene {
     bsn! {
-        Name("DeleteDialog") template(move |_| Ok(target))
+        Name("DeleteDialog") RecordEditor template(move |_| Ok(target))
         @modal(parent, title, (440, 220), bsn_list! {
             Node { width: percent(100), height: percent(100), flex_direction: FlexDirection::Column, padding: UiRect::all(px(16)), row_gap: px(8) }
             Children [
