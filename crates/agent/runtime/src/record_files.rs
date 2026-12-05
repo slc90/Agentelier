@@ -69,8 +69,18 @@ pub(super) fn temporary_record(
     directory: &Path,
     record: &impl Serialize,
 ) -> io::Result<NamedTempFile> {
+    temporary_write(directory, |file| {
+        serde_json::to_writer(file, record)?;
+        Ok(())
+    })
+}
+
+pub(super) fn temporary_write(
+    directory: &Path,
+    write: impl FnOnce(&mut NamedTempFile) -> io::Result<()>,
+) -> io::Result<NamedTempFile> {
     let mut file = NamedTempFile::new_in(directory)?;
-    serde_json::to_writer(&mut file, record)?;
+    write(&mut file)?;
     file.flush()?;
     file.as_file().sync_all()?;
     Ok(file)

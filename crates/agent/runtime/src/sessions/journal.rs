@@ -1,6 +1,6 @@
 use super::{
-    HistoryMessage, Reply, ReplyStatus, Session, SessionId, SessionName, SessionStore, Turn,
-    TurnId, UserMessage, removal,
+    FILE_SHARE_READ, HistoryMessage, Reply, ReplyStatus, Session, SessionId, SessionName,
+    SessionStore, Turn, TurnId, UserMessage, removal,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -176,11 +176,7 @@ impl SessionStore {
 
     pub(super) fn commit_entry(&self, session: &mut Session, entry: Entry) -> io::Result<()> {
         removal::recover(self, session.id)?;
-        const FILE_SHARE_READ: u32 = 1;
-        let _base = OpenOptions::new()
-            .read(true)
-            .share_mode(FILE_SHARE_READ)
-            .open(self.base_path(session.id))?;
+        let _base = self.base_for_write(session.id)?;
         let path = self.log_path(session.id);
         let mut open = OpenOptions::new();
         open.read(true).write(true).share_mode(FILE_SHARE_READ);

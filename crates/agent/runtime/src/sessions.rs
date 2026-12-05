@@ -7,11 +7,13 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::hash_map::Entry as HashEntry,
     fs, io,
+    os::windows::fs::OpenOptionsExt,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
 };
 pub use uuid::Uuid as SessionId;
 
+mod checkpoint;
 mod journal;
 mod removal;
 mod summary;
@@ -19,6 +21,7 @@ use journal::Entry;
 pub use summary::SessionSummary;
 
 const BASE_FILE: &str = "session.json";
+const FILE_SHARE_READ: u32 = 1;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
@@ -234,6 +237,13 @@ impl SessionStore {
 
     fn base_path(&self, id: SessionId) -> PathBuf {
         self.session_dir(id).join(BASE_FILE)
+    }
+
+    fn base_for_write(&self, id: SessionId) -> io::Result<fs::File> {
+        fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(self.base_path(id))
     }
 
     pub fn summaries(&self) -> io::Result<SessionListing> {
