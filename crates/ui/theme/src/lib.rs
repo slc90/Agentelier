@@ -7,5 +7,5 @@ mod palette;
 
 pub use palette::{
     DIVIDER, FOCUS, SIDEBAR, ThemePlugin, WORKSPACE, delete_text_colors, destructive_button_colors,
-    main_window_colors, secondary_button,
+    main_window_colors, secondary_button, secondary_button_color_overrides,
 };

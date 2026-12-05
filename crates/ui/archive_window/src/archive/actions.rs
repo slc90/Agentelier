@@ -4,7 +4,7 @@ use agentelier_ui_chat_session::archive::{
     ArchiveAction, ArchiveRequest, ArchiveResult, SessionId,
 };
 use agentelier_ui_runtime::window::WindowClosePhase;
-use agentelier_ui_theme::destructive_button_colors;
+use agentelier_ui_theme::{destructive_button_colors, secondary_button_color_overrides};
 use bevy::{prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{button::WidgetryButton, text::WidgetryText};
 use std::collections::HashSet;
@@ -34,7 +34,7 @@ pub(super) fn feedback() -> impl Scene {
 
 pub(super) fn button(id: SessionId, action: ArchiveAction) -> impl Scene {
     let (label, colors) = match action {
-        ArchiveAction::Unarchive => ("取消归档", Default::default()),
+        ArchiveAction::Unarchive => ("取消归档", secondary_button_color_overrides()),
         ArchiveAction::Delete => ("删除", destructive_button_colors()),
     };
     bsn! {

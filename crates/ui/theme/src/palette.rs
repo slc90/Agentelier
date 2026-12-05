@@ -261,13 +261,16 @@ fn button_color_overrides(colors: WidgetryButtonColors) -> WidgetryButtonColorOv
 }
 
 pub fn secondary_button(children: impl SceneList + 'static) -> impl Scene {
-    let colors = button_color_overrides(secondary_button_colors(TEXT, DISABLED_TEXT));
     bsn! {
         @WidgetryButton {
-            @colors: colors,
+            @colors: {secondary_button_color_overrides()},
             @children: {Some(Box::new(children) as Box<dyn SceneList>)},
         }
     }
+}
+
+pub fn secondary_button_color_overrides() -> WidgetryButtonColorOverrides {
+    button_color_overrides(secondary_button_colors(TEXT, DISABLED_TEXT))
 }
 
 fn filled_button(
