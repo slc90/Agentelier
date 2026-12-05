@@ -30,12 +30,17 @@ pub enum ContextSource<'a> {
     Checkpoint(Vec<Value>),
 }
 
+pub enum ContextEvent<'a> {
+    Message(&'a HistoryMessage),
+    TurnStopped,
+}
+
 impl SessionStore {
     pub fn restore_context<T>(
         &self,
         session: &Session,
         initialize: impl FnOnce(ContextSource<'_>) -> T,
-        mut append: impl FnMut(&mut T, &HistoryMessage),
+        mut append: impl FnMut(&mut T, ContextEvent<'_>),
     ) -> T {
         let _guard = self.lock();
         expect_execution(
@@ -51,8 +56,8 @@ impl SessionStore {
                 };
                 let covered_log_bytes = checkpoint.state.covered_log_bytes;
                 let mut context = initialize(ContextSource::Checkpoint(checkpoint.items));
-                self.replay_context_suffix(session, covered_log_bytes, |message| {
-                    append(&mut context, &message);
+                self.replay_context_suffix(session, covered_log_bytes, |event| {
+                    append(&mut context, event);
                 })?;
                 tracing::debug!(session = %session.id, covered_log_bytes, "已读取检查点和后续记录");
                 Ok(context)

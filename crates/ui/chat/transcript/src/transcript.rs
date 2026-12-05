@@ -293,7 +293,7 @@ fn project<'a>(
                     if stage == Stage::Failure
                         || (!reply.text.is_empty()
                             && (!has_later_user
-                                || matches!(reply.result, ResponseResult::Completed(_))))
+                                || !matches!(reply.result, ResponseResult::Failed(_))))
                     {
                         entries.push(Entry {
                             key: EntryKey::Message(session.id, reply.id),

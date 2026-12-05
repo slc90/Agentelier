@@ -4,7 +4,7 @@ compile_error!("This application supports Windows x64 only");
 mod sessions;
 
 pub use sessions::{
-    ContextSource, HistoryMessage, MessageId, NameSource, Reply, ReplyStatus, ResponseResult,
-    SendRestriction, Session, SessionId, SessionStore, SessionSummary, Turn, TurnId, UserMessage,
-    expect_execution,
+    ContextEvent, ContextSource, HistoryMessage, MessageId, NameSource, Reply, ReplyStatus,
+    ResponseResult, SendRestriction, Session, SessionId, SessionStore, SessionSummary, Turn,
+    TurnId, UserMessage, expect_execution,
 };

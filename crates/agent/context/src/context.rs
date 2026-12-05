@@ -1,12 +1,16 @@
 use agentelier_agent_models::ResponseUsage;
-use agentelier_agent_session_store::{HistoryMessage, Reply, ResponseResult, Session, UserMessage};
+use agentelier_agent_session_store::{
+    ContextEvent, ContextSource, HistoryMessage, Reply, ReplyStatus, ResponseResult, Session,
+    SessionStore, UserMessage,
+};
 use serde_json::{Value, json};
 
 use crate::estimate;
-use agentelier_agent_session_store::{ContextSource, SessionStore};
 
 pub const CHAT_INSTRUCTIONS: &str = "";
 pub const CHAT_TOOLS: &[Value] = &[];
+const STOPPED_TURN_CONTEXT: &str =
+    "<turn_aborted>\nThe user interrupted the previous turn on purpose.\n</turn_aborted>";
 
 #[derive(Default)]
 pub struct EffectiveContext {
@@ -36,31 +40,41 @@ impl EffectiveContext {
                 ContextSource::History(session) => Self::restore(session),
                 ContextSource::Checkpoint(items) => Self::from_items(items),
             },
-            |context, message| context.append([message]),
+            |context, event| match event {
+                ContextEvent::Message(message) => context.append([message]),
+                ContextEvent::TurnStopped => context.record_user_text(STOPPED_TURN_CONTEXT),
+            },
         )
     }
 
     fn restore(session: &Session) -> Self {
         let mut context = Self::default();
-        context.append(session.turns.iter().flat_map(|turn| &turn.messages));
+        for turn in &session.turns {
+            context.append(&turn.messages);
+            if turn.status == ReplyStatus::Stopped {
+                context.record_user_text(STOPPED_TURN_CONTEXT);
+            }
+        }
         context
     }
 
     pub fn append<'a>(&mut self, messages: impl IntoIterator<Item = &'a HistoryMessage>) {
         for message in messages {
             match message {
-                HistoryMessage::User(user) => {
-                    self.accept_user(user);
-                }
+                HistoryMessage::User(user) => self.record_user_text(&user.text),
                 HistoryMessage::Assistant(reply) => self.record_reply(reply),
             }
         }
     }
 
-    fn accept_user(&mut self, user: &UserMessage) {
+    fn record_user_text(&mut self, text: &str) {
         self.reasoning_before_user = self.reasoning_tokens;
-        self.item_tokens += estimate::text_tokens(&user.text);
-        self.items.push(user_item(user));
+        self.item_tokens += estimate::text_tokens(text);
+        self.items.push(json!({
+            "type": "message",
+            "role": "user",
+            "content": [{"type": "input_text", "text": text}],
+        }));
     }
 
     pub fn from_items(items: Vec<Value>) -> Self {
@@ -84,16 +98,17 @@ impl EffectiveContext {
     }
 
     pub fn record_reply(&mut self, reply: &Reply) {
-        if let ResponseResult::Completed(items) = &reply.result {
-            self.count_items(items);
-            self.items.extend(items.iter().cloned());
-            if let Some(usage) = reply.usage() {
-                self.baseline = Some(UsageBaseline {
-                    usage,
-                    covered_tokens: self.item_tokens,
-                    prior_reasoning: self.reasoning_before_user,
-                });
-            }
+        let items = reply.context_items();
+        self.count_items(items);
+        self.items.extend(items.iter().cloned());
+        if matches!(reply.result, ResponseResult::Completed(_))
+            && let Some(usage) = reply.usage()
+        {
+            self.baseline = Some(UsageBaseline {
+                usage,
+                covered_tokens: self.item_tokens,
+                prior_reasoning: self.reasoning_before_user,
+            });
         }
     }
 
@@ -128,12 +143,4 @@ impl EffectiveContext {
             + (self.item_tokens - baseline.covered_tokens)
             + unreported_reasoning
     }
-}
-
-fn user_item(user: &UserMessage) -> Value {
-    json!({
-        "type": "message",
-        "role": "user",
-        "content": [{"type": "input_text", "text": user.text}],
-    })
 }

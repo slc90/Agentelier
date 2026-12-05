@@ -1,4 +1,4 @@
-use agentelier_agent_codex_client::{CodexClient, RequestInput};
+use agentelier_agent_codex_client::{CodexClient, ReplyOutput, RequestInput};
 use agentelier_agent_context::{
     CHAT_INSTRUCTIONS, CHAT_TOOLS, ContextUsage, EffectiveContext, rebuild_history,
 };
@@ -423,7 +423,7 @@ impl SessionManager {
                 turn,
                 response,
             });
-            let mut text = String::new();
+            let mut output = ReplyOutput::default();
             let selected = &session.selection;
             let completion = tokio::select! {
                 biased;
@@ -431,40 +431,53 @@ impl SessionManager {
                     self.sessions().remove(&id);
                     return;
                 }
-                () = stop.cancelled() => Err(ResponseResult::Stopped),
+                () = stop.cancelled() => None,
                 result = async {
                     tracing::debug!(operation_id, session = %id, turn = session.turns.len(), directory = ?session.directory,
                         model = selected.model, effort = selected.effort, fast = selected.fast, input_items = context.items().len(),
                         "发送会话模型请求");
-                    client.reply(selected, request_input(&context), &mut text, |assistant| {
+                    client.reply(selected, request_input(&context), &mut output, |assistant| {
                         deliver(ChatEvent::Progress { session: id, response, assistant: assistant.to_owned() });
                     }).await
-                } => result.map_err(ResponseResult::Failed),
+                } => Some(result),
             };
-            let (result, status, end_turn, usage) = match completion {
-                Ok(completion) => (
-                    ResponseResult::Completed(completion.items),
+            let (reply, status, end_turn) = match completion {
+                Some(Ok(completion)) => (
+                    Reply::new(
+                        response,
+                        output.text,
+                        ResponseResult::Completed(completion.items),
+                        completion.usage,
+                    ),
                     ReplyStatus::Completed,
                     completion.end_turn,
-                    completion.usage,
                 ),
-                Err(result) => {
-                    let status = match &result {
-                        ResponseResult::Stopped => ReplyStatus::Stopped,
-                        ResponseResult::Failed(reason) => ReplyStatus::Failed(reason.clone()),
-                        ResponseResult::Completed(_) => {
-                            unreachable!("Completed response as an error")
-                        }
-                    };
-                    (result, status, None, None)
+                Some(Err(reason)) => (
+                    Reply::new(
+                        response,
+                        output.text,
+                        ResponseResult::Failed(reason.clone()),
+                        None,
+                    ),
+                    ReplyStatus::Failed(reason),
+                    None,
+                ),
+                None => {
+                    output.items.retain(|item| {
+                        item["status"]
+                            .as_str()
+                            .is_none_or(|status| status == "completed")
+                    });
+                    (
+                        Reply::stopped(response, output.text, output.items),
+                        ReplyStatus::Stopped,
+                        None,
+                    )
                 }
             };
+            let usage = reply.usage();
             tracing::debug!(session = %id, %turn, %response, ?end_turn, ?usage, "模型请求已结束");
-            store.record_response(
-                Arc::make_mut(&mut session),
-                turn,
-                Reply::new(response, text, result, usage),
-            );
+            store.record_response(Arc::make_mut(&mut session), turn, reply);
             let reply = session
                 .turns
                 .last()

@@ -9,6 +9,12 @@ use serde_json::{Value, json};
 
 mod compaction;
 
+#[derive(Default)]
+pub struct ReplyOutput {
+    pub text: String,
+    pub items: Vec<Value>,
+}
+
 pub struct Completion {
     pub items: Vec<Value>,
     pub end_turn: Option<bool>,
@@ -18,8 +24,7 @@ pub struct Completion {
 impl Completion {
     fn from_event(
         event: &Value,
-        streamed_items: Vec<Value>,
-        text: &mut String,
+        streamed: &mut ReplyOutput,
         includes_reasoning: bool,
     ) -> Result<Self, ModelSendError<String>> {
         let output = event
@@ -27,7 +32,7 @@ impl Completion {
             .and_then(Value::as_array)
             .filter(|items| !items.is_empty())
             .cloned()
-            .unwrap_or(streamed_items);
+            .unwrap_or_else(|| std::mem::take(&mut streamed.items));
         let message = output.iter().rev().find(|item| item["type"] == "message");
         let signal = event
             .pointer("/response/end_turn")
@@ -53,6 +58,7 @@ impl Completion {
             .filter_map(|part| part["text"].as_str().or_else(|| part["refusal"].as_str()))
             .filter(|part| !part.is_empty())
             .collect();
+        let text = &mut streamed.text;
         if !parts.is_empty() {
             *text = parts.join("\n");
         }
@@ -106,11 +112,11 @@ impl CodexClient {
         &self,
         selected: &ModelSelection,
         input: RequestInput<'_>,
-        assistant: &mut String,
+        output: &mut ReplyOutput,
         report: impl FnMut(&str),
     ) -> Result<Completion, String> {
         let payload = request_payload(selected, input);
-        self.stream_response(&payload, assistant, report).await
+        self.stream_response(&payload, output, report).await
     }
 
     pub async fn name_session(&self, model: &str, first_message: &str) -> Result<String, String> {
@@ -121,9 +127,9 @@ impl CodexClient {
             "stream": true,
             "store": false,
         });
-        let mut answer = String::new();
-        self.stream_response(&payload, &mut answer, |_| {}).await?;
-        let name = answer.trim();
+        let mut output = ReplyOutput::default();
+        self.stream_response(&payload, &mut output, |_| {}).await?;
+        let name = output.text.trim();
         if name.is_empty() || name.contains(['\r', '\n']) {
             return Err("模型未返回有效的单行会话名称".to_owned());
         }
@@ -133,7 +139,7 @@ impl CodexClient {
     async fn stream_response(
         &self,
         payload: &Value,
-        output: &mut String,
+        output: &mut ReplyOutput,
         mut report: impl FnMut(&str),
     ) -> Result<Completion, String> {
         let client = service::client()?;
@@ -150,11 +156,10 @@ impl CodexClient {
 async fn read_reply(
     response: Response,
     boundary: &mut OutputBoundary,
-    text: &mut String,
+    output: &mut ReplyOutput,
     report: &mut impl FnMut(&str),
 ) -> Result<Completion, ModelSendError<String>> {
     let includes_reasoning = response.headers().contains_key("x-reasoning-included");
-    let mut streamed_items = Vec::new();
     service::read_events(response, |mut event| {
         match event["type"].as_str() {
             Some("response.output_text.delta" | "response.refusal.delta") => {
@@ -163,21 +168,15 @@ async fn read_reply(
                     .ok_or_else(|| protocol("回复增量缺少文本"))?;
                 if !delta.is_empty() {
                     boundary.mark_started();
-                    text.push_str(delta);
-                    report(text);
+                    output.text.push_str(delta);
+                    report(&output.text);
                 }
             }
             Some("response.output_item.done") if event["item"].is_object() => {
-                streamed_items.push(event["item"].take());
+                output.items.push(event["item"].take());
             }
             Some("response.completed") => {
-                return Completion::from_event(
-                    &event,
-                    std::mem::take(&mut streamed_items),
-                    text,
-                    includes_reasoning,
-                )
-                .map(Some);
+                return Completion::from_event(&event, output, includes_reasoning).map(Some);
             }
             _ => {}
         }

@@ -1,6 +1,6 @@
 use super::{
-    FILE_SHARE_READ, HistoryMessage, Reply, ReplyStatus, Session, SessionId, SessionName,
-    SessionStore, Turn, TurnId, UserMessage, removal,
+    ContextEvent, FILE_SHARE_READ, HistoryMessage, Reply, ReplyStatus, Session, SessionId,
+    SessionName, SessionStore, Turn, TurnId, UserMessage, removal,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -180,7 +180,7 @@ impl SessionStore {
         &self,
         session: &Session,
         mut offset: u64,
-        mut append: impl FnMut(HistoryMessage),
+        mut append: impl FnMut(ContextEvent<'_>),
     ) -> io::Result<()> {
         let end = session.log_bytes;
         if offset > end {
@@ -209,8 +209,18 @@ impl SessionStore {
                     invalid(format!("会话 {} 的日志在 {offset} 提前结束", session.id))
                 })?;
             match entry {
-                Entry::UserAccepted { message, .. } => append(HistoryMessage::User(message)),
-                Entry::ResponseRecorded { reply, .. } => append(HistoryMessage::Assistant(reply)),
+                Entry::UserAccepted { message, .. } => {
+                    append(ContextEvent::Message(&HistoryMessage::User(message)));
+                }
+                Entry::ResponseRecorded { reply, .. } => {
+                    append(ContextEvent::Message(&HistoryMessage::Assistant(reply)));
+                }
+                Entry::TurnEnded {
+                    status: ReplyStatus::Stopped,
+                    ..
+                } => {
+                    append(ContextEvent::TurnStopped);
+                }
                 _ => {}
             }
             offset += bytes.len() as u64;

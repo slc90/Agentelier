@@ -6,5 +6,5 @@ mod client;
 mod models;
 mod service;
 
-pub use chat::{Completion, RequestInput};
+pub use chat::{Completion, ReplyOutput, RequestInput};
 pub use client::CodexClient;

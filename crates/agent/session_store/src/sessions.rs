@@ -15,7 +15,7 @@ mod checkpoint;
 mod journal;
 mod removal;
 mod summary;
-pub use checkpoint::ContextSource;
+pub use checkpoint::{ContextEvent, ContextSource};
 use journal::Entry;
 pub use summary::SessionSummary;
 
@@ -152,6 +152,8 @@ pub struct Reply {
     pub result: ResponseResult,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     usage: Option<ResponseUsage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    completed_before_stop: Vec<serde_json::Value>,
 }
 
 impl Reply {
@@ -166,6 +168,29 @@ impl Reply {
             text,
             result,
             usage,
+            completed_before_stop: Vec::new(),
+        }
+    }
+
+    pub fn stopped(
+        id: MessageId,
+        text: String,
+        completed_before_stop: Vec<serde_json::Value>,
+    ) -> Self {
+        Self {
+            id,
+            text,
+            result: ResponseResult::Stopped,
+            usage: None,
+            completed_before_stop,
+        }
+    }
+
+    pub fn context_items(&self) -> &[serde_json::Value] {
+        match &self.result {
+            ResponseResult::Completed(items) => items,
+            ResponseResult::Stopped => &self.completed_before_stop,
+            ResponseResult::Failed(_) => &[],
         }
     }
 
