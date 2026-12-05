@@ -1,4 +1,4 @@
-use crate::history::ACTION_HOVER;
+use crate::groups::ACTION_HOVER;
 use agentelier_bridge_connection::{ProjectId, SessionId};
 use agentelier_ui_shell::{delete_text_colors, flat_button::label};
 use bevy::{
@@ -17,7 +17,7 @@ use bevy::{
 };
 use bevy_widgetry::{scene::WidgetrySceneCommandsExt, text::WidgetryText};
 
-pub(super) use agentelier_ui_chat_session::RecordTarget as Target;
+pub use agentelier_ui_chat_session::RecordTarget as Target;
 
 #[derive(Clone, Copy, Component)]
 enum Control {
@@ -43,7 +43,7 @@ pub(super) fn install(app: &mut App) {
     app.add_observer(register_control);
 }
 
-pub(super) fn button(target: Target, name: &str) -> impl Scene + use<> {
+pub fn button(target: Target, name: &str) -> impl Scene + use<> {
     let accessible = match target {
         Target::Project(_) => format!("「{name}」的项目操作"),
         Target::Session(_) => format!("「{name}」的会话操作"),

@@ -1,9 +1,9 @@
-use crate::history::{
+use agentelier_bridge_connection::ProjectId;
+use agentelier_ui_chat_session::Projects;
+use agentelier_ui_navigation_sidebar::{
     CollapsedGroups, Group, GroupContent, SIDEBAR_LEVEL_INDENT, group_button, section_button,
     sidebar_action, sidebar_icon,
 };
-use agentelier_bridge_connection::ProjectId;
-use agentelier_ui_chat_session::Projects;
 use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{icon::WidgetryIcon, scene::WidgetrySceneCommandsExt, text::WidgetryText};
 use bevy_widgetry_asset::BuiltinIcon;
@@ -110,7 +110,7 @@ fn populate(
                         @group_button(group, &project.name, icon)
                         Children [
                             @crate::history::indicator::project(id)--
-                            @crate::row_menu::button(crate::row_menu::Target::Project(id), &project.name)--
+                            @agentelier_ui_navigation_sidebar::menu_button(agentelier_ui_navigation_sidebar::Target::Project(id), &project.name)--
                             @sidebar_action(rows.add_icon.clone())
                             template(move |_| Ok(NewChat(id)))
                             template(move |_| Ok(AccessibleLabel::new(new_chat_label.clone())))

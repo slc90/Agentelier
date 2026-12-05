@@ -5,7 +5,6 @@ compile_error!("This application supports Windows x64 only");
 mod brp;
 mod history;
 mod projects;
-mod row_menu;
 mod workspace;
 
 use agentelier_ui_chat_activity::ChatActivityPlugin;
@@ -38,7 +37,7 @@ impl Plugin for ChatPlugin {
             .add_plugins(TranscriptPlugin);
         history::install(app);
         projects::install(app);
-        row_menu::install(app);
+        app.add_plugins(agentelier_ui_navigation_sidebar::SidebarPlugin);
         #[cfg(feature = "brp")]
         brp::install(app);
     }

@@ -1,7 +1,7 @@
 use super::NewChat;
-use crate::history::{CollapsedGroups, Group, GroupContent};
 use agentelier_ui_chat_activity::Unread;
 use agentelier_ui_chat_session::{History, Projects};
+use agentelier_ui_navigation_sidebar::{CollapsedGroups, Group, GroupContent};
 use agentelier_ui_runtime::brp::{
     BrpEntity, BrpError, BrpRegistrationPlugin, Request, register_method, track_named_entities,
 };

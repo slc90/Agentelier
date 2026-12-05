@@ -1,43 +1,13 @@
-use agentelier_bridge_connection::{ProjectId, SessionId};
+use agentelier_bridge_connection::SessionId;
 use agentelier_ui_chat_session::{Chat, History, open};
-use agentelier_ui_shell::flat_button::{
-    flat_button, flat_button_colors, flat_button_scene, flat_colors, label,
+use agentelier_ui_navigation_sidebar::{
+    Group, GroupContent, SIDEBAR_LEVEL_INDENT, row_colors, section_button, sidebar_row,
 };
-use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
-use bevy_widgetry::{
-    button::WidgetryButtonColorOverrides, icon::WidgetryIcon, scene::WidgetrySceneCommandsExt,
-    scroll_area::WidgetryScrollArea,
-};
-use bevy_widgetry_asset::BuiltinIcon;
-use std::collections::HashSet;
+use agentelier_ui_shell::flat_button::label;
+use bevy::{prelude::*, ui_widgets::Activate};
+use bevy_widgetry::{button::WidgetryButtonColorOverrides, scene::WidgetrySceneCommandsExt};
 
 pub(super) mod indicator;
-
-pub(super) const SIDEBAR_LEVEL_INDENT: f32 = 12.0;
-pub(super) const ACTION_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
-const ACTION_PRESSED: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
-
-#[derive(Component, Clone, Copy, Eq, Hash, PartialEq)]
-pub(super) enum Group {
-    Projects,
-    Project(ProjectId),
-    Recent,
-}
-
-#[derive(Default, Resource)]
-pub(super) struct CollapsedGroups(HashSet<Group>);
-
-impl CollapsedGroups {
-    pub(super) fn expanded(&self, group: Group) -> bool {
-        !self.0.contains(&group)
-    }
-}
-
-#[derive(Component)]
-pub(super) struct GroupContent(pub(super) Group);
-
-#[derive(Component)]
-struct Chevron(Group);
 
 #[derive(Component)]
 struct Entry(SessionId);
@@ -46,137 +16,15 @@ pub(super) fn install(app: &mut App) {
     #[cfg(feature = "brp")]
     app.add_observer(register_entry);
     indicator::install(app);
-    app.init_resource::<CollapsedGroups>()
-        .add_systems(
-            Update,
-            (forget_removed_project, populate, highlight).chain(),
-        )
-        .add_systems(PostUpdate, sync_groups.before(bevy::ui::UiSystems::Layout));
+    app.add_systems(Update, (populate, highlight).chain());
 }
 
-pub(super) fn sidebar(projects: impl SceneList) -> impl Scene {
-    bsn! {
-        Name("ChatNavigation")
-        @WidgetryScrollArea { @children: bsn_list! {
-            Node { width: percent(100), flex_direction: FlexDirection::Column, flex_shrink: 0.0 }
-            Children [
-                {projects}--
-                Name("RecentChats") @section_button(Group::Recent, "最近")--
-                Name("RecentChatList") template(|_| Ok(GroupContent(Group::Recent)))
-                Node { width: percent(100), flex_direction: FlexDirection::Column, row_gap: px(3),
-                    flex_shrink: 0.0, padding: UiRect::left(px(2.0 * SIDEBAR_LEVEL_INDENT)) }
-            ]
-        } }
-        Node { width: percent(100), flex_grow: 1.0, min_height: px(0) }
-    }
-}
-
-pub(super) fn section_button(group: Group, title: &str) -> impl Scene + use<> {
-    group_button(
-        group,
-        title,
-        bsn_list! {
-            @sidebar_icon(BuiltinIcon::TreeExpand.path(), 12) template(move |_| Ok(Chevron(group)))
-        },
-    )
-}
-
-pub(super) fn group_button<Icon: SceneList + 'static>(
-    group: Group,
-    title: &str,
-    icon: Icon,
-) -> impl Scene + use<Icon> {
-    let title = title.to_owned();
-    bsn! {
-        @sidebar_row(bsn_list! {
-            {icon}--
-            @label(&title)
-        })
-        template(move |_| Ok(AccessibleLabel::new(title.clone())))
-        template(move |_| Ok(group))
-        on(toggle_group)
-    }
-}
-
-fn toggle_group(
-    event: On<Activate>,
-    groups: Query<&Group>,
-    mut collapsed: ResMut<CollapsedGroups>,
-) {
-    let group = *groups
-        .get(event.entity)
-        .unwrap_or_else(|reason| panic!("Missing sidebar group: {reason}"));
-    if !collapsed.0.remove(&group) {
-        collapsed.0.insert(group);
-    }
-}
-
-pub(super) fn sidebar_icon(path: AssetPath<'static>, size: u32) -> impl Scene {
-    bsn! {
-        @WidgetryIcon { @path: path, @max_size: {Some(UVec2::splat(size))} }
-        Node { width: px(size as f32), height: px(size as f32), flex_shrink: 0.0 }
-        template(|_| Ok(Pickable::IGNORE))
-    }
-}
-
-fn sync_groups(
-    collapsed: Res<CollapsedGroups>,
-    mut contents: Query<(Ref<GroupContent>, &mut Node, &mut Visibility)>,
-    mut arrows: Query<(Ref<Chevron>, &mut UiTransform)>,
-) {
-    for (group, mut node, mut visibility) in &mut contents {
-        if collapsed.is_changed() || group.is_added() {
-            let expanded = collapsed.expanded(group.0);
-            node.display = if expanded {
-                Display::Flex
-            } else {
-                Display::None
-            };
-            *visibility = if expanded {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            };
-        }
-    }
-    for (group, mut transform) in &mut arrows {
-        if collapsed.is_changed() || group.is_added() {
-            transform.rotation = if collapsed.expanded(group.0) {
-                Rot2::FRAC_PI_2
-            } else {
-                Rot2::IDENTITY
-            };
-        }
-    }
-}
-
-pub(super) fn sidebar_action(path: AssetPath<'static>) -> impl Scene {
-    let colors = flat_colors(Color::NONE, ACTION_HOVER, ACTION_PRESSED);
-    bsn! {
-        @flat_button_scene(JustifyContent::Center, bsn_list! { @sidebar_icon(path, 16) }, colors)
-        Node { width: px(32), height: px(32), padding: UiRect::ZERO }
-    }
-}
-
-fn row_colors(selected: bool) -> WidgetryButtonColorOverrides {
-    if selected {
-        flat_colors(
-            Color::srgb_u8(0x4e, 0x65, 0x54),
-            Color::srgb_u8(0x59, 0x70, 0x5e),
-            Color::srgb_u8(0x65, 0x7c, 0x6a),
-        )
-    } else {
-        flat_button_colors()
-    }
-}
-
-fn sidebar_row(content: impl SceneList + 'static) -> impl Scene {
-    bsn! {
-        @flat_button(JustifyContent::Start, content)
-        Node {
-            min_height: px(36), align_items: AlignItems::Center, column_gap: px(4),
-            padding: UiRect { left: px(12), right: px(6), top: px(1), bottom: px(1) },
-        }
+pub(super) fn recent() -> impl SceneList {
+    bsn_list! {
+        Name("RecentChats") @section_button(Group::Recent, "最近")--
+        Name("RecentChatList") template(|_| Ok(GroupContent(Group::Recent)))
+        Node { width: percent(100), flex_direction: FlexDirection::Column, row_gap: px(3),
+            flex_shrink: 0.0, padding: UiRect::left(px(2.0 * SIDEBAR_LEVEL_INDENT)) }
     }
 }
 
@@ -208,7 +56,7 @@ pub(super) fn populate(
                     template(move |_| Ok(Entry(id)))
                     on(open_clicked)
                     Children [
-                        @crate::row_menu::button(crate::row_menu::Target::Session(id), &entry.title)
+                        @agentelier_ui_navigation_sidebar::menu_button(agentelier_ui_navigation_sidebar::Target::Session(id), &entry.title)
                         template(|_| Ok(Visibility::Hidden))
                     ]
                 })
@@ -254,15 +102,4 @@ fn open_clicked(event: On<Activate>, entries: Query<&Entry>, mut commands: Comma
     commands.queue(move |world: &mut World| {
         open(world, id);
     });
-}
-
-fn forget_removed_project(
-    mut removed: MessageReader<agentelier_ui_chat_session::ProjectRemoved>,
-    mut collapsed: ResMut<CollapsedGroups>,
-) {
-    for &agentelier_ui_chat_session::ProjectRemoved(id) in removed.read() {
-        if collapsed.0.contains(&Group::Project(id)) {
-            collapsed.0.remove(&Group::Project(id));
-        }
-    }
 }

@@ -17,6 +17,7 @@ members = [
   "crates/ui/navigation/delete_confirmation",
   "crates/ui/navigation/naming",
   "crates/ui/navigation/project_directory",
+  "crates/ui/navigation/sidebar",
   "crates/ui/runtime",
   "crates/ui/settings",
   "crates/ui/shell",
