@@ -5,7 +5,6 @@ mod agent_host;
 pub mod archive;
 #[cfg(feature = "brp")]
 pub mod brp;
-mod config;
 mod model_defaults;
 
 pub use agent_host::{
@@ -13,8 +12,4 @@ pub use agent_host::{
     ModelDirectory,
 };
 pub use agentelier_bridge_connection::{Model, ModelEdit, ModelSelection};
-pub use config::{
-    ALLOWED_SCALE_FACTORS, AppConfig, AvatarFile, AvatarFormat, AvatarSettings, ConfigFile,
-    ConfirmLoginDirectoryError, ConfirmedLoginDirectory, LoadedConfig, load_config,
-};
 pub use model_defaults::ModelDefaults;

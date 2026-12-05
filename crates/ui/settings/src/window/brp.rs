@@ -2,7 +2,8 @@ use super::{
     ScaleFeedback, ScaleSelector, SettingsUi, SettingsWindow, apply_scale, open_settings,
     option_id, request_window_close,
 };
-use agentelier_ui_agent_host::{ALLOWED_SCALE_FACTORS, AgentHost, AppConfig, ConfigFile};
+use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_config::{ALLOWED_SCALE_FACTORS, AppConfig, ConfigFile};
 use agentelier_ui_runtime::brp::{
     BrpEntity, BrpError, BrpRegistrationPlugin, Request, invalid_params, register_method,
     track_named_entities,

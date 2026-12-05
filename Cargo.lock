@@ -166,15 +166,13 @@ name = "agentelier_ui_agent_host"
 version = "0.1.0"
 dependencies = [
  "agentelier_bridge_connection",
+ "agentelier_ui_config",
  "agentelier_ui_runtime",
  "bevy",
  "bevy_widgetry",
- "ron",
  "schemars",
  "serde",
- "tempfile",
  "tracing",
- "uuid",
 ]
 
 [[package]]
@@ -197,6 +195,7 @@ dependencies = [
  "agentelier_ui_agent_host",
  "agentelier_ui_assets",
  "agentelier_ui_chat",
+ "agentelier_ui_config",
  "agentelier_ui_login",
  "agentelier_ui_model_controls",
  "agentelier_ui_runtime",
@@ -228,12 +227,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_ui_config"
+version = "0.1.0"
+dependencies = [
+ "agentelier_bridge_connection",
+ "agentelier_ui_runtime",
+ "bevy",
+ "bevy_widgetry",
+ "ron",
+ "serde",
+ "tempfile",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "agentelier_ui_login"
 version = "0.1.0"
 dependencies = [
  "agentelier_bridge_connection",
  "agentelier_ui_agent_host",
  "agentelier_ui_assets",
+ "agentelier_ui_config",
  "agentelier_ui_runtime",
  "agentelier_ui_shell",
  "bevy",
@@ -276,6 +291,7 @@ name = "agentelier_ui_settings"
 version = "0.1.0"
 dependencies = [
  "agentelier_ui_agent_host",
+ "agentelier_ui_config",
  "agentelier_ui_model_controls",
  "agentelier_ui_runtime",
  "agentelier_ui_shell",

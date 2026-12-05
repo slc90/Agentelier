@@ -1,4 +1,5 @@
-use crate::{AppConfig, ModelDirectory, ModelEdit, ModelSelection};
+use crate::{ModelDirectory, ModelEdit, ModelSelection};
+use agentelier_ui_config::{AppConfig, ConfigFile};
 use bevy::prelude::*;
 
 #[derive(Resource, Default)]
@@ -8,7 +9,7 @@ impl ModelDefaults {
     pub fn save(
         &mut self,
         config: &mut AppConfig,
-        file: &crate::ConfigFile,
+        file: &ConfigFile,
         selection: &ModelSelection,
     ) -> std::io::Result<()> {
         config.save_model_defaults(file, selection)?;

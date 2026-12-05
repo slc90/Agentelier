@@ -1,4 +1,4 @@
-use agentelier_ui_agent_host::{AvatarFile, AvatarFormat};
+use agentelier_ui_config::{AvatarFile, AvatarFormat};
 use bevy::{
     asset::RenderAssetUsages,
     prelude::*,

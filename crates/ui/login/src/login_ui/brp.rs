@@ -1,6 +1,7 @@
 use super::{LoginFlow, LoginUi, authorization, begin_directory, errors};
 use agentelier_bridge_connection::AccountState;
-use agentelier_ui_agent_host::{AgentHost, AppConfig};
+use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_config::AppConfig;
 use agentelier_ui_runtime::brp::{
     BrpEntity, BrpError, BrpRegistrationPlugin, Request, register_method, track_file_picker,
     track_named_entities,

@@ -8,20 +8,18 @@ edition.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [features]
-brp = ["agentelier_ui_runtime/brp", "dep:schemars"]
+brp = ["agentelier_ui_runtime/brp", "dep:schemars", "dep:serde"]
 dev = ["agentelier_bridge_connection/dev"]
 
 [dependencies]
+agentelier_ui_config = { path = "../config" }
 agentelier_bridge_connection = { path = "../../bridge/connection" }
 agentelier_ui_runtime = { path = "../runtime" }
 bevy.workspace = true
-bevy_widgetry = { workspace = true, features = ["job", "path_display"] }
-ron.workspace = true
+bevy_widgetry = { workspace = true, features = ["job"] }
 schemars = { workspace = true, optional = true }
-serde.workspace = true
-tempfile.workspace = true
+serde = { workspace = true, optional = true }
 tracing.workspace = true
-uuid.workspace = true
 
 [lints]
 workspace = true

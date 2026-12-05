@@ -1,5 +1,6 @@
 use crate::OpenSettings;
-use agentelier_ui_agent_host::{ALLOWED_SCALE_FACTORS, AgentHost, AppConfig, ConfigFile};
+use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_config::{ALLOWED_SCALE_FACTORS, AppConfig, ConfigFile};
 use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged, model_controls};
 use agentelier_ui_runtime::window::{
     FIXED_WINDOW_CONTROLS, FinishWindowClosing, WindowClosePhase, fixed_window,

@@ -1,4 +1,6 @@
-use agentelier_bridge_connection::{CredentialDirectoryError, check_login_directory};
+use agentelier_bridge_connection::{
+    CredentialDirectoryError, ModelSelection, check_login_directory,
+};
 use bevy::prelude::*;
 use bevy_widgetry::path_display::simplify_path;
 use serde::{Deserialize, Serialize, Serializer};
@@ -26,7 +28,7 @@ const BRP_PORT_RANGE: std::ops::RangeInclusive<u16> = 1024..=65534;
 pub struct AppConfig {
     scale_factor: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    model_defaults: Option<crate::ModelSelection>,
+    model_defaults: Option<ModelSelection>,
     #[cfg(feature = "brp")]
     #[serde(default = "default_brp_enabled")]
     brp_enabled: bool,
@@ -75,14 +77,14 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    pub fn model_defaults(&self) -> Option<&crate::ModelSelection> {
+    pub fn model_defaults(&self) -> Option<&ModelSelection> {
         self.model_defaults.as_ref()
     }
 
-    pub(crate) fn save_model_defaults(
+    pub fn save_model_defaults(
         &mut self,
         file: &ConfigFile,
-        selection: &crate::ModelSelection,
+        selection: &ModelSelection,
     ) -> io::Result<()> {
         let mut proposed = self.clone();
         proposed.model_defaults = Some(selection.clone());
@@ -222,7 +224,13 @@ fn default_brp_render_port() -> u16 {
 }
 
 #[derive(Clone)]
-pub struct ConfirmedLoginDirectory(pub(crate) PathBuf);
+pub struct ConfirmedLoginDirectory(PathBuf);
+
+impl ConfirmedLoginDirectory {
+    pub fn into_path(self) -> PathBuf {
+        self.0
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfirmLoginDirectoryError {

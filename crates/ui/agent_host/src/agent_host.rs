@@ -1,8 +1,8 @@
-use crate::config::{AppConfig, ConfirmedLoginDirectory};
 use agentelier_bridge_connection::{
     AccountState, Connection, ConnectionEvent, DeliveryError, Model, SessionId, SessionStore,
     SessionTarget, SubmitError, UserMessage, WakeFailed,
 };
+use agentelier_ui_config::{AppConfig, ConfirmedLoginDirectory};
 use agentelier_ui_runtime::diagnostics;
 use bevy::{
     prelude::*,
@@ -108,7 +108,7 @@ impl AgentHost {
         if !matches!(self.lifecycle, Lifecycle::Running) {
             return Err(SubmitError::Closed);
         }
-        self.connection().login(directory.0)
+        self.connection().login(directory.into_path())
     }
 
     pub fn cancel_login(&self, operation_id: u64) -> bool {
