@@ -14,6 +14,7 @@
   - `ui/chat/activity` 按会话管理待接纳消息、回复进度、终态动作和未读。
   - `ui/chat/session` 管理项目和会话目录、选中会话、快照缓存与草稿和阅读位置恢复。
   - `ui/chat/composer` 提供输入区、模型栏和会话工作目录选择，并经宿主提交消息。
+  - `ui/chat/transcript` 渲染会话快照和活动中的回复，维护阅读位置与助手动作。
   - `ui/chat` 装配聊天工作区、导航和记录编辑窗口。
 - `crates/bridge/` 负责界面与 Agent 之间的通信。
 - `crates/agent/` 提供后台能力。

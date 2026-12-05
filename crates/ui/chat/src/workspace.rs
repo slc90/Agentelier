@@ -23,7 +23,7 @@ pub fn chat_area() -> impl SceneList {
     bsn_list! {
         Name("ChatArea") Node { width: percent(100), height: percent(100), min_height: px(0), flex_direction: FlexDirection::Column }
         Children [
-            @crate::transcript::scene()--
+            @agentelier_ui_chat_transcript::scene()--
             @agentelier_ui_chat_composer::scene()
         ]
     }

@@ -71,7 +71,7 @@ pub(super) fn show_progress(
     }
 }
 
-pub(super) fn scene() -> impl Scene {
+pub fn scene() -> impl Scene {
     bsn! {
         Name("ChatTranscriptScroll") template(|_| Ok(crate::reading::ScrollRoot))
         @WidgetryScrollArea { @children: bsn_list! {

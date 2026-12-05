@@ -12,6 +12,7 @@ brp = [
   "agentelier_ui_chat_activity/brp",
   "agentelier_ui_chat_composer/brp",
   "agentelier_ui_chat_session/brp",
+  "agentelier_ui_chat_transcript/brp",
   "agentelier_ui_agent_host/brp",
   "agentelier_ui_runtime/brp",
   "dep:schemars",
@@ -19,6 +20,7 @@ brp = [
 ]
 
 [dependencies]
+agentelier_ui_chat_transcript = { path = "transcript" }
 agentelier_ui_chat_composer = { path = "composer" }
 agentelier_ui_chat_session = { path = "session" }
 agentelier_ui_chat_activity = { path = "activity" }

@@ -73,8 +73,6 @@ pub(super) fn install(app: &mut App) {
     app.init_resource::<AssistantAssets>()
         .add_systems(Update, sync.after(crate::transcript::show_progress))
         .add_observer(complete);
-    #[cfg(feature = "brp")]
-    crate::brp::install_reply_motion(app);
 }
 
 fn sync(

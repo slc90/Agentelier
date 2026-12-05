@@ -1,0 +1,30 @@
+#[cfg(not(all(target_os = "windows", target_pointer_width = "64")))]
+compile_error!("This application supports Windows x64 only");
+
+mod assistant;
+#[cfg(feature = "brp")]
+mod brp;
+mod reading;
+mod transcript;
+
+use agentelier_ui_chat_session::SessionSystems;
+use bevy::prelude::*;
+
+pub use transcript::scene;
+
+pub struct TranscriptPlugin;
+
+impl Plugin for TranscriptPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(
+            Update,
+            (transcript::render, transcript::show_progress)
+                .chain()
+                .after(SessionSystems),
+        );
+        assistant::install(app);
+        reading::install(app);
+        #[cfg(feature = "brp")]
+        brp::install(app);
+    }
+}
