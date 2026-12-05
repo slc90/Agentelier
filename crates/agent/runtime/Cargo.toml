@@ -11,10 +11,9 @@ crate-type = ["rlib", "dylib"]
 dev = ["agentelier_agent_session_store/dev"]
 
 [dependencies]
+agentelier_agent_context = { path = "../context" }
 agentelier_agent_session_store = { path = "../session_store" }
 agentelier_agent_models = { path = "../models" }
-base64.workspace = true
-image.workspace = true
 agentelier_agent_codex_oauth = { path = "../codex_oauth" }
 reqwest.workspace = true
 serde.workspace = true

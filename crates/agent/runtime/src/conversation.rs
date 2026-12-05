@@ -1,12 +1,9 @@
-use crate::{
-    account::Agent,
-    context::{ContextUsage, EffectiveContext},
-    worker::SubmitError,
-};
+use crate::{account::Agent, worker::SubmitError};
+use agentelier_agent_context::{ContextUsage, EffectiveContext};
 use agentelier_agent_models::ModelCapacity;
 use agentelier_agent_session_store::{
-    self as sessions, ContextSource, MessageId, Reply, ReplyStatus, ResponseResult,
-    SendRestriction, Session, SessionId, SessionStore, TurnId, UserMessage,
+    self as sessions, MessageId, Reply, ReplyStatus, ResponseResult, SendRestriction, Session,
+    SessionId, SessionStore, TurnId, UserMessage,
 };
 use std::{
     collections::{HashMap, VecDeque, hash_map::Entry},
@@ -297,14 +294,7 @@ impl SessionManager {
         let mut first = session.turns.iter().all(|turn| turn.first_user().is_none());
         let capacity = agent.model_capacity(&session.selection.model);
         tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
-        let mut context = store.restore_context(
-            &session,
-            |source| match source {
-                ContextSource::History(session) => EffectiveContext::restore(session),
-                ContextSource::Checkpoint(items) => EffectiveContext::from_items(items),
-            },
-            |context, message| context.append([message]),
-        );
+        let mut context = EffectiveContext::load(store, &session);
         let turn = store.start_turn(Arc::make_mut(&mut session));
         deliver(ChatEvent::TurnStarted {
             session: id,

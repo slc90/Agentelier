@@ -1,12 +1,15 @@
-use crate::chat::{CHAT_INSTRUCTIONS, CHAT_TOOLS};
 use agentelier_agent_models::ResponseUsage;
 use agentelier_agent_session_store::{HistoryMessage, Reply, ResponseResult, Session, UserMessage};
 use serde_json::{Value, json};
 
-pub(crate) mod estimate;
+use crate::estimate;
+use agentelier_agent_session_store::{ContextSource, SessionStore};
+
+pub const CHAT_INSTRUCTIONS: &str = "";
+pub const CHAT_TOOLS: &[Value] = &[];
 
 #[derive(Default)]
-pub(crate) struct EffectiveContext {
+pub struct EffectiveContext {
     items: Vec<Value>,
     item_tokens: u64,
     reasoning_tokens: u64,
@@ -20,19 +23,30 @@ struct UsageBaseline {
     prior_reasoning: u64,
 }
 
-pub(crate) struct ContextUsage {
-    pub(crate) current: u64,
-    pub(crate) projected: u64,
+pub struct ContextUsage {
+    pub current: u64,
+    pub projected: u64,
 }
 
 impl EffectiveContext {
-    pub(crate) fn restore(session: &Session) -> Self {
+    pub fn load(store: &SessionStore, session: &Session) -> Self {
+        store.restore_context(
+            session,
+            |source| match source {
+                ContextSource::History(session) => Self::restore(session),
+                ContextSource::Checkpoint(items) => Self::from_items(items),
+            },
+            |context, message| context.append([message]),
+        )
+    }
+
+    fn restore(session: &Session) -> Self {
         let mut context = Self::default();
         context.append(session.turns.iter().flat_map(|turn| &turn.messages));
         context
     }
 
-    pub(crate) fn append<'a>(&mut self, messages: impl IntoIterator<Item = &'a HistoryMessage>) {
+    pub fn append<'a>(&mut self, messages: impl IntoIterator<Item = &'a HistoryMessage>) {
         for message in messages {
             match message {
                 HistoryMessage::User(user) => {
@@ -43,13 +57,13 @@ impl EffectiveContext {
         }
     }
 
-    pub(crate) fn accept_user(&mut self, user: &UserMessage) {
+    fn accept_user(&mut self, user: &UserMessage) {
         self.reasoning_before_user = self.reasoning_tokens;
         self.item_tokens += estimate::text_tokens(&user.text);
         self.items.push(user_item(user));
     }
 
-    pub(crate) fn from_items(items: Vec<Value>) -> Self {
+    pub fn from_items(items: Vec<Value>) -> Self {
         let mut context = Self::default();
         context.count_items(&items);
         context.items = items;
@@ -69,7 +83,7 @@ impl EffectiveContext {
         }
     }
 
-    pub(crate) fn record_reply(&mut self, reply: &Reply) {
+    pub fn record_reply(&mut self, reply: &Reply) {
         if let ResponseResult::Completed(items) = &reply.result {
             self.count_items(items);
             self.items.extend(items.iter().cloned());
@@ -83,14 +97,11 @@ impl EffectiveContext {
         }
     }
 
-    pub(crate) fn items(&self) -> &[Value] {
+    pub fn items(&self) -> &[Value] {
         &self.items
     }
 
-    pub(crate) fn measure<'a>(
-        &self,
-        pending: impl IntoIterator<Item = &'a UserMessage>,
-    ) -> ContextUsage {
+    pub fn measure<'a>(&self, pending: impl IntoIterator<Item = &'a UserMessage>) -> ContextUsage {
         let current = self.current_tokens();
         let pending_tokens = pending
             .into_iter()

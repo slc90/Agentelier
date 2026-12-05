@@ -2,15 +2,13 @@ use crate::{
     account::{Agent, ModelSendError, OutputBoundary},
     service::{self, protocol_error as protocol},
 };
+use agentelier_agent_context::{CHAT_INSTRUCTIONS, CHAT_TOOLS};
 use agentelier_agent_models::{ModelSelection, ResponseUsage};
 use agentelier_agent_session_store::Session;
 use reqwest::Response;
 use serde_json::{Value, json};
 
 mod compaction;
-
-pub(crate) const CHAT_INSTRUCTIONS: &str = "";
-pub(crate) const CHAT_TOOLS: &[Value] = &[];
 
 pub(crate) struct Completion {
     pub(crate) items: Vec<Value>,
