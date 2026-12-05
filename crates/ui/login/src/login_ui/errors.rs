@@ -3,9 +3,9 @@ use super::{
     authorization::{self, AuthorizationFailed},
 };
 use agentelier_bridge_connection::{AccountState, AccountUnavailable, ConnectionEvent};
-use agentelier_ui_runtime::{
-    AgentMessage,
-    window::{FinishWindowClosing, WindowClosePhase, WindowClosingPlugin, modal},
+use agentelier_ui_agent_host::AgentMessage;
+use agentelier_ui_runtime::window::{
+    FinishWindowClosing, WindowClosePhase, WindowClosingPlugin, modal,
 };
 use bevy::{
     prelude::*,

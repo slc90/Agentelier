@@ -1,11 +1,9 @@
 use super::{LoginFlow, LoginUi, authorization, begin_directory, errors};
 use agentelier_bridge_connection::AccountState;
-use agentelier_ui_runtime::{
-    AgentHost, AppConfig,
-    brp::{
-        BrpEntity, BrpError, BrpRegistrationPlugin, Request, register_method, track_file_picker,
-        track_named_entities,
-    },
+use agentelier_ui_agent_host::{AgentHost, AppConfig};
+use agentelier_ui_runtime::brp::{
+    BrpEntity, BrpError, BrpRegistrationPlugin, Request, register_method, track_file_picker,
+    track_named_entities,
 };
 use bevy::{clipboard::Clipboard, prelude::*, window::PrimaryWindow};
 use bevy_widgetry::{

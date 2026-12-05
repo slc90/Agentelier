@@ -1,10 +1,8 @@
 use super::{Choice, Filter, Manager, Row, Selector};
-use agentelier_ui_runtime::{
-    archive::{ArchiveAction, ProjectId, SessionId},
-    brp::{
-        BrpEntity, BrpError, BrpRegistrationPlugin, Request, register_close_button,
-        register_method, track_named_entities,
-    },
+use agentelier_ui_agent_host::archive::{ArchiveAction, ProjectId, SessionId};
+use agentelier_ui_runtime::brp::{
+    BrpEntity, BrpError, BrpRegistrationPlugin, Request, register_close_button, register_method,
+    track_named_entities,
 };
 use bevy::prelude::*;
 use bevy_widgetry::{

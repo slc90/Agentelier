@@ -5,10 +5,8 @@ use crate::{
     history::{flat_button, label},
 };
 use agentelier_bridge_connection::{ProjectId, ProjectStore};
-use agentelier_ui_runtime::{
-    AgentHost, AgentHostSystems,
-    window::{FinishWindowClosing, WindowClosePhase, modal},
-};
+use agentelier_ui_agent_host::{AgentHost, AgentHostSystems};
+use agentelier_ui_runtime::window::{FinishWindowClosing, WindowClosePhase, modal};
 use bevy::{
     prelude::*,
     text::LineBreak,

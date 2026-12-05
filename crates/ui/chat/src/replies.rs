@@ -7,7 +7,7 @@ use agentelier_bridge_connection::{
     ChatEvent, ConnectionEvent, MessageId, ReplyStatus, ResponseResult, SessionId, TurnId,
     UserMessage,
 };
-use agentelier_ui_runtime::AgentMessage;
+use agentelier_ui_agent_host::AgentMessage;
 use bevy::prelude::*;
 use std::{collections::HashMap, sync::Arc};
 

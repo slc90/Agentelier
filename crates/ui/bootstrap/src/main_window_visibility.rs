@@ -1,6 +1,6 @@
+use agentelier_ui_agent_host::{AgentHost, AgentHostSystems};
 #[cfg(feature = "brp")]
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method};
-use agentelier_ui_runtime::{AgentHost, AgentHostSystems};
 use bevy::{
     prelude::*,
     window::{PrimaryWindow, RequestRedraw, WindowCloseRequested},

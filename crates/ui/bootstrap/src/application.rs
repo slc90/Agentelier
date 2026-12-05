@@ -1,4 +1,5 @@
 use crate::{main_window_visibility, system_tray, window_startup};
+use agentelier_ui_agent_host::{AgentHostPlugin, load_config};
 use agentelier_ui_assets as assets;
 use agentelier_ui_login::{LoginUiPlugin, login_avatar, login_entry};
 use agentelier_ui_model_controls::ModelControlsPlugin;
@@ -6,7 +7,7 @@ use agentelier_ui_model_controls::ModelControlsPlugin;
 use agentelier_ui_runtime::brp::{
     BrpEntity, BrpRegistrationPlugin, register_close_button, track_named_entities,
 };
-use agentelier_ui_runtime::{AgentHostPlugin, diagnostics, load_config};
+use agentelier_ui_runtime::diagnostics;
 use agentelier_ui_settings::{OpenSettings, SettingsPlugin};
 use agentelier_ui_shell::{ShellPlugin, circle_button, circle_icon_button, main_window};
 use bevy::log::LogPlugin;
@@ -128,7 +129,7 @@ fn setup(
     mut commands: Commands,
     primary_window: Query<Entity, With<PrimaryWindow>>,
     asset_server: Res<AssetServer>,
-    #[cfg(feature = "brp")] config: Res<agentelier_ui_runtime::AppConfig>,
+    #[cfg(feature = "brp")] config: Res<agentelier_ui_agent_host::AppConfig>,
 ) -> Result {
     let target = primary_window.single().map_err(diagnostics::operation)?;
     let camera = commands.spawn(Camera2d).id();

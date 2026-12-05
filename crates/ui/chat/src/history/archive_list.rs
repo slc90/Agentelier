@@ -1,6 +1,6 @@
 use super::History;
 use crate::{Chat, Records, projects::Projects};
-use agentelier_ui_runtime::archive::{
+use agentelier_ui_agent_host::archive::{
     ArchiveAction, ArchiveList, ArchiveProject, ArchiveQuery, ArchiveRequest, ArchiveResult,
     ArchivedSession,
 };

@@ -1,9 +1,7 @@
 use super::{DirectoryConfirmed, LoginFlow, LoginSystems, LoginUi};
 use agentelier_bridge_connection::{ConnectionEvent, LoginError, SubmitError};
-use agentelier_ui_runtime::{
-    AgentHost, AgentHostSystems, AgentMessage,
-    window::{WindowClosePhase, modal},
-};
+use agentelier_ui_agent_host::{AgentHost, AgentHostSystems, AgentMessage};
+use agentelier_ui_runtime::window::{WindowClosePhase, modal};
 use bevy::{
     clipboard::Clipboard,
     prelude::*,

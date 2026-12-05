@@ -1,9 +1,9 @@
 use super::{Manager, Row};
-use agentelier_ui_runtime::{
+use agentelier_ui_agent_host::{
     AgentHost,
     archive::{ArchiveAction, ArchiveRequest, ArchiveResult, SessionId},
-    window::WindowClosePhase,
 };
+use agentelier_ui_runtime::window::WindowClosePhase;
 use agentelier_ui_shell::destructive_button_colors;
 use bevy::{prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{button::WidgetryButton, text::WidgetryText};

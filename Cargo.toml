@@ -2,6 +2,8 @@
 resolver = "3"
 members = [
   "app",
+  "crates/dev_dependencies",
+  "crates/ui/agent_host",
   "crates/ui/assets",
   "crates/ui/bootstrap",
   "crates/ui/chat",
@@ -38,6 +40,10 @@ bevy_dylib = "0.20.1"
 bevy_reflect = "0.20.1"
 bevy_remote = "0.20.1"
 base64 = "0.23"
+futures-channel = "0.3"
+http-body-util = "0.1"
+hyper = "1"
+typenum = "1"
 getrandom = "0.4"
 httparse = "1.10"
 image = { version = "0.25", default-features = false, features = [

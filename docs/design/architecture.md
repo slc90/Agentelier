@@ -4,6 +4,8 @@
 - `crates/ui/` 负责桌面应用、界面和资源，通过 Bridge 与 Agent 交互。
   - `ui/bootstrap` 负责启动和界面装配。
   - `ui/assets` 管理应用资源文件、嵌入注册和开发监听配置。
+  - `ui/runtime` 为主窗口外壳等界面提供窗口、诊断及通用 BRP 登记。
+  - `ui/agent_host` 经 Bridge 接入后台 Worker，由启动层与主窗口外壳分别装配。
   - `ui/shell` 提供主题、主窗口外壳和工作区布局。
   - `ui/login` 管理登录入口和登录流程，
   - `ui/settings` 管理设置窗口和设置交互。

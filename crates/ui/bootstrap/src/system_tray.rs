@@ -1,7 +1,8 @@
+use agentelier_ui_agent_host::{AgentHostSystems, AppShutdownRequested};
 use agentelier_ui_assets as assets;
 #[cfg(feature = "brp")]
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method};
-use agentelier_ui_runtime::{AgentHostSystems, AppShutdownRequested, diagnostics};
+use agentelier_ui_runtime::diagnostics;
 use bevy::{
     ecs::error::{ErrorContext, FallbackErrorHandler},
     prelude::*,

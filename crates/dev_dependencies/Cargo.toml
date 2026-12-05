@@ -1,0 +1,23 @@
+[package]
+name = "agentelier_dev_dependencies"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[dependencies]
+base64.workspace = true
+bevy_dylib.workspace = true
+futures-channel.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+typenum.workspace = true
+url.workspace = true
+
+[lints]
+workspace = true

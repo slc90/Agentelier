@@ -1,8 +1,8 @@
 use crate::OpenSettings;
+use agentelier_ui_agent_host::{ALLOWED_SCALE_FACTORS, AgentHost, AppConfig, ConfigFile};
 use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged, model_controls};
-use agentelier_ui_runtime::{
-    ALLOWED_SCALE_FACTORS, AgentHost, AppConfig, ConfigFile,
-    window::{FIXED_WINDOW_CONTROLS, FinishWindowClosing, WindowClosePhase, fixed_window},
+use agentelier_ui_runtime::window::{
+    FIXED_WINDOW_CONTROLS, FinishWindowClosing, WindowClosePhase, fixed_window,
 };
 use agentelier_ui_shell::secondary_button;
 use bevy::{
@@ -81,7 +81,7 @@ pub(super) fn install(app: &mut App) {
     .add_observer(forget_window)
     .add_systems(
         Update,
-        bind_defaults.after(agentelier_ui_runtime::AgentHostSystems),
+        bind_defaults.after(agentelier_ui_agent_host::AgentHostSystems),
     )
     .add_systems(
         PostUpdate,
@@ -239,7 +239,7 @@ fn row_label(label: &'static str) -> impl Scene {
 }
 
 fn bind_defaults(
-    defaults: Res<agentelier_ui_runtime::ModelDefaults>,
+    defaults: Res<agentelier_ui_agent_host::ModelDefaults>,
     mut fields: Query<&mut ModelControls, With<DefaultModelField>>,
     config: Res<AppConfig>,
     mut feedback: Query<&mut Text, With<ModelFeedback>>,
@@ -263,7 +263,7 @@ fn bind_defaults(
 
 fn change_defaults(
     event: On<ModelSelectionChanged>,
-    mut defaults: ResMut<agentelier_ui_runtime::ModelDefaults>,
+    mut defaults: ResMut<agentelier_ui_agent_host::ModelDefaults>,
     file: Res<ConfigFile>,
     mut config: ResMut<AppConfig>,
     mut feedback: Single<&mut Text, With<ModelFeedback>>,

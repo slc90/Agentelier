@@ -1,6 +1,6 @@
 use crate::{Chat, Records, history};
 use agentelier_bridge_connection::{ConnectionEvent, Session, SessionId};
-use agentelier_ui_runtime::{AgentHost, AgentHostSystems, AgentMessage};
+use agentelier_ui_agent_host::{AgentHost, AgentHostSystems, AgentMessage};
 use bevy::prelude::*;
 use std::collections::HashMap;
 

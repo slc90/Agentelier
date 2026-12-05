@@ -1,5 +1,5 @@
 use crate::{Chat, Composer, replies::Requests, submit};
-use agentelier_ui_runtime::AgentHost;
+use agentelier_ui_agent_host::AgentHost;
 use bevy::{
     input::{
         ButtonState, InputSystems,

@@ -1,8 +1,9 @@
 use agentelier_bridge_connection::{AccountState, ConnectionEvent};
-use agentelier_ui_runtime::{
+use agentelier_ui_agent_host::{
     AgentHost, AgentHostSystems, AgentMessage, AppConfig, ConfigFile, ConfirmLoginDirectoryError,
-    ConfirmedLoginDirectory, diagnostics, window::fixed_window,
+    ConfirmedLoginDirectory,
 };
+use agentelier_ui_runtime::{diagnostics, window::fixed_window};
 use bevy::{
     prelude::*,
     ui::InteractionDisabled,

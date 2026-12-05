@@ -8,11 +8,11 @@ edition.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [features]
-dev = ["dep:bevy_dylib"]
+dev = ["dep:agentelier_dev_dependencies"]
 
 [dependencies]
 base64.workspace = true
-bevy_dylib = { workspace = true, optional = true }
+agentelier_dev_dependencies = { path = "../../dev_dependencies", optional = true }
 getrandom.workspace = true
 httparse.workspace = true
 reqwest.workspace = true

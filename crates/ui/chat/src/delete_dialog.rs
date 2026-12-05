@@ -4,10 +4,8 @@ use crate::{
     projects::directory::editor_open,
     row_menu::Target,
 };
-use agentelier_ui_runtime::{
-    AgentHost,
-    window::{FinishWindowClosing, WindowClosePhase, modal},
-};
+use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_runtime::window::{FinishWindowClosing, WindowClosePhase, modal};
 use agentelier_ui_shell::destructive_button_colors;
 use bevy::{
     prelude::*,

@@ -1,5 +1,5 @@
 use crate::row::{ModelControls, address, edit};
-use agentelier_ui_runtime::{ModelDirectory, ModelEdit};
+use agentelier_ui_agent_host::{ModelDirectory, ModelEdit};
 use bevy::{prelude::*, ui_widgets::ValueChange};
 use bevy_widgetry::{
     combo_box::{WidgetryComboBox, WidgetryComboBoxParts},

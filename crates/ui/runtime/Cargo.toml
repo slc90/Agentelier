@@ -13,24 +13,23 @@ brp = [
   "dep:bevy_remote",
   "dep:bevy_widgetry_asset",
   "dep:schemars",
+  "dep:serde",
   "dep:serde_json",
 ]
-dev = ["agentelier_bridge_connection/dev"]
+
+dev = ["dep:agentelier_dev_dependencies"]
 
 [dependencies]
-agentelier_bridge_connection = { path = "../../bridge/connection" }
+agentelier_dev_dependencies = { path = "../../dev_dependencies", optional = true }
 bevy.workspace = true
 bevy_brp_extras = { workspace = true, optional = true }
 bevy_remote = { workspace = true, optional = true }
-bevy_widgetry = { workspace = true, features = ["job", "path_display"] }
+bevy_widgetry.workspace = true
 bevy_widgetry_asset = { workspace = true, optional = true }
-ron.workspace = true
 schemars = { workspace = true, optional = true }
-serde.workspace = true
+serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
-tempfile.workspace = true
 tracing.workspace = true
-uuid.workspace = true
 
 [lints]
 workspace = true

@@ -1,9 +1,9 @@
 use crate::window::SettingsWindow;
-use agentelier_ui_runtime::{
+use agentelier_ui_agent_host::{
     AgentHost,
     archive::{ArchiveAction, ArchiveList, ArchiveQuery, ArchivedSession, ProjectId, SessionId},
-    window::{FinishWindowClosing, WindowClosePhase, modal},
 };
+use agentelier_ui_runtime::window::{FinishWindowClosing, WindowClosePhase, modal};
 use agentelier_ui_shell::secondary_button;
 use bevy::{
     prelude::*,

@@ -2,12 +2,10 @@ use super::{
     ScaleFeedback, ScaleSelector, SettingsUi, SettingsWindow, apply_scale, open_settings,
     option_id, request_window_close,
 };
-use agentelier_ui_runtime::{
-    ALLOWED_SCALE_FACTORS, AgentHost, AppConfig, ConfigFile,
-    brp::{
-        BrpEntity, BrpError, BrpRegistrationPlugin, Request, invalid_params, register_method,
-        track_named_entities,
-    },
+use agentelier_ui_agent_host::{ALLOWED_SCALE_FACTORS, AgentHost, AppConfig, ConfigFile};
+use agentelier_ui_runtime::brp::{
+    BrpEntity, BrpError, BrpRegistrationPlugin, Request, invalid_params, register_method,
+    track_named_entities,
 };
 use bevy::prelude::*;
 use bevy_widgetry::{
@@ -149,16 +147,16 @@ fn open(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
 }
 
 fn edit_model(
-    In(params): Request<agentelier_ui_runtime::brp::SelectionChange>,
+    In(params): Request<agentelier_ui_agent_host::brp::SelectionChange>,
     host: Res<AgentHost>,
-    directory: Res<agentelier_ui_runtime::ModelDirectory>,
-    mut defaults: ResMut<agentelier_ui_runtime::ModelDefaults>,
+    directory: Res<agentelier_ui_agent_host::ModelDirectory>,
+    mut defaults: ResMut<agentelier_ui_agent_host::ModelDefaults>,
     file: Res<ConfigFile>,
     mut config: ResMut<AppConfig>,
     mut feedback: Query<&mut Text, With<super::ModelFeedback>>,
 ) -> Result<bool, BrpError> {
     let change = params?;
-    let (agentelier_ui_runtime::ModelDirectory::Ready(models), Some(current)) =
+    let (agentelier_ui_agent_host::ModelDirectory::Ready(models), Some(current)) =
         (&*directory, defaults.0.as_ref())
     else {
         return Ok(false);

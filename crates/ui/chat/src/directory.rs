@@ -1,6 +1,7 @@
 use crate::{Chat, ChatState, history::flat_button};
 use agentelier_bridge_connection::ProjectStore;
-use agentelier_ui_runtime::{AgentHost, window::fixed_window};
+use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_runtime::window::fixed_window;
 use bevy::{
     prelude::*,
     ui_widgets::Activate,

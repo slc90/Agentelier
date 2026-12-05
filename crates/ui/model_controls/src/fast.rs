@@ -1,5 +1,5 @@
 use crate::row::{ModelControls, address, edit};
-use agentelier_ui_runtime::{ModelDirectory, ModelEdit};
+use agentelier_ui_agent_host::{ModelDirectory, ModelEdit};
 use bevy::{
     asset::AssetPath,
     input_focus::{InputFocus, tab_navigation::TabIndex},

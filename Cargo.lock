@@ -97,8 +97,8 @@ dependencies = [
 name = "agentelier_agent_codex_oauth"
 version = "0.1.0"
 dependencies = [
+ "agentelier_dev_dependencies",
  "base64",
- "bevy_dylib",
  "getrandom",
  "httparse",
  "reqwest",
@@ -146,6 +146,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_dev_dependencies"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "bevy_dylib",
+ "futures-channel",
+ "http-body-util",
+ "hyper",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "typenum",
+ "url",
+]
+
+[[package]]
+name = "agentelier_ui_agent_host"
+version = "0.1.0"
+dependencies = [
+ "agentelier_bridge_connection",
+ "agentelier_ui_runtime",
+ "bevy",
+ "bevy_widgetry",
+ "ron",
+ "schemars",
+ "serde",
+ "tempfile",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "agentelier_ui_assets"
 version = "0.1.0"
 dependencies = [
@@ -162,6 +194,7 @@ dependencies = [
 name = "agentelier_ui_bootstrap"
 version = "0.1.0"
 dependencies = [
+ "agentelier_ui_agent_host",
  "agentelier_ui_assets",
  "agentelier_ui_chat",
  "agentelier_ui_login",
@@ -181,6 +214,7 @@ name = "agentelier_ui_chat"
 version = "0.1.0"
 dependencies = [
  "agentelier_bridge_connection",
+ "agentelier_ui_agent_host",
  "agentelier_ui_model_controls",
  "agentelier_ui_runtime",
  "agentelier_ui_shell",
@@ -198,6 +232,7 @@ name = "agentelier_ui_login"
 version = "0.1.0"
 dependencies = [
  "agentelier_bridge_connection",
+ "agentelier_ui_agent_host",
  "agentelier_ui_assets",
  "agentelier_ui_runtime",
  "agentelier_ui_shell",
@@ -214,6 +249,7 @@ dependencies = [
 name = "agentelier_ui_model_controls"
 version = "0.1.0"
 dependencies = [
+ "agentelier_ui_agent_host",
  "agentelier_ui_runtime",
  "bevy",
  "bevy_widgetry",
@@ -223,25 +259,23 @@ dependencies = [
 name = "agentelier_ui_runtime"
 version = "0.1.0"
 dependencies = [
- "agentelier_bridge_connection",
+ "agentelier_dev_dependencies",
  "bevy",
  "bevy_brp_extras",
  "bevy_remote",
  "bevy_widgetry",
  "bevy_widgetry_asset",
- "ron",
  "schemars",
  "serde",
  "serde_json",
- "tempfile",
  "tracing",
- "uuid",
 ]
 
 [[package]]
 name = "agentelier_ui_settings"
 version = "0.1.0"
 dependencies = [
+ "agentelier_ui_agent_host",
  "agentelier_ui_model_controls",
  "agentelier_ui_runtime",
  "agentelier_ui_shell",

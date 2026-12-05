@@ -9,6 +9,7 @@ crate-type = ["rlib", "dylib"]
 
 [features]
 brp = [
+  "agentelier_ui_agent_host/brp",
   "agentelier_ui_chat/brp",
   "agentelier_ui_login/brp",
   "agentelier_ui_runtime/brp",
@@ -20,10 +21,12 @@ dev = [
   "brp",
   "agentelier_ui_assets/dev",
   "agentelier_ui_runtime/dev",
+  "agentelier_ui_agent_host/dev",
   "bevy/dynamic_linking",
 ]
 
 [dependencies]
+agentelier_ui_agent_host = { path = "../agent_host" }
 agentelier_ui_assets = { path = "../assets" }
 agentelier_ui_chat = { path = "../chat" }
 agentelier_ui_login = { path = "../login" }

@@ -1,8 +1,7 @@
 use crate::{Chat, composer_entity, prepare, submit};
 use agentelier_bridge_connection::{ContextPhase, ProjectId, ReplyStatus, SendRestriction};
-use agentelier_ui_runtime::brp::{
-    BrpError, Request, SelectionView, register_method, track_named_entities,
-};
+use agentelier_ui_agent_host::brp::SelectionView;
+use agentelier_ui_runtime::brp::{BrpError, Request, register_method, track_named_entities};
 use bevy::prelude::*;
 use bevy_widgetry::text_field::WidgetryTextFieldHeadless;
 use schemars::JsonSchema;
@@ -106,7 +105,7 @@ struct ContextView {
 
 fn context(
     In(params): Request<SessionParams>,
-    host: Res<agentelier_ui_runtime::AgentHost>,
+    host: Res<agentelier_ui_agent_host::AgentHost>,
     records: Res<crate::Records>,
 ) -> Result<Option<ContextView>, BrpError> {
     let status = host
@@ -279,7 +278,7 @@ fn stop(
     In(params): Request,
     chat: Res<Chat>,
     requests: Res<crate::replies::Requests>,
-    host: Res<agentelier_ui_runtime::AgentHost>,
+    host: Res<agentelier_ui_agent_host::AgentHost>,
 ) -> Result<bool, BrpError> {
     params?;
     Ok(crate::composer::stop(&chat, &requests, &host))

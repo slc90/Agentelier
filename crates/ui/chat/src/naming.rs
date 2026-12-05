@@ -3,9 +3,9 @@ use crate::{
     projects,
 };
 use agentelier_bridge_connection::{ProjectId, SessionId};
-use agentelier_ui_runtime::{
-    AgentHost,
-    window::{FinishWindowClosing, WindowClosePhase, WindowClosingPlugin, modal},
+use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_runtime::window::{
+    FinishWindowClosing, WindowClosePhase, WindowClosingPlugin, modal,
 };
 use bevy::{
     prelude::*,

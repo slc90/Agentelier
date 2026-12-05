@@ -23,10 +23,10 @@ use agentelier_bridge_connection::{
     MessageId, ProjectId, ProjectStore, Session, SessionId, SessionStore, SessionTarget,
     UserMessage,
 };
-use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged};
-use agentelier_ui_runtime::{
+use agentelier_ui_agent_host::{
     AgentHost, AgentHostSystems, ModelDefaults, ModelDirectory, ModelSelection,
 };
+use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged};
 use bevy::prelude::*;
 use bevy_widgetry::text_field::{WidgetryTextFieldHeadless, WidgetryTextFieldPlugin};
 use std::{

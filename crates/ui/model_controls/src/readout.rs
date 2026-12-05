@@ -2,7 +2,7 @@ use crate::{
     fast,
     row::{ModelControls, address},
 };
-use agentelier_ui_runtime::ModelDirectory;
+use agentelier_ui_agent_host::ModelDirectory;
 use bevy::{prelude::*, scene::SceneScope};
 use bevy_widgetry::text::WidgetryText;
 

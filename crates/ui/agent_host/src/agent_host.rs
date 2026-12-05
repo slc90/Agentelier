@@ -1,11 +1,9 @@
-use crate::{
-    config::{AppConfig, ConfirmedLoginDirectory},
-    diagnostics,
-};
+use crate::config::{AppConfig, ConfirmedLoginDirectory};
 use agentelier_bridge_connection::{
     AccountState, Connection, ConnectionEvent, DeliveryError, Model, SessionId, SessionStore,
     SessionTarget, SubmitError, UserMessage, WakeFailed,
 };
+use agentelier_ui_runtime::diagnostics;
 use bevy::{
     prelude::*,
     window::{PrimaryWindow, RequestRedraw, WindowCreated},
@@ -66,6 +64,8 @@ impl Plugin for AgentHostPlugin {
         if !app.is_plugin_added::<JobManagerPlugin>() {
             app.add_plugins(JobManagerPlugin);
         }
+        #[cfg(feature = "brp")]
+        crate::brp::install(app);
         app.init_resource::<AgentHost>()
             .init_resource::<ModelDirectory>()
             .init_resource::<crate::ModelDefaults>()

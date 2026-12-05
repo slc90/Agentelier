@@ -1,5 +1,5 @@
 use crate::{fast, picker};
-use agentelier_ui_runtime::{ModelDirectory, ModelEdit, ModelSelection};
+use agentelier_ui_agent_host::{ModelDirectory, ModelEdit, ModelSelection};
 use bevy::{asset::AssetPath, prelude::*, scene::SceneScope, ui::UiSystems};
 use bevy_widgetry::{
     combo_box::WidgetryComboBoxAppExt, list_view::WidgetryListModel,
