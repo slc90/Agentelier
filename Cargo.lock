@@ -150,7 +150,10 @@ dependencies = [
  "bevy_app",
  "bevy_asset",
  "bevy_dylib",
+ "bevy_reflect",
  "bevy_widgetry_window",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -5,6 +5,13 @@ compile_error!("This application supports Windows x64 only");
 #[cfg(feature = "dev")]
 use bevy_dylib as _;
 
+mod assistant;
+
+pub use assistant::{
+    AssistantAnimation, AssistantMotion, AssistantMotionKind, assistant_atlas, assistant_avatar,
+    assistant_motion,
+};
+
 use bevy_app::{App, Plugin};
 use bevy_asset::{AssetPath, AssetPlugin, embedded_asset, embedded_path};
 use bevy_widgetry_window::WindowFailure;
@@ -17,6 +24,7 @@ pub fn main_window_icon() -> Result<impl Plugin, WindowFailure> {
 }
 
 pub fn install(app: &mut App) {
+    assistant::install(app);
     embedded_asset!(app, "assets/backgrounds/main-window-background.png");
     embedded_asset!(app, "assets/backgrounds/window-background.wesl");
     embedded_asset!(app, "assets/avatars/user.svg");
