@@ -31,7 +31,7 @@ pub(super) fn session(id: SessionId) -> impl SceneList {
     }
 }
 
-pub(crate) fn project(id: ProjectId) -> impl Scene {
+pub fn project(id: ProjectId) -> impl Scene {
     unread_marker(UnreadMarker::Project(id))
 }
 

@@ -13,6 +13,7 @@ brp = [
   "agentelier_ui_chat_composer/brp",
   "agentelier_ui_chat_session/brp",
   "agentelier_ui_chat_transcript/brp",
+  "agentelier_ui_navigation_sessions/brp",
   "agentelier_ui_navigation_sidebar/brp",
   "agentelier_ui_agent_host/brp",
   "agentelier_ui_runtime/brp",
@@ -21,6 +22,7 @@ brp = [
 ]
 
 [dependencies]
+agentelier_ui_navigation_sessions = { path = "../navigation/sessions" }
 agentelier_ui_navigation_sidebar = { path = "../navigation/sidebar" }
 agentelier_ui_chat_transcript = { path = "transcript" }
 agentelier_ui_chat_composer = { path = "composer" }

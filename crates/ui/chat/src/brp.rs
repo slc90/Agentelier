@@ -8,15 +8,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub(super) fn install(app: &mut App) {
-    track_named_entities(
-        app,
-        "chat",
-        &[
-            ("NewChat", "new"),
-            ("RecentChats", "recent.toggle"),
-            ("RecentChatList", "recent.list"),
-        ],
-    );
+    track_named_entities(app, "chat", &[("NewChat", "new")]);
     register_method(
         app,
         "chat_open",

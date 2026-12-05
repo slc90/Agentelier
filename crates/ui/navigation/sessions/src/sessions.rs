@@ -7,19 +7,32 @@ use agentelier_ui_shell::flat_button::label;
 use bevy::{prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{button::WidgetryButtonColorOverrides, scene::WidgetrySceneCommandsExt};
 
-pub(super) mod indicator;
+use crate::{SessionsPopulate, indicator};
 
 #[derive(Component)]
 struct Entry(SessionId);
 
 pub(super) fn install(app: &mut App) {
     #[cfg(feature = "brp")]
-    app.add_observer(register_entry);
+    {
+        app.add_observer(register_entry);
+        agentelier_ui_runtime::brp::track_named_entities(
+            app,
+            "chat",
+            &[
+                ("RecentChats", "recent.toggle"),
+                ("RecentChatList", "recent.list"),
+            ],
+        );
+    }
     indicator::install(app);
-    app.add_systems(Update, (populate, highlight).chain());
+    app.add_systems(
+        Update,
+        (populate.in_set(SessionsPopulate), highlight).chain(),
+    );
 }
 
-pub(super) fn recent() -> impl SceneList {
+pub fn recent() -> impl SceneList {
     bsn_list! {
         Name("RecentChats") @section_button(Group::Recent, "最近")--
         Name("RecentChatList") template(|_| Ok(GroupContent(Group::Recent)))
@@ -28,7 +41,7 @@ pub(super) fn recent() -> impl SceneList {
     }
 }
 
-pub(super) fn populate(
+fn populate(
     history: Res<History>,
     roots: Query<(Entity, Ref<GroupContent>)>,
     mut commands: Commands,

@@ -19,6 +19,7 @@
   - `ui/navigation/naming` 消费项目与会话的命名意图，装配命名窗口并提交名称。
   - `ui/navigation/project_directory` 编辑项目默认目录，保存成功后由会话目录发布新值。
   - `ui/navigation/sidebar` 提供侧栏滚动区、折叠分组和行菜单。
+  - `ui/navigation/sessions` 提供最近会话与项目内会话的共用行视图。
   - `ui/chat` 装配聊天工作区、导航和记录编辑窗口。
 - `crates/bridge/` 负责界面与 Agent 之间的通信。
 - `crates/agent/` 提供后台能力。

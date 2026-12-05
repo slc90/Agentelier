@@ -221,6 +221,7 @@ dependencies = [
  "agentelier_ui_chat_composer",
  "agentelier_ui_chat_session",
  "agentelier_ui_chat_transcript",
+ "agentelier_ui_navigation_sessions",
  "agentelier_ui_navigation_sidebar",
  "agentelier_ui_runtime",
  "agentelier_ui_shell",
@@ -377,6 +378,20 @@ dependencies = [
  "schemars",
  "serde",
  "tracing",
+]
+
+[[package]]
+name = "agentelier_ui_navigation_sessions"
+version = "0.1.0"
+dependencies = [
+ "agentelier_bridge_connection",
+ "agentelier_ui_chat_activity",
+ "agentelier_ui_chat_session",
+ "agentelier_ui_navigation_sidebar",
+ "agentelier_ui_runtime",
+ "agentelier_ui_shell",
+ "bevy",
+ "bevy_widgetry",
 ]
 
 [[package]]

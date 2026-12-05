@@ -40,7 +40,7 @@ pub(super) fn install(app: &mut App) {
     app.add_systems(
         Update,
         (
-            populate.before(crate::history::populate),
+            populate.before(agentelier_ui_navigation_sessions::SessionsPopulate),
             sync_folders.run_if(resource_changed::<CollapsedGroups>),
         )
             .chain(),
@@ -109,7 +109,7 @@ fn populate(
                     Children [
                         @group_button(group, &project.name, icon)
                         Children [
-                            @crate::history::indicator::project(id)--
+                            @agentelier_ui_navigation_sessions::project_indicator(id)--
                             @agentelier_ui_navigation_sidebar::menu_button(agentelier_ui_navigation_sidebar::Target::Project(id), &project.name)--
                             @sidebar_action(rows.add_icon.clone())
                             template(move |_| Ok(NewChat(id)))
