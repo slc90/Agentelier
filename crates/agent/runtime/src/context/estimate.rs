@@ -2,13 +2,13 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::Value;
 use std::io::Cursor;
 
-const BYTES_PER_TOKEN: u64 = 4;
+pub(crate) const BYTES_PER_TOKEN: u64 = 4;
 const RESIZED_IMAGE_BYTES: u64 = 7_373;
 const ORIGINAL_IMAGE_PATCH_SIZE: u32 = 32;
 const ORIGINAL_IMAGE_MAX_PATCHES: u64 = 10_000;
 const REASONING_WRAPPER_BYTES: u64 = 650;
 
-pub(super) fn text_tokens(text: &str) -> u64 {
+pub(crate) fn text_tokens(text: &str) -> u64 {
     (text.len() as u64).div_ceil(BYTES_PER_TOKEN)
 }
 
@@ -27,7 +27,7 @@ pub(super) fn item_tokens(item: &Value) -> u64 {
     let bytes = match kind {
         Some("message") => content_bytes(&item["content"]),
         Some("reasoning") => (encrypted() * 3 / 4).saturating_sub(REASONING_WRAPPER_BYTES),
-        Some("compaction" | "context_compaction") => encrypted().div_ceil(3),
+        Some("compaction" | "compaction_summary" | "context_compaction") => encrypted().div_ceil(3),
         Some("function_call" | "custom_tool_call") => {
             let namespace = item["namespace"].as_str().unwrap_or("functions");
             text_bytes(&item["name"])
