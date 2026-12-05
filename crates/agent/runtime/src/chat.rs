@@ -7,6 +7,56 @@ use reqwest::Response;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+pub(crate) struct Completion {
+    pub(crate) items: Vec<Value>,
+    pub(crate) end_turn: Option<bool>,
+}
+
+impl Completion {
+    fn from_event(event: &Value, text: &mut String) -> Result<Self, ModelSendError<String>> {
+        let output = event.pointer("/response/output").and_then(Value::as_array);
+        let message =
+            output.and_then(|items| items.iter().rev().find(|item| item["type"] == "message"));
+        let signal = event
+            .pointer("/response/end_turn")
+            .filter(|value| !value.is_null())
+            .or_else(|| event.get("end_turn").filter(|value| !value.is_null()))
+            .or_else(|| {
+                message
+                    .and_then(|item| item.get("end_turn"))
+                    .filter(|value| !value.is_null())
+            });
+        let end_turn = signal
+            .map(|value| {
+                value
+                    .as_bool()
+                    .ok_or_else(|| protocol("完成事件中的 end_turn 无效"))
+            })
+            .transpose()?;
+        let parts: Vec<_> = output
+            .into_iter()
+            .flatten()
+            .filter(|item| item["type"] == "message")
+            .filter_map(|item| item["content"].as_array())
+            .flatten()
+            .filter_map(|part| part["text"].as_str().or_else(|| part["refusal"].as_str()))
+            .filter(|part| !part.is_empty())
+            .collect();
+        if !parts.is_empty() {
+            *text = parts.join("\n");
+        }
+        if text.is_empty() && end_turn != Some(false) {
+            return Err(protocol("模型完成了请求，但未返回回复文本"));
+        }
+        let items = match output {
+            Some(items) if !items.is_empty() => items.clone(),
+            _ if !text.is_empty() => vec![json!({"role":"assistant","content":text})],
+            _ => Vec::new(),
+        };
+        Ok(Self { items, end_turn })
+    }
+}
+
 fn reply_payload(session: &Session, operation_id: u64) -> Value {
     let selected = &session.selection;
     let tier = if selected.fast { "priority" } else { "default" };
@@ -37,7 +87,7 @@ impl Agent {
         session: Arc<Session>,
         assistant: &mut String,
         report: impl FnMut(&str),
-    ) -> Result<Vec<Value>, String> {
+    ) -> Result<Completion, String> {
         let payload = reply_payload(&session, operation_id);
         drop(session);
         self.stream_response(&payload, assistant, report).await
@@ -69,7 +119,7 @@ impl Agent {
         payload: &Value,
         output: &mut String,
         mut report: impl FnMut(&str),
-    ) -> Result<Vec<Value>, String> {
+    ) -> Result<Completion, String> {
         let client = service::client()?;
         self.send_model_request(payload, async |body, credential, boundary| {
             let request = client
@@ -96,7 +146,7 @@ async fn read_reply(
     boundary: &mut OutputBoundary,
     text: &mut String,
     report: &mut impl FnMut(&str),
-) -> Result<Vec<Value>, ModelSendError<String>> {
+) -> Result<Completion, ModelSendError<String>> {
     let mut buffered = Vec::new();
     let mut data = String::new();
     while let Some(chunk) = response.chunk().await.map_err(service::transport_error)? {
@@ -129,7 +179,7 @@ fn handle_event(
     text: &mut String,
     boundary: &mut OutputBoundary,
     report: &mut impl FnMut(&str),
-) -> Result<Option<Vec<Value>>, ModelSendError<String>> {
+) -> Result<Option<Completion>, ModelSendError<String>> {
     if data == "[DONE]" {
         return Err(protocol("服务未返回模型完成事件"));
     }
@@ -145,37 +195,7 @@ fn handle_event(
                 report(text);
             }
         }
-        Some("response.completed") => {
-            let mut parts = Vec::new();
-            if let Some(items) = value.pointer("/response/output").and_then(Value::as_array) {
-                parts.extend(
-                    items
-                        .iter()
-                        .filter(|item| item["type"] == "message")
-                        .filter_map(|item| item["content"].as_array())
-                        .flatten()
-                        .filter_map(|part| {
-                            part["text"].as_str().or_else(|| part["refusal"].as_str())
-                        }),
-                );
-            }
-            if !parts.is_empty() {
-                let final_text = parts.join("\n");
-                if final_text.is_empty() {
-                    return Err(protocol("模型完成事件中的回复正文为空"));
-                }
-                *text = final_text;
-            }
-            if text.is_empty() {
-                return Err(protocol("模型完成了请求，但未返回回复文本"));
-            }
-            let output = value.pointer("/response/output").and_then(Value::as_array);
-            let items = output
-                .filter(|items| !items.is_empty())
-                .cloned()
-                .unwrap_or_else(|| vec![json!({"role":"assistant","content":text})]);
-            return Ok(Some(items));
-        }
+        Some("response.completed") => return Completion::from_event(&value, text).map(Some),
         Some("response.failed" | "response.incomplete" | "error") => {
             let reason = [
                 "/response/error/message",

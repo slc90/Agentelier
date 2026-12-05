@@ -1,6 +1,6 @@
 use crate::{Chat, replies::Requests};
 use agentelier_bridge_connection::{
-    HistoryMessage, ReplyStatus, ResponseResult, SessionId, TurnId,
+    HistoryMessage, MessageId, ReplyStatus, ResponseResult, SessionId,
 };
 use bevy::prelude::*;
 use bevy_widgetry::{
@@ -13,7 +13,7 @@ pub(super) struct Transcript;
 pub(super) struct Feedback;
 
 #[derive(Component)]
-pub(super) struct LiveReply(SessionId, TurnId);
+pub(super) struct LiveReply(MessageId, SessionId);
 
 const WAITING: &str = "正在等待回复…";
 
@@ -55,11 +55,15 @@ pub(super) fn render(
     chat: Res<Chat>,
     requests: Res<crate::replies::Requests>,
     roots: Query<(Entity, Ref<Transcript>)>,
+    live_replies: Query<&LiveReply>,
     mut feedback: Query<(&mut Text, &mut Node), With<Feedback>>,
     mut commands: Commands,
 ) {
     for (root, marker) in &roots {
-        if !chat.is_changed() && !marker.is_added() {
+        if !chat.is_changed()
+            && !marker.is_added()
+            && !session_response_changed(chat.session(), &requests, &live_replies)
+        {
             continue;
         }
         commands.entity(root).despawn_children();
@@ -76,7 +80,7 @@ pub(super) fn render(
                 if let Some(notice) = notice {
                     entries.push((notice, false, None));
                 }
-                if let Some(assistant) = requests.progress(session.id, turn.id) {
+                if let Some((response, assistant)) = requests.response(session.id, turn.id) {
                     entries.push((
                         if assistant.is_empty() {
                             WAITING
@@ -84,7 +88,7 @@ pub(super) fn render(
                             assistant
                         },
                         false,
-                        Some(LiveReply(session.id, turn.id)),
+                        Some(LiveReply(session.id, response)),
                     ));
                 }
                 for entry in turn.messages.iter().rev() {
@@ -125,6 +129,20 @@ pub(super) fn render(
                 Display::Flex
             });
     }
+}
+
+fn session_response_changed(
+    session: Option<&agentelier_bridge_connection::Session>,
+    requests: &Requests,
+    live: &Query<&LiveReply>,
+) -> bool {
+    let current = session.and_then(|session| {
+        let turn = session.turns.last()?;
+        requests
+            .response(session.id, turn.id)
+            .map(|(response, _)| response)
+    });
+    current != live.iter().next().map(|entry| entry.1)
 }
 
 fn bubble(message: &str, user: bool) -> impl Scene {

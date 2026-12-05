@@ -32,12 +32,20 @@ pub enum ChatEvent {
         session: Arc<Session>,
         turn: TurnId,
         message: MessageId,
+    },
+    ResponseStarted {
+        session: SessionId,
+        turn: TurnId,
         response: MessageId,
     },
     Progress {
         session: SessionId,
         response: MessageId,
         assistant: String,
+    },
+    ResponseRecorded {
+        session: Arc<Session>,
+        response: MessageId,
     },
     Finished {
         operation_id: u64,
@@ -119,33 +127,53 @@ impl SessionManager {
         };
         let message = user.id;
         let turn = store.start_turn(Arc::make_mut(&mut session), user);
-        let response = MessageId::new_v4();
         deliver(ChatEvent::Accepted {
             operation_id,
             session: Arc::clone(&session),
             turn,
             message,
-            response,
         });
-        let mut text = String::new();
-        let result = tokio::select! {
-            biased;
-            () = shutdown.cancelled() => None,
-            () = stop.cancelled() => Some(ResponseResult::Stopped),
-            result = agent.reply(operation_id, Arc::clone(&session), &mut text, |assistant| {
-                deliver(ChatEvent::Progress { session: id, response, assistant: assistant.to_owned() });
-            }) => Some(match result {
-                Ok(items) => ResponseResult::Completed(items),
-                Err(reason) => ResponseResult::Failed(reason),
-            }),
-        };
-        if let Some(result) = result {
-            let status = match &result {
-                ResponseResult::Completed(_) => ReplyStatus::Completed,
-                ResponseResult::Stopped => ReplyStatus::Stopped,
-                ResponseResult::Failed(reason) => ReplyStatus::Failed(reason.clone()),
+        let status = loop {
+            if stop.is_cancelled() {
+                break ReplyStatus::Stopped;
+            }
+            let response = MessageId::new_v4();
+            deliver(ChatEvent::ResponseStarted {
+                session: id,
+                turn,
+                response,
+            });
+            let mut text = String::new();
+            let completion = tokio::select! {
+                biased;
+                () = shutdown.cancelled() => {
+                    self.finish(id);
+                    return;
+                }
+                () = stop.cancelled() => Err(ResponseResult::Stopped),
+                result = agent.reply(operation_id, Arc::clone(&session), &mut text, |assistant| {
+                    deliver(ChatEvent::Progress { session: id, response, assistant: assistant.to_owned() });
+                }) => result.map_err(ResponseResult::Failed),
             };
-            store.finish_turn(
+            let (result, status, end_turn) = match completion {
+                Ok(completion) => (
+                    ResponseResult::Completed(completion.items),
+                    ReplyStatus::Completed,
+                    completion.end_turn,
+                ),
+                Err(result) => {
+                    let status = match &result {
+                        ResponseResult::Stopped => ReplyStatus::Stopped,
+                        ResponseResult::Failed(reason) => ReplyStatus::Failed(reason.clone()),
+                        ResponseResult::Completed(_) => {
+                            unreachable!("Completed response as an error")
+                        }
+                    };
+                    (result, status, None)
+                }
+            };
+            tracing::debug!(session = %id, %turn, %response, ?end_turn, "模型请求已结束");
+            store.record_response(
                 Arc::make_mut(&mut session),
                 turn,
                 Reply {
@@ -153,16 +181,22 @@ impl SessionManager {
                     text,
                     result,
                 },
-                status.clone(),
             );
-            self.finish(id);
-            deliver(ChatEvent::Finished {
-                operation_id,
-                session,
-                status,
+            deliver(ChatEvent::ResponseRecorded {
+                session: Arc::clone(&session),
+                response,
             });
-        } else {
-            self.finish(id);
-        }
+            if end_turn != Some(false) {
+                break status;
+            }
+            tokio::task::yield_now().await;
+        };
+        store.end_turn(Arc::make_mut(&mut session), turn, status.clone());
+        self.finish(id);
+        deliver(ChatEvent::Finished {
+            operation_id,
+            session,
+            status,
+        });
     }
 }

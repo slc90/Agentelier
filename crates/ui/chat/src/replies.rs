@@ -40,15 +40,25 @@ impl Requests {
         assert!(previous.is_none(), "Concurrent requests for session {id}");
     }
 
+    pub(super) fn response(&self, id: SessionId, turn: TurnId) -> Option<(MessageId, &str)> {
+        let active = self.active.get(&id)?;
+        let (owner, response) = active.request?;
+        (owner == turn).then_some((response, &active.assistant))
+    }
+
     #[cfg(feature = "brp")]
     pub(super) fn operation(&self, id: SessionId) -> Option<u64> {
         self.active.get(&id).map(|active| active.operation)
     }
 
-    pub(super) fn progress(&self, id: SessionId, turn: TurnId) -> Option<&str> {
+    pub(super) fn progress(&self, id: SessionId, response: MessageId) -> Option<&str> {
         self.active
             .get(&id)
-            .filter(|active| active.request.is_some_and(|(current, _)| current == turn))
+            .filter(|active| {
+                active
+                    .request
+                    .is_some_and(|(_, current)| current == response)
+            })
             .map(|active| active.assistant.as_str())
     }
 
@@ -59,8 +69,9 @@ impl Requests {
         turn: &'a agentelier_bridge_connection::Turn,
     ) -> (&'a ReplyStatus, &'a str) {
         if turn.status == ReplyStatus::Pending {
-            return match self.progress(id, turn.id) {
-                Some(progress) => (&turn.status, progress),
+            return match self.response(id, turn.id) {
+                Some((_, progress)) => (&turn.status, progress),
+                None if self.contains(id) => (&ReplyStatus::Pending, ""),
                 None => (&ReplyStatus::Interrupted, ""),
             };
         }
@@ -92,7 +103,6 @@ pub(super) fn receive(
                 session,
                 turn,
                 message,
-                response,
             } => {
                 let active = requests
                     .active
@@ -102,7 +112,7 @@ pub(super) fn receive(
                     (active.operation, active.pending),
                     (*operation_id, *message)
                 );
-                active.request = Some((*turn, *response));
+                assert_eq!(session.turns.last().map(|item| item.id), Some(*turn));
                 let first = active.first;
                 let session = Arc::clone(session);
                 commands.queue(move |world: &mut World| {
@@ -111,6 +121,25 @@ pub(super) fn receive(
                     }
                     history::record_snapshot(world, session);
                 });
+            }
+            ChatEvent::ResponseStarted {
+                session,
+                turn,
+                response,
+            } => {
+                let active = requests.active.get_mut(session).unwrap_or_else(|| {
+                    panic!("Response started without an active turn in {session}")
+                });
+                assert!(active.request.replace((*turn, *response)).is_none());
+                active.assistant.clear();
+            }
+            ChatEvent::ResponseRecorded { session, response } => {
+                let active = requests.active.get_mut(&session.id).unwrap_or_else(|| {
+                    panic!("Response ended without an active turn in {}", session.id)
+                });
+                assert_eq!(active.request.take().map(|(_, id)| id), Some(*response));
+                let session = Arc::clone(session);
+                commands.queue(move |world: &mut World| history::record_snapshot(world, session));
             }
             ChatEvent::Progress {
                 session,

@@ -275,15 +275,13 @@ impl SessionStore {
         turn
     }
 
-    pub(crate) fn finish_turn(
-        &self,
-        session: &mut Session,
-        turn: TurnId,
-        reply: Reply,
-        status: ReplyStatus,
-    ) {
+    pub(crate) fn record_response(&self, session: &mut Session, turn: TurnId, reply: Reply) {
         let _guard = self.lock();
         self.append_execution(session, Entry::ResponseRecorded { turn, reply });
+    }
+
+    pub(crate) fn end_turn(&self, session: &mut Session, turn: TurnId, status: ReplyStatus) {
+        let _guard = self.lock();
         self.append_execution(session, Entry::TurnEnded { turn, status });
     }
 
