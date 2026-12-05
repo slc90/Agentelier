@@ -3,8 +3,6 @@ compile_error!("This application supports Windows x64 only");
 
 #[cfg(feature = "brp")]
 mod brp;
-mod delete_dialog;
-mod deletion;
 mod history;
 mod projects;
 mod row_menu;
@@ -38,7 +36,6 @@ impl Plugin for ChatPlugin {
                 &self.0,
             ))
             .add_plugins(TranscriptPlugin);
-        delete_dialog::install(app);
         history::install(app);
         projects::install(app);
         row_menu::install(app);

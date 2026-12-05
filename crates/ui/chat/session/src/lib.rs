@@ -3,6 +3,7 @@ compile_error!("This application supports Windows x64 only");
 
 pub mod archive;
 mod cache;
+pub mod deletion;
 mod history;
 pub mod projects;
 mod record_editor;
@@ -18,11 +19,11 @@ use std::{path::Path, path::PathBuf};
 
 pub use history::History;
 pub use projects::Projects;
-pub use record_editor::{NameRequest, RecordEditor, editor_open};
-pub use records::Records;
-pub use selection::{
-    Chat, ChatState, archive as archive_session, forget, open, prepare, rename, reset, submit,
+pub use record_editor::{
+    DeleteRequest, NameRequest, ProjectRemoved, RecordEditor, RecordTarget, editor_open,
 };
+pub use records::Records;
+pub use selection::{Chat, ChatState, archive as archive_session, open, prepare, rename, submit};
 pub use titles::NamingRequests;
 pub use view::{DraftView, ReadingPosition, ReadingView};
 
@@ -45,6 +46,7 @@ impl Plugin for SessionDirectoryPlugin {
             .init_resource::<Chat>()
             .init_resource::<view::SessionViews>()
             .init_resource::<NamingRequests>()
+            .add_message::<ProjectRemoved>()
             .add_systems(PostStartup, selection::restore_feedback)
             .add_systems(
                 Update,

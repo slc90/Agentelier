@@ -18,3 +18,15 @@ pub enum NameRequest {
     RenameProject(ProjectId),
     RenameSession(SessionId),
 }
+
+#[derive(Clone, Copy)]
+pub enum RecordTarget {
+    Project(ProjectId),
+    Session(SessionId),
+}
+
+#[derive(Message)]
+pub struct DeleteRequest(pub RecordTarget);
+
+#[derive(Message)]
+pub struct ProjectRemoved(pub ProjectId);

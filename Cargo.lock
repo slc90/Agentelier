@@ -198,6 +198,7 @@ dependencies = [
  "agentelier_ui_config",
  "agentelier_ui_login",
  "agentelier_ui_model_controls",
+ "agentelier_ui_navigation_delete_confirmation",
  "agentelier_ui_navigation_naming",
  "agentelier_ui_runtime",
  "agentelier_ui_settings",
@@ -326,6 +327,22 @@ dependencies = [
  "agentelier_ui_runtime",
  "bevy",
  "bevy_widgetry",
+]
+
+[[package]]
+name = "agentelier_ui_navigation_delete_confirmation"
+version = "0.1.0"
+dependencies = [
+ "agentelier_bridge_connection",
+ "agentelier_ui_agent_host",
+ "agentelier_ui_chat_session",
+ "agentelier_ui_runtime",
+ "agentelier_ui_shell",
+ "bevy",
+ "bevy_widgetry",
+ "schemars",
+ "serde",
+ "tracing",
 ]
 
 [[package]]

@@ -1,8 +1,9 @@
-use crate::{deletion, row_menu::Target};
 use agentelier_ui_agent_host::AgentHost;
-use agentelier_ui_chat_session::History;
 use agentelier_ui_chat_session::{Chat, RecordEditor, editor_open};
-use agentelier_ui_runtime::window::{FinishWindowClosing, WindowClosePhase, modal};
+use agentelier_ui_chat_session::{DeleteRequest, History, RecordTarget as Target, deletion};
+use agentelier_ui_runtime::window::{
+    FinishWindowClosing, WindowClosePhase, WindowClosingPlugin, modal,
+};
 use agentelier_ui_shell::destructive_button_colors;
 use agentelier_ui_shell::flat_button::{flat_button, label};
 use bevy::{
@@ -19,9 +20,6 @@ use bevy_widgetry::{
     window::{WidgetryWindowInitialFocus, widgetry_window_target},
 };
 
-#[cfg(feature = "brp")]
-mod brp;
-
 #[derive(Component, Clone, Copy)]
 pub(super) struct DeleteDialog(Target);
 
@@ -29,14 +27,25 @@ pub(super) struct DeleteDialog(Target);
 struct Feedback;
 
 pub(super) fn install(app: &mut App) {
-    app.add_systems(
-        Last,
-        native_close
-            .after(CursorSystems::Update)
-            .before(FinishWindowClosing),
-    );
-    #[cfg(feature = "brp")]
-    brp::install(app);
+    if !app.is_plugin_added::<WindowClosingPlugin>() {
+        app.add_plugins(WindowClosingPlugin);
+    }
+    app.add_message::<DeleteRequest>()
+        .add_systems(Update, open_requested)
+        .add_systems(
+            Last,
+            native_close
+                .after(CursorSystems::Update)
+                .before(FinishWindowClosing),
+        );
+}
+
+fn open_requested(mut requests: MessageReader<DeleteRequest>, mut commands: Commands) {
+    for &DeleteRequest(target) in requests.read() {
+        commands.queue(move |world: &mut World| {
+            from_sidebar(world, target);
+        });
+    }
 }
 
 pub(super) fn from_sidebar(world: &mut World, target: Target) -> bool {
@@ -137,7 +146,7 @@ fn active(world: &mut World) -> Option<(Entity, DeleteDialog)> {
         .map(|(root, target)| (root, *target))
 }
 
-fn cancel(world: &mut World) -> bool {
+pub(super) fn cancel(world: &mut World) -> bool {
     let Some((root, target)) = active(world) else {
         return false;
     };
@@ -149,7 +158,7 @@ fn cancel(world: &mut World) -> bool {
     true
 }
 
-fn confirm(world: &mut World) -> bool {
+pub(super) fn confirm(world: &mut World) -> bool {
     let Some((root, target)) = active(world) else {
         return false;
     };

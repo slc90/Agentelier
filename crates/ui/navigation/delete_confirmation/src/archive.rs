@@ -11,7 +11,11 @@ fn open_confirmation(mut requests: MessageReader<ArchiveDeleteRequested>, mut co
             let result = bevy_widgetry::window::widgetry_window_target(world, window)
                 .ok_or_else(|| "归档管理窗口已关闭。".to_owned())
                 .and_then(|parent| {
-                    crate::delete_dialog::open(world, crate::row_menu::Target::Session(id), parent)
+                    crate::dialog::open(
+                        world,
+                        agentelier_ui_chat_session::RecordTarget::Session(id),
+                        parent,
+                    )
                 });
             world.write_message(ArchiveResult { window, id, result });
         });

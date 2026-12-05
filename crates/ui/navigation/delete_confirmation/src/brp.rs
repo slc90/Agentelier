@@ -1,5 +1,6 @@
-use super::{DeleteDialog, Target, cancel, confirm, from_sidebar};
+use crate::dialog::{DeleteDialog, cancel, confirm, from_sidebar};
 use agentelier_bridge_connection::{ProjectId, SessionId};
+use agentelier_ui_chat_session::RecordTarget as Target;
 use agentelier_ui_runtime::brp::{
     BrpEntity, BrpRegistrationPlugin, Request, register_close_button, register_method,
     track_named_entities,

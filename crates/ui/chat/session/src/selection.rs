@@ -145,7 +145,7 @@ fn show_draft(
     view::restore(world, field, SessionView::default());
 }
 
-pub fn reset(world: &mut World) {
+pub(crate) fn reset(world: &mut World) {
     let draft = *world.resource::<DraftView>();
     let field =
         (draft.editor)(world).unwrap_or_else(|| panic!("Missing composer while resetting chat"));
@@ -291,7 +291,7 @@ fn restore_results(world: &World, session: &mut Arc<Session>) {
     }
 }
 
-pub fn forget(world: &mut World, id: SessionId) {
+pub(crate) fn forget(world: &mut World, id: SessionId) {
     world.resource_mut::<Chat>().cache.remove(id);
     world.resource_mut::<History>().remove(id);
     world.resource_mut::<SessionViews>().take(id);

@@ -13,6 +13,7 @@ brp = [
   "agentelier_ui_chat/brp",
   "agentelier_ui_config/brp",
   "agentelier_ui_login/brp",
+  "agentelier_ui_navigation_delete_confirmation/brp",
   "agentelier_ui_navigation_naming/brp",
   "agentelier_ui_runtime/brp",
   "agentelier_ui_settings/brp",
@@ -28,6 +29,7 @@ dev = [
 ]
 
 [dependencies]
+agentelier_ui_navigation_delete_confirmation = { path = "../navigation/delete_confirmation" }
 agentelier_ui_navigation_naming = { path = "../navigation/naming" }
 agentelier_ui_config = { path = "../config" }
 agentelier_ui_agent_host = { path = "../agent_host" }

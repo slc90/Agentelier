@@ -17,11 +17,7 @@ use bevy::{
 };
 use bevy_widgetry::{scene::WidgetrySceneCommandsExt, text::WidgetryText};
 
-#[derive(Clone, Copy)]
-pub(super) enum Target {
-    Project(ProjectId),
-    Session(SessionId),
-}
+pub(super) use agentelier_ui_chat_session::RecordTarget as Target;
 
 #[derive(Clone, Copy, Component)]
 enum Control {
@@ -159,7 +155,7 @@ fn activate(event: On<Activate>, controls: Query<&Control>, mut commands: Comman
             agentelier_ui_chat_session::archive_session(world, id);
         }
         Control::Delete(target) => {
-            crate::delete_dialog::from_sidebar(world, target);
+            world.write_message(agentelier_ui_chat_session::DeleteRequest(target));
         }
         Control::Directory(id) => {
             directory::open(world, id);

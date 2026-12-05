@@ -11,7 +11,6 @@ use bevy_widgetry::{
 use bevy_widgetry_asset::BuiltinIcon;
 use std::collections::HashSet;
 
-mod archive_list;
 pub(super) mod indicator;
 
 pub(super) const SIDEBAR_LEVEL_INDENT: f32 = 12.0;
@@ -29,10 +28,6 @@ pub(super) enum Group {
 pub(super) struct CollapsedGroups(HashSet<Group>);
 
 impl CollapsedGroups {
-    pub(super) fn forget_project(&mut self, id: ProjectId) {
-        self.0.remove(&Group::Project(id));
-    }
-
     pub(super) fn expanded(&self, group: Group) -> bool {
         !self.0.contains(&group)
     }
@@ -51,9 +46,11 @@ pub(super) fn install(app: &mut App) {
     #[cfg(feature = "brp")]
     app.add_observer(register_entry);
     indicator::install(app);
-    archive_list::install(app);
     app.init_resource::<CollapsedGroups>()
-        .add_systems(Update, (populate, highlight).chain())
+        .add_systems(
+            Update,
+            (forget_removed_project, populate, highlight).chain(),
+        )
         .add_systems(PostUpdate, sync_groups.before(bevy::ui::UiSystems::Layout));
 }
 
@@ -257,4 +254,15 @@ fn open_clicked(event: On<Activate>, entries: Query<&Entry>, mut commands: Comma
     commands.queue(move |world: &mut World| {
         open(world, id);
     });
+}
+
+fn forget_removed_project(
+    mut removed: MessageReader<agentelier_ui_chat_session::ProjectRemoved>,
+    mut collapsed: ResMut<CollapsedGroups>,
+) {
+    for &agentelier_ui_chat_session::ProjectRemoved(id) in removed.read() {
+        if collapsed.0.contains(&Group::Project(id)) {
+            collapsed.0.remove(&Group::Project(id));
+        }
+    }
 }

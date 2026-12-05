@@ -1,11 +1,12 @@
-use crate::history;
+use crate::{
+    Chat, ChatState, History, NamingRequests, ProjectRemoved, Records,
+    selection::{forget, reset},
+};
 use agentelier_bridge_connection::{ProjectId, SessionId};
 use agentelier_ui_chat_activity::ChatActivity;
-use agentelier_ui_chat_session::{Chat, ChatState, NamingRequests, forget, reset};
-use agentelier_ui_chat_session::{History, Records};
 use bevy::prelude::*;
 
-pub(super) fn check(world: &World, id: SessionId) -> Result<(), String> {
+pub fn check(world: &World, id: SessionId) -> Result<(), String> {
     if world.resource::<ChatActivity>().contains(id) {
         return Err("请先停止该会话的回复，再删除。".into());
     }
@@ -20,7 +21,7 @@ pub(super) fn check(world: &World, id: SessionId) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn delete(world: &mut World, id: SessionId) -> Result<(), String> {
+pub fn delete(world: &mut World, id: SessionId) -> Result<(), String> {
     check(world, id)?;
     remove_session(world, id)
 }
@@ -52,7 +53,7 @@ fn remove_session(world: &mut World, id: SessionId) -> Result<(), String> {
 }
 
 fn project_members(world: &World, id: ProjectId) -> Result<Vec<SessionId>, String> {
-    if agentelier_ui_chat_session::projects::get(world, id).is_none() {
+    if crate::projects::get(world, id).is_none() {
         return Err("找不到要删除的项目。".into());
     }
     let listing = world
@@ -85,16 +86,16 @@ fn project_members(world: &World, id: ProjectId) -> Result<Vec<SessionId>, Strin
     Ok(members)
 }
 
-pub(super) fn check_project(world: &World, id: ProjectId) -> Result<(), String> {
+pub fn check_project(world: &World, id: ProjectId) -> Result<(), String> {
     project_members(world, id).map(drop)
 }
 
-pub(super) fn delete_project(world: &mut World, id: ProjectId) -> Result<(), String> {
+pub fn delete_project(world: &mut World, id: ProjectId) -> Result<(), String> {
     let members = project_members(world, id)?;
     for member in members {
         remove_session(world, member)?;
     }
-    if let Err(reason) = agentelier_ui_chat_session::projects::delete(world, id) {
+    if let Err(reason) = crate::projects::delete(world, id) {
         tracing::error!(project = %id, error = %reason, "删除项目记录失败");
         return Err(format!("无法删除项目记录：{reason}"));
     }
@@ -102,9 +103,7 @@ pub(super) fn delete_project(world: &mut World, id: ProjectId) -> Result<(), Str
     {
         reset(world);
     }
-    world
-        .resource_mut::<history::CollapsedGroups>()
-        .forget_project(id);
+    world.write_message(ProjectRemoved(id));
     tracing::info!(project = %id, "已删除项目及其全部会话");
     Ok(())
 }
