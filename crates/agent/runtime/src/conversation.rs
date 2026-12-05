@@ -1,6 +1,7 @@
 use crate::{
     account::Agent,
     context::{ContextUsage, EffectiveContext},
+    models::ModelCapacity,
     sessions::{
         self, MessageId, Reply, ReplyStatus, ResponseResult, SendRestriction, Session, SessionId,
         SessionStore, TurnId, UserMessage,
@@ -75,14 +76,24 @@ struct SessionRuntime {
     operation_id: u64,
     stop: CancellationToken,
     queue: VecDeque<UserMessage>,
-    phase: RequestPhase,
+    phase: ContextPhase,
+    current_tokens: Option<u64>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RequestPhase {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextPhase {
+    Idle,
     Preparing,
     Compacting,
     Responding,
+}
+
+pub struct ContextStatus {
+    pub model: String,
+    pub capacity: Option<ModelCapacity>,
+    pub current_tokens: Option<u64>,
+    pub phase: ContextPhase,
+    pub send_restriction: Option<SendRestriction>,
 }
 
 impl SessionRuntime {
@@ -137,7 +148,8 @@ impl SessionManager {
                     operation_id,
                     stop: CancellationToken::new(),
                     queue: VecDeque::from([user]),
-                    phase: RequestPhase::Preparing,
+                    phase: ContextPhase::Preparing,
+                    current_tokens: None,
                 });
                 Ok(())
             }
@@ -184,15 +196,30 @@ impl SessionManager {
         if runtime.stop.is_cancelled() {
             return false;
         }
-        runtime.phase = RequestPhase::Compacting;
+        runtime.phase = ContextPhase::Compacting;
         true
     }
 
-    fn set_phase(&self, id: SessionId, phase: RequestPhase) {
+    fn set_phase(&self, id: SessionId, phase: ContextPhase) {
         self.sessions()
             .get_mut(&id)
             .unwrap_or_else(|| panic!("Active session {id} disappeared"))
             .phase = phase;
+    }
+
+    fn update_usage(&self, id: SessionId, current_tokens: u64) {
+        self.sessions()
+            .get_mut(&id)
+            .unwrap_or_else(|| panic!("Active session {id} disappeared"))
+            .current_tokens = Some(current_tokens);
+    }
+
+    pub(crate) fn context_state(&self, id: SessionId) -> (ContextPhase, Option<u64>) {
+        self.sessions()
+            .get(&id)
+            .map_or((ContextPhase::Idle, None), |runtime| {
+                (runtime.phase, runtime.current_tokens)
+            })
     }
 
     fn prepare(&self, id: SessionId, context: &EffectiveContext) -> PreparedRequest {
@@ -200,10 +227,12 @@ impl SessionManager {
         let runtime = sessions
             .get_mut(&id)
             .unwrap_or_else(|| panic!("Active session {id} disappeared"));
-        runtime.phase = RequestPhase::Preparing;
+        runtime.phase = ContextPhase::Preparing;
         let queue = &runtime.queue;
+        let usage = context.measure(queue);
+        runtime.current_tokens = Some(usage.current);
         PreparedRequest {
-            usage: context.measure(queue),
+            usage,
             messages: queue.iter().map(|user| user.id).collect(),
         }
     }
@@ -228,7 +257,7 @@ impl SessionManager {
     pub(crate) fn stop(&self, id: SessionId) -> bool {
         let sessions = self.sessions();
         if let Some(runtime) = sessions.get(&id)
-            && runtime.phase != RequestPhase::Compacting
+            && runtime.phase != ContextPhase::Compacting
             && !runtime.stop.is_cancelled()
         {
             runtime.stop.cancel();
@@ -310,7 +339,7 @@ impl SessionManager {
                         tracing::error!(session = %id, %turn, %compaction, %error,
                             before_tokens = before, "会话上下文压缩失败");
                         let reason = format!("上下文压缩失败：{error}");
-                        self.set_phase(id, RequestPhase::Preparing);
+                        self.set_phase(id, ContextPhase::Preparing);
                         deliver(ChatEvent::CompactionFinished {
                             session: id,
                             turn,
@@ -330,9 +359,10 @@ impl SessionManager {
                     restriction,
                 );
                 context = replacement;
+                self.update_usage(id, after);
                 tracing::info!(session = %id, %turn, %compaction, before_tokens = before,
                     after_tokens = after, ?restriction, "会话上下文压缩完成");
-                self.set_phase(id, RequestPhase::Preparing);
+                self.set_phase(id, ContextPhase::Preparing);
                 deliver(ChatEvent::CompactionFinished {
                     session: id,
                     turn,
@@ -368,6 +398,7 @@ impl SessionManager {
                     .unwrap_or_else(|| panic!("Session {id} accepted users without a turn"))
                     .messages;
                 context.append(&accepted[accepted.len() - count..]);
+                self.update_usage(id, context.measure([]).current);
                 deliver(ChatEvent::Accepted {
                     session: Arc::clone(&session),
                     messages: prepared.messages,
@@ -379,7 +410,7 @@ impl SessionManager {
                 break self.end(id, ReplyStatus::Stopped);
             }
             let response = MessageId::new_v4();
-            self.set_phase(id, RequestPhase::Responding);
+            self.set_phase(id, ContextPhase::Responding);
             deliver(ChatEvent::ResponseStarted {
                 session: id,
                 turn,
@@ -432,6 +463,7 @@ impl SessionManager {
                 .and_then(|turn| turn.last_reply())
                 .unwrap_or_else(|| panic!("Session {id} lost recorded reply {response}"));
             context.record_reply(reply);
+            self.update_usage(id, context.measure([]).current);
             deliver(ChatEvent::ResponseRecorded {
                 session: Arc::clone(&session),
                 response,

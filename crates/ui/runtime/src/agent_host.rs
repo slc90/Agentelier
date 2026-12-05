@@ -131,6 +131,18 @@ impl AgentHost {
         matches!(self.lifecycle, Lifecycle::Running) && self.connection().stop_reply(id)
     }
 
+    #[cfg(feature = "brp")]
+    pub fn session_context(
+        &self,
+        store: &SessionStore,
+        id: SessionId,
+    ) -> std::io::Result<Option<agentelier_bridge_connection::ContextStatus>> {
+        match &self.connection {
+            Some(connection) => connection.session_context(store, id),
+            None => Ok(None),
+        }
+    }
+
     pub fn name_session(
         &self,
         session_id: SessionId,

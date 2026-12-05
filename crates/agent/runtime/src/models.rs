@@ -12,10 +12,10 @@ pub struct Model {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ModelCapacity {
-    pub(crate) window: u64,
-    pub(crate) effective: u64,
-    pub(crate) auto_compact: u64,
+pub struct ModelCapacity {
+    pub window: u64,
+    pub effective: u64,
+    pub auto_compact: u64,
 }
 
 #[derive(Deserialize)]
@@ -149,6 +149,13 @@ struct Directory {
 
 impl Agent {
     pub(crate) fn model_capacity(&self, id: &str) -> ModelCapacity {
+        self.find_model_capacity(id).unwrap_or_else(|| {
+            tracing::error!(model = id, "已选模型未出现在模型目录中");
+            panic!("Model catalog has no context capacity for {id}");
+        })
+    }
+
+    pub(crate) fn find_model_capacity(&self, id: &str) -> Option<ModelCapacity> {
         let catalog = self
             .model_catalog
             .lock()
@@ -157,10 +164,6 @@ impl Agent {
             .iter()
             .find(|model| model.id == id)
             .map(|model| model.capacity)
-            .unwrap_or_else(|| {
-                tracing::error!(model = id, "已选模型未出现在模型目录中");
-                panic!("Model catalog has no context capacity for {id}");
-            })
     }
 
     pub(crate) async fn load_models(&self) -> Result<Vec<Model>, String> {

@@ -17,7 +17,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
-pub use crate::conversation::{ChatEvent, SessionTarget};
+pub use crate::conversation::{ChatEvent, ContextPhase, ContextStatus, SessionTarget};
 
 pub enum WorkerCommand {
     SubmitChat {
@@ -188,6 +188,25 @@ impl Worker {
 
     pub fn stop_reply(&self, id: SessionId) -> bool {
         self.shared.sessions.stop(id)
+    }
+
+    pub fn session_context(
+        &self,
+        store: &SessionStore,
+        id: SessionId,
+    ) -> io::Result<Option<ContextStatus>> {
+        let Some((model, send_restriction)) = store.context_metadata(id)? else {
+            return Ok(None);
+        };
+        let capacity = self.shared.agent.find_model_capacity(&model);
+        let (phase, current_tokens) = self.shared.sessions.context_state(id);
+        Ok(Some(ContextStatus {
+            model,
+            capacity,
+            current_tokens,
+            phase,
+            send_restriction,
+        }))
     }
 
     pub fn cancel_login(&self, operation_id: u64) -> bool {

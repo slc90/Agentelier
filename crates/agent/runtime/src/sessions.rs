@@ -227,6 +227,21 @@ impl SessionStore {
         self.load_unlocked(id)
     }
 
+    pub(crate) fn context_metadata(
+        &self,
+        id: SessionId,
+    ) -> io::Result<Option<(String, Option<SendRestriction>)>> {
+        let _guard = self.lock();
+        let session = match self.read_base(id) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            result => result?,
+        };
+        Ok(Some((
+            session.selection.model,
+            self.read_send_restriction(id)?,
+        )))
+    }
+
     fn lock(&self) -> MutexGuard<'_, ()> {
         self.operations
             .lock()

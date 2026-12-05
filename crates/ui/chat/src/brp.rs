@@ -1,5 +1,5 @@
 use crate::{Chat, composer_entity, prepare, submit};
-use agentelier_bridge_connection::{ProjectId, ReplyStatus};
+use agentelier_bridge_connection::{ContextPhase, ProjectId, ReplyStatus, SendRestriction};
 use agentelier_ui_runtime::brp::{
     BrpError, Request, SelectionView, register_method, track_named_entities,
 };
@@ -68,6 +68,12 @@ pub(super) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "chat_session_context",
+        "Read model limits, current token usage, execution phase and send restriction for a session UUID.",
+        context,
+    );
+    register_method(
+        app,
         "chat_session_cache",
         "List the cached full session IDs from most recently opened to least recently opened.",
         |In(params): Request, chat: Res<Chat>| {
@@ -85,6 +91,45 @@ pub(super) fn install(app: &mut App) {
 struct SessionParams {
     #[schemars(with = "String")]
     id: agentelier_bridge_connection::SessionId,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ContextView {
+    model: String,
+    window_capacity: Option<u64>,
+    effective_capacity: Option<u64>,
+    auto_compact_threshold: Option<u64>,
+    current_tokens: Option<u64>,
+    phase: &'static str,
+    send_restriction: Option<&'static str>,
+}
+
+fn context(
+    In(params): Request<SessionParams>,
+    host: Res<agentelier_ui_runtime::AgentHost>,
+    records: Res<crate::Records>,
+) -> Result<Option<ContextView>, BrpError> {
+    let status = host
+        .session_context(&records.sessions, params?.id)
+        .map_err(BrpError::internal)?;
+    Ok(status.map(|status| ContextView {
+        model: status.model,
+        window_capacity: status.capacity.map(|capacity| capacity.window),
+        effective_capacity: status.capacity.map(|capacity| capacity.effective),
+        auto_compact_threshold: status.capacity.map(|capacity| capacity.auto_compact),
+        current_tokens: status.current_tokens,
+        phase: match status.phase {
+            ContextPhase::Idle => "idle",
+            ContextPhase::Preparing => "preparing",
+            ContextPhase::Compacting => "compacting",
+            ContextPhase::Responding => "responding",
+        },
+        send_restriction: status
+            .send_restriction
+            .map(|restriction| match restriction {
+                SendRestriction::ContextAtCapacity => "context_at_capacity",
+            }),
+    }))
 }
 
 #[derive(Serialize, JsonSchema)]

@@ -8,8 +8,8 @@ use std::path::Path;
 
 pub use agentelier_agent_runtime::projects::{Project, ProjectId, ProjectStore};
 pub use agentelier_agent_runtime::sessions::{
-    HistoryMessage, MessageId, NameSource, Reply, ReplyStatus, ResponseResult, Session, SessionId,
-    SessionStore, SessionSummary, Turn, TurnId, UserMessage,
+    HistoryMessage, MessageId, NameSource, Reply, ReplyStatus, ResponseResult, SendRestriction,
+    Session, SessionId, SessionStore, SessionSummary, Turn, TurnId, UserMessage,
 };
 pub use connection::Connection;
 
@@ -17,7 +17,10 @@ pub use agentelier_agent_codex_oauth::CredentialDirectoryError;
 pub use agentelier_agent_runtime::{
     account::{AccountState, AccountUnavailable, LoginError},
     models::{Model, ModelEdit, ModelSelection},
-    worker::{ChatEvent, SessionTarget, SubmitError, WorkerEvent as ConnectionEvent},
+    worker::{
+        ChatEvent, ContextPhase, ContextStatus, SessionTarget, SubmitError,
+        WorkerEvent as ConnectionEvent,
+    },
 };
 pub use agentelier_bridge_delivery::{DeliveryError, WakeFailed};
 

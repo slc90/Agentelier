@@ -1,6 +1,6 @@
 use crate::{
-    ChatEvent, ConnectionEvent, DeliveryError, MessageId, SessionId, SessionStore, SessionTarget,
-    SubmitError, UserMessage, WakeFailed,
+    ChatEvent, ConnectionEvent, ContextStatus, DeliveryError, MessageId, SessionId, SessionStore,
+    SessionTarget, SubmitError, UserMessage, WakeFailed,
 };
 use agentelier_agent_runtime::worker::{Worker, WorkerCommand};
 use agentelier_bridge_delivery::ResultQueue;
@@ -106,6 +106,14 @@ impl Connection {
 
     pub fn stop_reply(&self, id: SessionId) -> bool {
         self.worker().stop_reply(id)
+    }
+
+    pub fn session_context(
+        &self,
+        store: &SessionStore,
+        id: SessionId,
+    ) -> io::Result<Option<ContextStatus>> {
+        self.worker().session_context(store, id)
     }
 
     pub fn cancel_login(&self, operation_id: u64) -> bool {

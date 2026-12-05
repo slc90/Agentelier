@@ -43,6 +43,8 @@
 
 在 `chat` 作用域中，`transcript.scroll` 对应聊天滚动区。用 `agentelier/chat_reading_position` 读取布局后的垂直偏移、最大偏移（逻辑像素）及是否跟随底部。
 
+`agentelier/chat_session_context` 接收会话 `id`。它返回固定模型及上下文容量、执行阶段和持久发送限制。只有 Agent 已为当次执行恢复上下文时，`current_tokens` 才返回数值。查询无需切换到该会话。
+
 在设置窗口点击 `archives.manage` 打开归档管理。也可调用 `agentelier/settings_archive_open` 打开，再用 `agentelier/settings_archive_state` 查看当前筛选条件和可见会话。
 
 在 `settings.archive` 作用域点击 `session/<会话标识>/unarchive` 可取消该行归档。`agentelier/settings_archive_unarchive` 接受同一行的 `id`，写入错误显示在管理窗口的 `feedback` 中。
