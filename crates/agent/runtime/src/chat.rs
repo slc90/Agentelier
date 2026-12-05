@@ -1,11 +1,10 @@
 use crate::{
     account::{Agent, ModelSendError, OutputBoundary},
     service,
-    sessions::{HistoryMessage, ResponseResult, Session},
+    sessions::Session,
 };
 use reqwest::Response;
 use serde_json::{Value, json};
-use std::sync::Arc;
 
 pub(crate) struct Completion {
     pub(crate) items: Vec<Value>,
@@ -50,29 +49,22 @@ impl Completion {
         }
         let items = match output {
             Some(items) if !items.is_empty() => items.clone(),
-            _ if !text.is_empty() => vec![json!({"role":"assistant","content":text})],
+            _ if !text.is_empty() => vec![json!({
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": text, "annotations": []}],
+            })],
             _ => Vec::new(),
         };
         Ok(Self { items, end_turn })
     }
 }
 
-fn reply_payload(session: &Session, operation_id: u64) -> Value {
+fn reply_payload(session: &Session, input: &[Value], operation_id: u64) -> Value {
     let selected = &session.selection;
     let tier = if selected.fast { "priority" } else { "default" };
-    let mut input = Vec::new();
-    for entry in session.turns.iter().flat_map(|turn| &turn.messages) {
-        match entry {
-            HistoryMessage::User(user) => input.push(json!({"role":"user","content":user.text})),
-            HistoryMessage::Assistant(reply) => {
-                if let ResponseResult::Completed(items) = &reply.result {
-                    input.extend(items.iter().cloned());
-                }
-            }
-        }
-    }
     tracing::debug!(operation_id, session = %session.id, turn = session.turns.len(), directory = ?session.directory, model = selected.model,
-        effort = selected.effort, fast = selected.fast, service_tier = tier, "发送会话模型请求");
+        effort = selected.effort, fast = selected.fast, service_tier = tier, input_items = input.len(), "发送会话模型请求");
     json!({
         "model":selected.model, "reasoning":{"effort":selected.effort}, "service_tier":tier,
         "instructions":"", "input":input, "stream":true, "store":false,
@@ -84,12 +76,12 @@ impl Agent {
     pub(crate) async fn reply(
         &self,
         operation_id: u64,
-        session: Arc<Session>,
+        session: &Session,
+        input: &[Value],
         assistant: &mut String,
         report: impl FnMut(&str),
     ) -> Result<Completion, String> {
-        let payload = reply_payload(&session, operation_id);
-        drop(session);
+        let payload = reply_payload(session, input, operation_id);
         self.stream_response(&payload, assistant, report).await
     }
 

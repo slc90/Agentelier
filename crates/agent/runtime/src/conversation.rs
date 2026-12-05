@@ -1,5 +1,6 @@
 use crate::{
     account::Agent,
+    context::EffectiveContext,
     sessions::{
         self, MessageId, Reply, ReplyStatus, ResponseResult, Session, SessionId, SessionStore,
         TurnId, UserMessage,
@@ -177,6 +178,7 @@ impl SessionManager {
                 store.load(id),
             )),
         };
+        let mut context = EffectiveContext::restore(&session);
         let turn = store.start_turn(Arc::make_mut(&mut session));
         deliver(ChatEvent::TurnStarted {
             session: id,
@@ -185,8 +187,15 @@ impl SessionManager {
         });
         let (status, discarded) = loop {
             if !batch.is_empty() {
+                let count = batch.len();
                 let messages = batch.iter().map(|user| user.id).collect();
                 store.accept_users(Arc::make_mut(&mut session), turn, batch);
+                let accepted = &session
+                    .turns
+                    .last()
+                    .unwrap_or_else(|| panic!("Session {id} accepted users without a turn"))
+                    .messages;
+                context.append(&accepted[accepted.len() - count..]);
                 deliver(ChatEvent::Accepted {
                     session: Arc::clone(&session),
                     messages,
@@ -215,7 +224,7 @@ impl SessionManager {
                     return;
                 }
                 () = stop.cancelled() => Err(ResponseResult::Stopped),
-                result = agent.reply(operation_id, Arc::clone(&session), &mut text, |assistant| {
+                result = agent.reply(operation_id, &session, context.items(), &mut text, |assistant| {
                     deliver(ChatEvent::Progress { session: id, response, assistant: assistant.to_owned() });
                 }) => result.map_err(ResponseResult::Failed),
             };
@@ -246,6 +255,12 @@ impl SessionManager {
                     result,
                 },
             );
+            let reply = session
+                .turns
+                .last()
+                .and_then(|turn| turn.last_reply())
+                .unwrap_or_else(|| panic!("Session {id} lost recorded reply {response}"));
+            context.record_reply(reply);
             deliver(ChatEvent::ResponseRecorded {
                 session: Arc::clone(&session),
                 response,
