@@ -345,11 +345,17 @@ struct CompactionMotionView {
     compaction: String,
     action: &'static str,
     frame: Option<usize>,
+    scatter_frame: Option<usize>,
 }
 
 fn compaction_motion(
     In(params): Request,
     motions: MotionQuery,
+    children: Query<&Children>,
+    scatter: Query<
+        &agentelier_ui_shell::sprite_animation::SpriteAnimation,
+        With<crate::assistant::CompactionScatter>,
+    >,
 ) -> Result<Vec<CompactionMotionView>, BrpError> {
     params?;
     Ok(motions
@@ -368,6 +374,12 @@ fn compaction_motion(
                 compaction: target.id.to_string(),
                 action: motion.action()?,
                 frame: animation.frame(),
+                scatter_frame: children
+                    .get(entity)
+                    .ok()
+                    .and_then(|children| children.first())
+                    .and_then(|layer| scatter.get(*layer).ok())
+                    .and_then(agentelier_ui_shell::sprite_animation::SpriteAnimation::frame),
             })
         })
         .collect())

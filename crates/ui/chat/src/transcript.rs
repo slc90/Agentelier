@@ -371,7 +371,7 @@ fn compaction_bubble(message: &str, stage: Stage, target: CompactionTarget) -> i
         BackgroundColor(Color::srgb_u8(43, 43, 43))
         Children [
             Text({message.clone()}) WidgetryText--
-            @assistant::motion(stage, MotionTarget::Compaction(target))
+            @assistant::compaction_motion(stage, target)
         ]
     }
 }

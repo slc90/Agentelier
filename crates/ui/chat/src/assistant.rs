@@ -16,7 +16,7 @@ pub enum ReplyAction {
     Failure,
     Compacting,
     CompactionSuccess,
-    CompactionFailure,
+    CompactionScatter,
 }
 
 use ReplyAction as Motion;
@@ -62,6 +62,9 @@ pub(super) struct ReplyMotion {
     playing: Option<Motion>,
 }
 
+#[derive(Component)]
+pub(super) struct CompactionScatter;
+
 #[derive(SceneComponent, Clone, Default)]
 #[scene(AvatarProps)]
 struct AgentelierAvatar;
@@ -102,6 +105,22 @@ pub(super) fn motion(stage: Stage, target: MotionTarget) -> impl Scene {
     }
 }
 
+pub(super) fn compaction_motion(stage: Stage, target: CompactionTarget) -> impl Scene {
+    bsn! {
+        @motion(stage, MotionTarget::Compaction(target))
+        Children [
+            Name("ChatCompactionScatter")
+            Pickable::IGNORE
+            template(|_| Ok(CompactionScatter))
+            template(|_| Ok(SpriteAnimation::default()))
+            Node {
+                display: Display::None, position_type: PositionType::Absolute,
+                left: px(0), top: px(0), width: percent(100), height: percent(100)
+            }
+        ]
+    }
+}
+
 pub(super) fn install(app: &mut App) {
     app.init_resource::<ReplyAssets>()
         .add_systems(Update, sync.after(crate::transcript::show_progress))
@@ -112,13 +131,22 @@ pub(super) fn install(app: &mut App) {
 
 fn sync(
     assets: Res<ReplyAssets>,
-    mut replies: Query<(&mut ReplyMotion, &mut SpriteAnimation, &mut Node)>,
+    mut replies: Query<
+        (
+            &mut ReplyMotion,
+            &mut SpriteAnimation,
+            &mut Node,
+            Option<&Children>,
+        ),
+        Without<CompactionScatter>,
+    >,
+    mut scatter: Query<(&mut SpriteAnimation, &mut Node), With<CompactionScatter>>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
     if assets.clips.is_empty() {
         return;
     }
-    for (mut reply, mut player, mut node) in &mut replies {
+    for (mut reply, mut player, mut node, children) in &mut replies {
         let next = match (reply.stage, reply.playing) {
             (Stage::Hidden, Some(_)) => {
                 player.stop();
@@ -134,19 +162,27 @@ fn sync(
             )
             | (Stage::Speaking, Some(Motion::EnterSpeaking | Motion::Speaking))
             | (Stage::Settling, Some(Motion::Finish))
-            | (Stage::Failure, Some(Motion::Failure))
+            | (Stage::Failure | Stage::CompactionFailure, Some(Motion::Failure))
             | (Stage::Compacting, Some(Motion::Compacting))
-            | (Stage::CompactionSuccess, Some(Motion::CompactionSuccess))
-            | (Stage::CompactionFailure, Some(Motion::CompactionFailure)) => continue,
+            | (Stage::CompactionSuccess, Some(Motion::CompactionSuccess)) => continue,
             (Stage::Thinking { returning: false }, _) => Motion::EnterThinking,
             (Stage::Thinking { returning: true }, _) => Motion::ReturnThinking,
             (Stage::Speaking, _) => Motion::EnterSpeaking,
             (Stage::Settling, _) => Motion::Finish,
-            (Stage::Failure, _) => Motion::Failure,
+            (Stage::Failure | Stage::CompactionFailure, _) => Motion::Failure,
             (Stage::Compacting, _) => Motion::Compacting,
             (Stage::CompactionSuccess, _) => Motion::CompactionSuccess,
-            (Stage::CompactionFailure, _) => Motion::CompactionFailure,
         };
+        if reply.stage == Stage::CompactionFailure {
+            let layer = children
+                .and_then(|children| children.first())
+                .unwrap_or_else(|| panic!("Compaction animation is missing its scatter layer"));
+            let (mut effects, mut effects_node) = scatter
+                .get_mut(*layer)
+                .unwrap_or_else(|reason| panic!("Missing compaction scatter player: {reason}"));
+            effects.play(Arc::clone(&assets.clips[&Motion::CompactionScatter]));
+            effects_node.display = Display::Flex;
+        }
         player.play(Arc::clone(&assets.clips[&next]));
         reply.playing = Some(next);
         node.display = Display::Flex;
@@ -170,9 +206,8 @@ fn complete(
         }
         (Stage::Speaking, Some(Motion::EnterSpeaking)) => Motion::Speaking,
         (Stage::Settling, Some(Motion::Finish))
-        | (Stage::Failure, Some(Motion::Failure))
-        | (Stage::CompactionSuccess, Some(Motion::CompactionSuccess))
-        | (Stage::CompactionFailure, Some(Motion::CompactionFailure)) => {
+        | (Stage::Failure | Stage::CompactionFailure, Some(Motion::Failure))
+        | (Stage::CompactionSuccess, Some(Motion::CompactionSuccess)) => {
             player.stop();
             node.display = Display::None;
             reply.stage = Stage::Hidden;
@@ -198,10 +233,11 @@ impl ReplyMotion {
             Motion::Speaking => "speaking",
             Motion::ReturnThinking => "return_thinking",
             Motion::Finish => "finish",
+            Motion::Failure if self.stage == Stage::CompactionFailure => "compaction_failure",
             Motion::Failure => "failure",
             Motion::Compacting => "compacting",
             Motion::CompactionSuccess => "compaction_success",
-            Motion::CompactionFailure => "compaction_failure",
+            Motion::CompactionScatter => unreachable!("Scatter only plays on the effect layer"),
         })
     }
 }

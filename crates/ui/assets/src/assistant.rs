@@ -28,22 +28,7 @@ pub enum AssistantMotionKind {
     Failure,
     Compacting,
     CompactionSuccess,
-    CompactionFailure,
-}
-
-impl AssistantMotionKind {
-    const ALL: [Self; 10] = [
-        Self::EnterThinking,
-        Self::Thinking,
-        Self::EnterSpeaking,
-        Self::Speaking,
-        Self::ReturnThinking,
-        Self::Finish,
-        Self::Failure,
-        Self::Compacting,
-        Self::CompactionSuccess,
-        Self::CompactionFailure,
-    ];
+    CompactionScatter,
 }
 
 #[derive(Deserialize)]
@@ -55,7 +40,9 @@ pub struct AssistantMotion {
 
 impl AssistantAnimation {
     pub fn action(&self, kind: AssistantMotionKind) -> &AssistantMotion {
-        &self.actions[&kind]
+        self.actions
+            .get(&kind)
+            .unwrap_or_else(|| panic!("Assistant animation manifest is missing {kind:?}"))
     }
 
     pub fn frames(
@@ -76,15 +63,19 @@ impl AssistantAnimation {
             .checked_mul(self.rows)
             .filter(|&size| size > 0 && self.frame_size > 0 && self.fps > 0)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "无效的助手动画图集布局"))?;
-        for kind in AssistantMotionKind::ALL {
-            let valid = self.actions.get(&kind).is_some_and(|action| {
-                !action.frames.is_empty()
-                    && action
-                        .frames
-                        .iter()
-                        .all(|&(frame, ticks)| frame < cells as usize && ticks > 0)
-            });
-            if !valid {
+        if self.actions.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "助手动画描述没有动作",
+            ));
+        }
+        for (kind, action) in &self.actions {
+            if action.frames.is_empty()
+                || action
+                    .frames
+                    .iter()
+                    .any(|&(frame, ticks)| frame >= cells as usize || ticks == 0)
+            {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
                     format!("无效的助手动画动作 {kind:?}"),
@@ -127,20 +118,37 @@ pub(super) fn install(app: &mut App) {
     embedded_asset!(app, "assets/avatars/assistant.png");
     embedded_asset!(app, "assets/assistant/reply-motion.png");
     embedded_asset!(app, "assets/assistant/reply-motion.assistant-animation");
+    embedded_asset!(app, "assets/assistant/compaction-motion.png");
+    embedded_asset!(
+        app,
+        "assets/assistant/compaction-motion.assistant-animation"
+    );
 }
 
 pub fn assistant_avatar() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/avatars/assistant.png")).with_source("embedded")
 }
 
-pub fn assistant_atlas() -> AssetPath<'static> {
+pub fn assistant_reply_atlas() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/assistant/reply-motion.png"))
         .with_source("embedded")
 }
 
-pub fn assistant_motion() -> AssetPath<'static> {
+pub fn assistant_reply_motion() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!(
         "assets/assistant/reply-motion.assistant-animation"
+    ))
+    .with_source("embedded")
+}
+
+pub fn assistant_compaction_atlas() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/assistant/compaction-motion.png"))
+        .with_source("embedded")
+}
+
+pub fn assistant_compaction_motion() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!(
+        "assets/assistant/compaction-motion.assistant-animation"
     ))
     .with_source("embedded")
 }
