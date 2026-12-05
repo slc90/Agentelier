@@ -2,13 +2,12 @@
 compile_error!("This application supports Windows x64 only");
 
 mod background;
-mod circle_button;
 pub mod flat_button;
 mod main_window;
 mod workspace;
 
 use background::WindowBackground;
-use bevy::{asset::AssetPath, prelude::*};
+use bevy::prelude::*;
 
 pub use main_window::main_window;
 
@@ -17,7 +16,6 @@ pub struct ShellPlugin;
 impl Plugin for ShellPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(UiMaterialPlugin::<WindowBackground>::default());
-        circle_button::install(app);
         #[cfg(feature = "brp")]
         agentelier_ui_runtime::brp::track_named_entities(
             app,
@@ -30,9 +28,3 @@ impl Plugin for ShellPlugin {
         );
     }
 }
-
-pub fn circle_icon_button(path: AssetPath<'static>, size: u32) -> impl Scene {
-    circle_button::button(bsn_list! { @circle_button::icon(path, size) })
-}
-
-pub use circle_button::button as circle_button;

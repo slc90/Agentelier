@@ -22,19 +22,23 @@ const SKIP_TAB: i32 = -1;
 #[derive(Component)]
 struct CircleButton;
 
-pub(super) fn install(app: &mut App) {
-    if !app.is_plugin_added::<TabNavigationPlugin>() {
-        app.add_plugins(TabNavigationPlugin);
+pub struct CircleButtonPlugin;
+
+impl Plugin for CircleButtonPlugin {
+    fn build(&self, app: &mut App) {
+        if !app.is_plugin_added::<TabNavigationPlugin>() {
+            app.add_plugins(TabNavigationPlugin);
+        }
+        app.add_systems(
+            PostUpdate,
+            sync_focus
+                .after(UiSystems::Content)
+                .before(UiSystems::Layout),
+        );
     }
-    app.add_systems(
-        PostUpdate,
-        sync_focus
-            .after(UiSystems::Content)
-            .before(UiSystems::Layout),
-    );
 }
 
-pub fn button(children: impl SceneList + 'static) -> impl Scene {
+pub fn circle_button(children: impl SceneList + 'static) -> impl Scene {
     bsn! {
         @theme::secondary_button(children)
         template(|_| Ok(CircleButton))
@@ -48,7 +52,11 @@ pub fn button(children: impl SceneList + 'static) -> impl Scene {
     }
 }
 
-pub(super) fn icon(path: AssetPath<'static>, size: u32) -> impl Scene {
+pub fn circle_icon_button(path: AssetPath<'static>, size: u32) -> impl Scene {
+    circle_button(bsn_list! { @icon(path, size) })
+}
+
+fn icon(path: AssetPath<'static>, size: u32) -> impl Scene {
     bsn! {
         @WidgetryIcon {
             @path: path,

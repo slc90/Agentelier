@@ -1,6 +1,7 @@
 use crate::{main_window_visibility, system_tray, window_startup};
 use agentelier_ui_agent_host::AgentHostPlugin;
 use agentelier_ui_assets as assets;
+use agentelier_ui_circle_button::{CircleButtonPlugin, circle_button, circle_icon_button};
 use agentelier_ui_config::load_config;
 use agentelier_ui_login::{LoginUiPlugin, login_avatar, login_entry};
 use agentelier_ui_model_controls::ModelControlsPlugin;
@@ -10,7 +11,7 @@ use agentelier_ui_runtime::brp::{
 };
 use agentelier_ui_runtime::diagnostics;
 use agentelier_ui_settings::{OpenSettings, SettingsPlugin};
-use agentelier_ui_shell::{ShellPlugin, circle_button, circle_icon_button, main_window};
+use agentelier_ui_shell::{ShellPlugin, main_window};
 use bevy::log::LogPlugin;
 use bevy::ui_widgets::Activate;
 use bevy::window::{ExitCondition, PrimaryWindow};
@@ -131,6 +132,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         .add_plugins((
             agentelier_ui_theme::ThemePlugin,
             ShellPlugin,
+            CircleButtonPlugin,
             agentelier_ui_sprite_animation::SpriteAnimationPlugin,
             WidgetryWindowPlugin,
             AgentHostPlugin,

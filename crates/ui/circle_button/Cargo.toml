@@ -1,0 +1,17 @@
+[package]
+name = "agentelier_ui_circle_button"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[dependencies]
+agentelier_ui_runtime = { path = "../runtime" }
+agentelier_ui_theme = { path = "../theme" }
+bevy.workspace = true
+bevy_widgetry = { workspace = true, features = ["button"] }
+
+[lints]
+workspace = true
