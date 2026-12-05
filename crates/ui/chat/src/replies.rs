@@ -1,46 +1,20 @@
 use crate::{Chat, ChatState, Records};
 use agentelier_bridge_connection::{
-    ConnectionEvent, ReplyStatus, Session, SessionId, SessionStore, Turn,
+    ConnectionEvent, MessageId, Reply, ReplyStatus, ResponseResult, Session, SessionId, TurnId,
 };
 use agentelier_ui_runtime::{AgentHost, AgentMessage};
 use bevy::prelude::*;
-use std::{collections::HashMap, io, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 struct Active {
     assistant: String,
     operation: u64,
-    turn: usize,
-}
-
-pub(super) struct Finished {
-    turn: usize,
-    assistant: String,
-    status: ReplyStatus,
-}
-
-impl Finished {
-    pub(super) fn save(&self, store: &SessionStore, session: &mut Session) -> io::Result<()> {
-        store.finish_turn(session, self.turn, &self.assistant, &self.status)
-    }
-
-    fn persist(&self, id: SessionId, store: &SessionStore, mut chat: Mut<Chat>) -> io::Result<()> {
-        let selected = matches!(chat.state, ChatState::Open(open) if open == id);
-        if let Some(cached) = chat.bypass_change_detection().cache.get_mut(id) {
-            let result = self.save(store, Arc::make_mut(cached));
-            if selected {
-                chat.set_changed();
-            }
-            result
-        } else {
-            self.save(store, &mut store.load(id)?)
-        }
-    }
+    turn: TurnId,
 }
 
 #[derive(Resource, Default)]
 pub(super) struct Requests {
     active: HashMap<SessionId, Active>,
-    pub(super) unsaved: HashMap<SessionId, Finished>,
 }
 
 impl Requests {
@@ -48,56 +22,38 @@ impl Requests {
         self.active.get(&id).map(|active| active.operation)
     }
 
-    pub(super) fn active_turn(&self, id: SessionId) -> Option<usize> {
+    pub(super) fn active_turn(&self, id: SessionId) -> Option<TurnId> {
         self.active.get(&id).map(|active| active.turn)
     }
 
-    pub(super) fn progress(&self, id: SessionId, turn: usize) -> Option<&str> {
+    pub(super) fn progress(&self, id: SessionId, turn: TurnId) -> Option<&str> {
         self.active
             .get(&id)
             .filter(|active| active.turn == turn)
             .map(|active| active.assistant.as_str())
     }
 
+    #[cfg(feature = "brp")]
     pub(super) fn displayed<'a>(
         &'a self,
         id: SessionId,
-        index: usize,
-        turn: &'a Turn,
+        turn: &'a agentelier_bridge_connection::Turn,
     ) -> (&'a ReplyStatus, &'a str) {
-        if let Some(finished) = self
-            .unsaved
-            .get(&id)
-            .filter(|finished| finished.turn == index)
-        {
-            return (&finished.status, &finished.assistant);
-        }
         if turn.status == ReplyStatus::Pending {
-            return match self.progress(id, index) {
+            return match self.progress(id, turn.id) {
                 Some(progress) => (&turn.status, progress),
-                None => (&ReplyStatus::Interrupted, &turn.assistant),
+                None => (&ReplyStatus::Interrupted, ""),
             };
         }
-        (&turn.status, &turn.assistant)
+        (
+            &turn.status,
+            turn.last_reply().map_or("", |reply| &reply.text),
+        )
     }
 
     pub(super) fn contains(&self, id: SessionId) -> bool {
         self.active.contains_key(&id)
     }
-}
-
-pub(super) fn retry_save(world: &mut World, id: SessionId) -> io::Result<()> {
-    if world.resource::<Requests>().unsaved.contains_key(&id) {
-        world.resource_scope(|world, chat: Mut<Chat>| {
-            world.resource::<Requests>().unsaved[&id].persist(
-                id,
-                &world.resource::<Records>().sessions,
-                chat,
-            )
-        })?;
-        world.resource_mut::<Requests>().unsaved.remove(&id);
-    }
-    Ok(())
 }
 
 pub(super) fn start(world: &mut World, session: Arc<Session>) {
@@ -107,9 +63,9 @@ pub(super) fn start(world: &mut World, session: Arc<Session>) {
     let id = session.id;
     let turn = session
         .turns
-        .len()
-        .checked_sub(1)
-        .unwrap_or_else(|| panic!("Accepted session {id} has no turns"));
+        .last()
+        .unwrap_or_else(|| panic!("Accepted session has no turns"))
+        .id;
     match world.resource::<AgentHost>().reply(session) {
         Ok(operation) => {
             let previous = world.resource_mut::<Requests>().active.insert(
@@ -122,41 +78,50 @@ pub(super) fn start(world: &mut World, session: Arc<Session>) {
             );
             assert!(previous.is_none(), "Concurrent requests for session {id}");
         }
-        Err(reason) => {
-            let finished = Finished {
+        Err(reason) => world.resource_scope(|world, chat: Mut<Chat>| {
+            finish(
+                id,
                 turn,
-                assistant: String::new(),
-                status: ReplyStatus::Failed(reason.to_string()),
-            };
-            world.resource_scope(|world, mut requests: Mut<Requests>| {
-                world.resource_scope(|world, chat: Mut<Chat>| {
-                    finish(
-                        id,
-                        finished,
-                        &mut requests,
-                        &world.resource::<Records>().sessions,
-                        chat,
-                    );
-                });
-            });
-        }
+                String::new(),
+                ResponseResult::Failed(reason.to_string()),
+                &world.resource::<Records>().sessions,
+                chat,
+            );
+        }),
     }
 }
 
 fn finish(
     id: SessionId,
-    result: Finished,
-    requests: &mut Requests,
-    store: &SessionStore,
+    turn: TurnId,
+    text: String,
+    result: ResponseResult,
+    store: &agentelier_bridge_connection::SessionStore,
     mut chat: Mut<Chat>,
-) -> bool {
-    if let Err(reason) = result.persist(id, store, chat.reborrow()) {
-        tracing::error!(session = %id, error = %reason, "保存回复失败");
-        chat.feedback = format!("无法保存会话 {id} 的回复：{reason}");
-        requests.unsaved.insert(id, result);
-        return false;
+) {
+    let status = match &result {
+        ResponseResult::Completed(_) => ReplyStatus::Completed,
+        ResponseResult::Stopped => ReplyStatus::Stopped,
+        ResponseResult::Failed(reason) => ReplyStatus::Failed(reason.clone()),
+    };
+    let reply = Reply {
+        id: MessageId::new_v4(),
+        text,
+        result,
+    };
+    let selected = matches!(chat.state, ChatState::Open(open) if open == id);
+    if let Some(cached) = chat.bypass_change_detection().cache.get_mut(id) {
+        store.finish_turn(Arc::make_mut(cached), turn, reply, status);
+        if selected {
+            chat.set_changed();
+        }
+    } else {
+        let mut session = store.load(id).unwrap_or_else(|error| {
+            tracing::error!(session = %id, event = "response_recorded", %error, "加载执行会话失败");
+            panic!("Could not load running session {id}: {error}");
+        });
+        store.finish_turn(&mut session, turn, reply, status);
     }
-    true
 }
 
 pub(super) fn receive(
@@ -167,52 +132,45 @@ pub(super) fn receive(
     mut chat: ResMut<Chat>,
 ) {
     for event in events.read() {
-        if let ConnectionEvent::ChatProgress {
-            session_id,
-            operation_id,
-            assistant,
-        } = &event.0
-        {
-            if let Some(active) = requests.active.get_mut(session_id)
-                && active.operation == *operation_id
-            {
-                active.assistant.clone_from(assistant);
+        match &event.0 {
+            ConnectionEvent::ChatProgress {
+                session_id,
+                operation_id,
+                assistant,
+            } => {
+                if let Some(active) = requests.active.get_mut(session_id)
+                    && active.operation == *operation_id
+                {
+                    active.assistant.clone_from(assistant);
+                }
             }
-            continue;
-        }
-        let ConnectionEvent::ChatFinished {
-            session_id,
-            operation_id,
-            assistant,
-            status,
-        } = &event.0
-        else {
-            continue;
-        };
-        if requests.operation(*session_id) != Some(*operation_id) {
-            continue;
-        }
-        let active = requests
-            .active
-            .remove(session_id)
-            .unwrap_or_else(|| panic!("Matched operation {operation_id} disappeared"));
-        let background_completion = *status == ReplyStatus::Completed
-            && chat
-                .session()
-                .is_none_or(|session| session.id != *session_id);
-        let saved = finish(
-            *session_id,
-            Finished {
-                turn: active.turn,
-                assistant: assistant.clone(),
-                status: status.clone(),
-            },
-            &mut requests,
-            &records.sessions,
-            chat.reborrow(),
-        );
-        if saved && background_completion {
-            unread.mark(*session_id);
+            ConnectionEvent::ChatFinished {
+                session_id,
+                operation_id,
+                assistant,
+                result,
+            } if requests.operation(*session_id) == Some(*operation_id) => {
+                let active = requests
+                    .active
+                    .remove(session_id)
+                    .unwrap_or_else(|| panic!("Matched operation disappeared"));
+                finish(
+                    *session_id,
+                    active.turn,
+                    assistant.clone(),
+                    result.clone(),
+                    &records.sessions,
+                    chat.reborrow(),
+                );
+                if matches!(result, ResponseResult::Completed(_))
+                    && chat
+                        .session()
+                        .is_none_or(|session| session.id != *session_id)
+                {
+                    unread.mark(*session_id);
+                }
+            }
+            _ => {}
         }
     }
 }

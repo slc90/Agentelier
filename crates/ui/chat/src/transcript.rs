@@ -1,10 +1,11 @@
 use crate::{Chat, replies::Requests};
-use agentelier_bridge_connection::{ReplyStatus, SessionId};
+use agentelier_bridge_connection::{
+    HistoryMessage, ReplyStatus, ResponseResult, SessionId, TurnId,
+};
 use bevy::prelude::*;
 use bevy_widgetry::{
     scene::WidgetrySceneCommandsExt, scroll_area::WidgetryScrollArea, text::WidgetryText,
 };
-use std::borrow::Cow;
 
 #[derive(Component)]
 pub(super) struct Transcript;
@@ -12,17 +13,9 @@ pub(super) struct Transcript;
 pub(super) struct Feedback;
 
 #[derive(Component)]
-pub(super) struct LiveReply(SessionId, usize);
+pub(super) struct LiveReply(SessionId, TurnId);
 
 const WAITING: &str = "正在等待回复…";
-
-fn with_notice<'a>(assistant: &str, notice: &'a str) -> Cow<'a, str> {
-    if assistant.is_empty() {
-        Cow::Borrowed(notice)
-    } else {
-        Cow::Owned(format!("{assistant}\n{notice}"))
-    }
-}
 
 pub(super) fn show_progress(
     requests: Res<Requests>,
@@ -71,23 +64,51 @@ pub(super) fn render(
         }
         commands.entity(root).despawn_children();
         if let Some(session) = chat.session() {
-            for (index, turn) in session.turns.iter().enumerate() {
-                commands
-                    .spawn_scene_with_error_handler(bubble(&turn.user, true))
-                    .insert(ChildOf(root));
-                let (status, assistant) = requests.displayed(session.id, index, turn);
-                let answer = match status {
-                    ReplyStatus::Completed => Cow::Borrowed(assistant),
-                    ReplyStatus::Interrupted => with_notice(assistant, "回复已中断"),
-                    ReplyStatus::Stopped => with_notice(assistant, "回复已停止"),
-                    ReplyStatus::Failed(reason) => with_notice(assistant, reason),
-                    ReplyStatus::Pending if assistant.is_empty() => Cow::Borrowed(WAITING),
-                    ReplyStatus::Pending => Cow::Borrowed(assistant),
+            let mut has_later_user = false;
+            let mut entries = Vec::new();
+            for turn in session.turns.iter().rev() {
+                let notice = match &turn.status {
+                    ReplyStatus::Interrupted => Some("回复已中断"),
+                    ReplyStatus::Stopped => Some("回复已停止"),
+                    ReplyStatus::Failed(reason) => Some(reason.as_str()),
+                    _ => None,
                 };
-                let mut reply = commands.spawn_scene_with_error_handler(bubble(&answer, false));
-                reply.insert(ChildOf(root));
-                if *status == ReplyStatus::Pending {
-                    reply.insert(LiveReply(session.id, index));
+                if let Some(notice) = notice {
+                    entries.push((notice, false, None));
+                }
+                if let Some(assistant) = requests.progress(session.id, turn.id) {
+                    entries.push((
+                        if assistant.is_empty() {
+                            WAITING
+                        } else {
+                            assistant
+                        },
+                        false,
+                        Some(LiveReply(session.id, turn.id)),
+                    ));
+                }
+                for entry in turn.messages.iter().rev() {
+                    match entry {
+                        HistoryMessage::User(user) => {
+                            entries.push((&user.text, true, None));
+                            has_later_user = true;
+                        }
+                        HistoryMessage::Assistant(reply) => {
+                            if !reply.text.is_empty()
+                                && (!has_later_user
+                                    || matches!(reply.result, ResponseResult::Completed(_)))
+                            {
+                                entries.push((&reply.text, false, None));
+                            }
+                        }
+                    }
+                }
+            }
+            for (text, user, live) in entries.into_iter().rev() {
+                let mut row = commands.spawn_scene_with_error_handler(bubble(text, user));
+                row.insert(ChildOf(root));
+                if let Some(live) = live {
+                    row.insert(live);
                 }
             }
         }

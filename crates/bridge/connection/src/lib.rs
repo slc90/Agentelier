@@ -8,7 +8,8 @@ use std::path::Path;
 
 pub use agentelier_agent_runtime::projects::{Project, ProjectId, ProjectStore};
 pub use agentelier_agent_runtime::sessions::{
-    NameSource, ReplyStatus, Session, SessionId, SessionStore, SessionSummary, Turn,
+    HistoryMessage, MessageId, NameSource, Reply, ReplyStatus, ResponseResult, Session, SessionId,
+    SessionStore, SessionSummary, Turn, TurnId, UserMessage,
 };
 pub use connection::Connection;
 

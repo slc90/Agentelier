@@ -26,7 +26,11 @@ pub(super) fn start(world: &mut World, session: &Session) {
     match world.resource::<AgentHost>().name_session(
         id,
         session.selection.model.clone(),
-        first.user.clone(),
+        first
+            .first_user()
+            .unwrap_or_else(|| panic!("Missing first user message"))
+            .text
+            .clone(),
     ) {
         Ok(operation) => {
             let previous = world

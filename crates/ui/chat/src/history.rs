@@ -1,7 +1,4 @@
-use crate::{
-    Chat, Records, navigation_composer,
-    replies::{self, Requests},
-};
+use crate::{Chat, Records, navigation_composer, replies::Requests};
 use agentelier_bridge_connection::{ProjectId, Session, SessionId, SessionSummary};
 use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{
@@ -15,7 +12,6 @@ use bevy_widgetry::{
 use bevy_widgetry_asset::BuiltinIcon;
 use std::{
     collections::{HashMap, HashSet},
-    io,
     sync::Arc,
 };
 
@@ -418,10 +414,7 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
     if session.archived {
         return false;
     }
-    let feedback = restore_results(world, &mut session)
-        .err()
-        .map(|reason| format!("无法保存会话 {id} 的回复状态：{reason}"))
-        .unwrap_or_default();
+    restore_results(world, &mut session);
     remember_view(world, field);
     let view = world
         .resource_mut::<SessionViews>()
@@ -435,30 +428,22 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
         .unwrap_or_else(|error| panic!("Cannot restore chat draft: {error}"));
     let mut chat = world.resource_mut::<Chat>();
     chat.open(session);
-    chat.feedback = feedback;
+    chat.feedback.clear();
     world.resource_mut::<Unread>().0.remove(&id);
     true
 }
 
-fn restore_results(world: &mut World, session: &mut Arc<Session>) -> io::Result<()> {
+fn restore_results(world: &World, session: &mut Arc<Session>) {
     let id = session.id;
-    if let Some(result) = world.resource::<Requests>().unsaved.get(&id) {
-        result.save(
-            &world.resource::<Records>().sessions,
-            Arc::make_mut(session),
-        )?;
-        world.resource_mut::<Requests>().unsaved.remove(&id);
-    }
     let active = world.resource::<Requests>().active_turn(id);
-    if session.turns.iter().enumerate().any(|(index, turn)| {
-        turn.status == agentelier_bridge_connection::ReplyStatus::Pending && active != Some(index)
+    if session.turns.iter().any(|turn| {
+        turn.status == agentelier_bridge_connection::ReplyStatus::Pending && active != Some(turn.id)
     }) {
         world
             .resource::<Records>()
             .sessions
-            .interrupt_pending(Arc::make_mut(session), active)?;
+            .interrupt_pending(Arc::make_mut(session), active);
     }
-    Ok(())
 }
 
 pub(super) fn forget(world: &mut World, id: SessionId) {
@@ -518,8 +503,7 @@ pub(super) fn archive(world: &mut World, id: SessionId) -> bool {
         world.resource_mut::<Chat>().feedback = "请先停止该会话的回复，再归档。".into();
         return false;
     }
-    let result = replies::retry_save(world, id)
-        .and_then(|()| world.resource::<Records>().sessions.set_archived(id, true));
+    let result = world.resource::<Records>().sessions.set_archived(id, true);
     match result {
         Ok(session) => {
             record_saved(world, session);

@@ -1,4 +1,7 @@
-use super::{ReplyStatus, Session, SessionId, SessionName, SessionStore, Turn, removal};
+use super::{
+    HistoryMessage, Reply, ReplyStatus, Session, SessionId, SessionName, SessionStore, Turn,
+    TurnId, UserMessage, legacy, removal,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions},
@@ -11,6 +14,22 @@ use std::{
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Entry {
+    TurnStarted {
+        turn: TurnId,
+    },
+    UserAccepted {
+        turn: TurnId,
+        message: UserMessage,
+        updated_at: u64,
+    },
+    ResponseRecorded {
+        turn: TurnId,
+        reply: Reply,
+    },
+    TurnEnded {
+        turn: TurnId,
+        status: ReplyStatus,
+    },
     User {
         turn: usize,
         user: String,
@@ -31,39 +50,62 @@ pub(super) enum Entry {
 }
 
 impl Entry {
+    pub(super) fn execution_name(&self) -> &'static str {
+        match self {
+            Self::TurnStarted { .. } => "turn_started",
+            Self::UserAccepted { .. } => "user_accepted",
+            Self::ResponseRecorded { .. } => "response_recorded",
+            Self::TurnEnded { .. } => "turn_ended",
+            _ => unreachable!("Expected an execution event"),
+        }
+    }
+
     fn changes(&self, session: &Session) -> io::Result<bool> {
         match self {
-            Self::User { turn, user, .. } => {
-                if *turn == session.turns.len() {
-                    Ok(true)
-                } else if session
-                    .turns
-                    .get(*turn)
-                    .is_some_and(|item| &item.user == user)
+            Self::TurnStarted { turn } => {
+                if session.turns.iter().any(|existing| existing.id == *turn)
+                    || session
+                        .turns
+                        .last()
+                        .is_some_and(|last| last.status == ReplyStatus::Pending)
                 {
-                    Ok(false)
-                } else {
-                    Err(invalid(format!("用户消息与已有轮次 {turn} 冲突")))
+                    return Err(invalid(format!("无法启动轮次 {turn}")));
                 }
+                Ok(true)
             }
-            Self::Finished {
-                turn,
-                status,
-                assistant,
-            } => {
-                let target = session
+            Self::UserAccepted { turn, .. }
+            | Self::ResponseRecorded { turn, .. }
+            | Self::TurnEnded { turn, .. } => {
+                if !session
                     .turns
-                    .get(*turn)
-                    .ok_or_else(|| invalid(format!("找不到终态对应的轮次 {turn}")))?;
-                if status == &ReplyStatus::Pending {
-                    Err(invalid(format!("轮次 {turn} 的结束记录缺少终态")))
-                } else if target.status == ReplyStatus::Pending {
-                    Ok(true)
-                } else if &target.status == status && &target.assistant == assistant {
-                    Ok(false)
-                } else {
-                    Err(invalid(format!("轮次 {turn} 的终态与已保存的结果冲突")))
+                    .last()
+                    .is_some_and(|last| last.id == *turn && last.status == ReplyStatus::Pending)
+                {
+                    return Err(invalid(format!("找不到活动轮次 {turn}")));
                 }
+                if matches!(
+                    self,
+                    Self::TurnEnded {
+                        status: ReplyStatus::Pending,
+                        ..
+                    }
+                ) {
+                    return Err(invalid(format!("轮次 {turn} 的结束记录缺少终态")));
+                }
+                Ok(true)
+            }
+            Self::User { turn, .. } if *turn == session.turns.len() => Ok(true),
+            Self::Finished { turn, status, .. }
+                if *status != ReplyStatus::Pending
+                    && session
+                        .turns
+                        .get(*turn)
+                        .is_some_and(|target| target.status == ReplyStatus::Pending) =>
+            {
+                Ok(true)
+            }
+            Self::User { turn, .. } | Self::Finished { turn, .. } => {
+                Err(invalid(format!("旧版记录与已有轮次 {turn} 冲突")))
             }
             Self::Name { name } => Ok(session.name.as_ref() != Some(name)),
             Self::Archive { archived } => Ok(session.archived != *archived),
@@ -72,10 +114,34 @@ impl Entry {
 
     fn apply(self, session: &mut Session) {
         match self {
-            Self::User {
-                user, updated_at, ..
+            Self::TurnStarted { turn } => session.turns.push(Arc::new(Turn::start(turn))),
+            Self::UserAccepted {
+                message,
+                updated_at,
+                ..
             } => {
-                session.turns.push(Arc::new(Turn::pending(user)));
+                last_turn(session)
+                    .messages
+                    .push(HistoryMessage::User(message));
+                session.updated_at = updated_at;
+            }
+            Self::ResponseRecorded { reply, .. } => {
+                last_turn(session)
+                    .messages
+                    .push(HistoryMessage::Assistant(reply));
+            }
+            Self::TurnEnded { status, .. } => last_turn(session).status = status,
+            Self::User {
+                turn,
+                user,
+                updated_at,
+            } => {
+                session.turns.push(Arc::new(legacy::old_turn(
+                    turn,
+                    user,
+                    String::new(),
+                    ReplyStatus::Pending,
+                )));
                 session.updated_at = updated_at;
             }
             Self::Finished {
@@ -84,13 +150,24 @@ impl Entry {
                 assistant,
             } => {
                 let target = Arc::make_mut(&mut session.turns[turn]);
-                target.assistant = assistant;
+                if let Some(reply) = legacy::old_reply(turn, assistant, &status) {
+                    target.messages.push(HistoryMessage::Assistant(reply));
+                }
                 target.status = status;
             }
             Self::Name { name } => session.name = Some(name),
             Self::Archive { archived } => session.archived = archived,
         }
     }
+}
+
+fn last_turn(session: &mut Session) -> &mut Turn {
+    Arc::make_mut(
+        session
+            .turns
+            .last_mut()
+            .unwrap_or_else(|| panic!("Execution event has no turn")),
+    )
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {

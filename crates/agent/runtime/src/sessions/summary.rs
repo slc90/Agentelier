@@ -58,8 +58,6 @@ struct BaseSummary {
     #[serde(default)]
     archived: bool,
     updated_at: u64,
-    #[serde(rename = "turns", deserialize_with = "first_turn")]
-    _first: IgnoredAny,
 }
 
 #[derive(Deserialize)]
@@ -196,9 +194,10 @@ impl From<&Session> for SessionSummary {
         let name = session.name.clone().unwrap_or_else(|| {
             let first = session
                 .turns
-                .first()
+                .iter()
+                .find_map(|turn| turn.first_user())
                 .unwrap_or_else(|| panic!("Session {} has no turns", session.id));
-            SessionName::temporary(&first.user)
+            SessionName::temporary(&first.text)
         });
         Self {
             id: session.id,

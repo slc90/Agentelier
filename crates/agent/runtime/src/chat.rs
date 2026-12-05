@@ -1,7 +1,7 @@
 use crate::{
     account::{Agent, ModelSendError, OutputBoundary},
     service,
-    sessions::Session,
+    sessions::{HistoryMessage, ResponseResult, Session},
 };
 use reqwest::Response;
 use serde_json::{Value, json};
@@ -11,10 +11,14 @@ fn reply_payload(session: &Session, operation_id: u64) -> Value {
     let selected = &session.selection;
     let tier = if selected.fast { "priority" } else { "default" };
     let mut input = Vec::new();
-    for turn in &session.turns {
-        input.push(json!({"role":"user","content":turn.user}));
-        if !turn.assistant.is_empty() {
-            input.push(json!({"role":"assistant","content":turn.assistant}));
+    for entry in session.turns.iter().flat_map(|turn| &turn.messages) {
+        match entry {
+            HistoryMessage::User(user) => input.push(json!({"role":"user","content":user.text})),
+            HistoryMessage::Assistant(reply) => {
+                if let ResponseResult::Completed(items) = &reply.result {
+                    input.extend(items.iter().cloned());
+                }
+            }
         }
     }
     tracing::debug!(operation_id, session = %session.id, turn = session.turns.len(), directory = ?session.directory, model = selected.model,
@@ -22,6 +26,7 @@ fn reply_payload(session: &Session, operation_id: u64) -> Value {
     json!({
         "model":selected.model, "reasoning":{"effort":selected.effort}, "service_tier":tier,
         "instructions":"", "input":input, "stream":true, "store":false,
+        "include":["reasoning.encrypted_content"],
     })
 }
 
@@ -32,7 +37,7 @@ impl Agent {
         session: Arc<Session>,
         assistant: &mut String,
         report: impl FnMut(&str),
-    ) -> Result<(), String> {
+    ) -> Result<Vec<Value>, String> {
         let payload = reply_payload(&session, operation_id);
         drop(session);
         self.stream_response(&payload, assistant, report).await
@@ -64,7 +69,7 @@ impl Agent {
         payload: &Value,
         output: &mut String,
         mut report: impl FnMut(&str),
-    ) -> Result<(), String> {
+    ) -> Result<Vec<Value>, String> {
         let client = service::client()?;
         self.send_model_request(payload, async |body, credential, boundary| {
             let request = client
@@ -91,7 +96,7 @@ async fn read_reply(
     boundary: &mut OutputBoundary,
     text: &mut String,
     report: &mut impl FnMut(&str),
-) -> Result<(), ModelSendError<String>> {
+) -> Result<Vec<Value>, ModelSendError<String>> {
     let mut buffered = Vec::new();
     let mut data = String::new();
     while let Some(chunk) = response.chunk().await.map_err(service::transport_error)? {
@@ -103,8 +108,10 @@ async fn read_reply(
             let line = std::str::from_utf8(bytes.strip_suffix(b"\r").unwrap_or(bytes))
                 .map_err(|error| protocol(error.to_string()))?;
             if line.is_empty() && !data.is_empty() {
-                if handle_event(data.trim_end_matches('\n'), text, boundary, report)? {
-                    return Ok(());
+                if let Some(output) =
+                    handle_event(data.trim_end_matches('\n'), text, boundary, report)?
+                {
+                    return Ok(output);
                 }
                 data.clear();
             } else if let Some(value) = line.strip_prefix("data:") {
@@ -122,7 +129,7 @@ fn handle_event(
     text: &mut String,
     boundary: &mut OutputBoundary,
     report: &mut impl FnMut(&str),
-) -> Result<bool, ModelSendError<String>> {
+) -> Result<Option<Vec<Value>>, ModelSendError<String>> {
     if data == "[DONE]" {
         return Err(protocol("服务未返回模型完成事件"));
     }
@@ -162,7 +169,12 @@ fn handle_event(
             if text.is_empty() {
                 return Err(protocol("模型完成了请求，但未返回回复文本"));
             }
-            return Ok(true);
+            let output = value.pointer("/response/output").and_then(Value::as_array);
+            let items = output
+                .filter(|items| !items.is_empty())
+                .cloned()
+                .unwrap_or_else(|| vec![json!({"role":"assistant","content":text})]);
+            return Ok(Some(items));
         }
         Some("response.failed" | "response.incomplete" | "error") => {
             let reason = [
@@ -181,5 +193,5 @@ fn handle_event(
         }
         _ => (),
     }
-    Ok(false)
+    Ok(None)
 }

@@ -1,5 +1,5 @@
 use crate::account::{AccessCredential, AccessError, AccountState, Agent, LoginError};
-use crate::sessions::{ReplyStatus, Session, SessionId};
+use crate::sessions::{ResponseResult, Session, SessionId};
 use std::{
     collections::{HashMap, hash_map::Entry},
     fmt, io,
@@ -44,7 +44,7 @@ pub enum WorkerEvent {
         session_id: SessionId,
         operation_id: u64,
         assistant: String,
-        status: ReplyStatus,
+        result: ResponseResult,
     },
     SessionNamed {
         session_id: SessionId,
@@ -300,13 +300,13 @@ fn dispatch(
                     operation_id,
                     assistant: body.to_owned(),
                 });
-                let status = tokio::select! {
+                let result = tokio::select! {
                     biased;
                     () = shared.shutdown.cancelled() => return,
-                    () = signal.cancelled() => ReplyStatus::Stopped,
+                    () = signal.cancelled() => ResponseResult::Stopped,
                     result = shared.agent.reply(operation_id, session, &mut assistant, report) => match result {
-                        Ok(()) => ReplyStatus::Completed,
-                        Err(reason) => ReplyStatus::Failed(reason),
+                        Ok(items) => ResponseResult::Completed(items),
+                        Err(reason) => ResponseResult::Failed(reason),
                     },
                 };
                 shared.replies().remove(&operation_id);
@@ -318,7 +318,7 @@ fn dispatch(
                     session_id,
                     operation_id,
                     assistant,
-                    status,
+                    result,
                 });
             });
         }

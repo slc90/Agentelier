@@ -47,7 +47,6 @@ fn remove_session(world: &mut World, id: SessionId) -> Result<(), String> {
         show_draft(world, field, None, None);
     }
     history::forget(world, id);
-    world.resource_mut::<Requests>().unsaved.remove(&id);
     if cleanup.is_ok() {
         tracing::info!(session = %id, "已永久删除会话");
     }

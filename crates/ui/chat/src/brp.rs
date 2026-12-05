@@ -190,8 +190,8 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
     };
     let requests = world.resource::<crate::replies::Requests>();
     let last = session.and_then(|s| {
-        let (index, turn) = s.turns.iter().enumerate().next_back()?;
-        Some(requests.displayed(s.id, index, turn))
+        let turn = s.turns.last()?;
+        Some(requests.displayed(s.id, turn))
     });
     Ok(View {
         session: session.map(|session| session.id.to_string()),

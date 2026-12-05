@@ -5,7 +5,6 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
     io,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
@@ -27,6 +26,7 @@ pub struct Session {
     #[serde(default)]
     pub archived: bool,
     pub selection: ModelSelection,
+    #[serde(deserialize_with = "deserialize_turns")]
     pub turns: Vec<Arc<Turn>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<u64>,
@@ -63,12 +63,41 @@ impl SessionName {
     }
 }
 
+pub type TurnId = uuid::Uuid;
+pub type MessageId = uuid::Uuid;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(from = "StoredTurn")]
 pub struct Turn {
-    pub user: String,
-    pub assistant: String,
+    pub id: TurnId,
+    pub messages: Vec<HistoryMessage>,
     pub status: ReplyStatus,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "role", rename_all = "snake_case")]
+pub enum HistoryMessage {
+    User(UserMessage),
+    Assistant(Reply),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserMessage {
+    pub id: MessageId,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reply {
+    pub id: MessageId,
+    pub text: String,
+    pub result: ResponseResult,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ResponseResult {
+    Completed(Vec<serde_json::Value>),
+    Stopped,
+    Failed(String),
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -80,62 +109,41 @@ pub enum ReplyStatus {
     Interrupted,
 }
 
-#[derive(Deserialize)]
-#[serde(untagged, deny_unknown_fields)]
-enum StoredTurn {
-    Current {
-        user: String,
-        assistant: String,
-        status: ReplyStatus,
-    },
-    Legacy {
-        user: String,
-        reply: Option<Result<String, String>>,
-    },
-}
-
-impl From<StoredTurn> for Turn {
-    fn from(stored: StoredTurn) -> Self {
-        match stored {
-            StoredTurn::Current {
-                user,
-                assistant,
-                status,
-            } => Self {
-                user,
-                assistant,
-                status,
-            },
-            StoredTurn::Legacy { user, reply } => match reply {
-                Some(Ok(assistant)) => Self {
-                    user,
-                    assistant,
-                    status: ReplyStatus::Completed,
-                },
-                Some(Err(reason)) => Self {
-                    status: ReplyStatus::Failed(reason),
-                    ..Self::pending(user)
-                },
-                None => Self::pending(user),
-            },
-        }
-    }
-}
-
 impl Turn {
-    fn pending(user: String) -> Self {
+    fn start(id: TurnId) -> Self {
         Self {
-            user,
-            assistant: String::new(),
+            id,
+            messages: Vec::new(),
             status: ReplyStatus::Pending,
         }
     }
+
+    pub fn first_user(&self) -> Option<&UserMessage> {
+        self.messages.iter().find_map(|entry| match entry {
+            HistoryMessage::User(user) => Some(user),
+            HistoryMessage::Assistant(_) => None,
+        })
+    }
+
+    pub fn last_reply(&self) -> Option<&Reply> {
+        self.messages.iter().rev().find_map(|entry| match entry {
+            HistoryMessage::Assistant(reply) => Some(reply),
+            HistoryMessage::User(_) => None,
+        })
+    }
+}
+
+mod legacy;
+
+fn deserialize_turns<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> Result<Vec<Arc<Turn>>, D::Error> {
+    legacy::deserialize_turns(input)
 }
 
 pub struct SessionStore {
     files: RecordFiles,
-    // Serialize storage operations and retain the intended turn across an uncertain append.
-    unconfirmed_users: Mutex<HashMap<SessionId, usize>>,
+    operations: Mutex<()>,
 }
 
 pub struct SessionListing {
@@ -147,7 +155,7 @@ impl SessionStore {
     pub fn new(directory: PathBuf) -> Self {
         Self {
             files: RecordFiles(directory),
-            unconfirmed_users: Mutex::default(),
+            operations: Mutex::default(),
         }
     }
 
@@ -156,8 +164,8 @@ impl SessionStore {
         self.load_unlocked(id)
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<SessionId, usize>> {
-        self.unconfirmed_users
+    fn lock(&self) -> MutexGuard<'_, ()> {
+        self.operations
             .lock()
             .unwrap_or_else(|_| panic!("Session store lock was poisoned"))
     }
@@ -165,7 +173,7 @@ impl SessionStore {
     fn load_unlocked(&self, id: SessionId) -> io::Result<Session> {
         removal::recover(self, id)?;
         let mut session: Session = self.files.read(id)?;
-        if session.id != id || session.turns.is_empty() {
+        if session.id != id {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("无效的会话记录 {id}"),
@@ -198,12 +206,8 @@ impl SessionStore {
     }
 
     pub fn delete(&self, id: SessionId) -> io::Result<()> {
-        let mut pending = self.lock();
-        let result = removal::delete(self, id);
-        if result.is_ok() || matches!(self.files.path(id).try_exists(), Ok(false)) {
-            pending.remove(&id);
-        }
-        result
+        let _guard = self.lock();
+        removal::delete(self, id)
     }
 
     pub fn contains(&self, id: SessionId) -> io::Result<bool> {
@@ -226,95 +230,91 @@ impl SessionStore {
                 )
             })?;
         }
+        let mut session =
+            self.create_session(SessionId::new_v4(), project_id, directory, selection, &user);
+        self.accept_next(&mut session, user);
+        Ok(session)
+    }
+
+    fn create_session(
+        &self,
+        id: SessionId,
+        project_id: Option<ProjectId>,
+        directory: Option<PathBuf>,
+        selection: ModelSelection,
+        first_user: &str,
+    ) -> Session {
         let accepted_at = now();
         let session = Session {
-            id: SessionId::new_v4(),
+            id,
             project_id,
             directory,
             selection,
-            name: Some(SessionName::temporary(&user)),
+            name: Some(SessionName::temporary(first_user)),
             archived: false,
-            turns: vec![Arc::new(Turn::pending(user))],
+            turns: Vec::new(),
             created_at: Some(accepted_at),
             updated_at: accepted_at,
             log_bytes: 0,
         };
         let _guard = self.lock();
-        self.files.create(session.id, &session)?;
-        self.publish_summary(&session);
-        Ok(session)
+        expect_execution(id, "session_created", self.files.create(id, &session));
+        session
     }
 
-    pub fn accept_next(&self, session: &mut Session, user: String) -> io::Result<()> {
-        let mut pending = self.lock();
-        let turn = pending
-            .get(&session.id)
-            .copied()
-            .unwrap_or(session.turns.len());
-        self.interrupt_unlocked(session, Some(turn))?;
-        let result = self.commit_entry(
+    pub fn accept_next(&self, session: &mut Session, user: String) {
+        let _guard = self.lock();
+        self.interrupt_unlocked(session, None);
+        let turn = TurnId::new_v4();
+        self.append_execution(session, Entry::TurnStarted { turn });
+        self.append_execution(
             session,
-            Entry::User {
+            Entry::UserAccepted {
                 turn,
-                user,
+                message: UserMessage {
+                    id: MessageId::new_v4(),
+                    text: user,
+                },
                 updated_at: now(),
             },
         );
-        if result.is_ok() {
-            pending.remove(&session.id);
-        } else {
-            pending.insert(session.id, turn);
-        }
-        result
     }
 
     pub fn finish_turn(
         &self,
         session: &mut Session,
-        turn: usize,
-        assistant: &str,
-        status: &ReplyStatus,
-    ) -> io::Result<()> {
+        turn: TurnId,
+        reply: Reply,
+        status: ReplyStatus,
+    ) {
         let _guard = self.lock();
-        self.commit_entry(
-            session,
-            Entry::Finished {
-                turn,
-                assistant: assistant.to_owned(),
-                status: status.clone(),
-            },
-        )
+        self.append_execution(session, Entry::ResponseRecorded { turn, reply });
+        self.append_execution(session, Entry::TurnEnded { turn, status });
     }
 
-    pub fn interrupt_pending(
-        &self,
-        session: &mut Session,
-        active_turn: Option<usize>,
-    ) -> io::Result<()> {
-        let pending = self.lock();
-        self.interrupt_unlocked(
-            session,
-            active_turn.or_else(|| pending.get(&session.id).copied()),
-        )
+    pub fn interrupt_pending(&self, session: &mut Session, active_turn: Option<TurnId>) {
+        let _guard = self.lock();
+        self.interrupt_unlocked(session, active_turn);
     }
 
-    fn interrupt_unlocked(
-        &self,
-        session: &mut Session,
-        active_turn: Option<usize>,
-    ) -> io::Result<()> {
+    fn interrupt_unlocked(&self, session: &mut Session, active_turn: Option<TurnId>) {
         for index in 0..session.turns.len() {
             let turn = &session.turns[index];
-            if Some(index) != active_turn && turn.status == ReplyStatus::Pending {
-                let entry = Entry::Finished {
-                    turn: index,
-                    assistant: turn.assistant.clone(),
-                    status: ReplyStatus::Interrupted,
-                };
-                self.commit_entry(session, entry)?;
+            if Some(turn.id) != active_turn && turn.status == ReplyStatus::Pending {
+                self.append_execution(
+                    session,
+                    Entry::TurnEnded {
+                        turn: turn.id,
+                        status: ReplyStatus::Interrupted,
+                    },
+                );
             }
         }
-        Ok(())
+    }
+
+    fn append_execution(&self, session: &mut Session, entry: Entry) {
+        let event = entry.execution_name();
+        expect_execution(session.id, event, self.commit_entry(session, entry));
     }
 
     pub fn rename(&self, id: SessionId, name: &str) -> io::Result<Session> {
@@ -369,4 +369,11 @@ impl SessionStore {
         self.commit_entry(&mut session, Entry::Archive { archived })?;
         Ok(session)
     }
+}
+
+fn expect_execution<T>(session: SessionId, event: &str, result: io::Result<T>) -> T {
+    result.unwrap_or_else(|error| {
+        tracing::error!(%session, event, %error, "保存会话执行事件失败");
+        panic!("Could not save session {session} execution event {event}: {error}");
+    })
 }

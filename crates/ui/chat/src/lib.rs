@@ -105,7 +105,7 @@ impl Chat {
                     .cache
                     .get_mut(*id)
                     .unwrap_or_else(|| panic!("Missing selected session {id}"));
-                store.accept_next(Arc::make_mut(session), user)?;
+                store.accept_next(Arc::make_mut(session), user);
                 Arc::clone(session)
             }
             ChatState::Preparing {
@@ -292,12 +292,6 @@ fn submit(world: &mut World) -> bool {
     let text = WidgetryTextFieldHeadless::text(world, field)
         .unwrap_or_else(|error| panic!("Cannot read chat input: {error}"));
     if text.trim().is_empty() {
-        return false;
-    }
-    if let Some(id) = world.resource::<Chat>().session().map(|session| session.id)
-        && let Err(error) = replies::retry_save(world, id)
-    {
-        world.resource_mut::<Chat>().feedback = format!("无法保存上一轮回复：{error}");
         return false;
     }
     let chat = world.resource::<Chat>();
