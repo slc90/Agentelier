@@ -1,4 +1,4 @@
-use crate::{main_window_visibility, system_tray, window_startup};
+use crate::window_startup;
 use agentelier_ui_agent_host::AgentHostPlugin;
 use agentelier_ui_assets as assets;
 use agentelier_ui_circle_button::{CircleButtonPlugin, circle_button, circle_icon_button};
@@ -125,8 +125,10 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         track_named_entities(&mut app, "main", &[("SettingsEntry", "settings.entry")]);
         track_named_entities(&mut app, "chat", &[("NewChat", "new")]);
     }
-    system_tray::install(&mut app);
-    main_window_visibility::install(&mut app);
+    app.add_plugins(agentelier_ui_system_tray::SystemTrayPlugin::new(
+        assets::SYSTEM_TRAY_ICON,
+        assets::POWER_OFF_ICON,
+    ));
     app.insert_resource(loaded.config)
         .insert_resource(loaded.file)
         .add_plugins((

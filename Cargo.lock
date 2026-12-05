@@ -220,6 +220,7 @@ dependencies = [
  "agentelier_ui_settings",
  "agentelier_ui_shell",
  "agentelier_ui_sprite_animation",
+ "agentelier_ui_system_tray",
  "agentelier_ui_theme",
  "bevy",
  "bevy_brp_runtime",
@@ -487,6 +488,18 @@ dependencies = [
  "bevy",
  "schemars",
  "serde",
+]
+
+[[package]]
+name = "agentelier_ui_system_tray"
+version = "0.1.0"
+dependencies = [
+ "agentelier_ui_agent_host",
+ "agentelier_ui_runtime",
+ "bevy",
+ "bevy_widgetry",
+ "tracing",
+ "winit",
 ]
 
 [[package]]

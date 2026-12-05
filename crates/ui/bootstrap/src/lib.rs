@@ -2,8 +2,6 @@
 compile_error!("This application supports Windows x64 only");
 
 mod application;
-mod main_window_visibility;
-mod system_tray;
 mod window_startup;
 
 pub use application::run;

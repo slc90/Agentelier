@@ -25,6 +25,7 @@ brp = [
   "agentelier_ui_settings/brp",
   "agentelier_ui_shell/brp",
   "agentelier_ui_sprite_animation/brp",
+  "agentelier_ui_system_tray/brp",
   "dep:bevy_brp_runtime",
 ]
 dev = [
@@ -36,6 +37,7 @@ dev = [
 ]
 
 [dependencies]
+agentelier_ui_system_tray = { path = "../system_tray" }
 agentelier_ui_circle_button = { path = "../circle_button" }
 agentelier_ui_theme = { path = "../theme" }
 agentelier_ui_assistant_animation = { path = "../assistant_animation" }
@@ -60,7 +62,7 @@ agentelier_ui_settings = { path = "../settings" }
 agentelier_ui_shell = { path = "../shell" }
 bevy.workspace = true
 bevy_brp_runtime = { workspace = true, optional = true }
-bevy_widgetry = { workspace = true, features = ["tray"] }
+bevy_widgetry.workspace = true
 tracing.workspace = true
 winit.workspace = true
 

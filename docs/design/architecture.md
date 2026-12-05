@@ -9,6 +9,7 @@
   - `ui/agent_host` 经 Bridge 接入后台 Worker，由启动层与主窗口外壳分别装配。
   - `ui/theme` 安装全局 Widgetry 主题并提供窗口和控件的应用样式。
   - `ui/circle_button` 提供标题栏复用的圆形按钮和焦点交互。
+  - `ui/system_tray` 管理托盘、主窗口隐藏与恢复，并将退出操作交给宿主。
   - `ui/shell` 提供主窗口外壳和工作区布局。
   - `ui/login` 管理登录入口和登录流程，
   - `ui/settings` 管理设置窗口和设置交互。

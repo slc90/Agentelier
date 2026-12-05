@@ -95,7 +95,7 @@ sequenceDiagram
 
 ## 关闭连接：等后台收尾再退出
 
-关闭主窗口会隐藏窗口，`AgentHost` 继续处理后台工作。托盘关机项和 `agentelier/app_close` 发送同一种应用退出请求。`AgentHostPlugin` 开始收尾时停止接收新命令，让 Bridge 停止为普通结果发送唤醒通知，并向 Agent 发出关闭信号。退出流程继续唤醒界面并检查后台是否收尾，不等结果队列里出现一条「已退出」消息。
+`ui/system_tray` 在关闭请求到来时隐藏主窗口，并在托盘恢复时重新显示同一窗口。隐藏期间 `AgentHost` 继续处理后台工作。托盘插件从关机菜单发出应用退出请求，`agentelier/app_close` 也使用这个请求。`AgentHostPlugin` 开始收尾时停止接收新命令，让 Bridge 停止为普通结果发送唤醒通知，并向 Agent 发出关闭信号。退出流程继续唤醒界面并检查后台是否收尾，不等结果队列里出现一条「已退出」消息。
 
 比如 A 还在生成时选择退出，应用会让 Agent 取消正在进行的工作，同时关闭仍打开的登录目录选择器，并请求 Widgetry `JobManager` 取消界面后台任务。界面主线程继续运行，直到 Agent 线程和 Widgetry 任务都已回收，才提交 `AppExit` 并释放托盘。Widgetry 收尾超过 5 秒时，应用记录一次警告并继续等待。
 

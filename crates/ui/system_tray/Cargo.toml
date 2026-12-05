@@ -1,0 +1,22 @@
+[package]
+name = "agentelier_ui_system_tray"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[features]
+brp = ["agentelier_ui_runtime/brp"]
+
+[dependencies]
+agentelier_ui_agent_host = { path = "../agent_host" }
+agentelier_ui_runtime = { path = "../runtime" }
+bevy.workspace = true
+bevy_widgetry = { workspace = true, features = ["tray"] }
+tracing.workspace = true
+winit.workspace = true
+
+[lints]
+workspace = true

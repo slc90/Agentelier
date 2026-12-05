@@ -1,5 +1,4 @@
 use agentelier_ui_agent_host::{AgentHostSystems, AppShutdownRequested};
-use agentelier_ui_assets as assets;
 #[cfg(feature = "brp")]
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method};
 use agentelier_ui_runtime::diagnostics;
@@ -19,15 +18,9 @@ use tracing::{debug, error};
 const POWER_OFF: &str = "power_off";
 const POWER_OFF_MENU_WIDTH: u16 = 60;
 
-pub(crate) fn install(app: &mut App) {
-    let tray = require(
-        WidgetryTrayPlugin::new(assets::SYSTEM_TRAY_ICON, ""),
-        "tray-icon.ico",
-    );
-    let power_off = require(
-        TrayMenuIcon::from_png(assets::POWER_OFF_ICON),
-        "power-off.png",
-    );
+pub(crate) fn install(app: &mut App, tray_icon: &'static [u8], power_off_icon: &'static [u8]) {
+    let tray = require(WidgetryTrayPlugin::new(tray_icon, ""), "tray-icon.ico");
+    let power_off = require(TrayMenuIcon::from_png(power_off_icon), "power-off.png");
     let menu = require(
         WidgetryTrayMenu::new(vec![TrayMenuEntry::icon(POWER_OFF, power_off)]),
         "power-off menu",
