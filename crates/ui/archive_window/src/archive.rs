@@ -1,4 +1,3 @@
-use crate::window::SettingsWindow;
 use agentelier_ui_agent_host::AgentHost;
 use agentelier_ui_chat_session::archive::{
     ArchiveAction, ArchiveList, ArchiveQuery, ArchivedSession, ProjectId, SessionId,
@@ -61,26 +60,30 @@ struct Rows;
 #[derive(Component, Clone, Copy)]
 struct Row(SessionId);
 
-pub(super) fn install(app: &mut App) {
-    app.register_widgetry_combo_box::<Choice>()
-        .unwrap_or_else(|reason| panic!("Cannot register archive project selector: {reason}"))
-        .add_systems(Update, (receive, search, render).chain())
-        .add_systems(
-            PostUpdate,
-            project_option::fit.after(bevy::ui::UiSystems::Layout),
-        )
-        .add_systems(
-            Last,
-            native_close
-                .after(CursorSystems::Update)
-                .before(FinishWindowClosing),
-        );
-    #[cfg(feature = "brp")]
-    brp::install(app);
-    actions::install(app);
+pub struct ArchiveWindowPlugin;
+
+impl Plugin for ArchiveWindowPlugin {
+    fn build(&self, app: &mut App) {
+        app.register_widgetry_combo_box::<Choice>()
+            .unwrap_or_else(|reason| panic!("Cannot register archive project selector: {reason}"))
+            .add_systems(Update, (receive, search, render).chain())
+            .add_systems(
+                PostUpdate,
+                project_option::fit.after(bevy::ui::UiSystems::Layout),
+            )
+            .add_systems(
+                Last,
+                native_close
+                    .after(CursorSystems::Update)
+                    .before(FinishWindowClosing),
+            );
+        #[cfg(feature = "brp")]
+        brp::install(app);
+        actions::install(app);
+    }
 }
 
-pub(super) fn is_open(world: &mut World) -> bool {
+fn is_open(world: &mut World) -> bool {
     world
         .query_filtered::<Entity, With<Manager>>()
         .iter(world)
@@ -88,19 +91,13 @@ pub(super) fn is_open(world: &mut World) -> bool {
         .is_some()
 }
 
-pub(super) fn open(world: &mut World) -> bool {
-    if world.resource::<AgentHost>().is_closing() || is_open(world) {
+pub fn open(world: &mut World, parent: Entity) -> bool {
+    if world.resource::<AgentHost>().is_closing()
+        || world.get::<Window>(parent).is_none()
+        || is_open(world)
+    {
         return false;
     }
-    let Ok(settings) = world
-        .query_filtered::<Entity, (With<SettingsWindow>, Without<WindowClosePhase>)>()
-        .single(world)
-    else {
-        return false;
-    };
-    let Some(parent) = widgetry_window_target(world, settings) else {
-        return false;
-    };
     let model = world.spawn(WidgetryListModel::<Choice>::default()).id();
     let root = spawn_scene(world, dialog(parent, model))
         .unwrap_or_else(|reason| panic!("Cannot open the archive manager: {reason}"));

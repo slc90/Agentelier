@@ -4,6 +4,7 @@ members = [
   "app",
   "crates/dev_dependencies",
   "crates/ui/agent_host",
+  "crates/ui/archive_window",
   "crates/ui/assets",
   "crates/ui/assistant_animation",
   "crates/ui/avatar",

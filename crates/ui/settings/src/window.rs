@@ -213,7 +213,7 @@ fn settings_content(scales: Entity) -> impl Scene {
                 Name("SettingsManageArchives")
                 @secondary_button(bsn_list! { Text("管理") WidgetryText })
                 template(|_| Ok(AccessibleLabel::new("管理已归档的聊天")))
-                on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { crate::archive::open(world); }))
+                on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { open_archive(world); }))
             ]
         ]
     }
@@ -399,8 +399,29 @@ fn on_native_close(
     }
 }
 
+fn open_archive(world: &mut World) -> bool {
+    let Some(root) = world.resource::<SettingsUi>().window else {
+        return false;
+    };
+    if world.get::<WindowClosePhase>(root).is_some() {
+        return false;
+    }
+    let Some(parent) = widgetry_window_target(world, root) else {
+        return false;
+    };
+    agentelier_ui_archive_window::open(world, parent)
+}
+
 fn request_window_close(world: &mut World, root: Entity) -> bool {
-    if world.get::<WindowClosePhase>(root).is_some() || crate::archive::is_open(world) {
+    if world.get::<WindowClosePhase>(root).is_some() {
+        return false;
+    }
+    if let Some(parent) = widgetry_window_target(world, root)
+        && world
+            .query::<&WidgetryModalWindow>()
+            .iter(world)
+            .any(|modal| modal.parent == parent)
+    {
         return false;
     }
     world.entity_mut(root).insert(WindowClosePhase::Requested);

@@ -143,6 +143,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             AvatarPlugin::new(&executable, assets::user_avatar()),
             ModelControlsPlugin::new(assets::fast_icon(false), assets::fast_icon(true)),
             SettingsPlugin,
+            agentelier_ui_archive_window::ArchiveWindowPlugin,
             agentelier_ui_navigation_naming::NamingPlugin,
             agentelier_ui_navigation_delete_confirmation::DeleteConfirmationPlugin,
             agentelier_ui_navigation_project_directory::ProjectDirectoryPlugin,

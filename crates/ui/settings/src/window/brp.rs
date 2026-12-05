@@ -48,7 +48,7 @@ pub(super) fn install(app: &mut App) {
         "Open the archived chat manager from Settings.",
         |In(params): Request, world: &mut World| {
             params?;
-            Ok(crate::archive::open(world))
+            Ok(super::open_archive(world))
         },
     );
     register_method(

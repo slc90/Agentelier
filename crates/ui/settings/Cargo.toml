@@ -17,8 +17,8 @@ brp = [
 ]
 
 [dependencies]
+agentelier_ui_archive_window = { path = "../archive_window" }
 agentelier_ui_theme = { path = "../theme" }
-agentelier_ui_chat_session = { path = "../chat/session" }
 agentelier_ui_config = { path = "../config" }
 agentelier_ui_agent_host = { path = "../agent_host" }
 agentelier_ui_model_controls = { path = "../model_controls" }
@@ -33,7 +33,6 @@ bevy_widgetry = { workspace = true, features = [
 ] }
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
-time = { workspace = true, features = ["local-offset"] }
 tracing.workspace = true
 
 [lints]

@@ -268,6 +268,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_ui_archive_window"
+version = "0.1.0"
+dependencies = [
+ "agentelier_ui_agent_host",
+ "agentelier_ui_chat_session",
+ "agentelier_ui_runtime",
+ "agentelier_ui_theme",
+ "bevy",
+ "bevy_widgetry",
+ "schemars",
+ "serde",
+ "time",
+ "tracing",
+]
+
+[[package]]
 name = "agentelier_ui_assets"
 version = "0.1.0"
 dependencies = [
@@ -309,6 +325,7 @@ name = "agentelier_ui_bootstrap"
 version = "0.1.0"
 dependencies = [
  "agentelier_ui_agent_host",
+ "agentelier_ui_archive_window",
  "agentelier_ui_assets",
  "agentelier_ui_assistant_animation",
  "agentelier_ui_avatar",
@@ -564,7 +581,7 @@ name = "agentelier_ui_settings"
 version = "0.1.0"
 dependencies = [
  "agentelier_ui_agent_host",
- "agentelier_ui_chat_session",
+ "agentelier_ui_archive_window",
  "agentelier_ui_config",
  "agentelier_ui_model_controls",
  "agentelier_ui_runtime",
@@ -573,7 +590,6 @@ dependencies = [
  "bevy_widgetry",
  "schemars",
  "serde",
- "time",
  "tracing",
 ]
 

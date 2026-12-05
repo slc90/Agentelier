@@ -6,14 +6,15 @@
   - `ui/assets` 管理应用资源文件、嵌入注册和开发监听配置。
   - `ui/runtime` 为主窗口外壳等界面提供窗口、诊断及通用 BRP 登记。
   - `ui/config` 为启动层、宿主与设置界面提供配置加载和保存。
-  - `ui/agent_host` 经 Bridge 接入后台 Worker，由启动层与主窗口外壳分别装配。
+  - `ui/agent_host` 由启动层安装，经 Bridge 接入 Worker，接收后台结果并协调应用退出。
   - `ui/theme` 安装全局 Widgetry 主题并提供窗口和控件的应用样式。
   - `ui/circle_button` 提供标题栏复用的圆形按钮和焦点交互。
   - `ui/system_tray` 管理托盘、主窗口隐藏与恢复，并将退出操作交给宿主。
   - `ui/shell` 提供主窗口外壳和工作区布局。
   - `ui/login` 管理登录入口和登录流程，并提供头像显示及编辑资格。
   - `ui/avatar` 管理头像显示、选图、裁剪、保存和恢复。
-  - `ui/settings` 管理设置窗口和设置交互。
+  - `ui/settings` 管理设置窗口、缩放与默认模型，并提供归档管理入口。
+  - `ui/archive_window` 提供归档筛选与行操作，订阅会话目录并以归档窗为父窗打开删除确认。
   - `ui/assistant_animation` 装配正文共享的助手头像、动作片段和图集布局。
   - `ui/sprite_animation` 提供正文的精灵帧播放、结束事件和侧栏复用的节点可见性查询。
   - `ui/model_controls` 为设置窗口与聊天区提供同一组模型、推理强度和 Fast 控件。
@@ -35,6 +36,7 @@
   - `agent/turns` 管理会话等待队列与取消，准备模型请求并把执行结果写回存储。
   - `agent/codex_client` 读取模型目录并执行回复、命名与压缩请求，向轮次交回服务结果。
   - `agent/account` 持有账号、授权与续期状态，使用 OAuth 库读取和保存凭据。
+  - `agent/codex_oauth` 执行授权与续期协议，管理凭据文件。
   - `agent/context` 将存储交付的历史恢复为有效输入，计算当前与预计用量，重组压缩后的历史。
   - `agent/records` 为项目和会话存储提供记录读取与同目录临时写入，调用方在刷盘后发布记录。
   - `agent/models` 提供设置、会话和请求共用的模型选择、容量与用量值。
