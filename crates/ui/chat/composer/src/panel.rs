@@ -31,6 +31,7 @@ pub fn scene() -> impl Scene {
             Name("ChatModelFooter") @model_controls("chat") template(|_| Ok(Footer))
             Node { flex_shrink: 0.0 }
             on(edit_draft)--
+            @crate::readout::title()--
             @crate::directory::scene()
         ]
     ]
@@ -63,7 +64,10 @@ fn edit_draft(
 }
 
 pub(crate) fn install(app: &mut App) {
-    app.add_systems(Update, (bind_footer, show_feedback).after(SessionSystems));
+    app.add_systems(
+        Update,
+        (bind_footer, show_feedback, crate::readout::display_title).after(SessionSystems),
+    );
 }
 
 fn show_feedback(chat: Res<Chat>, mut feedback: Query<(&mut Text, &mut Node), With<Feedback>>) {

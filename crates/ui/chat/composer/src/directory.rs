@@ -1,6 +1,7 @@
+use crate::readout::ReadoutColor;
 use agentelier_bridge_connection::ProjectStore;
 use agentelier_ui_agent_host::AgentHost;
-use agentelier_ui_chat_session::{Chat, ChatState};
+use agentelier_ui_chat_session::{Chat, ChatState, SessionSystems};
 use agentelier_ui_runtime::window::open_folder_picker;
 use agentelier_ui_shell::flat_button::flat_button;
 use bevy::{prelude::*, ui_widgets::Activate, window::PrimaryWindow};
@@ -14,28 +15,6 @@ use bevy_widgetry::{
     text::WidgetryText,
 };
 use bevy_widgetry_asset::BuiltinIcon;
-
-const DIRECTORY_COLORS: [Color; 8] = [
-    Color::srgb_u8(0xce, 0xb9, 0xed),
-    Color::srgb_u8(0xb2, 0xd7, 0xb2),
-    Color::srgb_u8(0xad, 0xd4, 0xf4),
-    Color::srgb_u8(0xff, 0xcd, 0xa6),
-    Color::srgb_u8(0xf3, 0xb9, 0xd2),
-    Color::srgb_u8(0xf3, 0xda, 0xa1),
-    Color::srgb_u8(0x9e, 0xdd, 0xd7),
-    Color::srgb_u8(0xc3, 0xca, 0xf6),
-];
-
-fn readout_color(previous: Option<Color>) -> Color {
-    loop {
-        let random = getrandom::u32()
-            .unwrap_or_else(|error| panic!("Cannot select a directory color: {error}"));
-        let color = DIRECTORY_COLORS[random as usize % DIRECTORY_COLORS.len()];
-        if Some(color) != previous {
-            return color;
-        }
-    }
-}
 
 #[derive(Resource, Default)]
 struct DraftPicker(Option<Entity>);
@@ -56,7 +35,7 @@ pub(super) fn install(app: &mut App) {
     }
     app.init_resource::<DraftPicker>()
         .add_observer(selected)
-        .add_systems(Update, (display, close_on_shutdown));
+        .add_systems(Update, (display.after(SessionSystems), close_on_shutdown));
     #[cfg(feature = "brp")]
     {
         use agentelier_ui_runtime::brp::{
@@ -125,20 +104,10 @@ pub(super) fn scene() -> impl Scene {
 
 fn display(
     chat: Res<Chat>,
-    mut readout: Local<(
-        Option<agentelier_bridge_connection::SessionId>,
-        Option<Color>,
-    )>,
+    mut readout: Local<ReadoutColor>,
     mut labels: Query<(Ref<PathLabel>, &mut Text)>,
     mut controls: Query<(&DirectoryControl, &mut Node, Option<&mut TextColor>)>,
 ) {
-    let id = chat.session().map(|session| session.id);
-    if id != readout.0 {
-        readout.0 = id;
-        if id.is_some() {
-            readout.1 = Some(readout_color(readout.1));
-        }
-    }
     let (directory, read_only) = match chat.state() {
         ChatState::Preparing { directory, .. } => (directory, false),
         ChatState::Open(_) => (
@@ -149,6 +118,7 @@ fn display(
             true,
         ),
     };
+    let readout_color = read_only.then(|| readout.for_opening(chat.session_open_revision()));
     for (marker, mut label) in &mut labels {
         if chat.is_changed() || marker.is_added() {
             label.0 = directory
@@ -162,12 +132,10 @@ fn display(
             DirectoryControl::Clear => !read_only && directory.is_some(),
             DirectoryControl::Readout => read_only,
         };
-        if let (DirectoryControl::Readout, true, Some(mut color)) = (control, visible, color) {
-            color.set_if_neq(TextColor(
-                readout
-                    .1
-                    .unwrap_or_else(|| panic!("Missing session directory color")),
-            ));
+        if let (DirectoryControl::Readout, Some(readout_color), Some(mut color)) =
+            (control, readout_color, color)
+        {
+            color.set_if_neq(TextColor(readout_color));
         }
         node.reborrow()
             .map_unchanged(|node| &mut node.display)

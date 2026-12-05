@@ -18,6 +18,7 @@ pub(crate) fn install(app: &mut App) {
             ("ChatModelFooter", "footer"),
             ("ChatDraftDirectory", "draft.directory"),
             ("ChatFixedDirectory", "session.directory"),
+            ("ChatSessionTitle", "session.title"),
             ("ChatFeedback", "feedback"),
         ],
     );

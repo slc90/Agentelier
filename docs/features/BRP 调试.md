@@ -41,6 +41,8 @@
 
 `agentelier/chat_prepare` 可带 `project_id` 准备项目聊天，省略时准备独立聊天。`agentelier/chat_state` 返回当前项目归属、会话、输入和接纳错误。`agentelier/chat_submit` 发送输入框中的消息。`agentelier/chat_sessions` 按最近聊天时间倒序返回摘要，每条包含归属项目 ID、等待状态 `waiting` 和未读状态 `unread`。独立会话的 `project_id` 为 `null`。`chat_projects` 的每个项目用 `unread` 汇总其子会话的未读提示。
 
+在 `chat` 作用域中用 `session.title` 定位底栏的当前会话名称。
+
 在 `chat` 作用域中，`transcript.scroll` 对应聊天滚动区。用 `agentelier/chat_reading_position` 读取布局后的垂直偏移、最大偏移（逻辑像素）及是否跟随底部。
 
 `agentelier/chat_session_context` 接收会话 `id`。它返回固定模型及上下文容量、执行阶段和持久发送限制。只有 Agent 已为当次执行恢复上下文时，`current_tokens` 才返回数值。查询无需切换到该会话。

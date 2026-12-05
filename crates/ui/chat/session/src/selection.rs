@@ -16,6 +16,7 @@ pub struct Chat {
     state: ChatState,
     cache: SessionCache,
     feedback: String,
+    session_open_revision: u64,
 }
 
 pub enum ChatState {
@@ -71,7 +72,12 @@ impl Chat {
 
     fn open(&mut self, session: Arc<Session>) {
         self.state = ChatState::Open(session.id);
+        self.session_open_revision += 1;
         self.cache.opened(session);
+    }
+
+    pub fn session_open_revision(&self) -> u64 {
+        self.session_open_revision
     }
 
     fn selected(&self, id: SessionId) -> &Session {

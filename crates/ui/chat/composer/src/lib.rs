@@ -6,6 +6,7 @@ mod brp;
 mod composer;
 mod directory;
 mod panel;
+mod readout;
 
 use agentelier_ui_chat_session::DraftView;
 use bevy::prelude::*;
