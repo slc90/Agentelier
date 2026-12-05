@@ -1,6 +1,7 @@
 use super::{History, Unread};
 use crate::replies::Requests;
 use agentelier_bridge_connection::{ProjectId, SessionId};
+use agentelier_ui_shell::sprite_animation::{AnimationNodes, animation_visible};
 use bevy::{prelude::*, window::RequestRedraw};
 
 #[derive(Clone, Copy, Component)]
@@ -159,14 +160,12 @@ fn animate(
     time: Res<Time>,
     requests: Res<Requests>,
     mut dots: Query<(&ActivityDot, &ChildOf, &mut BackgroundColor)>,
-    nodes: Query<(&Node, Option<&ChildOf>, Option<&Visibility>)>,
+    nodes: AnimationNodes,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
     let mut animating = false;
     for (dot, parent, mut background) in &mut dots {
-        if !requests.is_active(dot.session)
-            || !crate::workspace::animation_visible(parent.parent(), &nodes)
-        {
+        if !requests.is_active(dot.session) || !animation_visible(parent.parent(), &nodes) {
             continue;
         }
         let offset = dot.index as f32 * DOT_SPACING_SECONDS;

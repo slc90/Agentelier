@@ -65,6 +65,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             .map_err(|failure| failure.into_bevy_error())?,
     )
     .add_plugins(WidgetryUiScalePlugin);
+    app.add_plugins(agentelier_ui_shell::sprite_animation::SpriteAnimationPlugin);
     app.insert_resource(WinitSettings::desktop_app());
 
     #[cfg(feature = "brp")]

@@ -4,6 +4,7 @@ compile_error!("This application supports Windows x64 only");
 mod background;
 mod circle_button;
 mod main_window;
+pub mod sprite_animation;
 mod theme;
 mod workspace;
 

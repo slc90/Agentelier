@@ -258,6 +258,8 @@ dependencies = [
  "agentelier_ui_runtime",
  "bevy",
  "bevy_widgetry",
+ "schemars",
+ "serde",
 ]
 
 [[package]]

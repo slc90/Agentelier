@@ -50,17 +50,3 @@ pub fn chat_area() -> impl SceneList {
         ]
     }
 }
-
-pub(super) fn animation_visible(
-    mut entity: Entity,
-    nodes: &Query<(&Node, Option<&ChildOf>, Option<&Visibility>)>,
-) -> bool {
-    while let Ok((node, parent, visibility)) = nodes.get(entity) {
-        if node.display == Display::None || visibility == Some(&Visibility::Hidden) {
-            return false;
-        }
-        let Some(parent) = parent else { break };
-        entity = parent.parent();
-    }
-    true
-}
