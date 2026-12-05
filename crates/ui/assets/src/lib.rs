@@ -9,8 +9,8 @@ mod assistant;
 
 pub use assistant::{
     AssistantAnimation, AssistantMotion, AssistantMotionKind, assistant_avatar,
-    assistant_compaction_atlas, assistant_compaction_motion, assistant_reply_atlas,
-    assistant_reply_motion,
+    assistant_compaction_atlas, assistant_compaction_motion, assistant_failure_atlas,
+    assistant_failure_motion, assistant_reply_atlas, assistant_reply_motion,
 };
 
 use bevy_app::{App, Plugin};

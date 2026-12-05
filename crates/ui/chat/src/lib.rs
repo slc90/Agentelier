@@ -27,7 +27,6 @@ use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged};
 use agentelier_ui_runtime::{
     AgentHost, AgentHostSystems, ModelDefaults, ModelDirectory, ModelSelection,
 };
-pub use assistant::{ReplyAction, ReplyAssets};
 use bevy::prelude::*;
 use bevy_widgetry::text_field::{WidgetryTextFieldHeadless, WidgetryTextFieldPlugin};
 use std::{

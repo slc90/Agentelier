@@ -1,36 +1,46 @@
 use agentelier_ui_assets::{
     AssistantAnimation, AssistantMotionKind as Motion, assistant_avatar,
-    assistant_compaction_atlas, assistant_compaction_motion, assistant_reply_atlas,
-    assistant_reply_motion,
+    assistant_compaction_atlas, assistant_compaction_motion, assistant_failure_atlas,
+    assistant_failure_motion, assistant_reply_atlas, assistant_reply_motion,
 };
-use agentelier_ui_chat::{ReplyAction, ReplyAssets};
-use agentelier_ui_shell::sprite_animation::{Playback, SpriteClip};
+use agentelier_ui_shell::{
+    AssistantAction, AssistantAssets,
+    sprite_animation::{Playback, SpriteClip},
+};
 use bevy::{asset::LoadState, prelude::*};
 use std::sync::Arc;
 
-const REPLY_MOTIONS: &[(ReplyAction, Motion)] = &[
-    (ReplyAction::EnterThinking, Motion::EnterThinking),
-    (ReplyAction::Thinking, Motion::Thinking),
-    (ReplyAction::EnterSpeaking, Motion::EnterSpeaking),
-    (ReplyAction::Speaking, Motion::Speaking),
-    (ReplyAction::ReturnThinking, Motion::ReturnThinking),
-    (ReplyAction::Finish, Motion::Finish),
-    (ReplyAction::Failure, Motion::Failure),
+const REPLY_MOTIONS: &[(AssistantAction, Motion)] = &[
+    (AssistantAction::EnterThinking, Motion::EnterThinking),
+    (AssistantAction::Thinking, Motion::Thinking),
+    (AssistantAction::EnterSpeaking, Motion::EnterSpeaking),
+    (AssistantAction::Speaking, Motion::Speaking),
+    (AssistantAction::ReturnThinking, Motion::ReturnThinking),
+    (AssistantAction::Finish, Motion::Finish),
 ];
 
-const COMPACTION_MOTIONS: &[(ReplyAction, Motion)] = &[
-    (ReplyAction::Compacting, Motion::Compacting),
-    (ReplyAction::CompactionSuccess, Motion::CompactionSuccess),
-    (ReplyAction::CompactionScatter, Motion::CompactionScatter),
+const FAILURE_MOTIONS: &[(AssistantAction, Motion)] =
+    &[(AssistantAction::Failure, Motion::Failure)];
+
+const COMPACTION_MOTIONS: &[(AssistantAction, Motion)] = &[
+    (AssistantAction::Compacting, Motion::Compacting),
+    (
+        AssistantAction::CompactionSuccess,
+        Motion::CompactionSuccess,
+    ),
+    (
+        AssistantAction::CompactionScatter,
+        Motion::CompactionScatter,
+    ),
 ];
 
 #[derive(Resource)]
-struct AssistantSources([AtlasSource; 2]);
+struct AssistantSources([AtlasSource; 3]);
 
 struct AtlasSource {
     atlas: Handle<Image>,
     manifest: Handle<AssistantAnimation>,
-    motions: &'static [(ReplyAction, Motion)],
+    motions: &'static [(AssistantAction, Motion)],
 }
 
 pub(crate) fn install(app: &mut App) {
@@ -38,7 +48,7 @@ pub(crate) fn install(app: &mut App) {
 }
 
 fn load(server: Res<AssetServer>, mut commands: Commands) {
-    commands.insert_resource(ReplyAssets {
+    commands.insert_resource(AssistantAssets {
         avatar: server.load(assistant_avatar()),
         ..default()
     });
@@ -47,6 +57,11 @@ fn load(server: Res<AssetServer>, mut commands: Commands) {
             atlas: server.load(assistant_reply_atlas()),
             manifest: server.load(assistant_reply_motion()),
             motions: REPLY_MOTIONS,
+        },
+        AtlasSource {
+            atlas: server.load(assistant_failure_atlas()),
+            manifest: server.load(assistant_failure_motion()),
+            motions: FAILURE_MOTIONS,
         },
         AtlasSource {
             atlas: server.load(assistant_compaction_atlas()),
@@ -61,7 +76,7 @@ fn prepare(
     animations: Res<Assets<AssistantAnimation>>,
     images: Res<Assets<Image>>,
     mut layouts: ResMut<Assets<TextureAtlasLayout>>,
-    mut assets: ResMut<ReplyAssets>,
+    mut assets: ResMut<AssistantAssets>,
     sources: Res<AssistantSources>,
 ) {
     if !assets.clips.is_empty() {
@@ -85,10 +100,12 @@ fn prepare(
             images.get(&source.atlas)?,
         ))
     });
-    let ([Some(replies), Some(compaction)], Some(_)) = (loaded, images.get(&assets.avatar)) else {
+    let ([Some(replies), Some(failure), Some(compaction)], Some(_)) =
+        (loaded, images.get(&assets.avatar))
+    else {
         return;
     };
-    for (source, spec, atlas) in [replies, compaction] {
+    for (source, spec, atlas) in [replies, failure, compaction] {
         assert_eq!(
             atlas.size(),
             UVec2::new(spec.frame_size * spec.columns, spec.frame_size * spec.rows),

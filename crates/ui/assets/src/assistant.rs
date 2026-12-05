@@ -118,6 +118,8 @@ pub(super) fn install(app: &mut App) {
     embedded_asset!(app, "assets/avatars/assistant.png");
     embedded_asset!(app, "assets/assistant/reply-motion.png");
     embedded_asset!(app, "assets/assistant/reply-motion.assistant-animation");
+    embedded_asset!(app, "assets/assistant/failure-motion.png");
+    embedded_asset!(app, "assets/assistant/failure-motion.assistant-animation");
     embedded_asset!(app, "assets/assistant/compaction-motion.png");
     embedded_asset!(
         app,
@@ -137,6 +139,18 @@ pub fn assistant_reply_atlas() -> AssetPath<'static> {
 pub fn assistant_reply_motion() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!(
         "assets/assistant/reply-motion.assistant-animation"
+    ))
+    .with_source("embedded")
+}
+
+pub fn assistant_failure_atlas() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/assistant/failure-motion.png"))
+        .with_source("embedded")
+}
+
+pub fn assistant_failure_motion() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!(
+        "assets/assistant/failure-motion.assistant-animation"
     ))
     .with_source("embedded")
 }

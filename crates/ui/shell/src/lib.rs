@@ -1,6 +1,7 @@
 #[cfg(not(all(target_os = "windows", target_pointer_width = "64")))]
 compile_error!("This application supports Windows x64 only");
 
+mod assistant;
 mod background;
 mod circle_button;
 mod main_window;
@@ -11,6 +12,7 @@ mod workspace;
 use background::WindowBackground;
 use bevy::{asset::AssetPath, prelude::*};
 
+pub use assistant::{AssistantAction, AssistantAssets};
 pub use main_window::main_window;
 pub use theme::{delete_text_colors, destructive_button_colors, secondary_button};
 

@@ -1,26 +1,13 @@
 use agentelier_bridge_connection::{MessageId, SessionId, TurnId};
-use agentelier_ui_shell::sprite_animation::{SpriteAnimation, SpriteAnimationFinished, SpriteClip};
+use agentelier_ui_shell::{
+    AssistantAction as Motion, AssistantAssets,
+    sprite_animation::{SpriteAnimation, SpriteAnimationFinished},
+};
 use bevy::{prelude::*, ui::widget::NodeImageMode, window::RequestRedraw};
-use std::{collections::HashMap, sync::Arc};
+use std::sync::Arc;
 
 const AVATAR_SIZE: f32 = 32.0;
 const ANIMATION_SIZE: f32 = 64.0;
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ReplyAction {
-    EnterThinking,
-    Thinking,
-    EnterSpeaking,
-    Speaking,
-    ReturnThinking,
-    Finish,
-    Failure,
-    Compacting,
-    CompactionSuccess,
-    CompactionScatter,
-}
-
-use ReplyAction as Motion;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Stage {
     #[default]
@@ -85,12 +72,6 @@ impl AgentelierAvatar {
     }
 }
 
-#[derive(Resource, Default)]
-pub struct ReplyAssets {
-    pub avatar: Handle<Image>,
-    pub clips: HashMap<ReplyAction, Arc<SpriteClip>>,
-}
-
 pub(super) fn avatar(image: Handle<Image>) -> impl Scene {
     bsn! { @AgentelierAvatar { @image: image } }
 }
@@ -122,7 +103,7 @@ pub(super) fn compaction_motion(stage: Stage, target: CompactionTarget) -> impl 
 }
 
 pub(super) fn install(app: &mut App) {
-    app.init_resource::<ReplyAssets>()
+    app.init_resource::<AssistantAssets>()
         .add_systems(Update, sync.after(crate::transcript::show_progress))
         .add_observer(complete);
     #[cfg(feature = "brp")]
@@ -130,7 +111,7 @@ pub(super) fn install(app: &mut App) {
 }
 
 fn sync(
-    assets: Res<ReplyAssets>,
+    assets: Res<AssistantAssets>,
     mut replies: Query<
         (
             &mut ReplyMotion,
@@ -192,7 +173,7 @@ fn sync(
 
 fn complete(
     event: On<SpriteAnimationFinished>,
-    assets: Res<ReplyAssets>,
+    assets: Res<AssistantAssets>,
     mut requests: ResMut<crate::replies::Requests>,
     mut replies: Query<(&mut ReplyMotion, &mut SpriteAnimation, &mut Node)>,
     mut redraw: MessageWriter<RequestRedraw>,

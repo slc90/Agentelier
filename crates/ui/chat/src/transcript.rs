@@ -1,13 +1,12 @@
 use crate::{
     Chat,
-    assistant::{
-        self, CompactionTarget, MotionTarget, ReplyAssets, ReplyMotion, ReplyTarget, Stage,
-    },
+    assistant::{self, CompactionTarget, MotionTarget, ReplyMotion, ReplyTarget, Stage},
     replies::Requests,
 };
 use agentelier_bridge_connection::{
     HistoryMessage, MessageId, ReplyStatus, ResponseResult, SessionId, TurnId,
 };
+use agentelier_ui_shell::AssistantAssets;
 use bevy::prelude::*;
 use bevy_widgetry::{
     scene::WidgetrySceneCommandsExt, scroll_area::WidgetryScrollArea, text::WidgetryText,
@@ -95,7 +94,7 @@ pub(super) fn render(
     mut feedback: Query<(&mut Text, &mut Node), With<Feedback>>,
     mut texts: Query<(&mut Text, &mut Node), Without<Feedback>>,
     mut motions: Query<&mut ReplyMotion>,
-    assets: Res<ReplyAssets>,
+    assets: Res<AssistantAssets>,
     mut commands: Commands,
 ) {
     for (root, mut marker, children) in &mut roots {
