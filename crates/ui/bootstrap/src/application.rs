@@ -1,9 +1,10 @@
 use crate::window_startup;
 use agentelier_ui_agent_host::AgentHostPlugin;
 use agentelier_ui_assets as assets;
+use agentelier_ui_avatar::{AvatarPlugin, title_avatar};
 use agentelier_ui_circle_button::{CircleButtonPlugin, circle_button, circle_icon_button};
 use agentelier_ui_config::load_config;
-use agentelier_ui_login::{LoginUiPlugin, login_avatar, login_entry};
+use agentelier_ui_login::{LoginUiPlugin, login_entry};
 use agentelier_ui_model_controls::ModelControlsPlugin;
 #[cfg(feature = "brp")]
 use agentelier_ui_runtime::brp::{
@@ -138,7 +139,8 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             agentelier_ui_sprite_animation::SpriteAnimationPlugin,
             WidgetryWindowPlugin,
             AgentHostPlugin,
-            LoginUiPlugin::new(&executable),
+            LoginUiPlugin,
+            AvatarPlugin::new(&executable, assets::user_avatar()),
             ModelControlsPlugin::new(assets::fast_icon(false), assets::fast_icon(true)),
             SettingsPlugin,
             agentelier_ui_navigation_naming::NamingPlugin,
@@ -178,7 +180,7 @@ fn setup(
         camera,
         background,
         Box::new(bsn_list! {
-            @login_entry(circle_button(bsn_list! { @login_avatar(LOGIN_AVATAR_SIZE) }))--
+            @login_entry(circle_button(bsn_list! { @title_avatar(assets::user_avatar(), LOGIN_AVATAR_SIZE) }))--
             @settings_entry()
         }),
         Box::new(crate::workspace::chat_sidebar(

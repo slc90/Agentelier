@@ -11,7 +11,8 @@
   - `ui/circle_button` 提供标题栏复用的圆形按钮和焦点交互。
   - `ui/system_tray` 管理托盘、主窗口隐藏与恢复，并将退出操作交给宿主。
   - `ui/shell` 提供主窗口外壳和工作区布局。
-  - `ui/login` 管理登录入口和登录流程，
+  - `ui/login` 管理登录入口和登录流程，并提供头像显示及编辑资格。
+  - `ui/avatar` 管理头像显示、选图、裁剪、保存和恢复。
   - `ui/settings` 管理设置窗口和设置交互。
   - `ui/assistant_animation` 装配正文共享的助手头像、动作片段和图集布局。
   - `ui/sprite_animation` 提供正文的精灵帧播放、结束事件和侧栏复用的节点可见性查询。

@@ -10,6 +10,7 @@ crate-type = ["rlib", "dylib"]
 [features]
 brp = [
   "agentelier_ui_agent_host/brp",
+  "agentelier_ui_avatar/brp",
   "agentelier_ui_chat_composer/brp",
   "agentelier_ui_chat_session/brp",
   "agentelier_ui_chat_transcript/brp",
@@ -37,6 +38,7 @@ dev = [
 ]
 
 [dependencies]
+agentelier_ui_avatar = { path = "../avatar" }
 agentelier_ui_system_tray = { path = "../system_tray" }
 agentelier_ui_circle_button = { path = "../circle_button" }
 agentelier_ui_theme = { path = "../theme" }

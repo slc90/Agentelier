@@ -1,5 +1,6 @@
 use agentelier_bridge_connection::{AccountState, ConnectionEvent};
 use agentelier_ui_agent_host::{AgentHost, AgentHostSystems, AgentMessage};
+use agentelier_ui_avatar::{AvatarAccess, avatar_access_from};
 use agentelier_ui_config::{
     AppConfig, ConfigFile, ConfirmLoginDirectoryError, ConfirmedLoginDirectory,
 };
@@ -19,28 +20,14 @@ use bevy_widgetry::{
     },
     scene::WidgetrySceneCommandsExt,
 };
-use std::path::{Path, PathBuf};
 use tracing::{debug, error};
 
 mod authorization;
-mod avatar;
 #[cfg(feature = "brp")]
 mod brp;
 mod errors;
 
-pub use avatar::login_avatar;
-
-pub struct LoginUiPlugin {
-    avatar_directory: PathBuf,
-}
-
-impl LoginUiPlugin {
-    pub fn new(executable: &Path) -> Self {
-        Self {
-            avatar_directory: avatar::directory(executable),
-        }
-    }
-}
+pub struct LoginUiPlugin;
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 struct LoginSystems;
@@ -85,7 +72,7 @@ impl Plugin for LoginUiPlugin {
             .add_observer(directory_selected);
         authorization::install(app);
         errors::install(app);
-        avatar::install(app, self.avatar_directory.clone());
+        avatar_access_from(app, avatar_access);
         #[cfg(feature = "brp")]
         brp::install(app);
     }
@@ -124,6 +111,21 @@ impl LoginUi {
 
     fn can_open_avatar(&self) -> bool {
         matches!(self.flow, LoginFlow::Idle) && self.is_signed_in()
+    }
+}
+
+fn avatar_access(world: &World) -> AvatarAccess {
+    let ui = world.resource::<LoginUi>();
+    if !ui.is_signed_in() {
+        return AvatarAccess::Unavailable;
+    }
+    if ui.can_open_avatar()
+        && !world.resource::<AgentHost>().is_closing()
+        && !world.resource::<errors::ErrorUi>().is_busy()
+    {
+        AvatarAccess::Edit
+    } else {
+        AvatarAccess::View
     }
 }
 
@@ -187,7 +189,7 @@ fn activate_entry(
 ) -> Result {
     if ui.is_signed_in() {
         commands.queue(|world: &mut World| {
-            avatar::open_popup(world);
+            agentelier_ui_avatar::open_popup(world);
         });
         return Ok(());
     }

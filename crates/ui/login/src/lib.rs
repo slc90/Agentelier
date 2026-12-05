@@ -3,4 +3,4 @@ compile_error!("This application supports Windows x64 only");
 
 mod login_ui;
 
-pub use login_ui::{LoginUiPlugin, login_avatar, login_entry};
+pub use login_ui::{LoginUiPlugin, login_entry};

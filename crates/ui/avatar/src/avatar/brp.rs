@@ -1,10 +1,14 @@
 use super::{AvatarUi, Crop, Edit, Picture, Popup, READING, SAVING, SaveStatus, Selection, Stage};
-use agentelier_ui_runtime::brp::{BrpError, Request, register_method, track_named_entities};
+use agentelier_ui_runtime::brp::{
+    BrpEntity, BrpError, Request, register_method, track_named_entities,
+};
 use bevy::prelude::*;
+use bevy_widgetry::window::widgetry_window_target;
 use schemars::JsonSchema;
 use serde::Serialize;
 
 pub(super) fn install(app: &mut App) {
+    app.add_systems(Last, track_windows);
     track_named_entities(app, "main", &[("TitleAvatarImage", "avatar.image")]);
     track_named_entities(
         app,
@@ -144,4 +148,25 @@ fn state(In(params): Request, world: &mut World) -> Result<AvatarState, BrpError
             .map(|applied| geometry(&applied.picture, applied.crop)),
         draft: draft.filter(|_| matches!(stage, "editing" | "saving")),
     })
+}
+
+fn track_windows(
+    roots: Query<(Entity, &Name), Or<(Added<Name>, Added<UiTargetCamera>)>>,
+    mut commands: Commands,
+) {
+    for (root, name) in &roots {
+        let scope = match name.as_str() {
+            "AvatarPopup" => "avatar.popup",
+            "AvatarPicker" => "avatar.picker",
+            "AvatarEditor" => "avatar.editor",
+            _ => continue,
+        };
+        commands.queue(move |world: &mut World| {
+            if let Some(native) = widgetry_window_target(world, root) {
+                world
+                    .entity_mut(native)
+                    .insert(BrpEntity::new(scope, "window.native"));
+            }
+        });
+    }
 }

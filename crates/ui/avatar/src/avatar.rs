@@ -1,9 +1,9 @@
-use super::{LoginUi, errors};
 use agentelier_ui_agent_host::{AgentHost, AgentHostSystems};
 use agentelier_ui_config::{AppConfig, AvatarSettings, ConfigFile};
 use agentelier_ui_runtime::window::{FinishWindowClosing, WindowClosePhase, fixed_window, modal};
 use agentelier_ui_theme::secondary_button;
 use bevy::{
+    asset::AssetPath,
     diagnostic::FrameCount,
     prelude::*,
     render::renderer::RenderDevice,
@@ -48,8 +48,36 @@ const SAVING: &str = "正在保存头像…";
 #[derive(Resource)]
 struct AvatarDirectory(PathBuf);
 
-pub(super) fn directory(executable: &Path) -> PathBuf {
-    executable.with_file_name(DATA_SPACE).join(USER_DIRECTORY)
+#[derive(Resource)]
+struct DefaultImage(AssetPath<'static>);
+
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
+pub enum AvatarAccess {
+    #[default]
+    Unavailable,
+    View,
+    Edit,
+}
+
+#[derive(Resource)]
+struct AccessProvider(fn(&World) -> AvatarAccess);
+
+pub fn avatar_access_from(app: &mut App, access: fn(&World) -> AvatarAccess) {
+    app.insert_resource(AccessProvider(access));
+}
+
+pub struct AvatarPlugin {
+    directory: PathBuf,
+    default_image: AssetPath<'static>,
+}
+
+impl AvatarPlugin {
+    pub fn new(executable: &Path, default_image: AssetPath<'static>) -> Self {
+        Self {
+            directory: executable.with_file_name(DATA_SPACE).join(USER_DIRECTORY),
+            default_image,
+        }
+    }
 }
 
 #[derive(Resource, Default)]
@@ -123,39 +151,59 @@ enum Control {
     Edit,
 }
 
-pub(super) fn install(app: &mut App, directory: PathBuf) {
-    editor::install(app);
-    app.insert_resource(AvatarDirectory(directory))
-        .init_resource::<AvatarUi>()
-        .add_systems(Startup, restore)
-        .add_systems(Update, receive.after(AgentHostSystems))
-        .add_systems(
-            PostUpdate,
-            (sync_faces, sync_status).before(UiSystems::Content),
-        )
-        .add_systems(
-            Last,
-            close_requested
-                .after(CursorSystems::Update)
-                .before(FinishWindowClosing),
-        )
-        .add_observer(picture_selected);
-    #[cfg(feature = "brp")]
-    brp::install(app);
+impl Plugin for AvatarPlugin {
+    fn build(&self, app: &mut App) {
+        editor::install(app);
+        app.insert_resource(AvatarDirectory(self.directory.clone()))
+            .insert_resource(DefaultImage(self.default_image.clone()))
+            .init_resource::<AvatarAccess>()
+            .init_resource::<AvatarUi>()
+            .add_systems(Startup, restore)
+            .add_systems(Update, receive.after(AgentHostSystems))
+            .add_systems(
+                PostUpdate,
+                (refresh_access, sync_faces, sync_status)
+                    .chain()
+                    .before(UiSystems::Content),
+            )
+            .add_systems(
+                Last,
+                close_requested
+                    .after(CursorSystems::Update)
+                    .before(FinishWindowClosing),
+            )
+            .add_observer(picture_selected);
+        #[cfg(feature = "brp")]
+        brp::install(app);
+    }
 }
 
-pub fn login_avatar(size: u32) -> impl Scene {
-    face(Face::Title, size, "TitleAvatarImage")
+fn refresh_access(world: &mut World) {
+    let access = current_access(world);
+    world.resource_mut::<AvatarAccess>().set_if_neq(access);
 }
 
-fn face(audience: Face, size: u32, image_name: &'static str) -> impl Scene {
+fn current_access(world: &World) -> AvatarAccess {
+    (world.resource::<AccessProvider>().0)(world)
+}
+
+pub fn title_avatar(path: AssetPath<'static>, size: u32) -> impl Scene {
+    face(Face::Title, size, "TitleAvatarImage", path)
+}
+
+fn face(
+    audience: Face,
+    size: u32,
+    image_name: &'static str,
+    path: AssetPath<'static>,
+) -> impl Scene {
     bsn! {
         @editor::circle(size as f32)
         Node { align_items: AlignItems::Center, justify_content: JustifyContent::Center }
         template(|_| Ok(Pickable::IGNORE))
         Children [
             @WidgetryIcon {
-                @path: {agentelier_ui_assets::user_avatar()},
+                @path: {path.clone()},
                 @max_size: {Some(UVec2::splat(size))},
                 @colors: {WidgetryIconColorOverrides {
                     normal: WidgetryIconStateColorOverrides {foreground: Some(Color::WHITE)},
@@ -175,7 +223,7 @@ fn face(audience: Face, size: u32, image_name: &'static str) -> impl Scene {
     }
 }
 
-fn popup(parent: Entity) -> impl Scene {
+fn popup(parent: Entity, path: AssetPath<'static>) -> impl Scene {
     const FACE_SIZE: u32 = 72;
     bsn! {
         Name("AvatarPopup")
@@ -185,7 +233,7 @@ fn popup(parent: Entity) -> impl Scene {
                 align_items: AlignItems::Center, row_gap: px(12), padding: UiRect::all(px(16)),
             }
             Children [
-                @face(Face::Popup, FACE_SIZE, "PopupAvatarImage")--
+                @face(Face::Popup, FACE_SIZE, "PopupAvatarImage", path)--
                 Name("AvatarChoose") @secondary_button(bsn_list! {
                     Text("选择图片") WidgetryText template(|_| Ok(Pickable::IGNORE))
                 })
@@ -220,12 +268,10 @@ fn feedback(name: &'static str, feedback: Feedback) -> impl Scene {
 }
 
 fn available(world: &World) -> bool {
-    !world.resource::<AgentHost>().is_closing()
-        && world.resource::<LoginUi>().can_open_avatar()
-        && !world.resource::<errors::ErrorUi>().is_busy()
+    current_access(world) == AvatarAccess::Edit
 }
 
-pub(super) fn open_popup(world: &mut World) -> bool {
+pub fn open_popup(world: &mut World) -> bool {
     if !available(world) || world.resource::<AvatarUi>().popup.is_some() {
         return false;
     }
@@ -233,9 +279,10 @@ pub(super) fn open_popup(world: &mut World) -> bool {
         .query_filtered::<Entity, With<PrimaryWindow>>()
         .single(world)
         .unwrap_or_else(|_| panic!("Avatar popup requires the primary window"));
+    let path = world.resource::<DefaultImage>().0.clone();
     let root = world
         .commands()
-        .spawn_scene_with_error_handler(popup(parent))
+        .spawn_scene_with_error_handler(popup(parent, path))
         .id();
     world.resource_mut::<AvatarUi>().popup = Some(Popup {
         root,
@@ -551,12 +598,12 @@ fn commit(world: &mut World, original: StagedOriginal) -> Result<Applied, String
 
 fn sync_faces(
     ui: Res<AvatarUi>,
-    login: Res<LoginUi>,
+    access: Res<AvatarAccess>,
     mut defaults: Query<(&DefaultFace, &mut Visibility), Without<CustomFace>>,
     mut images: Query<(&CustomFace, &mut Visibility, &mut ImageNode)>,
 ) {
     let applied = |face| match face {
-        Face::Title if !login.is_signed_in() => None,
+        Face::Title if *access == AvatarAccess::Unavailable => None,
         _ => ui.applied.as_ref(),
     };
     for (face, mut visibility) in &mut defaults {

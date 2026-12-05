@@ -96,9 +96,6 @@ fn track_windows(
         let scope = match name.as_str() {
             "BrowserAuthorizationWindow" => AUTHORIZATION,
             "LoginErrorWindow" => ERROR,
-            "AvatarPopup" => "avatar.popup",
-            "AvatarPicker" => "avatar.picker",
-            "AvatarEditor" => "avatar.editor",
             _ => continue,
         };
         commands.queue(move |world: &mut World| {
