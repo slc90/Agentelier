@@ -178,6 +178,8 @@ impl SessionManager {
                 store.load(id),
             )),
         };
+        let capacity = agent.model_capacity(&session.selection.model);
+        tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
         let mut context = EffectiveContext::restore(&session);
         let turn = store.start_turn(Arc::make_mut(&mut session));
         deliver(ChatEvent::TurnStarted {

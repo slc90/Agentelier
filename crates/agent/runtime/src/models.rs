@@ -8,6 +8,73 @@ pub struct Model {
     pub id: String,
     pub efforts: Vec<String>,
     pub fast: bool,
+    capacity: ModelCapacity,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ModelCapacity {
+    pub(crate) window: u64,
+    pub(crate) effective: u64,
+    pub(crate) auto_compact: u64,
+}
+
+#[derive(Deserialize)]
+struct ContextWindow {
+    context_window: Option<u64>,
+    max_context_window: Option<u64>,
+    #[serde(default = "default_effective_percent")]
+    effective_context_window_percent: u8,
+    auto_compact_token_limit: Option<u64>,
+}
+
+const fn default_effective_percent() -> u8 {
+    95
+}
+
+impl ModelCapacity {
+    fn from_catalog(id: &str, record: Value) -> Self {
+        let capacity = serde_json::from_value::<ContextWindow>(record)
+            .map_err(|error| error.to_string())
+            .and_then(ContextWindow::resolve);
+        capacity.unwrap_or_else(|reason| {
+            tracing::error!(model = id, %reason, "模型的上下文容量无效");
+            panic!("Invalid context capacity for {id}: {reason}");
+        })
+    }
+}
+
+impl ContextWindow {
+    fn resolve(self) -> Result<ModelCapacity, String> {
+        let window = self
+            .context_window
+            .or(self.max_context_window)
+            .filter(|&size| size > 0)
+            .ok_or("缺少正数上下文窗口")?;
+        let effective_percent = self.effective_context_window_percent;
+        const WHOLE_PERCENT: u8 = 100;
+        const DEFAULT_COMPACTION_PERCENT: u8 = 90;
+        if !(1..=WHOLE_PERCENT).contains(&effective_percent) {
+            return Err(format!("无效的上下文有效比例 {effective_percent}"));
+        }
+        let percent_of_window = |percent| {
+            let fraction = u128::from(window) * u128::from(percent) / u128::from(WHOLE_PERCENT);
+            u64::try_from(fraction).unwrap_or_else(|_| panic!("Context window percentage overflow"))
+        };
+        let effective = percent_of_window(effective_percent);
+        let default_limit = percent_of_window(DEFAULT_COMPACTION_PERCENT);
+        let auto_compact = self
+            .auto_compact_token_limit
+            .unwrap_or(default_limit)
+            .min(default_limit);
+        if effective == 0 || auto_compact == 0 {
+            return Err("有效容量或自动压缩阈值为零".to_owned());
+        }
+        Ok(ModelCapacity {
+            window,
+            effective,
+            auto_compact,
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,6 +148,21 @@ struct Directory {
 }
 
 impl Agent {
+    pub(crate) fn model_capacity(&self, id: &str) -> ModelCapacity {
+        let catalog = self
+            .model_catalog
+            .lock()
+            .unwrap_or_else(|_| panic!("Model catalog lock was poisoned"));
+        catalog
+            .iter()
+            .find(|model| model.id == id)
+            .map(|model| model.capacity)
+            .unwrap_or_else(|| {
+                tracing::error!(model = id, "已选模型未出现在模型目录中");
+                panic!("Model catalog has no context capacity for {id}");
+            })
+    }
+
     pub(crate) async fn load_models(&self) -> Result<Vec<Model>, String> {
         let client = service::client()?;
         let directory: Directory = self
@@ -136,12 +218,22 @@ impl Agent {
                     .as_array()
                     .is_some_and(|tiers| tiers.iter().any(|tier| tier == "fast")),
             };
-            tracing::debug!(%id, ?efforts, fast, "已读取可选模型");
-            models.push(Model { id, efforts, fast });
+            let capacity = ModelCapacity::from_catalog(&id, item);
+            tracing::debug!(%id, ?efforts, fast, ?capacity, "已读取可选模型");
+            models.push(Model {
+                id,
+                efforts,
+                fast,
+                capacity,
+            });
         }
         if models.is_empty() {
             return Err("当前账号没有具备推理档位的可选文本模型".into());
         }
+        *self
+            .model_catalog
+            .lock()
+            .unwrap_or_else(|_| panic!("Model catalog lock was poisoned")) = models.clone();
         Ok(models)
     }
 }
