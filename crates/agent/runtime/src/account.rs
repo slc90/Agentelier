@@ -62,7 +62,7 @@ struct State {
 pub struct Agent {
     state: Arc<Mutex<State>>,
     account_writer: Arc<Mutex<()>>,
-    pub(crate) model_catalog: Arc<Mutex<Vec<crate::models::Model>>>,
+    pub(crate) model_catalog: Arc<Mutex<Vec<agentelier_agent_models::Model>>>,
 }
 
 impl Agent {

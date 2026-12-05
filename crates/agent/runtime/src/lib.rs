@@ -5,7 +5,7 @@ pub mod account;
 mod chat;
 mod context;
 mod conversation;
-pub mod models;
+mod models;
 pub mod projects;
 mod record_files;
 mod service;

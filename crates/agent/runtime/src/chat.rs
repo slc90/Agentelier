@@ -1,9 +1,9 @@
 use crate::{
     account::{Agent, ModelSendError, OutputBoundary},
-    models::ModelSelection,
     service::{self, protocol_error as protocol},
-    sessions::{ResponseUsage, Session},
+    sessions::Session,
 };
+use agentelier_agent_models::{ModelSelection, ResponseUsage};
 use reqwest::Response;
 use serde_json::{Value, json};
 

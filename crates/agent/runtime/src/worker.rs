@@ -46,7 +46,7 @@ pub enum WorkerEvent {
         operation_id: u64,
         result: Result<String, String>,
     },
-    ModelsLoaded(Result<Vec<crate::models::Model>, String>),
+    ModelsLoaded(Result<Vec<agentelier_agent_models::Model>, String>),
     Restored(AccountState),
     AuthorizationLink {
         operation_id: u64,

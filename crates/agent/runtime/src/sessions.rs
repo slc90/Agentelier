@@ -1,8 +1,8 @@
 use crate::{
-    models::ModelSelection,
     projects::ProjectId,
     record_files::{now, read_record, temporary_record},
 };
+use agentelier_agent_models::{ModelSelection, ResponseUsage};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::hash_map::Entry as HashEntry,
@@ -153,15 +153,6 @@ pub struct Reply {
     pub result: ResponseResult,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) usage: Option<ResponseUsage>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ResponseUsage {
-    pub(crate) input_tokens: u64,
-    pub(crate) output_tokens: u64,
-    pub(crate) total_tokens: u64,
-    #[serde(default)]
-    pub(crate) includes_reasoning: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

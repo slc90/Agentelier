@@ -1,7 +1,8 @@
 use crate::{
     chat::{CHAT_INSTRUCTIONS, CHAT_TOOLS},
-    sessions::{HistoryMessage, Reply, ResponseResult, ResponseUsage, Session, UserMessage},
+    sessions::{HistoryMessage, Reply, ResponseResult, Session, UserMessage},
 };
+use agentelier_agent_models::ResponseUsage;
 use serde_json::{Value, json};
 
 pub(crate) mod estimate;

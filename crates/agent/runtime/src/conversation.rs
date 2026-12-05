@@ -1,13 +1,13 @@
 use crate::{
     account::Agent,
     context::{ContextUsage, EffectiveContext},
-    models::ModelCapacity,
     sessions::{
         self, MessageId, Reply, ReplyStatus, ResponseResult, SendRestriction, Session, SessionId,
         SessionStore, TurnId, UserMessage,
     },
     worker::SubmitError,
 };
+use agentelier_agent_models::ModelCapacity;
 use std::{
     collections::{HashMap, VecDeque, hash_map::Entry},
     sync::{Arc, Mutex, MutexGuard},

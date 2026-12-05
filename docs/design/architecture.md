@@ -28,5 +28,6 @@
   - `ui/navigation/projects` 提供项目标题、项目内新聊天和供会话列表填充的项目分组。
 - `crates/bridge/` 负责界面与 Agent 之间的通信。
 - `crates/agent/` 提供后台能力。
+  - `agent/models` 提供设置、会话和请求共用的模型选择、容量与用量值。
 - `bevy_widgetry`：Git 默认分支依赖，提供窗口、UI Scale 和 App Logging 等能力。
 - `bevy_brp_runtime`：Git 默认分支依赖，提供按配置启用的 BRP 运行时。

@@ -14,9 +14,9 @@ pub use agentelier_agent_runtime::sessions::{
 pub use connection::Connection;
 
 pub use agentelier_agent_codex_oauth::CredentialDirectoryError;
+pub use agentelier_agent_models::{Model, ModelEdit, ModelSelection};
 pub use agentelier_agent_runtime::{
     account::{AccountState, AccountUnavailable, LoginError},
-    models::{Model, ModelEdit, ModelSelection},
     worker::{
         ChatEvent, ContextPhase, ContextStatus, SessionTarget, SubmitError,
         WorkerEvent as ConnectionEvent,

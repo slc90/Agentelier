@@ -113,10 +113,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_agent_models"
+version = "0.1.0"
+dependencies = [
+ "agentelier_dev_dependencies",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "agentelier_agent_runtime"
 version = "0.1.0"
 dependencies = [
  "agentelier_agent_codex_oauth",
+ "agentelier_agent_models",
  "base64",
  "image",
  "reqwest",
@@ -134,6 +145,7 @@ name = "agentelier_bridge_connection"
 version = "0.1.0"
 dependencies = [
  "agentelier_agent_codex_oauth",
+ "agentelier_agent_models",
  "agentelier_agent_runtime",
  "agentelier_bridge_delivery",
 ]

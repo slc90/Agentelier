@@ -2,9 +2,9 @@ use super::request_payload;
 use crate::{
     account::{Agent, ModelSendError},
     context::estimate::{BYTES_PER_TOKEN, text_tokens},
-    models::ModelSelection,
     service,
 };
+use agentelier_agent_models::ModelSelection;
 use reqwest::Response;
 use serde_json::{Value, json};
 
