@@ -1,6 +1,6 @@
 use crate::{
     account::Agent,
-    context::EffectiveContext,
+    context::{ContextUsage, EffectiveContext},
     sessions::{
         self, MessageId, Reply, ReplyStatus, ResponseResult, Session, SessionId, SessionStore,
         TurnId, UserMessage,
@@ -67,8 +67,13 @@ struct SessionRuntime {
 }
 
 enum Boundary {
-    Continue(Vec<UserMessage>),
+    Continue,
     End(ReplyStatus, Vec<MessageId>),
+}
+
+struct PreparedRequest {
+    usage: ContextUsage,
+    messages: Vec<MessageId>,
 }
 
 #[derive(Default)]
@@ -117,7 +122,7 @@ impl SessionManager {
             && !runtime.stop.is_cancelled()
             && (model_continues || !runtime.queue.is_empty())
         {
-            return Boundary::Continue(runtime.queue.drain(..).collect());
+            return Boundary::Continue;
         }
         let status = if status == ReplyStatus::Completed && runtime.stop.is_cancelled() {
             ReplyStatus::Stopped
@@ -132,6 +137,35 @@ impl SessionManager {
                 .map(|user| user.id)
                 .collect(),
         )
+    }
+
+    fn prepare(&self, id: SessionId, context: &EffectiveContext) -> PreparedRequest {
+        let sessions = self.sessions();
+        let queue = &sessions
+            .get(&id)
+            .unwrap_or_else(|| panic!("Active session {id} disappeared"))
+            .queue;
+        PreparedRequest {
+            usage: context.measure(queue),
+            messages: queue.iter().map(|user| user.id).collect(),
+        }
+    }
+
+    fn take_prepared(&self, id: SessionId, prepared: &PreparedRequest) -> Vec<UserMessage> {
+        let mut sessions = self.sessions();
+        let queue = &mut sessions
+            .get_mut(&id)
+            .unwrap_or_else(|| panic!("Active session {id} disappeared"))
+            .queue;
+        assert!(
+            queue
+                .iter()
+                .take(prepared.messages.len())
+                .map(|user| user.id)
+                .eq(prepared.messages.iter().copied()),
+            "Session {id} prepared messages no longer match its queue"
+        );
+        queue.drain(..prepared.messages.len()).collect()
     }
 
     pub(crate) fn stop(&self, id: SessionId) -> bool {
@@ -155,16 +189,12 @@ impl SessionManager {
         deliver: impl Fn(ChatEvent),
     ) {
         let id = target.id();
-        let (operation_id, stop, mut batch) = {
-            let mut sessions = self.sessions();
+        let (operation_id, stop) = {
+            let sessions = self.sessions();
             let runtime = sessions
-                .get_mut(&id)
+                .get(&id)
                 .unwrap_or_else(|| panic!("Queued session {id} has no runtime"));
-            (
-                runtime.operation_id,
-                runtime.stop.clone(),
-                runtime.queue.drain(..).collect::<Vec<_>>(),
-            )
+            (runtime.operation_id, runtime.stop.clone())
         };
         let mut first = matches!(target, SessionTarget::New(_));
         let mut session = match target {
@@ -188,13 +218,20 @@ impl SessionManager {
             operation_id,
         });
         let (status, discarded) = loop {
-            let usage = context.measure(&batch);
-            tracing::debug!(session = %id, %turn, current_tokens = usage.current,
-                projected_tokens = usage.projected, "已估算普通请求上下文");
-            if !batch.is_empty() {
-                let count = batch.len();
-                let messages = batch.iter().map(|user| user.id).collect();
-                store.accept_users(Arc::make_mut(&mut session), turn, batch);
+            if stop.is_cancelled() {
+                let Boundary::End(status, dropped) = self.boundary(id, ReplyStatus::Stopped, false)
+                else {
+                    unreachable!("Stopped session continued");
+                };
+                break (status, dropped);
+            }
+            let prepared = self.prepare(id, &context);
+            tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
+                projected_tokens = prepared.usage.projected, "已估算普通请求上下文");
+            if !prepared.messages.is_empty() {
+                let count = prepared.messages.len();
+                let users = self.take_prepared(id, &prepared);
+                store.accept_users(Arc::make_mut(&mut session), turn, users);
                 let accepted = &session
                     .turns
                     .last()
@@ -203,7 +240,7 @@ impl SessionManager {
                 context.append(&accepted[accepted.len() - count..]);
                 deliver(ChatEvent::Accepted {
                     session: Arc::clone(&session),
-                    messages,
+                    messages: prepared.messages,
                     first,
                 });
                 first = false;
@@ -274,7 +311,7 @@ impl SessionManager {
             });
             tokio::task::yield_now().await;
             match self.boundary(id, status, end_turn == Some(false)) {
-                Boundary::Continue(next) => batch = next,
+                Boundary::Continue => {}
                 Boundary::End(status, dropped) => break (status, dropped),
             }
         };

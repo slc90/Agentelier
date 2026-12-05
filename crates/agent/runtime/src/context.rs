@@ -18,7 +18,7 @@ pub(crate) struct EffectiveContext {
 struct UsageBaseline {
     usage: ResponseUsage,
     covered_tokens: u64,
-    covered_reasoning: u64,
+    prior_reasoning: u64,
 }
 
 pub(crate) struct ContextUsage {
@@ -60,7 +60,7 @@ impl EffectiveContext {
                 self.baseline = Some(UsageBaseline {
                     usage,
                     covered_tokens: self.item_tokens,
-                    covered_reasoning: self.reasoning_tokens,
+                    prior_reasoning: self.reasoning_before_user,
                 });
             }
         }
@@ -74,23 +74,18 @@ impl EffectiveContext {
         &self,
         pending: impl IntoIterator<Item = &'a UserMessage>,
     ) -> ContextUsage {
-        let mut pending = pending.into_iter().peekable();
-        let current = self.current_tokens(self.reasoning_before_user);
-        let projected = if pending.peek().is_some() {
-            self.current_tokens(self.reasoning_tokens)
-        } else {
-            current
-        };
+        let current = self.current_tokens();
         let pending_tokens = pending
+            .into_iter()
             .map(|user| estimate::text_tokens(&user.text))
             .sum::<u64>();
         ContextUsage {
             current,
-            projected: projected + pending_tokens,
+            projected: current + pending_tokens,
         }
     }
 
-    fn current_tokens(&self, reasoning_before_user: u64) -> u64 {
+    fn current_tokens(&self) -> u64 {
         let Some(baseline) = &self.baseline else {
             return self.item_tokens
                 + estimate::text_tokens(CHAT_INSTRUCTIONS)
@@ -99,7 +94,7 @@ impl EffectiveContext {
         let unreported_reasoning = if baseline.usage.includes_reasoning {
             0
         } else {
-            reasoning_before_user.min(baseline.covered_reasoning)
+            baseline.prior_reasoning
         };
         baseline.usage.total_tokens
             + (self.item_tokens - baseline.covered_tokens)
