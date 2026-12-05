@@ -93,7 +93,23 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             }),
     );
     assets::install(&mut app);
-    crate::assistant_assets::install(&mut app);
+    app.add_plugins(
+        agentelier_ui_assistant_animation::AssistantAnimationPlugin::new(
+            assets::assistant_avatar(),
+            (
+                assets::assistant_reply_atlas(),
+                assets::assistant_reply_motion(),
+            ),
+            (
+                assets::assistant_failure_atlas(),
+                assets::assistant_failure_motion(),
+            ),
+            (
+                assets::assistant_compaction_atlas(),
+                assets::assistant_compaction_motion(),
+            ),
+        ),
+    );
     app.add_plugins(assets::main_window_icon().map_err(|failure| failure.into_bevy_error())?);
     #[cfg(feature = "brp")]
     if start_in_background {

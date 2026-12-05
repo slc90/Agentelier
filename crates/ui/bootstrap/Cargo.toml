@@ -36,6 +36,7 @@ dev = [
 ]
 
 [dependencies]
+agentelier_ui_assistant_animation = { path = "../assistant_animation" }
 agentelier_ui_sprite_animation = { path = "../sprite_animation" }
 agentelier_ui_navigation_project_directory = { path = "../navigation/project_directory" }
 agentelier_ui_navigation_delete_confirmation = { path = "../navigation/delete_confirmation" }

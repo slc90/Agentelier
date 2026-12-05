@@ -182,8 +182,15 @@ dependencies = [
  "bevy_app",
  "bevy_asset",
  "bevy_dylib",
- "bevy_reflect",
  "bevy_widgetry_window",
+]
+
+[[package]]
+name = "agentelier_ui_assistant_animation"
+version = "0.1.0"
+dependencies = [
+ "agentelier_ui_sprite_animation",
+ "bevy",
  "serde",
  "serde_json",
 ]
@@ -194,6 +201,7 @@ version = "0.1.0"
 dependencies = [
  "agentelier_ui_agent_host",
  "agentelier_ui_assets",
+ "agentelier_ui_assistant_animation",
  "agentelier_ui_chat_activity",
  "agentelier_ui_chat_composer",
  "agentelier_ui_chat_session",
@@ -266,10 +274,10 @@ name = "agentelier_ui_chat_transcript"
 version = "0.1.0"
 dependencies = [
  "agentelier_bridge_connection",
+ "agentelier_ui_assistant_animation",
  "agentelier_ui_chat_activity",
  "agentelier_ui_chat_session",
  "agentelier_ui_runtime",
- "agentelier_ui_shell",
  "agentelier_ui_sprite_animation",
  "bevy",
  "bevy_widgetry",
@@ -452,7 +460,6 @@ name = "agentelier_ui_shell"
 version = "0.1.0"
 dependencies = [
  "agentelier_ui_runtime",
- "agentelier_ui_sprite_animation",
  "bevy",
  "bevy_widgetry",
 ]

@@ -1,9 +1,8 @@
+use agentelier_ui_assistant_animation::{AssistantAction as Motion, AssistantAssets};
 use agentelier_ui_chat_activity::ChatActivity;
 use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, Stage};
-use agentelier_ui_shell::{AssistantAction as Motion, AssistantAssets};
 use agentelier_ui_sprite_animation::{SpriteAnimation, SpriteAnimationFinished};
 use bevy::{prelude::*, ui::widget::NodeImageMode, window::RequestRedraw};
-use std::sync::Arc;
 
 const AVATAR_SIZE: f32 = 32.0;
 const ANIMATION_SIZE: f32 = 64.0;
@@ -68,8 +67,7 @@ pub(super) fn compaction_motion(stage: Stage, target: CompactionTarget) -> impl 
 }
 
 pub(super) fn install(app: &mut App) {
-    app.init_resource::<AssistantAssets>()
-        .add_systems(Update, sync.after(crate::transcript::show_progress))
+    app.add_systems(Update, sync.after(crate::transcript::show_progress))
         .add_observer(complete);
 }
 
@@ -87,7 +85,7 @@ fn sync(
     mut scatter: Query<(&mut SpriteAnimation, &mut Node), With<CompactionScatter>>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    if assets.clips.is_empty() {
+    if !assets.ready() {
         return;
     }
     for (mut reply, mut player, mut node, children) in &mut replies {
@@ -124,10 +122,10 @@ fn sync(
             let (mut effects, mut effects_node) = scatter
                 .get_mut(*layer)
                 .unwrap_or_else(|reason| panic!("Missing compaction scatter player: {reason}"));
-            effects.play(Arc::clone(&assets.clips[&Motion::CompactionScatter]));
+            effects.play(assets.clip(Motion::CompactionScatter));
             effects_node.display = Display::Flex;
         }
-        player.play(Arc::clone(&assets.clips[&next]));
+        player.play(assets.clip(next));
         reply.playing = Some(next);
         node.display = Display::Flex;
         redraw.write(RequestRedraw);
@@ -162,7 +160,7 @@ fn complete(
         }
         _ => return,
     };
-    player.play(Arc::clone(&assets.clips[&next]));
+    player.play(assets.clip(next));
     reply.playing = Some(next);
     redraw.write(RequestRedraw);
 }

@@ -1,12 +1,46 @@
-use agentelier_ui_assets::{
-    AssistantAnimation, AssistantMotionKind as Motion, assistant_avatar,
-    assistant_compaction_atlas, assistant_compaction_motion, assistant_failure_atlas,
-    assistant_failure_motion, assistant_reply_atlas, assistant_reply_motion,
+use crate::manifest::{
+    AssistantAnimation, AssistantAnimationLoader, AssistantMotionKind as Motion,
 };
-use agentelier_ui_shell::{AssistantAction, AssistantAssets};
 use agentelier_ui_sprite_animation::{Playback, SpriteClip};
-use bevy::{asset::LoadState, prelude::*};
-use std::sync::Arc;
+use bevy::{
+    asset::{AssetPath, LoadState},
+    prelude::*,
+};
+use std::{collections::HashMap, sync::Arc};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AssistantAction {
+    EnterThinking,
+    Thinking,
+    EnterSpeaking,
+    Speaking,
+    ReturnThinking,
+    Finish,
+    Failure,
+    Compacting,
+    CompactionSuccess,
+    CompactionScatter,
+}
+
+#[derive(Resource, Default)]
+pub struct AssistantAssets {
+    avatar: Handle<Image>,
+    clips: HashMap<AssistantAction, Arc<SpriteClip>>,
+}
+
+impl AssistantAssets {
+    pub fn avatar(&self) -> Handle<Image> {
+        self.avatar.clone()
+    }
+
+    pub fn ready(&self) -> bool {
+        !self.clips.is_empty()
+    }
+
+    pub fn clip(&self, action: AssistantAction) -> Arc<SpriteClip> {
+        Arc::clone(&self.clips[&action])
+    }
+}
 
 const REPLY_MOTIONS: &[(AssistantAction, Motion)] = &[
     (AssistantAction::EnterThinking, Motion::EnterThinking),
@@ -41,32 +75,55 @@ struct AtlasSource {
     motions: &'static [(AssistantAction, Motion)],
 }
 
-pub(crate) fn install(app: &mut App) {
-    app.add_systems(Startup, load).add_systems(Update, prepare);
+type AtlasPaths = (AssetPath<'static>, AssetPath<'static>);
+
+pub struct AssistantAnimationPlugin {
+    avatar: AssetPath<'static>,
+    atlases: [AtlasPaths; 3],
 }
 
-fn load(server: Res<AssetServer>, mut commands: Commands) {
-    commands.insert_resource(AssistantAssets {
-        avatar: server.load(assistant_avatar()),
-        ..default()
-    });
-    commands.insert_resource(AssistantSources([
-        AtlasSource {
-            atlas: server.load(assistant_reply_atlas()),
-            manifest: server.load(assistant_reply_motion()),
-            motions: REPLY_MOTIONS,
-        },
-        AtlasSource {
-            atlas: server.load(assistant_failure_atlas()),
-            manifest: server.load(assistant_failure_motion()),
-            motions: FAILURE_MOTIONS,
-        },
-        AtlasSource {
-            atlas: server.load(assistant_compaction_atlas()),
-            manifest: server.load(assistant_compaction_motion()),
-            motions: COMPACTION_MOTIONS,
-        },
-    ]));
+impl AssistantAnimationPlugin {
+    pub fn new(
+        avatar: AssetPath<'static>,
+        reply: AtlasPaths,
+        failure: AtlasPaths,
+        compaction: AtlasPaths,
+    ) -> Self {
+        Self {
+            avatar,
+            atlases: [reply, failure, compaction],
+        }
+    }
+}
+
+impl Plugin for AssistantAnimationPlugin {
+    fn build(&self, app: &mut App) {
+        let avatar = self.avatar.clone();
+        let atlases = self.atlases.clone();
+        app.init_asset::<AssistantAnimation>()
+            .init_asset_loader::<AssistantAnimationLoader>()
+            .init_resource::<AssistantAssets>()
+            .add_systems(
+                Startup,
+                move |server: Res<AssetServer>,
+                      mut assets: ResMut<AssistantAssets>,
+                      mut commands: Commands| {
+                    assets.avatar = server.load(avatar.clone());
+                    let [reply, failure, compaction] = &atlases;
+                    let source = |(atlas, manifest): &AtlasPaths, motions| AtlasSource {
+                        atlas: server.load(atlas.clone()),
+                        manifest: server.load(manifest.clone()),
+                        motions,
+                    };
+                    commands.insert_resource(AssistantSources([
+                        source(reply, REPLY_MOTIONS),
+                        source(failure, FAILURE_MOTIONS),
+                        source(compaction, COMPACTION_MOTIONS),
+                    ]));
+                },
+            )
+            .add_systems(Update, prepare);
+    }
 }
 
 fn prepare(
@@ -77,7 +134,7 @@ fn prepare(
     mut assets: ResMut<AssistantAssets>,
     sources: Res<AssistantSources>,
 ) {
-    if !assets.clips.is_empty() {
+    if assets.ready() {
         return;
     }
     let ids = std::iter::once(assets.avatar.id().untyped()).chain(

@@ -2,10 +2,10 @@ use crate::assistant::{self, ReplyMotion};
 use agentelier_bridge_connection::{
     HistoryMessage, MessageId, ReplyStatus, ResponseResult, SessionId, TurnId,
 };
+use agentelier_ui_assistant_animation::AssistantAssets;
 use agentelier_ui_chat_activity::ChatActivity;
 use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, ReplyTarget, Stage};
 use agentelier_ui_chat_session::Chat;
-use agentelier_ui_shell::AssistantAssets;
 use bevy::prelude::*;
 use bevy_widgetry::{
     scene::WidgetrySceneCommandsExt, scroll_area::WidgetryScrollArea, text::WidgetryText,
@@ -143,7 +143,7 @@ pub(super) fn render(
                                 entry.text,
                                 stage,
                                 ReplyTarget { session, response },
-                                assets.avatar.clone(),
+                                assets.avatar(),
                             )),
                         (EntryKey::Compaction(target), Some(stage)) => commands
                             .spawn_scene_with_error_handler(compaction_bubble(

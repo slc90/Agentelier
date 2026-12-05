@@ -11,7 +11,6 @@ crate-type = ["rlib", "dylib"]
 brp = ["agentelier_ui_runtime/brp"]
 
 [dependencies]
-agentelier_ui_sprite_animation = { path = "../sprite_animation" }
 agentelier_ui_runtime = { path = "../runtime" }
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = ["button"] }

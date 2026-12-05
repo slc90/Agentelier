@@ -1,0 +1,17 @@
+[package]
+name = "agentelier_ui_assistant_animation"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[dependencies]
+agentelier_ui_sprite_animation = { path = "../sprite_animation" }
+bevy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true
