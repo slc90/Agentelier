@@ -1,0 +1,26 @@
+[package]
+name = "agentelier_ui_navigation_projects"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[features]
+brp = ["agentelier_ui_runtime/brp", "dep:schemars", "dep:serde"]
+
+[dependencies]
+agentelier_bridge_connection = { path = "../../../bridge/connection" }
+agentelier_ui_chat_activity = { path = "../../chat/activity" }
+agentelier_ui_chat_session = { path = "../../chat/session" }
+agentelier_ui_navigation_sidebar = { path = "../sidebar" }
+agentelier_ui_runtime = { path = "../../runtime" }
+bevy.workspace = true
+bevy_widgetry = { workspace = true }
+bevy_widgetry_asset.workspace = true
+schemars = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+
+[lints]
+workspace = true

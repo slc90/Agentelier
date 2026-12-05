@@ -7,13 +7,9 @@ mod sessions;
 use agentelier_ui_runtime as _;
 use bevy::prelude::*;
 
-pub use indicator::project as project_indicator;
 pub use sessions::recent;
 
 pub struct SessionsPlugin;
-
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct SessionsPopulate;
 
 impl Plugin for SessionsPlugin {
     fn build(&self, app: &mut App) {

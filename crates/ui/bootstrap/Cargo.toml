@@ -10,7 +10,12 @@ crate-type = ["rlib", "dylib"]
 [features]
 brp = [
   "agentelier_ui_agent_host/brp",
-  "agentelier_ui_chat/brp",
+  "agentelier_ui_chat_composer/brp",
+  "agentelier_ui_chat_session/brp",
+  "agentelier_ui_chat_transcript/brp",
+  "agentelier_ui_navigation_projects/brp",
+  "agentelier_ui_navigation_sessions/brp",
+  "agentelier_ui_navigation_sidebar/brp",
   "agentelier_ui_config/brp",
   "agentelier_ui_login/brp",
   "agentelier_ui_navigation_delete_confirmation/brp",
@@ -36,7 +41,13 @@ agentelier_ui_navigation_naming = { path = "../navigation/naming" }
 agentelier_ui_config = { path = "../config" }
 agentelier_ui_agent_host = { path = "../agent_host" }
 agentelier_ui_assets = { path = "../assets" }
-agentelier_ui_chat = { path = "../chat" }
+agentelier_ui_chat_activity = { path = "../chat/activity" }
+agentelier_ui_chat_composer = { path = "../chat/composer" }
+agentelier_ui_chat_session = { path = "../chat/session" }
+agentelier_ui_chat_transcript = { path = "../chat/transcript" }
+agentelier_ui_navigation_projects = { path = "../navigation/projects" }
+agentelier_ui_navigation_sessions = { path = "../navigation/sessions" }
+agentelier_ui_navigation_sidebar = { path = "../navigation/sidebar" }
 agentelier_ui_login = { path = "../login" }
 agentelier_ui_model_controls = { path = "../model_controls" }
 agentelier_ui_runtime = { path = "../runtime" }

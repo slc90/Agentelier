@@ -1,14 +1,13 @@
+use crate::{Chat, NamingRequests};
+use crate::{History, Records};
 use agentelier_bridge_connection::{ContextPhase, SendRestriction};
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
-use agentelier_ui_chat_session::{Chat, NamingRequests};
-use agentelier_ui_chat_session::{History, Records};
-use agentelier_ui_runtime::brp::{BrpError, Request, register_method, track_named_entities};
+use agentelier_ui_runtime::brp::{BrpError, Request, register_method};
 use bevy::prelude::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub(super) fn install(app: &mut App) {
-    track_named_entities(app, "chat", &[("NewChat", "new")]);
     register_method(
         app,
         "chat_open",
@@ -106,13 +105,11 @@ struct SessionView {
 }
 
 fn open(In(params): Request<SessionParams>, world: &mut World) -> Result<bool, BrpError> {
-    Ok(agentelier_ui_chat_session::open(world, params?.id))
+    Ok(crate::open(world, params?.id))
 }
 
 fn archive(In(params): Request<SessionParams>, world: &mut World) -> Result<bool, BrpError> {
-    Ok(agentelier_ui_chat_session::archive_session(
-        world, params?.id,
-    ))
+    Ok(crate::archive_session(world, params?.id))
 }
 
 fn sessions(

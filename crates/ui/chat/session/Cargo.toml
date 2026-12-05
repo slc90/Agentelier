@@ -8,9 +8,19 @@ edition.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [features]
-brp = []
+brp = [
+  "dep:agentelier_ui_runtime",
+  "agentelier_ui_runtime/brp",
+  "agentelier_ui_agent_host/brp",
+  "agentelier_ui_chat_activity/brp",
+  "dep:serde",
+  "dep:schemars",
+]
 
 [dependencies]
+agentelier_ui_runtime = { path = "../../runtime", optional = true }
+schemars = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
 agentelier_ui_agent_host = { path = "../../agent_host" }
 agentelier_bridge_connection = { path = "../../../bridge/connection" }
 agentelier_ui_chat_activity = { path = "../activity" }

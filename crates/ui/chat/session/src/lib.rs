@@ -2,6 +2,8 @@
 compile_error!("This application supports Windows x64 only");
 
 pub mod archive;
+#[cfg(feature = "brp")]
+mod brp;
 mod cache;
 pub mod deletion;
 mod history;
@@ -62,5 +64,7 @@ impl Plugin for SessionDirectoryPlugin {
             )
             .add_systems(Startup, (history::load, projects::load));
         archive::install(app);
+        #[cfg(feature = "brp")]
+        brp::install(app);
     }
 }

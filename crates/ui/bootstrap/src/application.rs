@@ -106,6 +106,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             BrpRegistrationPlugin,
         ));
         track_named_entities(&mut app, "main", &[("SettingsEntry", "settings.entry")]);
+        track_named_entities(&mut app, "chat", &[("NewChat", "new")]);
     }
     system_tray::install(&mut app);
     main_window_visibility::install(&mut app);
@@ -119,10 +120,20 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             LoginUiPlugin::new(&executable),
             ModelControlsPlugin::new(assets::fast_icon(false), assets::fast_icon(true)),
             SettingsPlugin,
-            agentelier_ui_chat::ChatPlugin::new(&executable),
             agentelier_ui_navigation_naming::NamingPlugin,
             agentelier_ui_navigation_delete_confirmation::DeleteConfirmationPlugin,
             agentelier_ui_navigation_project_directory::ProjectDirectoryPlugin,
+        ))
+        .add_plugins((
+            agentelier_ui_chat_activity::ChatActivityPlugin,
+            agentelier_ui_chat_session::SessionDirectoryPlugin::new(
+                &executable.with_file_name("gpt_space"),
+            ),
+            agentelier_ui_chat_composer::ComposerPlugin,
+            agentelier_ui_chat_transcript::TranscriptPlugin,
+            agentelier_ui_navigation_sidebar::SidebarPlugin,
+            agentelier_ui_navigation_sessions::SessionsPlugin,
+            agentelier_ui_navigation_projects::ProjectsPlugin,
         ))
         .add_systems(Startup, setup);
     debug!("应用装配完成，进入主循环");
@@ -149,11 +160,11 @@ fn setup(
             @login_entry(circle_button(bsn_list! { @login_avatar(LOGIN_AVATAR_SIZE) }))--
             @settings_entry()
         }),
-        Box::new(agentelier_ui_chat::chat_sidebar(
+        Box::new(crate::workspace::chat_sidebar(
             assets::add_icon(),
             assets::open_folder_icon(),
         )),
-        Box::new(agentelier_ui_chat::chat_area()),
+        Box::new(crate::workspace::chat_area()),
     );
     #[cfg(feature = "brp")]
     if config.brp_ports().is_some() {

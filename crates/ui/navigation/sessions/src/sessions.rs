@@ -7,7 +7,7 @@ use agentelier_ui_shell::flat_button::label;
 use bevy::{prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{button::WidgetryButtonColorOverrides, scene::WidgetrySceneCommandsExt};
 
-use crate::{SessionsPopulate, indicator};
+use crate::indicator;
 
 #[derive(Component)]
 struct Entry(SessionId);
@@ -28,7 +28,11 @@ pub(super) fn install(app: &mut App) {
     indicator::install(app);
     app.add_systems(
         Update,
-        (populate.in_set(SessionsPopulate), highlight).chain(),
+        (
+            populate.after(agentelier_ui_navigation_sidebar::PopulateGroups),
+            highlight,
+        )
+            .chain(),
     );
 }
 

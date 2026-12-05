@@ -174,3 +174,13 @@ fn forget_removed_project(
         }
     }
 }
+
+pub fn unread_dot() -> impl Scene {
+    bsn! {
+        Pickable::IGNORE
+        template(|_| Ok(AccessibleLabel::new("有未读回复")))
+        Node { display: Display::None, width: px(7), height: px(7), margin: UiRect::horizontal(px(4)),
+            flex_shrink: 0.0, border_radius: BorderRadius::MAX }
+        BackgroundColor(Color::srgb_u8(89, 167, 255))
+    }
+}

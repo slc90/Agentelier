@@ -1,4 +1,4 @@
-use super::NewChat;
+use crate::projects::NewChat;
 use agentelier_ui_chat_activity::Unread;
 use agentelier_ui_chat_session::{History, Projects};
 use agentelier_ui_navigation_sidebar::{CollapsedGroups, Group, GroupContent};
@@ -10,7 +10,7 @@ use schemars::JsonSchema;
 use serde::Serialize;
 use std::path::PathBuf;
 
-pub(super) fn install(app: &mut App) {
+pub(crate) fn install(app: &mut App) {
     if !app.is_plugin_added::<BrpRegistrationPlugin>() {
         return;
     }
@@ -18,7 +18,6 @@ pub(super) fn install(app: &mut App) {
         app,
         "chat",
         &[
-            ("ChatNavigation", "navigation"),
             ("ProjectsToggle", "projects.toggle"),
             ("ProjectList", "projects.list"),
             ("ProjectListError", "projects.error"),

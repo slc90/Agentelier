@@ -14,7 +14,7 @@ pub fn chat_sidebar(
             @secondary_button(bsn_list! { Text("新聊天") WidgetryText })
             template(|_| Ok(AccessibleLabel::new("新聊天")))
             on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { prepare(world, None); }))--
-            @agentelier_ui_navigation_sidebar::scene(crate::projects::section(add_icon, open_folder), agentelier_ui_navigation_sessions::recent())
+            @agentelier_ui_navigation_sidebar::scene(agentelier_ui_navigation_projects::section(add_icon, open_folder), agentelier_ui_navigation_sessions::recent())
         ]
     }
 }

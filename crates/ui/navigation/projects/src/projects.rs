@@ -8,9 +8,6 @@ use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{icon::WidgetryIcon, scene::WidgetrySceneCommandsExt, text::WidgetryText};
 use bevy_widgetry_asset::BuiltinIcon;
 
-#[cfg(feature = "brp")]
-mod brp;
-
 #[derive(Component)]
 struct Rows {
     open_folder: AssetPath<'static>,
@@ -18,7 +15,7 @@ struct Rows {
 }
 
 #[derive(Component)]
-struct NewChat(ProjectId);
+pub(crate) struct NewChat(pub(crate) ProjectId);
 
 #[derive(Component, Clone)]
 struct ProjectFolder {
@@ -36,23 +33,18 @@ impl ProjectFolder {
     }
 }
 
-pub(super) fn install(app: &mut App) {
+pub(crate) fn install(app: &mut App) {
     app.add_systems(
         Update,
         (
-            populate.before(agentelier_ui_navigation_sessions::SessionsPopulate),
+            populate.in_set(agentelier_ui_navigation_sidebar::PopulateGroups),
             sync_folders.run_if(resource_changed::<CollapsedGroups>),
         )
             .chain(),
     );
-    #[cfg(feature = "brp")]
-    brp::install(app);
 }
 
-pub(super) fn section(
-    add_icon: AssetPath<'static>,
-    open_folder: AssetPath<'static>,
-) -> impl SceneList {
+pub fn section(add_icon: AssetPath<'static>, open_folder: AssetPath<'static>) -> impl SceneList {
     let new_chat_icon = add_icon.clone();
     bsn_list! {
         Name("ProjectsToggle") @section_button(Group::Projects, "项目")
@@ -109,7 +101,7 @@ fn populate(
                     Children [
                         @group_button(group, &project.name, icon)
                         Children [
-                            @agentelier_ui_navigation_sessions::project_indicator(id)--
+                            @crate::indicator::scene(id)--
                             @agentelier_ui_navigation_sidebar::menu_button(agentelier_ui_navigation_sidebar::Target::Project(id), &project.name)--
                             @sidebar_action(rows.add_icon.clone())
                             template(move |_| Ok(NewChat(id)))

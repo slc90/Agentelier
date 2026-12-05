@@ -1,14 +1,10 @@
-use agentelier_bridge_connection::{ProjectId, SessionId};
+use agentelier_bridge_connection::SessionId;
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
-use agentelier_ui_chat_session::History;
 use agentelier_ui_shell::sprite_animation::{AnimationNodes, animation_visible};
 use bevy::{prelude::*, window::RequestRedraw};
 
 #[derive(Clone, Copy, Component)]
-enum UnreadMarker {
-    Project(ProjectId),
-    Session(SessionId),
-}
+struct UnreadMarker(SessionId);
 
 #[derive(Clone, Copy, Component)]
 struct ActivityBubble(SessionId);
@@ -19,29 +15,14 @@ struct ActivityDot {
     index: usize,
 }
 
-const BLUE: Color = Color::srgb_u8(89, 167, 255);
 const BUBBLE: Color = Color::srgb_u8(69, 95, 105);
 const DOT_SPACING_SECONDS: f32 = 0.20;
 const DOT_CYCLE_SECONDS: f32 = 3.0 * DOT_SPACING_SECONDS;
 
 pub(super) fn session(id: SessionId) -> impl SceneList {
     bsn_list! {
-        @unread_marker(UnreadMarker::Session(id))--
+        @agentelier_ui_navigation_sidebar::unread_dot() template(move |_| Ok(UnreadMarker(id)))--
         @activity_bubble(id)
-    }
-}
-
-pub fn project(id: ProjectId) -> impl Scene {
-    unread_marker(UnreadMarker::Project(id))
-}
-
-fn unread_marker(marker: UnreadMarker) -> impl Scene {
-    bsn! {
-        template(move |_| Ok(marker)) Pickable::IGNORE
-        template(|_| Ok(AccessibleLabel::new("有未读回复")))
-        Node { display: Display::None, width: px(7), height: px(7), margin: UiRect::horizontal(px(4)),
-            flex_shrink: 0.0, border_radius: BorderRadius::MAX }
-        BackgroundColor(BLUE)
     }
 }
 
@@ -86,13 +67,10 @@ pub(super) fn install(app: &mut App) {
             |event: On<Insert<UnreadMarker>>,
              markers: Query<&UnreadMarker>,
              mut commands: Commands| {
-                let key = match markers
+                let marker = markers
                     .get(event.entity)
-                    .unwrap_or_else(|reason| panic!("Missing unread marker: {reason}"))
-                {
-                    UnreadMarker::Project(id) => format!("project/{id}/unread"),
-                    UnreadMarker::Session(id) => format!("session/{id}/unread"),
-                };
+                    .unwrap_or_else(|reason| panic!("Missing unread marker: {reason}"));
+                let key = format!("session/{}/unread", marker.0);
                 commands
                     .entity(event.entity)
                     .insert(BrpEntity::new("chat", key));
@@ -126,18 +104,14 @@ pub(super) fn install(app: &mut App) {
 }
 
 fn sync(
-    history: Res<History>,
     unread: Res<Unread>,
     requests: Res<ChatActivity>,
     mut markers: Query<(Ref<UnreadMarker>, &mut Node), Without<ActivityBubble>>,
     mut bubbles: Query<(&ActivityBubble, &mut Node)>,
 ) {
     for (marker, mut node) in &mut markers {
-        if marker.is_added() || unread.is_changed() || history.is_changed() {
-            let visible = match *marker {
-                UnreadMarker::Project(id) => history.project_unread(id, &unread),
-                UnreadMarker::Session(id) => unread.contains(id),
-            };
+        if marker.is_added() || unread.is_changed() {
+            let visible = unread.contains(marker.0);
             set_display(&mut node, visible);
         }
     }

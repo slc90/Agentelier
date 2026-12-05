@@ -8,3 +8,4 @@ mod system_tray;
 mod window_startup;
 
 pub use application::run;
+mod workspace;
