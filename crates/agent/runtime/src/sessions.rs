@@ -426,7 +426,7 @@ impl SessionStore {
 
 pub(crate) fn expect_execution<T>(session: SessionId, event: &str, result: io::Result<T>) -> T {
     result.unwrap_or_else(|error| {
-        tracing::error!(%session, event, %error, "保存会话执行事件失败");
-        panic!("Could not save session {session} execution event {event}: {error}");
+        tracing::error!(%session, event, %error, "会话执行存储操作失败");
+        panic!("Session {session} storage operation {event} failed: {error}");
     })
 }

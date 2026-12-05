@@ -1,18 +1,48 @@
 use super::{Session, SessionId, SessionStore, expect_execution};
-use crate::record_files::temporary_write;
-use serde::Serialize;
+use crate::{
+    context::EffectiveContext,
+    record_files::{read_record, temporary_write},
+};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     io::{self, Write},
     path::PathBuf,
 };
 
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
 struct CheckpointState {
     covered_log_bytes: u64,
 }
 
+#[derive(Deserialize)]
+struct Checkpoint {
+    state: CheckpointState,
+    items: Vec<Value>,
+}
+
 impl SessionStore {
+    pub(crate) fn restore_context(&self, session: &Session) -> EffectiveContext {
+        let _guard = self.lock();
+        expect_execution(session.id, "context_restore", self.read_context(session))
+    }
+
+    fn read_context(&self, session: &Session) -> io::Result<EffectiveContext> {
+        let checkpoint: Checkpoint = match read_record(&self.checkpoint_path(session.id)) {
+            Err(reason) if reason.kind() == io::ErrorKind::NotFound => {
+                tracing::debug!(session = %session.id, "从完整会话记录恢复有效上下文");
+                return Ok(EffectiveContext::restore(session));
+            }
+            result => result?,
+        };
+        let covered_log_bytes = checkpoint.state.covered_log_bytes;
+        let mut context = EffectiveContext::from_items(checkpoint.items);
+        self.replay_context_suffix(session, covered_log_bytes, &mut context)?;
+        tracing::debug!(session = %session.id, covered_log_bytes, input_items = context.items().len(),
+            current_tokens = context.measure([]).current, "从检查点和后续记录恢复有效上下文");
+        Ok(context)
+    }
+
     pub fn save_checkpoint(&self, session: &Session, items: &[Value]) {
         let _guard = self.lock();
         expect_execution(

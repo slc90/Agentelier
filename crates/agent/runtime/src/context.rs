@@ -37,24 +37,42 @@ impl EffectiveContext {
         for message in messages {
             match message {
                 HistoryMessage::User(user) => {
-                    self.reasoning_before_user = self.reasoning_tokens;
-                    self.item_tokens += estimate::text_tokens(&user.text);
-                    self.items.push(user_item(user));
+                    self.accept_user(user);
                 }
                 HistoryMessage::Assistant(reply) => self.record_reply(reply),
             }
         }
     }
 
+    pub(crate) fn accept_user(&mut self, user: &UserMessage) {
+        self.reasoning_before_user = self.reasoning_tokens;
+        self.item_tokens += estimate::text_tokens(&user.text);
+        self.items.push(user_item(user));
+    }
+
+    pub(crate) fn from_items(items: Vec<Value>) -> Self {
+        let mut context = Self::default();
+        context.count_items(&items);
+        context.items = items;
+        context
+    }
+
+    fn count_items(&mut self, items: &[Value]) {
+        for item in items {
+            let tokens = estimate::item_tokens(item);
+            self.item_tokens += tokens;
+            if item["type"] == "reasoning" {
+                self.reasoning_tokens += tokens;
+            }
+            if item["role"] == "user" {
+                self.reasoning_before_user = self.reasoning_tokens;
+            }
+        }
+    }
+
     pub(crate) fn record_reply(&mut self, reply: &Reply) {
         if let ResponseResult::Completed(items) = &reply.result {
-            for item in items {
-                let tokens = estimate::item_tokens(item);
-                self.item_tokens += tokens;
-                if item["type"] == "reasoning" {
-                    self.reasoning_tokens += tokens;
-                }
-            }
+            self.count_items(items);
             self.items.extend(items.iter().cloned());
             if let Some(usage) = reply.usage {
                 self.baseline = Some(UsageBaseline {

@@ -2,10 +2,11 @@ use super::{
     FILE_SHARE_READ, HistoryMessage, Reply, ReplyStatus, Session, SessionId, SessionName,
     SessionStore, Turn, TurnId, UserMessage, removal,
 };
+use crate::context::EffectiveContext;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions},
-    io::{self, BufRead, BufReader, Seek, SeekFrom, Write},
+    io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write},
     os::windows::fs::OpenOptionsExt,
     path::PathBuf,
     sync::Arc,
@@ -138,18 +139,7 @@ fn replay(file: &mut File, session: &mut Session) -> io::Result<()> {
     file.seek(SeekFrom::Start(session.log_bytes))?;
     let mut reader = BufReader::new(file);
     let mut bytes = Vec::new();
-    loop {
-        bytes.clear();
-        reader.read_until(b'\n', &mut bytes)?;
-        if bytes.last() != Some(&b'\n') {
-            return Ok(());
-        }
-        let entry: Entry = serde_json::from_slice(&bytes).map_err(|error| {
-            invalid(format!(
-                "会话 {} 在日志位置 {} 的记录无效：{error}",
-                session.id, session.log_bytes
-            ))
-        })?;
+    while let Some(entry) = read_entry(&mut reader, &mut bytes, session.id, session.log_bytes)? {
         if !entry.changes(session)? {
             return Err(invalid(format!(
                 "会话 {} 在日志位置 {} 出现重复记录",
@@ -159,9 +149,68 @@ fn replay(file: &mut File, session: &mut Session) -> io::Result<()> {
         entry.apply(session);
         session.log_bytes += bytes.len() as u64;
     }
+    Ok(())
+}
+
+fn read_entry(
+    reader: &mut impl BufRead,
+    bytes: &mut Vec<u8>,
+    id: SessionId,
+    offset: u64,
+) -> io::Result<Option<Entry>> {
+    bytes.clear();
+    reader.read_until(b'\n', bytes)?;
+    if bytes.last() != Some(&b'\n') {
+        return Ok(None);
+    }
+    serde_json::from_slice(bytes)
+        .map(Some)
+        .map_err(|error| invalid(format!("会话 {id} 在日志位置 {offset} 的记录无效：{error}")))
 }
 
 impl SessionStore {
+    pub(super) fn replay_context_suffix(
+        &self,
+        session: &Session,
+        mut offset: u64,
+        context: &mut EffectiveContext,
+    ) -> io::Result<()> {
+        let end = session.log_bytes;
+        if offset > end {
+            return Err(invalid(format!("会话 {} 的检查点超出日志末尾", session.id)));
+        }
+        if offset == end {
+            return Ok(());
+        }
+        let mut file = File::open(self.log_path(session.id))?;
+        if offset > 0 {
+            file.seek(SeekFrom::Start(offset - 1))?;
+            let mut byte = [0];
+            file.read_exact(&mut byte)?;
+            if byte != *b"\n" {
+                return Err(invalid(format!(
+                    "会话 {} 的检查点未对齐日志记录",
+                    session.id
+                )));
+            }
+        }
+        let mut reader = BufReader::new(file.take(end - offset));
+        let mut bytes = Vec::new();
+        while offset < end {
+            let entry =
+                read_entry(&mut reader, &mut bytes, session.id, offset)?.ok_or_else(|| {
+                    invalid(format!("会话 {} 的日志在 {offset} 提前结束", session.id))
+                })?;
+            match entry {
+                Entry::UserAccepted { message, .. } => context.accept_user(&message),
+                Entry::ResponseRecorded { reply, .. } => context.record_reply(&reply),
+                _ => {}
+            }
+            offset += bytes.len() as u64;
+        }
+        Ok(())
+    }
+
     pub(super) fn log_path(&self, id: SessionId) -> PathBuf {
         self.session_dir(id).join("session.jsonl")
     }
