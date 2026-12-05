@@ -14,6 +14,9 @@ pub enum ReplyAction {
     ReturnThinking,
     Finish,
     Failure,
+    Compacting,
+    CompactionSuccess,
+    CompactionFailure,
 }
 
 use ReplyAction as Motion;
@@ -171,6 +174,9 @@ impl ReplyMotion {
             Motion::ReturnThinking => "return_thinking",
             Motion::Finish => "finish",
             Motion::Failure => "failure",
+            Motion::Compacting => "compacting",
+            Motion::CompactionSuccess => "compaction_success",
+            Motion::CompactionFailure => "compaction_failure",
         })
     }
 }

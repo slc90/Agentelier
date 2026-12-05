@@ -7,7 +7,7 @@ use agentelier_ui_shell::sprite_animation::{Playback, SpriteClip};
 use bevy::{asset::LoadState, prelude::*};
 use std::sync::Arc;
 
-const MOTIONS: [(ReplyAction, Motion); 7] = [
+const MOTIONS: [(ReplyAction, Motion); 10] = [
     (ReplyAction::EnterThinking, Motion::EnterThinking),
     (ReplyAction::Thinking, Motion::Thinking),
     (ReplyAction::EnterSpeaking, Motion::EnterSpeaking),
@@ -15,6 +15,9 @@ const MOTIONS: [(ReplyAction, Motion); 7] = [
     (ReplyAction::ReturnThinking, Motion::ReturnThinking),
     (ReplyAction::Finish, Motion::Finish),
     (ReplyAction::Failure, Motion::Failure),
+    (ReplyAction::Compacting, Motion::Compacting),
+    (ReplyAction::CompactionSuccess, Motion::CompactionSuccess),
+    (ReplyAction::CompactionFailure, Motion::CompactionFailure),
 ];
 
 #[derive(Resource)]
