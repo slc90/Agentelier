@@ -1,4 +1,7 @@
-use crate::{ConnectionEvent, DeliveryError, SubmitError, WakeFailed};
+use crate::{
+    ChatEvent, ConnectionEvent, DeliveryError, MessageId, SessionId, SessionStore, SessionTarget,
+    SubmitError, UserMessage, WakeFailed,
+};
 use agentelier_agent_runtime::worker::{Worker, WorkerCommand};
 use agentelier_bridge_delivery::ResultQueue;
 use std::{
@@ -13,13 +16,13 @@ use std::{
 
 enum Queued {
     Event(ConnectionEvent),
-    Progress(u64),
+    Progress(MessageId),
 }
 
 pub struct Connection {
     worker: Option<Worker>,
     results: ResultQueue<Queued>,
-    progress: Arc<Mutex<HashMap<u64, ConnectionEvent>>>,
+    progress: Arc<Mutex<HashMap<MessageId, ConnectionEvent>>>,
     next_operation: AtomicU64,
 }
 
@@ -31,8 +34,8 @@ impl Connection {
         let progress = Arc::new(Mutex::new(HashMap::new()));
         let pending = Arc::clone(&progress);
         let worker = Worker::spawn(move |event| {
-            if let ConnectionEvent::ChatProgress { operation_id, .. } = &event {
-                let id = *operation_id;
+            if let ConnectionEvent::Chat(ChatEvent::Progress { response, .. }) = &event {
+                let id = *response;
                 let previous = pending
                     .lock()
                     .unwrap_or_else(|_| panic!("Chat progress lock was poisoned"))
@@ -66,11 +69,18 @@ impl Connection {
             .unwrap_or_else(|_| panic!("Bridge operation identifiers exhausted"))
     }
 
-    pub fn reply(&self, session: Arc<crate::Session>) -> Result<u64, SubmitError> {
+    pub fn submit_chat(
+        &self,
+        store: Arc<SessionStore>,
+        target: SessionTarget,
+        user: UserMessage,
+    ) -> Result<u64, SubmitError> {
         let operation_id = self.allocate_operation();
-        self.worker().submit(WorkerCommand::Reply {
+        self.worker().submit(WorkerCommand::SubmitChat {
             operation_id,
-            session,
+            store,
+            target,
+            user,
         })?;
         Ok(operation_id)
     }
@@ -100,8 +110,8 @@ impl Connection {
         Ok(operation_id)
     }
 
-    pub fn stop_reply(&self, operation_id: u64) -> bool {
-        self.worker().stop_reply(operation_id)
+    pub fn stop_reply(&self, id: SessionId) -> bool {
+        self.worker().stop_reply(id)
     }
 
     pub fn cancel_login(&self, operation_id: u64) -> bool {

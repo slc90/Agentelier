@@ -48,7 +48,7 @@ fn handle_requests(
             ArchiveAction::Unarchive => match records.sessions.set_archived(id, false) {
                 Ok(session) => {
                     history.record((&session).into());
-                    super::refresh_cached(chat.reborrow(), session);
+                    super::refresh_cached(chat.reborrow(), session.into());
                     tracing::info!(session = %id, "已取消会话归档");
                     Ok(())
                 }

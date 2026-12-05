@@ -100,6 +100,5 @@ fn dispatch_send(mut send: MessageReader<Send>, mut commands: Commands) {
 
 pub(super) fn stop(chat: &Chat, requests: &Requests, host: &AgentHost) -> bool {
     chat.session()
-        .and_then(|session| requests.operation(session.id))
-        .is_some_and(|operation| host.stop_reply(operation))
+        .is_some_and(|session| requests.contains(session.id) && host.stop_reply(session.id))
 }

@@ -435,14 +435,18 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
 
 fn restore_results(world: &World, session: &mut Arc<Session>) {
     let id = session.id;
-    let active = world.resource::<Requests>().active_turn(id);
-    if session.turns.iter().any(|turn| {
-        turn.status == agentelier_bridge_connection::ReplyStatus::Pending && active != Some(turn.id)
-    }) {
+    if world.resource::<Requests>().contains(id) {
+        return;
+    }
+    if session
+        .turns
+        .iter()
+        .any(|turn| turn.status == agentelier_bridge_connection::ReplyStatus::Pending)
+    {
         world
             .resource::<Records>()
             .sessions
-            .interrupt_pending(Arc::make_mut(session), active);
+            .interrupt_pending(Arc::make_mut(session), None);
     }
 }
 
@@ -471,14 +475,28 @@ pub(super) fn rename(world: &mut World, id: SessionId, name: &str) -> std::io::R
 }
 
 pub(super) fn record_saved(world: &mut World, session: Session) {
-    world.resource_mut::<History>().record((&session).into());
+    record_snapshot(world, Arc::new(session));
+}
+
+pub(super) fn record_snapshot(world: &mut World, session: Arc<Session>) {
+    if world
+        .resource::<Chat>()
+        .cache
+        .get(session.id)
+        .is_some_and(|cached| !session.is_at_least_as_recent_as(cached))
+    {
+        return;
+    }
+    world
+        .resource_mut::<History>()
+        .record(session.as_ref().into());
     refresh_cached(world.resource_mut::<Chat>(), session);
 }
 
-fn refresh_cached(mut chat: Mut<Chat>, session: Session) {
+fn refresh_cached(mut chat: Mut<Chat>, session: Arc<Session>) {
     let selected = matches!(chat.state, crate::ChatState::Open(id) if id == session.id);
     if let Some(cached) = chat.bypass_change_detection().cache.get_mut(session.id) {
-        *cached = Arc::new(session);
+        *cached = session;
         if selected {
             chat.set_changed();
         }

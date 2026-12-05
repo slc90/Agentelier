@@ -1,5 +1,8 @@
 use crate::account::{AccessCredential, AccessError, AccountState, Agent, LoginError};
-use crate::sessions::{ResponseResult, Session, SessionId};
+use crate::{
+    conversation::SessionManager,
+    sessions::{SessionId, SessionStore, UserMessage},
+};
 use std::{
     collections::{HashMap, hash_map::Entry},
     fmt, io,
@@ -14,10 +17,14 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
+pub use crate::conversation::{ChatEvent, SessionTarget};
+
 pub enum WorkerCommand {
-    Reply {
+    SubmitChat {
         operation_id: u64,
-        session: Arc<Session>,
+        store: Arc<SessionStore>,
+        target: SessionTarget,
+        user: UserMessage,
     },
     NameSession {
         session_id: SessionId,
@@ -35,17 +42,7 @@ pub enum WorkerCommand {
 }
 
 pub enum WorkerEvent {
-    ChatProgress {
-        session_id: SessionId,
-        operation_id: u64,
-        assistant: String,
-    },
-    ChatFinished {
-        session_id: SessionId,
-        operation_id: u64,
-        assistant: String,
-        result: ResponseResult,
-    },
+    Chat(ChatEvent),
     SessionNamed {
         session_id: SessionId,
         operation_id: u64,
@@ -96,17 +93,11 @@ struct LoginSignal {
 struct Shared {
     agent: Agent,
     logins: Mutex<HashMap<u64, LoginSignal>>,
-    replies: Mutex<HashMap<u64, CancellationToken>>,
+    sessions: SessionManager,
     shutdown: CancellationToken,
 }
 
 impl Shared {
-    fn replies(&self) -> MutexGuard<'_, HashMap<u64, CancellationToken>> {
-        self.replies
-            .lock()
-            .unwrap_or_else(|_| panic!("Reply cancellation lock was poisoned"))
-    }
-
     fn logins(&self) -> MutexGuard<'_, HashMap<u64, LoginSignal>> {
         self.logins
             .lock()
@@ -154,15 +145,16 @@ impl Worker {
         if self.shared.shutdown.is_cancelled() {
             return Err(SubmitError::Closed);
         }
-        if let WorkerCommand::Reply { operation_id, .. } = &command {
-            let id = *operation_id;
-            let mut replies = self.shared.replies();
-            let Entry::Vacant(entry) = replies.entry(id) else {
-                return Err(SubmitError::DuplicateOperation);
-            };
-            entry.insert(CancellationToken::new());
+        if let WorkerCommand::SubmitChat {
+            operation_id,
+            target,
+            ..
+        } = &command
+        {
+            let id = target.id();
+            self.shared.sessions.start(id, *operation_id)?;
             if self.sender.send(command).is_err() {
-                replies.remove(&id);
+                self.shared.sessions.finish(id);
                 return Err(SubmitError::Closed);
             }
             return Ok(());
@@ -185,16 +177,8 @@ impl Worker {
         self.sender.send(command).map_err(|_| SubmitError::Closed)
     }
 
-    pub fn stop_reply(&self, operation_id: u64) -> bool {
-        let replies = self.shared.replies();
-        if let Some(signal) = replies.get(&operation_id)
-            && !signal.is_cancelled()
-        {
-            signal.cancel();
-            debug!(operation_id, "已向回复任务发送停止请求");
-            return true;
-        }
-        false
+    pub fn stop_reply(&self, id: SessionId) -> bool {
+        self.shared.sessions.stop(id)
     }
 
     pub fn cancel_login(&self, operation_id: u64) -> bool {
@@ -270,7 +254,6 @@ async fn run_worker(
             .unwrap_or_else(|reason| panic!("Agent worker task failed during shutdown: {reason}"));
     }
     shared.logins().clear();
-    shared.replies().clear();
 }
 
 fn dispatch(
@@ -281,45 +264,30 @@ fn dispatch(
 ) {
     let deliver = Arc::clone(deliver);
     match command {
-        WorkerCommand::Reply {
-            operation_id,
-            session,
+        WorkerCommand::SubmitChat {
+            store,
+            target,
+            user,
+            ..
         } => {
-            let signal = shared
-                .replies()
-                .get(&operation_id)
-                .cloned()
-                .unwrap_or_else(|| panic!("Queued reply {operation_id} lost its signal"));
             let shared = Arc::clone(shared);
             tasks.spawn_local(async move {
                 let before = shared.agent.account_state();
-                let session_id = session.id;
-                let mut assistant = String::new();
-                let report = |body: &str| deliver(WorkerEvent::ChatProgress {
-                    session_id,
-                    operation_id,
-                    assistant: body.to_owned(),
-                });
-                let result = tokio::select! {
-                    biased;
-                    () = shared.shutdown.cancelled() => return,
-                    () = signal.cancelled() => ResponseResult::Stopped,
-                    result = shared.agent.reply(operation_id, session, &mut assistant, report) => match result {
-                        Ok(items) => ResponseResult::Completed(items),
-                        Err(reason) => ResponseResult::Failed(reason),
-                    },
-                };
-                shared.replies().remove(&operation_id);
+                shared
+                    .sessions
+                    .run(
+                        &shared.agent,
+                        &store,
+                        target,
+                        user,
+                        &shared.shutdown,
+                        |event| deliver(WorkerEvent::Chat(event)),
+                    )
+                    .await;
                 let after = shared.agent.account_state();
                 if before != after {
                     deliver(WorkerEvent::AccountChanged(after));
                 }
-                deliver(WorkerEvent::ChatFinished {
-                    session_id,
-                    operation_id,
-                    assistant,
-                    result,
-                });
             });
         }
         WorkerCommand::NameSession {

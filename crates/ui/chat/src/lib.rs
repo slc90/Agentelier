@@ -18,7 +18,10 @@ mod titles;
 mod transcript;
 mod workspace;
 
-use agentelier_bridge_connection::{ProjectId, ProjectStore, Session, SessionId, SessionStore};
+use agentelier_bridge_connection::{
+    MessageId, ProjectId, ProjectStore, Session, SessionId, SessionStore, SessionTarget,
+    UserMessage,
+};
 use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged};
 use agentelier_ui_runtime::{
     AgentHost, AgentHostSystems, ModelDefaults, ModelDirectory, ModelSelection,
@@ -26,7 +29,6 @@ use agentelier_ui_runtime::{
 use bevy::prelude::*;
 use bevy_widgetry::text_field::{WidgetryTextFieldHeadless, WidgetryTextFieldPlugin};
 use std::{
-    io,
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -47,7 +49,7 @@ impl ChatPlugin {
 
 #[derive(Resource)]
 struct Records {
-    sessions: SessionStore,
+    sessions: Arc<SessionStore>,
     projects: ProjectStore,
 }
 
@@ -98,38 +100,6 @@ impl Chat {
         }
     }
 
-    fn accept(&mut self, store: &SessionStore, user: String) -> io::Result<Arc<Session>> {
-        let snapshot = match &mut self.state {
-            ChatState::Open(id) => {
-                let session = self
-                    .cache
-                    .get_mut(*id)
-                    .unwrap_or_else(|| panic!("Missing selected session {id}"));
-                store.accept_next(Arc::make_mut(session), user);
-                Arc::clone(session)
-            }
-            ChatState::Preparing {
-                project_id,
-                directory,
-                selection,
-            } => {
-                let selection = selection
-                    .clone()
-                    .unwrap_or_else(|| panic!("Missing accepted model selection"));
-                let session = Arc::new(store.accept_first(
-                    *project_id,
-                    directory.clone(),
-                    selection,
-                    user,
-                )?);
-                self.open(Arc::clone(&session));
-                session
-            }
-        };
-        self.feedback.clear();
-        Ok(snapshot)
-    }
-
     fn selection(&self) -> Option<&ModelSelection> {
         match &self.state {
             ChatState::Open(id) => Some(&self.selected(*id).selection),
@@ -152,7 +122,7 @@ impl Plugin for ChatPlugin {
         app.init_resource::<Chat>()
             .init_resource::<replies::Requests>()
             .insert_resource(Records {
-                sessions: SessionStore::new(self.0.join("sessions")),
+                sessions: Arc::new(SessionStore::new(self.0.join("sessions"))),
                 projects: ProjectStore::new(self.0.join("projects")),
             })
             .add_systems(
@@ -298,26 +268,71 @@ fn submit(world: &mut World) -> bool {
     if chat.selection().is_none() {
         return false;
     }
-    let first = matches!(chat.state, ChatState::Preparing { .. });
-    let result = world.resource_scope(|world, mut chat: Mut<Chat>| {
-        chat.accept(&world.resource::<Records>().sessions, text)
-    });
-    let session = match result {
-        Ok(session) => session,
+    let prepared = match &chat.state {
+        ChatState::Preparing {
+            project_id,
+            directory,
+            selection,
+        } => {
+            match Session::prepare(
+                *project_id,
+                directory.clone(),
+                selection
+                    .clone()
+                    .unwrap_or_else(|| panic!("Missing model selection")),
+                &text,
+            ) {
+                Ok(session) => Some(Arc::new(session)),
+                Err(reason) => {
+                    world.resource_mut::<Chat>().feedback = format!("无法接纳消息：{reason}");
+                    return false;
+                }
+            }
+        }
+        ChatState::Open(_) => None,
+    };
+    let target = match &prepared {
+        Some(session) => SessionTarget::New(Arc::clone(session)),
+        None => SessionTarget::Existing(
+            chat.session()
+                .unwrap_or_else(|| panic!("Missing open session"))
+                .id,
+        ),
+    };
+    let id = prepared
+        .as_deref()
+        .or_else(|| chat.session())
+        .unwrap_or_else(|| panic!("Missing submitted session"))
+        .id;
+    let user = UserMessage {
+        id: MessageId::new_v4(),
+        text,
+    };
+    let message = user.id;
+    let result = world.resource::<AgentHost>().submit_chat(
+        Arc::clone(&world.resource::<Records>().sessions),
+        target,
+        user,
+    );
+    let operation = match result {
+        Ok(operation) => operation,
         Err(reason) => {
-            tracing::error!(error = %reason, "接纳聊天消息失败");
+            tracing::error!(session = %id, error = %reason, "无法提交聊天消息");
             world.resource_mut::<Chat>().feedback = format!("无法接纳消息：{reason}");
             return false;
         }
     };
+    world
+        .resource_mut::<replies::Requests>()
+        .submit(id, operation, message, prepared.is_some());
+    if let Some(session) = prepared {
+        world.resource_mut::<Chat>().open(session);
+    }
+    world.resource_mut::<Chat>().feedback.clear();
     WidgetryTextFieldHeadless::set_text_in_world(world, field, "")
         .unwrap_or_else(|reason| panic!("Cannot clear accepted message: {reason}"));
     world
         .resource_mut::<reading::Reading>()
         .restore(reading::ReadingPosition::Bottom);
-    if first {
-        titles::start(world, &session);
-    }
-    replies::start(world, session);
     true
 }

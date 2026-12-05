@@ -73,24 +73,25 @@ impl Entry {
                 }
                 Ok(true)
             }
-            Self::UserAccepted { turn, .. }
-            | Self::ResponseRecorded { turn, .. }
-            | Self::TurnEnded { turn, .. } => {
-                if !session
+            Self::UserAccepted { turn, .. } | Self::ResponseRecorded { turn, .. } => {
+                if session
                     .turns
                     .last()
                     .is_some_and(|last| last.id == *turn && last.status == ReplyStatus::Pending)
                 {
-                    return Err(invalid(format!("找不到活动轮次 {turn}")));
+                    Ok(true)
+                } else {
+                    Err(invalid(format!("找不到活动轮次 {turn}")))
                 }
-                if matches!(
-                    self,
-                    Self::TurnEnded {
-                        status: ReplyStatus::Pending,
-                        ..
-                    }
-                ) {
-                    return Err(invalid(format!("轮次 {turn} 的结束记录缺少终态")));
+            }
+            Self::TurnEnded { turn, status } => {
+                if *status == ReplyStatus::Pending
+                    || !session
+                        .turns
+                        .iter()
+                        .any(|item| item.id == *turn && item.status == ReplyStatus::Pending)
+                {
+                    return Err(invalid(format!("轮次 {turn} 的结束记录无效")));
                 }
                 Ok(true)
             }
@@ -130,7 +131,14 @@ impl Entry {
                     .messages
                     .push(HistoryMessage::Assistant(reply));
             }
-            Self::TurnEnded { status, .. } => last_turn(session).status = status,
+            Self::TurnEnded { turn, status } => {
+                let target = session
+                    .turns
+                    .iter_mut()
+                    .find(|item| item.id == turn)
+                    .unwrap_or_else(|| panic!("End event has no turn {turn}"));
+                Arc::make_mut(target).status = status;
+            }
             Self::User {
                 turn,
                 user,

@@ -3,6 +3,7 @@ compile_error!("This application supports Windows x64 only");
 
 pub mod account;
 mod chat;
+mod conversation;
 pub mod models;
 pub mod projects;
 mod record_files;

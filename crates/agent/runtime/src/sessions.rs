@@ -35,6 +35,41 @@ pub struct Session {
     log_bytes: u64,
 }
 
+impl Session {
+    pub fn prepare(
+        project_id: Option<ProjectId>,
+        directory: Option<PathBuf>,
+        selection: ModelSelection,
+        first_user: &str,
+    ) -> io::Result<Self> {
+        if let Some(path) = &directory {
+            crate::projects::ProjectStore::check_directory(path).map_err(|reason| {
+                io::Error::new(
+                    reason.kind(),
+                    format!("工作目录不可用，请重新选择或清除：{reason}"),
+                )
+            })?;
+        }
+        let created_at = now();
+        Ok(Self {
+            id: SessionId::new_v4(),
+            project_id,
+            directory,
+            selection,
+            name: Some(SessionName::temporary(first_user)),
+            archived: false,
+            turns: Vec::new(),
+            created_at: Some(created_at),
+            updated_at: created_at,
+            log_bytes: 0,
+        })
+    }
+
+    pub fn is_at_least_as_recent_as(&self, other: &Self) -> bool {
+        self.log_bytes >= other.log_bytes
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionName {
     pub text: String,
@@ -215,54 +250,16 @@ impl SessionStore {
         self.files.path(id).try_exists()
     }
 
-    pub fn accept_first(
-        &self,
-        project_id: Option<ProjectId>,
-        directory: Option<PathBuf>,
-        selection: ModelSelection,
-        user: String,
-    ) -> io::Result<Session> {
-        if let Some(path) = &directory {
-            crate::projects::ProjectStore::check_directory(path).map_err(|reason| {
-                io::Error::new(
-                    reason.kind(),
-                    format!("工作目录不可用，请重新选择或清除：{reason}"),
-                )
-            })?;
-        }
-        let mut session =
-            self.create_session(SessionId::new_v4(), project_id, directory, selection, &user);
-        self.accept_next(&mut session, user);
-        Ok(session)
-    }
-
-    fn create_session(
-        &self,
-        id: SessionId,
-        project_id: Option<ProjectId>,
-        directory: Option<PathBuf>,
-        selection: ModelSelection,
-        first_user: &str,
-    ) -> Session {
-        let accepted_at = now();
-        let session = Session {
-            id,
-            project_id,
-            directory,
-            selection,
-            name: Some(SessionName::temporary(first_user)),
-            archived: false,
-            turns: Vec::new(),
-            created_at: Some(accepted_at),
-            updated_at: accepted_at,
-            log_bytes: 0,
-        };
+    pub(crate) fn create_session(&self, session: &Session) {
         let _guard = self.lock();
-        expect_execution(id, "session_created", self.files.create(id, &session));
-        session
+        expect_execution(
+            session.id,
+            "session_created",
+            self.files.create(session.id, session),
+        );
     }
 
-    pub fn accept_next(&self, session: &mut Session, user: String) {
+    pub(crate) fn start_turn(&self, session: &mut Session, user: UserMessage) -> TurnId {
         let _guard = self.lock();
         self.interrupt_unlocked(session, None);
         let turn = TurnId::new_v4();
@@ -271,16 +268,14 @@ impl SessionStore {
             session,
             Entry::UserAccepted {
                 turn,
-                message: UserMessage {
-                    id: MessageId::new_v4(),
-                    text: user,
-                },
+                message: user,
                 updated_at: now(),
             },
         );
+        turn
     }
 
-    pub fn finish_turn(
+    pub(crate) fn finish_turn(
         &self,
         session: &mut Session,
         turn: TurnId,
@@ -371,7 +366,7 @@ impl SessionStore {
     }
 }
 
-fn expect_execution<T>(session: SessionId, event: &str, result: io::Result<T>) -> T {
+pub(crate) fn expect_execution<T>(session: SessionId, event: &str, result: io::Result<T>) -> T {
     result.unwrap_or_else(|error| {
         tracing::error!(%session, event, %error, "保存会话执行事件失败");
         panic!("Could not save session {session} execution event {event}: {error}");
