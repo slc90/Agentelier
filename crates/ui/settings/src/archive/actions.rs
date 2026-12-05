@@ -1,7 +1,7 @@
 use super::{Manager, Row};
-use agentelier_ui_agent_host::{
-    AgentHost,
-    archive::{ArchiveAction, ArchiveRequest, ArchiveResult, SessionId},
+use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_chat_session::archive::{
+    ArchiveAction, ArchiveRequest, ArchiveResult, SessionId,
 };
 use agentelier_ui_runtime::window::WindowClosePhase;
 use agentelier_ui_shell::destructive_button_colors;

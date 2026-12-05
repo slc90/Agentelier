@@ -1,65 +1,16 @@
-use crate::{
-    Records,
-    history::{
-        CollapsedGroups, Group, GroupContent, SIDEBAR_LEVEL_INDENT, group_button, section_button,
-        sidebar_action, sidebar_icon,
-    },
+use crate::history::{
+    CollapsedGroups, Group, GroupContent, SIDEBAR_LEVEL_INDENT, group_button, section_button,
+    sidebar_action, sidebar_icon,
 };
-use agentelier_bridge_connection::{Project, ProjectId};
+use agentelier_bridge_connection::ProjectId;
+use agentelier_ui_chat_session::Projects;
 use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{icon::WidgetryIcon, scene::WidgetrySceneCommandsExt, text::WidgetryText};
 use bevy_widgetry_asset::BuiltinIcon;
-use tracing::error;
 
 #[cfg(feature = "brp")]
 mod brp;
 pub(super) mod directory;
-
-#[derive(Default, Resource)]
-pub(super) struct Projects {
-    pub(super) entries: Vec<Project>,
-    load_error: Option<String>,
-}
-
-impl Projects {
-    fn get(&self, id: ProjectId) -> Option<&Project> {
-        self.entries.iter().find(|project| project.id == id)
-    }
-
-    fn replace(&mut self, project: Project) {
-        let entry = self
-            .entries
-            .iter_mut()
-            .find(|entry| entry.id == project.id)
-            .unwrap_or_else(|| panic!("Missing updated project {}", project.id));
-        *entry = project;
-    }
-
-    fn insert(&mut self, project: Project) {
-        let position = self
-            .entries
-            .partition_point(|p| p.newest_first() < project.newest_first());
-        self.entries.insert(position, project);
-    }
-}
-
-pub(super) fn get(world: &World, id: ProjectId) -> Option<&Project> {
-    world.resource::<Projects>().get(id)
-}
-
-pub(super) fn create(world: &mut World, name: &str) -> std::io::Result<()> {
-    let project = world.resource::<Records>().projects.create(name)?;
-    tracing::info!(project_id = %project.id, "已创建项目");
-    world.resource_mut::<Projects>().insert(project);
-    Ok(())
-}
-
-pub(super) fn rename(world: &mut World, id: ProjectId, name: &str) -> std::io::Result<()> {
-    let project = world.resource::<Records>().projects.rename(id, name)?;
-    tracing::info!(project_id = %id, "已保存项目名称");
-    world.resource_mut::<Projects>().replace(project);
-    Ok(())
-}
 
 #[derive(Component)]
 struct Rows {
@@ -87,29 +38,17 @@ impl ProjectFolder {
 }
 
 pub(super) fn install(app: &mut App) {
-    app.init_resource::<Projects>()
-        .add_systems(Startup, load)
-        .add_systems(
-            Update,
-            (
-                populate.before(crate::history::populate),
-                sync_folders.run_if(resource_changed::<CollapsedGroups>),
-            )
-                .chain(),
-        );
+    app.add_systems(
+        Update,
+        (
+            populate.before(crate::history::populate),
+            sync_folders.run_if(resource_changed::<CollapsedGroups>),
+        )
+            .chain(),
+    );
     directory::install(app);
     #[cfg(feature = "brp")]
     brp::install(app);
-}
-
-fn load(records: Res<Records>, mut projects: ResMut<Projects>) {
-    match records.projects.list() {
-        Ok(entries) => projects.entries = entries,
-        Err(reason) => {
-            error!(error = %reason, "读取项目列表失败");
-            projects.load_error = Some(format!("无法读取项目列表：{reason}"));
-        }
-    }
 }
 
 pub(super) fn section(
@@ -144,14 +83,14 @@ fn populate(
             continue;
         }
         commands.entity(root).despawn_children();
-        if let Some(reason) = &projects.load_error {
+        if let Some(reason) = projects.load_error() {
             commands
                 .spawn_scene_with_error_handler(bsn! {
-                    Name("ProjectListError") Text({reason.clone()}) WidgetryText
+                    Name("ProjectListError") Text({reason.to_owned()}) WidgetryText
                 })
                 .insert(ChildOf(root));
         }
-        for project in &projects.entries {
+        for project in projects.entries() {
             let id = project.id;
             let group = Group::Project(id);
             let folder = ProjectFolder {

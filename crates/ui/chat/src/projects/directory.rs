@@ -1,11 +1,8 @@
-use super::Projects;
+use crate::history::{flat_button, label};
 use crate::naming::NameDialog;
-use crate::{
-    Records,
-    history::{flat_button, label},
-};
 use agentelier_bridge_connection::{ProjectId, ProjectStore};
 use agentelier_ui_agent_host::{AgentHost, AgentHostSystems};
+use agentelier_ui_chat_session::Projects;
 use agentelier_ui_runtime::window::{FinishWindowClosing, WindowClosePhase, modal};
 use bevy::{
     prelude::*,
@@ -252,13 +249,12 @@ fn save(world: &mut World) -> bool {
         .get::<DirectoryDialog>(root)
         .unwrap_or_else(|| panic!("Missing project directory dialog {root}"));
     let id = dialog.project_id;
-    match world
-        .resource::<Records>()
-        .projects
-        .set_default_directory(id, dialog.pending.clone())
-    {
-        Ok(project) => {
-            world.resource_mut::<Projects>().replace(project);
+    match agentelier_ui_chat_session::projects::set_default_directory(
+        world,
+        id,
+        dialog.pending.clone(),
+    ) {
+        Ok(()) => {
             world.entity_mut(root).insert(WindowClosePhase::Requested);
             info!(project_id = %id, "已保存项目默认工作目录");
             true

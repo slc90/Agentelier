@@ -1,9 +1,7 @@
-use crate::{
-    Chat, ChatState, Records, composer_entity, history, projects, show_draft,
-    titles::NamingRequests,
-};
+use crate::{Chat, ChatState, composer_entity, history, show_draft, titles::NamingRequests};
 use agentelier_bridge_connection::{ProjectId, SessionId};
 use agentelier_ui_chat_activity::ChatActivity;
+use agentelier_ui_chat_session::{History, Records};
 use bevy::prelude::*;
 
 pub(super) fn check(world: &World, id: SessionId) -> Result<(), String> {
@@ -11,8 +9,8 @@ pub(super) fn check(world: &World, id: SessionId) -> Result<(), String> {
         return Err("请先停止该会话的回复，再删除。".into());
     }
     if !world
-        .resource::<history::History>()
-        .entries
+        .resource::<History>()
+        .entries()
         .iter()
         .any(|entry| entry.id == id)
     {
@@ -27,7 +25,7 @@ pub(super) fn delete(world: &mut World, id: SessionId) -> Result<(), String> {
 }
 
 fn remove_session(world: &mut World, id: SessionId) -> Result<(), String> {
-    let store = &world.resource::<Records>().sessions;
+    let store = world.resource::<Records>().sessions();
     let cleanup = match store.delete(id) {
         Ok(()) => Ok(()),
         Err(reason) => {
@@ -55,12 +53,12 @@ fn remove_session(world: &mut World, id: SessionId) -> Result<(), String> {
 }
 
 fn project_members(world: &World, id: ProjectId) -> Result<Vec<SessionId>, String> {
-    if projects::get(world, id).is_none() {
+    if agentelier_ui_chat_session::projects::get(world, id).is_none() {
         return Err("找不到要删除的项目。".into());
     }
     let listing = world
         .resource::<Records>()
-        .sessions
+        .sessions()
         .summaries()
         .map_err(|reason| format!("无法读取项目会话：{reason}"))?;
     if !listing.errors.is_empty() {
@@ -97,9 +95,7 @@ pub(super) fn delete_project(world: &mut World, id: ProjectId) -> Result<(), Str
     for member in members {
         remove_session(world, member)?;
     }
-    if let Err(reason) = world.resource::<Records>().projects.delete(id)
-        && reason.kind() != std::io::ErrorKind::NotFound
-    {
+    if let Err(reason) = agentelier_ui_chat_session::projects::delete(world, id) {
         tracing::error!(project = %id, error = %reason, "删除项目记录失败");
         return Err(format!("无法删除项目记录：{reason}"));
     }
@@ -109,10 +105,6 @@ pub(super) fn delete_project(world: &mut World, id: ProjectId) -> Result<(), Str
             composer_entity(world).unwrap_or_else(|| panic!("Missing project chat composer"));
         show_draft(world, field, None, None);
     }
-    world
-        .resource_mut::<projects::Projects>()
-        .entries
-        .retain(|project| project.id != id);
     world
         .resource_mut::<history::CollapsedGroups>()
         .forget_project(id);

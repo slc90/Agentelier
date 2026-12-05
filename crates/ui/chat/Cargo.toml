@@ -18,6 +18,7 @@ brp = [
 ]
 
 [dependencies]
+agentelier_ui_chat_session = { path = "session" }
 agentelier_ui_chat_activity = { path = "activity" }
 agentelier_ui_agent_host = { path = "../agent_host" }
 agentelier_bridge_connection = { path = "../../bridge/connection" }

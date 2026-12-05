@@ -4,6 +4,7 @@ use crate::{
 };
 use agentelier_bridge_connection::{ProjectId, SessionId};
 use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_chat_session::History;
 use agentelier_ui_runtime::window::{
     FinishWindowClosing, WindowClosePhase, WindowClosingPlugin, modal,
 };
@@ -80,15 +81,15 @@ impl NameDialog {
         let name = match self {
             Self::CreateProject => String::new(),
             Self::RenameProject(id) => {
-                let Some(project) = projects::get(world, id) else {
+                let Some(project) = agentelier_ui_chat_session::projects::get(world, id) else {
                     return false;
                 };
                 project.name.clone()
             }
             Self::RenameSession(id) => {
-                let history = world.resource::<crate::history::History>();
+                let history = world.resource::<History>();
                 let Some(entry) = history
-                    .entries
+                    .entries()
                     .iter()
                     .find(|entry| entry.id == id && !entry.archived)
                 else {
@@ -193,8 +194,10 @@ fn confirm(world: &mut World) -> bool {
         return false;
     }
     let saved = match mode {
-        NameDialog::CreateProject => projects::create(world, &name),
-        NameDialog::RenameProject(id) => projects::rename(world, id, &name),
+        NameDialog::CreateProject => agentelier_ui_chat_session::projects::create(world, &name),
+        NameDialog::RenameProject(id) => {
+            agentelier_ui_chat_session::projects::rename(world, id, &name)
+        }
         NameDialog::RenameSession(id) => crate::history::rename(world, id, &name),
     };
     match saved {

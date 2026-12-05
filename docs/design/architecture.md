@@ -12,6 +12,7 @@
   - `ui/settings` 管理设置窗口和设置交互。
   - `ui/model_controls` 为设置窗口与聊天区提供同一组模型、推理强度和 Fast 控件。
   - `ui/chat/activity` 按会话管理待接纳消息、回复进度、终态动作和未读。
+  - `ui/chat/session` 管理项目和会话目录，供侧栏和归档窗口读取并订阅。
   - `ui/chat` 将聊天输入与当前会话的模型设置放在同一个工作区。
 - `crates/bridge/` 负责界面与 Agent 之间的通信。
 - `crates/agent/` 提供后台能力。

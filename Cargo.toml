@@ -8,6 +8,7 @@ members = [
   "crates/ui/bootstrap",
   "crates/ui/chat",
   "crates/ui/chat/activity",
+  "crates/ui/chat/session",
   "crates/ui/config",
   "crates/ui/login",
   "crates/ui/model_controls",

@@ -1,10 +1,11 @@
 use crate::{
     Chat, deletion,
-    history::{History, flat_button, label},
+    history::{flat_button, label},
     projects::directory::editor_open,
     row_menu::Target,
 };
 use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_chat_session::History;
 use agentelier_ui_runtime::window::{FinishWindowClosing, WindowClosePhase, modal};
 use agentelier_ui_shell::destructive_button_colors;
 use bevy::{
@@ -45,7 +46,7 @@ pub(super) fn from_sidebar(world: &mut World, target: Target) -> bool {
     if let Target::Session(id) = target
         && !world
             .resource::<History>()
-            .entries
+            .entries()
             .iter()
             .any(|entry| entry.id == id && !entry.archived)
     {
@@ -73,7 +74,7 @@ pub(super) fn open(world: &mut World, target: Target, parent: Entity) -> Result<
             deletion::check(world, id)?;
             let entry = world
                 .resource::<History>()
-                .entries
+                .entries()
                 .iter()
                 .find(|entry| entry.id == id)
                 .ok_or_else(|| "找不到要删除的会话".to_owned())?;
@@ -84,8 +85,8 @@ pub(super) fn open(world: &mut World, target: Target, parent: Entity) -> Result<
         }
         Target::Project(id) => {
             deletion::check_project(world, id)?;
-            let project =
-                crate::projects::get(world, id).ok_or_else(|| "找不到要删除的项目".to_owned())?;
+            let project = agentelier_ui_chat_session::projects::get(world, id)
+                .ok_or_else(|| "找不到要删除的项目".to_owned())?;
             (
                 "永久删除项目",
                 format!(

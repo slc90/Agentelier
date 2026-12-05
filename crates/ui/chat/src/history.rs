@@ -1,6 +1,7 @@
-use crate::{Chat, Records, navigation_composer};
+use crate::{Chat, navigation_composer};
 use agentelier_bridge_connection::{ProjectId, Session, SessionId, SessionSummary};
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
+use agentelier_ui_chat_session::{History, Records};
 use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{
     button::{WidgetryButton, WidgetryButtonColorOverrides, WidgetryButtonStateColorOverrides},
@@ -24,11 +25,6 @@ pub(super) const ACTION_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
 const ACTION_PRESSED: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
 const ROW_HOVER: Color = Color::srgb_u8(48, 48, 48);
 const ROW_PRESSED: Color = Color::srgb_u8(60, 60, 60);
-
-#[derive(Default, Resource)]
-pub(super) struct History {
-    pub(super) entries: Vec<SessionSummary>,
-}
 
 #[derive(Default, Resource)]
 struct SessionViews(HashMap<SessionId, SessionView>);
@@ -68,49 +64,21 @@ struct Chevron(Group);
 #[derive(Component)]
 struct Entry(SessionId);
 
-impl History {
-    fn visible_in(&self, project_id: Option<ProjectId>) -> impl Iterator<Item = &SessionSummary> {
-        self.entries
-            .iter()
-            .filter(move |entry| !entry.archived && entry.project_id == project_id)
-    }
-
-    pub(super) fn project_unread(&self, id: ProjectId, unread: &Unread) -> bool {
-        self.visible_in(Some(id))
-            .any(|entry| unread.contains(entry.id))
-    }
-
-    pub(super) fn record(&mut self, entry: SessionSummary) {
-        self.entries.retain(|other| other.id != entry.id);
-        let position = self
-            .entries
-            .partition_point(|other| other.newest_first() < entry.newest_first());
-        self.entries.insert(position, entry);
-    }
-}
-
 pub(super) fn install(app: &mut App) {
     #[cfg(feature = "brp")]
     app.add_observer(register_entry);
     indicator::install(app);
     archive_list::install(app);
-    app.init_resource::<History>()
-        .init_resource::<SessionViews>()
+    app.init_resource::<SessionViews>()
         .init_resource::<CollapsedGroups>()
-        .add_systems(Startup, load_history)
+        .add_systems(PostStartup, restore_feedback)
         .add_systems(Update, (populate, highlight).chain())
         .add_systems(PostUpdate, sync_groups.before(bevy::ui::UiSystems::Layout));
 }
 
-fn load_history(records: Res<Records>, mut history: ResMut<History>, mut chat: ResMut<Chat>) {
-    match records.sessions.summaries() {
-        Ok(listing) => {
-            history.entries = listing.entries;
-            if !listing.errors.is_empty() {
-                chat.feedback = format!("部分会话无法恢复：{}", listing.errors.join("\n"));
-            }
-        }
-        Err(error) => chat.feedback = format!("无法读取会话摘要：{error}"),
+fn restore_feedback(history: Res<History>, mut chat: ResMut<Chat>) {
+    if let Some(error) = history.load_error() {
+        chat.feedback = error.to_owned();
     }
 }
 
@@ -390,7 +358,7 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
     };
     let mut session = match world.resource::<Chat>().cache.get(id) {
         Some(session) => Arc::clone(session),
-        None => match world.resource::<Records>().sessions.load(id) {
+        None => match world.resource::<Records>().sessions().load(id) {
             Ok(session) => Arc::new(session),
             Err(error) => {
                 world.resource_mut::<Chat>().feedback = format!("无法打开会话 {id}：{error}");
@@ -433,23 +401,20 @@ fn restore_results(world: &World, session: &mut Arc<Session>) {
     {
         world
             .resource::<Records>()
-            .sessions
+            .sessions()
             .interrupt_pending(Arc::make_mut(session), None);
     }
 }
 
 pub(super) fn forget(world: &mut World, id: SessionId) {
     world.resource_mut::<Chat>().cache.remove(id);
-    world
-        .resource_mut::<History>()
-        .entries
-        .retain(|entry| entry.id != id);
+    world.resource_mut::<History>().remove(id);
     world.resource_mut::<SessionViews>().0.remove(&id);
     world.resource_mut::<Unread>().clear(id);
 }
 
 pub(super) fn rename(world: &mut World, id: SessionId, name: &str) -> std::io::Result<()> {
-    let session = match world.resource::<Records>().sessions.rename(id, name) {
+    let session = match world.resource::<Records>().sessions().rename(id, name) {
         Ok(session) => session,
         Err(reason) => {
             world.resource_mut::<Chat>().feedback = format!("无法保存会话名称：{reason}");
@@ -476,7 +441,7 @@ pub(super) fn record_snapshot(world: &mut World, session: Arc<Session>) {
         return;
     }
     let summary = SessionSummary::from(session.as_ref());
-    if !world.resource::<History>().entries.contains(&summary) {
+    if !world.resource::<History>().entries().contains(&summary) {
         world.resource_mut::<History>().record(summary);
     }
     refresh_cached(world.resource_mut::<Chat>(), session);
@@ -499,7 +464,7 @@ pub(super) fn archive(world: &mut World, id: SessionId) -> bool {
     if crate::projects::directory::editor_open(world)
         || !world
             .resource::<History>()
-            .entries
+            .entries()
             .iter()
             .any(|entry| entry.id == id && !entry.archived)
     {
@@ -510,7 +475,10 @@ pub(super) fn archive(world: &mut World, id: SessionId) -> bool {
         world.resource_mut::<Chat>().feedback = "请先停止该会话的回复，再归档。".into();
         return false;
     }
-    let result = world.resource::<Records>().sessions.set_archived(id, true);
+    let result = world
+        .resource::<Records>()
+        .sessions()
+        .set_archived(id, true);
     match result {
         Ok(session) => {
             record_saved(world, session);

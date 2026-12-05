@@ -20,13 +20,13 @@ mod transcript;
 mod workspace;
 
 use agentelier_bridge_connection::{
-    MessageId, ProjectId, ProjectStore, Session, SessionId, SessionStore, SessionTarget,
-    UserMessage,
+    MessageId, ProjectId, Session, SessionId, SessionTarget, UserMessage,
 };
 use agentelier_ui_agent_host::{
     AgentHost, AgentHostSystems, ModelDefaults, ModelDirectory, ModelSelection,
 };
 use agentelier_ui_chat_activity::{ChatActivity, ChatActivityPlugin};
+use agentelier_ui_chat_session::Records;
 use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged};
 use bevy::prelude::*;
 use bevy_widgetry::text_field::{WidgetryTextFieldHeadless, WidgetryTextFieldPlugin};
@@ -47,12 +47,6 @@ impl ChatPlugin {
                 .join("gpt_space"),
         )
     }
-}
-
-#[derive(Resource)]
-struct Records {
-    sessions: Arc<SessionStore>,
-    projects: ProjectStore,
 }
 
 #[derive(Resource, Default)]
@@ -129,10 +123,9 @@ impl Plugin for ChatPlugin {
         }
         app.init_resource::<Chat>()
             .add_plugins(ChatActivityPlugin)
-            .insert_resource(Records {
-                sessions: Arc::new(SessionStore::new(self.0.join("sessions"))),
-                projects: ProjectStore::new(self.0.join("projects")),
-            })
+            .add_plugins(agentelier_ui_chat_session::SessionDirectoryPlugin::new(
+                &self.0,
+            ))
             .add_systems(
                 Update,
                 (
@@ -218,7 +211,7 @@ fn prepare(world: &mut World, project_id: Option<ProjectId>) -> bool {
     };
     let directory = match project_id {
         Some(id) => {
-            let Some(project) = projects::get(world, id) else {
+            let Some(project) = agentelier_ui_chat_session::projects::get(world, id) else {
                 return false;
             };
             project.default_directory.clone()
@@ -311,7 +304,7 @@ fn submit(world: &mut World) -> bool {
         text,
     };
     let result = world.resource::<AgentHost>().submit_chat(
-        Arc::clone(&world.resource::<Records>().sessions),
+        Arc::clone(world.resource::<Records>().sessions()),
         target,
         user.clone(),
     );

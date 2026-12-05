@@ -215,6 +215,7 @@ dependencies = [
  "agentelier_bridge_connection",
  "agentelier_ui_agent_host",
  "agentelier_ui_chat_activity",
+ "agentelier_ui_chat_session",
  "agentelier_ui_model_controls",
  "agentelier_ui_runtime",
  "agentelier_ui_shell",
@@ -234,6 +235,16 @@ dependencies = [
  "agentelier_bridge_connection",
  "agentelier_ui_runtime",
  "bevy",
+]
+
+[[package]]
+name = "agentelier_ui_chat_session"
+version = "0.1.0"
+dependencies = [
+ "agentelier_bridge_connection",
+ "agentelier_ui_chat_activity",
+ "bevy",
+ "tracing",
 ]
 
 [[package]]
@@ -301,6 +312,7 @@ name = "agentelier_ui_settings"
 version = "0.1.0"
 dependencies = [
  "agentelier_ui_agent_host",
+ "agentelier_ui_chat_session",
  "agentelier_ui_config",
  "agentelier_ui_model_controls",
  "agentelier_ui_runtime",

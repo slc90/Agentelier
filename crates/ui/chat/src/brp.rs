@@ -2,6 +2,7 @@ use crate::{Chat, composer_entity, prepare, submit};
 use agentelier_bridge_connection::{ContextPhase, ProjectId, ReplyStatus, SendRestriction};
 use agentelier_ui_agent_host::brp::SelectionView;
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
+use agentelier_ui_chat_session::{History, Records};
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method, track_named_entities};
 use bevy::prelude::*;
 use bevy_widgetry::text_field::WidgetryTextFieldHeadless;
@@ -107,10 +108,10 @@ struct ContextView {
 fn context(
     In(params): Request<SessionParams>,
     host: Res<agentelier_ui_agent_host::AgentHost>,
-    records: Res<crate::Records>,
+    records: Res<Records>,
 ) -> Result<Option<ContextView>, BrpError> {
     let status = host
-        .session_context(&records.sessions, params?.id)
+        .session_context(records.sessions(), params?.id)
         .map_err(BrpError::internal)?;
     Ok(status.map(|status| ContextView {
         model: status.model,
@@ -155,14 +156,14 @@ fn archive(In(params): Request<SessionParams>, world: &mut World) -> Result<bool
 
 fn sessions(
     In(params): Request,
-    history: Res<crate::history::History>,
+    history: Res<History>,
     requests: Res<ChatActivity>,
     naming: Res<crate::titles::NamingRequests>,
     unread: Res<Unread>,
 ) -> Result<Vec<SessionView>, BrpError> {
     params?;
     Ok(history
-        .entries
+        .entries()
         .iter()
         .map(|entry| SessionView {
             id: entry.id.to_string(),

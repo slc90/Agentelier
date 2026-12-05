@@ -1,6 +1,7 @@
-use crate::{Chat, Records, history};
+use crate::{Chat, history};
 use agentelier_bridge_connection::{ConnectionEvent, Session, SessionId};
 use agentelier_ui_agent_host::{AgentHost, AgentHostSystems, AgentMessage};
+use agentelier_ui_chat_session::Records;
 use bevy::prelude::*;
 use std::collections::HashMap;
 
@@ -68,7 +69,7 @@ fn receive(
             Ok(candidate) => {
                 let candidate = candidate.clone();
                 commands.queue(move |world: &mut World| {
-                    match world.resource::<Records>().sessions.apply_model_name(id, &candidate) {
+                    match world.resource::<Records>().sessions().apply_model_name(id, &candidate) {
                         Ok(Some(session)) => {
                             history::record_saved(world, session);
                             tracing::info!(session = %id, "已保存模型生成的会话名称");

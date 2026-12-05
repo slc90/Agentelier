@@ -1,0 +1,17 @@
+[package]
+name = "agentelier_ui_chat_session"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[dependencies]
+agentelier_bridge_connection = { path = "../../../bridge/connection" }
+agentelier_ui_chat_activity = { path = "../activity" }
+bevy.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
