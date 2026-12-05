@@ -1,0 +1,406 @@
+use crate::cache::SessionCache;
+use crate::{
+    History, Records,
+    view::{self, DraftView, SessionView, SessionViews},
+};
+use agentelier_bridge_connection::{
+    MessageId, ProjectId, Session, SessionId, SessionSummary, SessionTarget, UserMessage,
+};
+use agentelier_ui_agent_host::{AgentHost, ModelDefaults, ModelDirectory, ModelSelection};
+use agentelier_ui_chat_activity::{ChatActivity, Unread};
+use bevy::prelude::*;
+use std::{path::PathBuf, sync::Arc};
+
+#[derive(Resource, Default)]
+pub struct Chat {
+    state: ChatState,
+    cache: SessionCache,
+    feedback: String,
+}
+
+pub enum ChatState {
+    Preparing {
+        project_id: Option<ProjectId>,
+        directory: Option<PathBuf>,
+        selection: Option<ModelSelection>,
+    },
+    Open(SessionId),
+}
+
+impl Default for ChatState {
+    fn default() -> Self {
+        Self::Preparing {
+            project_id: None,
+            directory: None,
+            selection: None,
+        }
+    }
+}
+
+impl Chat {
+    pub fn state(&self) -> &ChatState {
+        &self.state
+    }
+
+    pub fn draft_selection_mut(&mut self) -> Option<&mut Option<ModelSelection>> {
+        match &mut self.state {
+            ChatState::Preparing { selection, .. } => Some(selection),
+            ChatState::Open(_) => None,
+        }
+    }
+
+    pub fn draft_directory_mut(&mut self) -> Option<&mut Option<PathBuf>> {
+        match &mut self.state {
+            ChatState::Preparing { directory, .. } => Some(directory),
+            ChatState::Open(_) => None,
+        }
+    }
+
+    pub fn clear_feedback(&mut self) {
+        self.feedback.clear();
+    }
+
+    pub fn set_feedback(&mut self, text: String) {
+        self.feedback = text;
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn cached_ids(&self) -> impl Iterator<Item = SessionId> + '_ {
+        self.cache.ids()
+    }
+
+    fn open(&mut self, session: Arc<Session>) {
+        self.state = ChatState::Open(session.id);
+        self.cache.opened(session);
+    }
+
+    fn selected(&self, id: SessionId) -> &Session {
+        self.cache
+            .get(id)
+            .unwrap_or_else(|| panic!("Missing selected session {id}"))
+    }
+
+    pub fn session(&self) -> Option<&Session> {
+        match &self.state {
+            ChatState::Preparing { .. } => None,
+            ChatState::Open(id) => Some(self.selected(*id)),
+        }
+    }
+
+    pub fn selection(&self) -> Option<&ModelSelection> {
+        match &self.state {
+            ChatState::Open(id) => Some(&self.selected(*id).selection),
+            ChatState::Preparing { selection, .. } => selection.as_ref(),
+        }
+    }
+
+    pub fn feedback(&self) -> &str {
+        self.session()
+            .and_then(Session::send_restriction)
+            .map_or(self.feedback.as_str(), |restriction| restriction.message())
+    }
+}
+
+fn navigation_composer(world: &mut World) -> Option<Entity> {
+    let draft = *world.resource::<DraftView>();
+    if (draft.picking)(world) || world.resource::<AgentHost>().is_closing() {
+        return None;
+    }
+    (draft.editor)(world)
+}
+
+pub fn prepare(world: &mut World, project_id: Option<ProjectId>) -> bool {
+    let Some(field) = navigation_composer(world) else {
+        return false;
+    };
+    let directory = match project_id {
+        Some(id) => {
+            let Some(project) = crate::projects::get(world, id) else {
+                return false;
+            };
+            project.default_directory.clone()
+        }
+        None => None,
+    };
+    show_draft(world, field, project_id, directory);
+    true
+}
+
+fn show_draft(
+    world: &mut World,
+    field: Entity,
+    project_id: Option<ProjectId>,
+    directory: Option<PathBuf>,
+) {
+    world.resource_mut::<ChatActivity>().change_view();
+    let defaults = world.resource::<ModelDefaults>().0.clone();
+    remember_view(world, field);
+    let mut chat = world.resource_mut::<Chat>();
+    chat.state = ChatState::Preparing {
+        project_id,
+        directory,
+        selection: defaults,
+    };
+    chat.feedback.clear();
+    view::restore(world, field, SessionView::default());
+}
+
+pub fn reset(world: &mut World) {
+    let draft = *world.resource::<DraftView>();
+    let field =
+        (draft.editor)(world).unwrap_or_else(|| panic!("Missing composer while resetting chat"));
+    show_draft(world, field, None, None);
+}
+
+fn remember_view(world: &mut World, field: Entity) {
+    if let Some(id) = world.resource::<Chat>().session().map(|session| session.id) {
+        SessionViews::save(world, id, field);
+    }
+}
+
+pub(crate) fn restore_feedback(history: Res<History>, mut chat: ResMut<Chat>) {
+    if let Some(error) = history.load_error() {
+        chat.set_feedback(error.to_owned());
+    }
+}
+
+pub(crate) fn set_default_selection(defaults: Res<ModelDefaults>, mut chat: ResMut<Chat>) {
+    if chat.selection().is_none()
+        && defaults.0.is_some()
+        && let Some(selection) = chat.draft_selection_mut()
+    {
+        selection.clone_from(&defaults.0);
+    }
+}
+
+pub fn submit(world: &mut World) -> bool {
+    let draft = *world.resource::<DraftView>();
+    if (draft.picking)(world)
+        || world.resource::<AgentHost>().is_closing()
+        || !matches!(world.resource::<ModelDirectory>(), ModelDirectory::Ready(_))
+    {
+        return false;
+    }
+    let Some(field) = (draft.editor)(world) else {
+        return false;
+    };
+    let text = (draft.text)(world, field);
+    if text.trim().is_empty() {
+        return false;
+    }
+    let chat = world.resource::<Chat>();
+    if chat.selection().is_none() || chat.session().and_then(Session::send_restriction).is_some() {
+        return false;
+    }
+    let prepared = match &chat.state {
+        ChatState::Preparing {
+            project_id,
+            directory,
+            selection,
+        } => {
+            match Session::prepare(
+                *project_id,
+                directory.clone(),
+                selection
+                    .clone()
+                    .unwrap_or_else(|| panic!("Missing model selection")),
+            ) {
+                Ok(session) => Some(Arc::new(session)),
+                Err(reason) => {
+                    world.resource_mut::<Chat>().feedback = format!("无法接纳消息：{reason}");
+                    return false;
+                }
+            }
+        }
+        ChatState::Open(_) => None,
+    };
+    let target = match &prepared {
+        Some(session) => SessionTarget::New(Arc::clone(session)),
+        None => SessionTarget::Existing(
+            chat.session()
+                .unwrap_or_else(|| panic!("Missing open session"))
+                .id,
+        ),
+    };
+    let id = prepared
+        .as_deref()
+        .or_else(|| chat.session())
+        .unwrap_or_else(|| panic!("Missing submitted session"))
+        .id;
+    let user = UserMessage {
+        id: MessageId::new_v4(),
+        text,
+    };
+    let result = world.resource::<AgentHost>().submit_chat(
+        Arc::clone(world.resource::<Records>().sessions()),
+        target,
+        user.clone(),
+    );
+    if let Err(reason) = result {
+        tracing::error!(session = %id, error = %reason, "无法提交聊天消息");
+        world.resource_mut::<Chat>().feedback = format!("无法接纳消息：{reason}");
+        return false;
+    }
+    world.resource_mut::<ChatActivity>().submit(id, user);
+    if let Some(session) = prepared {
+        world.resource_mut::<Chat>().open(session);
+    }
+    world.resource_mut::<Chat>().feedback.clear();
+    view::restore(world, field, SessionView::default());
+    true
+}
+
+pub fn open(world: &mut World, id: SessionId) -> bool {
+    if world
+        .resource::<Chat>()
+        .session()
+        .is_some_and(|session| session.id == id)
+    {
+        return false;
+    }
+    let Some(field) = navigation_composer(world) else {
+        return false;
+    };
+    let mut session = match world.resource::<Chat>().cache.get(id) {
+        Some(session) => Arc::clone(session),
+        None => match world.resource::<Records>().sessions().load(id) {
+            Ok(session) => Arc::new(session),
+            Err(error) => {
+                world.resource_mut::<Chat>().feedback = format!("无法打开会话 {id}：{error}");
+                return false;
+            }
+        },
+    };
+    if session.archived {
+        return false;
+    }
+    world.resource_mut::<ChatActivity>().change_view();
+    restore_results(world, &mut session);
+    remember_view(world, field);
+    let view = world.resource_mut::<SessionViews>().take(id);
+    let mut chat = world.resource_mut::<Chat>();
+    chat.open(session);
+    chat.feedback.clear();
+    world.resource_mut::<Unread>().clear(id);
+    view::restore(world, field, view);
+    true
+}
+
+fn restore_results(world: &World, session: &mut Arc<Session>) {
+    let id = session.id;
+    if world.resource::<ChatActivity>().contains(id) {
+        return;
+    }
+    if session
+        .turns
+        .iter()
+        .any(|turn| turn.status == agentelier_bridge_connection::ReplyStatus::Pending)
+    {
+        world
+            .resource::<Records>()
+            .sessions()
+            .interrupt_pending(Arc::make_mut(session), None);
+    }
+}
+
+pub fn forget(world: &mut World, id: SessionId) {
+    world.resource_mut::<Chat>().cache.remove(id);
+    world.resource_mut::<History>().remove(id);
+    world.resource_mut::<SessionViews>().take(id);
+    world.resource_mut::<Unread>().clear(id);
+}
+
+pub fn rename(world: &mut World, id: SessionId, name: &str) -> std::io::Result<()> {
+    let session = match world.resource::<Records>().sessions().rename(id, name) {
+        Ok(session) => session,
+        Err(reason) => {
+            world.resource_mut::<Chat>().feedback = format!("无法保存会话名称：{reason}");
+            return Err(reason);
+        }
+    };
+    tracing::info!(session = %id, "已保存会话名称");
+    world.resource_mut::<Chat>().feedback.clear();
+    record_saved(world, session);
+    Ok(())
+}
+
+pub fn record_saved(world: &mut World, session: Session) {
+    record_snapshot(world, Arc::new(session));
+}
+
+pub fn record_snapshot(world: &mut World, session: Arc<Session>) {
+    if world
+        .resource::<Chat>()
+        .cache
+        .get(session.id)
+        .is_some_and(|cached| !session.is_at_least_as_recent_as(cached))
+    {
+        return;
+    }
+    let summary = SessionSummary::from(session.as_ref());
+    if !world.resource::<History>().entries().contains(&summary) {
+        world.resource_mut::<History>().record(summary);
+    }
+    refresh_cached(world.resource_mut::<Chat>(), session);
+}
+
+pub(crate) fn refresh_cached(mut chat: Mut<Chat>, session: Arc<Session>) {
+    if chat
+        .cache
+        .get(session.id)
+        .is_some_and(|cached| !session.is_at_least_as_recent_as(cached))
+    {
+        return;
+    }
+    let selected = matches!(chat.state, ChatState::Open(id) if id == session.id);
+    if let Some(cached) = chat.bypass_change_detection().cache.get_mut(session.id) {
+        *cached = session;
+        if selected {
+            chat.set_changed();
+        }
+    }
+}
+
+pub fn archive(world: &mut World, id: SessionId) -> bool {
+    let Some(field) = navigation_composer(world) else {
+        return false;
+    };
+    if !world
+        .resource::<History>()
+        .entries()
+        .iter()
+        .any(|entry| entry.id == id && !entry.archived)
+    {
+        return false;
+    }
+    if world.resource::<ChatActivity>().contains(id) {
+        tracing::info!(session = %id, "会话仍在回复，暂不能归档");
+        world.resource_mut::<Chat>().feedback = "请先停止该会话的回复，再归档。".into();
+        return false;
+    }
+    let result = world
+        .resource::<Records>()
+        .sessions()
+        .set_archived(id, true);
+    match result {
+        Ok(session) => {
+            record_saved(world, session);
+            if world
+                .resource::<Chat>()
+                .session()
+                .is_some_and(|session| session.id == id)
+            {
+                show_draft(world, field, None, None);
+            } else if !world.resource::<Chat>().feedback.is_empty() {
+                world.resource_mut::<Chat>().feedback.clear();
+            }
+            tracing::info!(session = %id, "已归档会话");
+            true
+        }
+        Err(reason) => {
+            tracing::error!(session = %id, error = %reason, "归档会话失败");
+            world.resource_mut::<Chat>().feedback = format!("无法归档会话 {id}：{reason}");
+            false
+        }
+    }
+}

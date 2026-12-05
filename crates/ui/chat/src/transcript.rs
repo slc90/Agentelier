@@ -1,12 +1,10 @@
-use crate::{
-    Chat,
-    assistant::{self, ReplyMotion},
-};
+use crate::assistant::{self, ReplyMotion};
 use agentelier_bridge_connection::{
     HistoryMessage, MessageId, ReplyStatus, ResponseResult, SessionId, TurnId,
 };
 use agentelier_ui_chat_activity::ChatActivity;
 use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, ReplyTarget, Stage};
+use agentelier_ui_chat_session::Chat;
 use agentelier_ui_shell::AssistantAssets;
 use bevy::prelude::*;
 use bevy_widgetry::{

@@ -7,7 +7,11 @@ edition.workspace = true
 [lib]
 crate-type = ["rlib", "dylib"]
 
+[features]
+brp = []
+
 [dependencies]
+agentelier_ui_agent_host = { path = "../../agent_host" }
 agentelier_bridge_connection = { path = "../../../bridge/connection" }
 agentelier_ui_chat_activity = { path = "../activity" }
 bevy.workspace = true

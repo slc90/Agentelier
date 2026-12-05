@@ -1,6 +1,7 @@
-use crate::{Chat, ChatState, composer_entity, history, show_draft, titles::NamingRequests};
+use crate::history;
 use agentelier_bridge_connection::{ProjectId, SessionId};
 use agentelier_ui_chat_activity::ChatActivity;
+use agentelier_ui_chat_session::{Chat, ChatState, NamingRequests, forget, reset};
 use agentelier_ui_chat_session::{History, Records};
 use bevy::prelude::*;
 
@@ -41,11 +42,9 @@ fn remove_session(world: &mut World, id: SessionId) -> Result<(), String> {
         .session()
         .is_some_and(|session| session.id == id)
     {
-        let field = composer_entity(world)
-            .unwrap_or_else(|| panic!("Missing composer while deleting active chat"));
-        show_draft(world, field, None, None);
+        reset(world);
     }
-    history::forget(world, id);
+    forget(world, id);
     if cleanup.is_ok() {
         tracing::info!(session = %id, "已永久删除会话");
     }
@@ -99,11 +98,9 @@ pub(super) fn delete_project(world: &mut World, id: ProjectId) -> Result<(), Str
         tracing::error!(project = %id, error = %reason, "删除项目记录失败");
         return Err(format!("无法删除项目记录：{reason}"));
     }
-    if matches!(&world.resource::<Chat>().state, ChatState::Preparing { project_id: Some(current), .. } if *current == id)
+    if matches!(world.resource::<Chat>().state(), ChatState::Preparing { project_id: Some(current), .. } if *current == id)
     {
-        let field =
-            composer_entity(world).unwrap_or_else(|| panic!("Missing project chat composer"));
-        show_draft(world, field, None, None);
+        reset(world);
     }
     world
         .resource_mut::<history::CollapsedGroups>()

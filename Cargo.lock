@@ -242,6 +242,7 @@ name = "agentelier_ui_chat_session"
 version = "0.1.0"
 dependencies = [
  "agentelier_bridge_connection",
+ "agentelier_ui_agent_host",
  "agentelier_ui_chat_activity",
  "bevy",
  "tracing",

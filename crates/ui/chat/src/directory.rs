@@ -1,6 +1,7 @@
-use crate::{Chat, ChatState, history::flat_button};
+use crate::history::flat_button;
 use agentelier_bridge_connection::ProjectStore;
 use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_chat_session::{Chat, ChatState};
 use agentelier_ui_runtime::window::fixed_window;
 use bevy::{
     prelude::*,
@@ -32,7 +33,7 @@ const DIRECTORY_COLORS: [Color; 8] = [
     Color::srgb_u8(0xc3, 0xca, 0xf6),
 ];
 
-pub(super) fn readout_color(previous: Option<Color>) -> Color {
+fn readout_color(previous: Option<Color>) -> Color {
     loop {
         let random = getrandom::u32()
             .unwrap_or_else(|error| panic!("Cannot select a directory color: {error}"));
@@ -128,12 +129,29 @@ pub(super) fn scene() -> impl Scene {
 
 fn display(
     chat: Res<Chat>,
+    mut readout: Local<(
+        Option<agentelier_bridge_connection::SessionId>,
+        Option<Color>,
+    )>,
     mut labels: Query<(Ref<PathLabel>, &mut Text)>,
     mut controls: Query<(&DirectoryControl, &mut Node, Option<&mut TextColor>)>,
 ) {
-    let (directory, read_only) = match &chat.state {
+    let id = chat.session().map(|session| session.id);
+    if id != readout.0 {
+        readout.0 = id;
+        if id.is_some() {
+            readout.1 = Some(readout_color(readout.1));
+        }
+    }
+    let (directory, read_only) = match chat.state() {
         ChatState::Preparing { directory, .. } => (directory, false),
-        ChatState::Open(id) => (&chat.selected(*id).directory, true),
+        ChatState::Open(_) => (
+            &chat
+                .session()
+                .unwrap_or_else(|| panic!("Missing open session"))
+                .directory,
+            true,
+        ),
     };
     for (marker, mut label) in &mut labels {
         if chat.is_changed() || marker.is_added() {
@@ -150,7 +168,8 @@ fn display(
         };
         if let (DirectoryControl::Readout, true, Some(mut color)) = (control, visible, color) {
             color.set_if_neq(TextColor(
-                chat.directory_color
+                readout
+                    .1
                     .unwrap_or_else(|| panic!("Missing session directory color")),
             ));
         }
@@ -169,7 +188,7 @@ pub(super) fn picking(world: &World) -> bool {
 }
 
 fn browse(world: &mut World) -> bool {
-    let ChatState::Preparing { directory, .. } = &world.resource::<Chat>().state else {
+    let ChatState::Preparing { directory, .. } = world.resource::<Chat>().state() else {
         return false;
     };
     if world.resource::<AgentHost>().is_closing() || picking(world) {
@@ -192,7 +211,9 @@ fn browse(world: &mut World) -> bool {
             true
         }
         Err(reason) => {
-            world.resource_mut::<Chat>().feedback = format!("无法打开目录选择窗口：{reason}");
+            world
+                .resource_mut::<Chat>()
+                .set_feedback(format!("无法打开目录选择窗口：{reason}"));
             tracing::error!(error = %reason, "无法取得会话目录选择窗口的起始目录");
             false
         }
@@ -242,17 +263,19 @@ fn selected(
         return;
     }
     picker.0 = None;
-    let ChatState::Preparing { directory, .. } = &mut chat.state else {
+    let Some(directory) = chat.draft_directory_mut() else {
         unreachable!("Chat draft changed while choosing its directory");
     };
     match &event.result {
         WidgetryFileDialogResult::Directory(path) => match ProjectStore::check_directory(path) {
             Ok(()) => {
                 *directory = Some(path.clone());
-                chat.feedback.clear();
+                chat.clear_feedback();
             }
             Err(reason) => {
-                chat.feedback = format!("无法使用所选目录：{reason}。请重新选择或清除工作目录");
+                chat.set_feedback(format!(
+                    "无法使用所选目录：{reason}。请重新选择或清除工作目录"
+                ));
                 tracing::error!(error = %reason, "所选会话工作目录不可用");
             }
         },
@@ -266,11 +289,11 @@ fn clear(world: &mut World) -> bool {
         return false;
     }
     let mut chat = world.resource_mut::<Chat>();
-    let ChatState::Preparing { directory, .. } = &mut chat.state else {
+    let Some(directory) = chat.draft_directory_mut() else {
         return false;
     };
     *directory = None;
-    chat.feedback.clear();
+    chat.clear_feedback();
     true
 }
 

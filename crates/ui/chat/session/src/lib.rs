@@ -2,16 +2,30 @@
 compile_error!("This application supports Windows x64 only");
 
 pub mod archive;
+mod cache;
 mod history;
 pub mod projects;
 mod records;
+mod replies;
+mod selection;
+mod titles;
+mod view;
 
+use agentelier_ui_agent_host::AgentHostSystems;
 use bevy::prelude::*;
 use std::{path::Path, path::PathBuf};
 
 pub use history::History;
 pub use projects::Projects;
 pub use records::Records;
+pub use selection::{
+    Chat, ChatState, archive as archive_session, forget, open, prepare, rename, reset, submit,
+};
+pub use titles::NamingRequests;
+pub use view::{DraftView, ReadingPosition, ReadingView};
+
+#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct SessionSystems;
 
 pub struct SessionDirectoryPlugin(PathBuf);
 
@@ -26,6 +40,21 @@ impl Plugin for SessionDirectoryPlugin {
         app.insert_resource(Records::new(&self.0))
             .init_resource::<History>()
             .init_resource::<Projects>()
+            .init_resource::<Chat>()
+            .init_resource::<view::SessionViews>()
+            .init_resource::<NamingRequests>()
+            .add_systems(PostStartup, selection::restore_feedback)
+            .add_systems(
+                Update,
+                (
+                    replies::receive,
+                    titles::receive,
+                    selection::set_default_selection,
+                )
+                    .chain()
+                    .in_set(SessionSystems)
+                    .after(AgentHostSystems),
+            )
             .add_systems(Startup, (history::load, projects::load));
         archive::install(app);
     }

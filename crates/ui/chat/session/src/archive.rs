@@ -45,8 +45,7 @@ pub struct ArchivedSession {
     pub updated_at: u64,
 }
 
-use crate::{History, Projects, Records};
-use agentelier_bridge_connection::Session;
+use crate::{Chat, History, Projects, Records, selection::refresh_cached};
 use bevy::prelude::{
     App, DetectChanges, IntoScheduleConfigs, Local, MessageReader, MessageWriter, PostUpdate,
     Query, Res, ResMut, SystemSet,
@@ -66,16 +65,12 @@ pub struct ArchiveDeleteRequested {
     pub id: SessionId,
 }
 
-#[derive(Message)]
-pub struct ArchiveRestored(pub Arc<Session>);
-
 pub(crate) fn install(app: &mut App) {
     app.add_message::<ArchiveQuery>()
         .add_message::<ArchiveList>()
         .add_message::<ArchiveRequest>()
         .add_message::<ArchiveResult>()
         .add_message::<ArchiveDeleteRequested>()
-        .add_message::<ArchiveRestored>()
         .configure_sets(
             PostUpdate,
             (
@@ -100,7 +95,7 @@ fn handle_requests(
     records: Res<Records>,
     mut history: ResMut<History>,
     mut deletes: MessageWriter<ArchiveDeleteRequested>,
-    mut restored: MessageWriter<ArchiveRestored>,
+    mut chat: ResMut<Chat>,
 ) {
     for request in requests.read() {
         let id = request.id;
@@ -115,7 +110,7 @@ fn handle_requests(
             ArchiveAction::Unarchive => match records.sessions().set_archived(id, false) {
                 Ok(session) => {
                     history.record((&session).into());
-                    restored.write(ArchiveRestored(Arc::new(session)));
+                    refresh_cached(chat.reborrow(), Arc::new(session));
                     tracing::info!(session = %id, "已取消会话归档");
                     Ok(())
                 }

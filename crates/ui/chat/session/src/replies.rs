@@ -1,4 +1,4 @@
-use crate::{Chat, history, titles};
+use crate::{Chat, selection, titles};
 use agentelier_bridge_connection::{ChatEvent, ConnectionEvent};
 use agentelier_ui_agent_host::AgentMessage;
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
@@ -30,7 +30,7 @@ pub(super) fn receive(
             if name {
                 titles::start(world, &session);
             }
-            history::record_snapshot(world, session);
+            selection::record_snapshot(world, session);
         });
     }
 }

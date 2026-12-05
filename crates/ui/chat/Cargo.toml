@@ -10,6 +10,7 @@ crate-type = ["rlib", "dylib"]
 [features]
 brp = [
   "agentelier_ui_chat_activity/brp",
+  "agentelier_ui_chat_session/brp",
   "agentelier_ui_model_controls/brp",
   "agentelier_ui_agent_host/brp",
   "agentelier_ui_runtime/brp",

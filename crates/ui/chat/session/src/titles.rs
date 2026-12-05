@@ -1,22 +1,16 @@
-use crate::{Chat, history};
+use crate::{Chat, Records, selection};
 use agentelier_bridge_connection::{ConnectionEvent, Session, SessionId};
-use agentelier_ui_agent_host::{AgentHost, AgentHostSystems, AgentMessage};
-use agentelier_ui_chat_session::Records;
+use agentelier_ui_agent_host::{AgentHost, AgentMessage};
 use bevy::prelude::*;
 use std::collections::HashMap;
 
 #[derive(Default, Resource)]
-pub(super) struct NamingRequests(HashMap<SessionId, u64>);
+pub struct NamingRequests(HashMap<SessionId, u64>);
 
 impl NamingRequests {
-    pub(super) fn operation(&self, id: SessionId) -> Option<u64> {
+    pub fn operation(&self, id: SessionId) -> Option<u64> {
         self.0.get(&id).copied()
     }
-}
-
-pub(super) fn install(app: &mut App) {
-    app.init_resource::<NamingRequests>()
-        .add_systems(Update, receive.after(AgentHostSystems));
 }
 
 pub(super) fn start(world: &mut World, session: &Session) {
@@ -46,7 +40,7 @@ pub(super) fn start(world: &mut World, session: &Session) {
     }
 }
 
-fn receive(
+pub(crate) fn receive(
     mut events: MessageReader<AgentMessage>,
     mut requests: ResMut<NamingRequests>,
     mut commands: Commands,
@@ -71,13 +65,13 @@ fn receive(
                 commands.queue(move |world: &mut World| {
                     match world.resource::<Records>().sessions().apply_model_name(id, &candidate) {
                         Ok(Some(session)) => {
-                            history::record_saved(world, session);
+                            selection::record_saved(world, session);
                             tracing::info!(session = %id, "已保存模型生成的会话名称");
                         }
                         Ok(None) => tracing::debug!(session = %id, "会话已移除或已有正式名称"),
                         Err(reason) => {
                             tracing::error!(session = %id, error = %reason, "保存模型生成的会话名称失败");
-                            world.resource_mut::<Chat>().feedback = format!("无法保存会话 {id} 的名称：{reason}");
+                            world.resource_mut::<Chat>().set_feedback(format!("无法保存会话 {id} 的名称：{reason}"));
                         }
                     }
                 });

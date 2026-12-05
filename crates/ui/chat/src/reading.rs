@@ -1,15 +1,9 @@
+use agentelier_ui_chat_session::{ReadingPosition, ReadingView};
 use bevy::{prelude::*, ui::ScrollPosition, window::RequestRedraw};
 use bevy_widgetry::scroll_area::WidgetryScrollAreaViewport;
 
 #[derive(Component)]
 pub(super) struct ScrollRoot;
-
-#[derive(Clone, Copy, Default)]
-pub(super) enum ReadingPosition {
-    #[default]
-    Bottom,
-    Offset(f32),
-}
 
 #[derive(Resource, Default)]
 pub(super) struct Reading {
@@ -61,10 +55,15 @@ pub(super) fn capture(world: &mut World) -> ReadingPosition {
 }
 
 pub(super) fn install(app: &mut App) {
-    app.init_resource::<Reading>().add_systems(
-        PostUpdate,
-        restore_after_layout.after(bevy::ui::UiSystems::Layout),
-    );
+    app.init_resource::<Reading>()
+        .insert_resource(ReadingView {
+            capture,
+            restore: |world, target| world.resource_mut::<Reading>().restore(target),
+        })
+        .add_systems(
+            PostUpdate,
+            restore_after_layout.after(bevy::ui::UiSystems::Layout),
+        );
     #[cfg(feature = "brp")]
     install_brp(app);
 }

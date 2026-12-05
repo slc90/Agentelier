@@ -1,7 +1,5 @@
-use crate::{Chat, navigation_composer};
-use agentelier_bridge_connection::{ProjectId, Session, SessionId, SessionSummary};
-use agentelier_ui_chat_activity::{ChatActivity, Unread};
-use agentelier_ui_chat_session::{History, Records};
+use agentelier_bridge_connection::{ProjectId, SessionId};
+use agentelier_ui_chat_session::{Chat, History, open};
 use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{
     button::{WidgetryButton, WidgetryButtonColorOverrides, WidgetryButtonStateColorOverrides},
@@ -9,13 +7,9 @@ use bevy_widgetry::{
     scene::WidgetrySceneCommandsExt,
     scroll_area::WidgetryScrollArea,
     text::WidgetryText,
-    text_field::WidgetryTextFieldHeadless,
 };
 use bevy_widgetry_asset::BuiltinIcon;
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::collections::HashSet;
 
 mod archive_list;
 pub(super) mod indicator;
@@ -25,15 +19,6 @@ pub(super) const ACTION_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
 const ACTION_PRESSED: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
 const ROW_HOVER: Color = Color::srgb_u8(48, 48, 48);
 const ROW_PRESSED: Color = Color::srgb_u8(60, 60, 60);
-
-#[derive(Default, Resource)]
-struct SessionViews(HashMap<SessionId, SessionView>);
-
-#[derive(Default)]
-struct SessionView {
-    draft: String,
-    position: crate::reading::ReadingPosition,
-}
 
 #[derive(Component, Clone, Copy, Eq, Hash, PartialEq)]
 pub(super) enum Group {
@@ -69,17 +54,9 @@ pub(super) fn install(app: &mut App) {
     app.add_observer(register_entry);
     indicator::install(app);
     archive_list::install(app);
-    app.init_resource::<SessionViews>()
-        .init_resource::<CollapsedGroups>()
-        .add_systems(PostStartup, restore_feedback)
+    app.init_resource::<CollapsedGroups>()
         .add_systems(Update, (populate, highlight).chain())
         .add_systems(PostUpdate, sync_groups.before(bevy::ui::UiSystems::Layout));
-}
-
-fn restore_feedback(history: Res<History>, mut chat: ResMut<Chat>) {
-    if let Some(error) = history.load_error() {
-        chat.feedback = error.to_owned();
-    }
 }
 
 pub(super) fn sidebar(projects: impl SceneList) -> impl Scene {
@@ -330,174 +307,7 @@ fn open_clicked(event: On<Activate>, entries: Query<&Entry>, mut commands: Comma
     });
 }
 
-pub(super) fn remember_view(world: &mut World, field: Entity) {
-    if let Some(id) = world.resource::<Chat>().session().map(|session| session.id) {
-        let text = WidgetryTextFieldHeadless::text(world, field)
-            .unwrap_or_else(|error| panic!("Cannot read session draft: {error}"));
-        let position = crate::reading::capture(world);
-        world.resource_mut::<SessionViews>().0.insert(
-            id,
-            SessionView {
-                draft: text,
-                position,
-            },
-        );
-    }
-}
-
-pub(super) fn open(world: &mut World, id: SessionId) -> bool {
-    if world
-        .resource::<Chat>()
-        .session()
-        .is_some_and(|session| session.id == id)
-    {
-        return false;
-    }
-    let Some(field) = navigation_composer(world) else {
-        return false;
-    };
-    let mut session = match world.resource::<Chat>().cache.get(id) {
-        Some(session) => Arc::clone(session),
-        None => match world.resource::<Records>().sessions().load(id) {
-            Ok(session) => Arc::new(session),
-            Err(error) => {
-                world.resource_mut::<Chat>().feedback = format!("无法打开会话 {id}：{error}");
-                return false;
-            }
-        },
-    };
-    if session.archived {
-        return false;
-    }
-    world.resource_mut::<ChatActivity>().change_view();
-    restore_results(world, &mut session);
-    remember_view(world, field);
-    let view = world
-        .resource_mut::<SessionViews>()
-        .0
-        .remove(&id)
-        .unwrap_or_default();
-    world
-        .resource_mut::<crate::reading::Reading>()
-        .restore(view.position);
-    WidgetryTextFieldHeadless::set_text_in_world(world, field, view.draft)
-        .unwrap_or_else(|error| panic!("Cannot restore chat draft: {error}"));
-    let mut chat = world.resource_mut::<Chat>();
-    chat.open(session);
-    chat.feedback.clear();
-    world.resource_mut::<Unread>().clear(id);
-    true
-}
-
-fn restore_results(world: &World, session: &mut Arc<Session>) {
-    let id = session.id;
-    if world.resource::<ChatActivity>().contains(id) {
-        return;
-    }
-    if session
-        .turns
-        .iter()
-        .any(|turn| turn.status == agentelier_bridge_connection::ReplyStatus::Pending)
-    {
-        world
-            .resource::<Records>()
-            .sessions()
-            .interrupt_pending(Arc::make_mut(session), None);
-    }
-}
-
-pub(super) fn forget(world: &mut World, id: SessionId) {
-    world.resource_mut::<Chat>().cache.remove(id);
-    world.resource_mut::<History>().remove(id);
-    world.resource_mut::<SessionViews>().0.remove(&id);
-    world.resource_mut::<Unread>().clear(id);
-}
-
-pub(super) fn rename(world: &mut World, id: SessionId, name: &str) -> std::io::Result<()> {
-    let session = match world.resource::<Records>().sessions().rename(id, name) {
-        Ok(session) => session,
-        Err(reason) => {
-            world.resource_mut::<Chat>().feedback = format!("无法保存会话名称：{reason}");
-            return Err(reason);
-        }
-    };
-    tracing::info!(session = %id, "已保存会话名称");
-    world.resource_mut::<Chat>().feedback.clear();
-    record_saved(world, session);
-    Ok(())
-}
-
-pub(super) fn record_saved(world: &mut World, session: Session) {
-    record_snapshot(world, Arc::new(session));
-}
-
-pub(super) fn record_snapshot(world: &mut World, session: Arc<Session>) {
-    if world
-        .resource::<Chat>()
-        .cache
-        .get(session.id)
-        .is_some_and(|cached| !session.is_at_least_as_recent_as(cached))
-    {
-        return;
-    }
-    let summary = SessionSummary::from(session.as_ref());
-    if !world.resource::<History>().entries().contains(&summary) {
-        world.resource_mut::<History>().record(summary);
-    }
-    refresh_cached(world.resource_mut::<Chat>(), session);
-}
-
-fn refresh_cached(mut chat: Mut<Chat>, session: Arc<Session>) {
-    let selected = matches!(chat.state, crate::ChatState::Open(id) if id == session.id);
-    if let Some(cached) = chat.bypass_change_detection().cache.get_mut(session.id) {
-        *cached = session;
-        if selected {
-            chat.set_changed();
-        }
-    }
-}
-
 pub(super) fn archive(world: &mut World, id: SessionId) -> bool {
-    let Some(field) = navigation_composer(world) else {
-        return false;
-    };
-    if crate::projects::directory::editor_open(world)
-        || !world
-            .resource::<History>()
-            .entries()
-            .iter()
-            .any(|entry| entry.id == id && !entry.archived)
-    {
-        return false;
-    }
-    if world.resource::<ChatActivity>().contains(id) {
-        tracing::info!(session = %id, "会话仍在回复，暂不能归档");
-        world.resource_mut::<Chat>().feedback = "请先停止该会话的回复，再归档。".into();
-        return false;
-    }
-    let result = world
-        .resource::<Records>()
-        .sessions()
-        .set_archived(id, true);
-    match result {
-        Ok(session) => {
-            record_saved(world, session);
-            if world
-                .resource::<Chat>()
-                .session()
-                .is_some_and(|session| session.id == id)
-            {
-                crate::show_draft(world, field, None, None);
-            } else if !world.resource::<Chat>().feedback.is_empty() {
-                world.resource_mut::<Chat>().feedback.clear();
-            }
-            tracing::info!(session = %id, "已归档会话");
-            true
-        }
-        Err(reason) => {
-            tracing::error!(session = %id, error = %reason, "归档会话失败");
-            world.resource_mut::<Chat>().feedback = format!("无法归档会话 {id}：{reason}");
-            false
-        }
-    }
+    !crate::projects::directory::editor_open(world)
+        && agentelier_ui_chat_session::archive_session(world, id)
 }

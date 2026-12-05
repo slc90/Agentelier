@@ -198,7 +198,7 @@ fn confirm(world: &mut World) -> bool {
         NameDialog::RenameProject(id) => {
             agentelier_ui_chat_session::projects::rename(world, id, &name)
         }
-        NameDialog::RenameSession(id) => crate::history::rename(world, id, &name),
+        NameDialog::RenameSession(id) => agentelier_ui_chat_session::rename(world, id, &name),
     };
     match saved {
         Ok(()) => {

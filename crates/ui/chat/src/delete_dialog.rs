@@ -59,7 +59,7 @@ pub(super) fn from_sidebar(world: &mut World, target: Target) -> bool {
     match open(world, target, parent) {
         Ok(()) => true,
         Err(reason) => {
-            world.resource_mut::<Chat>().feedback = reason;
+            world.resource_mut::<Chat>().set_feedback(reason);
             false
         }
     }

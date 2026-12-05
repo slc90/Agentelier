@@ -1,7 +1,8 @@
-use crate::{Chat, composer_entity, prepare, submit};
+use crate::{composer_entity, prepare, submit};
 use agentelier_bridge_connection::{ContextPhase, ProjectId, ReplyStatus, SendRestriction};
 use agentelier_ui_agent_host::brp::SelectionView;
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
+use agentelier_ui_chat_session::{Chat, ChatState, NamingRequests};
 use agentelier_ui_chat_session::{History, Records};
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method, track_named_entities};
 use bevy::prelude::*;
@@ -80,8 +81,7 @@ pub(super) fn install(app: &mut App) {
         |In(params): Request, chat: Res<Chat>| {
             params?;
             Ok(chat
-                .cache
-                .ids()
+                .cached_ids()
                 .map(|id| id.to_string())
                 .collect::<Vec<_>>())
         },
@@ -147,7 +147,7 @@ struct SessionView {
 }
 
 fn open(In(params): Request<SessionParams>, world: &mut World) -> Result<bool, BrpError> {
-    Ok(crate::history::open(world, params?.id))
+    Ok(agentelier_ui_chat_session::open(world, params?.id))
 }
 
 fn archive(In(params): Request<SessionParams>, world: &mut World) -> Result<bool, BrpError> {
@@ -158,7 +158,7 @@ fn sessions(
     In(params): Request,
     history: Res<History>,
     requests: Res<ChatActivity>,
-    naming: Res<crate::titles::NamingRequests>,
+    naming: Res<NamingRequests>,
     unread: Res<Unread>,
 ) -> Result<Vec<SessionView>, BrpError> {
     params?;
@@ -225,14 +225,16 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
     };
     let chat = world.resource::<Chat>();
     let session = chat.session();
-    let (project_id, draft_directory) = match &chat.state {
-        crate::ChatState::Preparing {
+    let (project_id, draft_directory) = match chat.state() {
+        ChatState::Preparing {
             project_id,
             directory,
             ..
         } => (*project_id, directory.clone()),
-        crate::ChatState::Open(id) => {
-            let open = chat.selected(*id);
+        ChatState::Open(_) => {
+            let open = chat
+                .session()
+                .unwrap_or_else(|| panic!("Missing open session"));
             (open.project_id, open.directory.clone())
         }
     };

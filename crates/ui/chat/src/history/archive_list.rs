@@ -1,20 +1,8 @@
-use crate::Chat;
-use agentelier_ui_chat_session::archive::{
-    ArchiveDeleteRequested, ArchiveRestored, ArchiveResult, ArchiveSystems,
-};
+use agentelier_ui_chat_session::archive::{ArchiveDeleteRequested, ArchiveResult, ArchiveSystems};
 use bevy::prelude::*;
 
 pub(super) fn install(app: &mut App) {
-    app.add_systems(
-        PostUpdate,
-        (refresh_cache, open_confirmation).in_set(ArchiveSystems::Apply),
-    );
-}
-
-fn refresh_cache(mut restored: MessageReader<ArchiveRestored>, mut chat: ResMut<Chat>) {
-    for ArchiveRestored(session) in restored.read() {
-        super::refresh_cached(chat.reborrow(), session.clone());
-    }
+    app.add_systems(PostUpdate, open_confirmation.in_set(ArchiveSystems::Apply));
 }
 
 fn open_confirmation(mut requests: MessageReader<ArchiveDeleteRequested>, mut commands: Commands) {
