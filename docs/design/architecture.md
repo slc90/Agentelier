@@ -29,6 +29,7 @@
 - `crates/bridge/` 负责界面与 Agent 之间的通信。
 - `crates/agent/` 提供后台能力。
   - `agent/projects` 保存项目及默认目录，供会话准备时校验工作目录。
+  - `agent/session_store` 保存会话起始状态、追加日志、摘要与检查点，并提供一致的历史恢复入口。
   - `agent/records` 为项目和会话存储提供记录读取与同目录临时写入，调用方在刷盘后发布记录。
   - `agent/models` 提供设置、会话和请求共用的模型选择、容量与用量值。
 - `bevy_widgetry`：Git 默认分支依赖，提供窗口、UI Scale 和 App Logging 等能力。

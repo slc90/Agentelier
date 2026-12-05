@@ -1,0 +1,24 @@
+[package]
+name = "agentelier_agent_session_store"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[features]
+dev = ["agentelier_agent_records/dev"]
+
+[dependencies]
+agentelier_agent_models = { path = "../models" }
+agentelier_agent_projects = { path = "../projects" }
+agentelier_agent_records = { path = "../records" }
+serde = { workspace = true, features = ["rc"] }
+serde_json.workspace = true
+tempfile.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

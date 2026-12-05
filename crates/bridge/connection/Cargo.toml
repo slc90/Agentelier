@@ -16,6 +16,7 @@ dev = [
 ]
 
 [dependencies]
+agentelier_agent_session_store = { path = "../../agent/session_store" }
 agentelier_agent_projects = { path = "../../agent/projects" }
 agentelier_agent_models = { path = "../../agent/models" }
 agentelier_agent_codex_oauth = { path = "../../agent/codex_oauth" }

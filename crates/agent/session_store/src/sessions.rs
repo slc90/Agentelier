@@ -15,6 +15,7 @@ mod checkpoint;
 mod journal;
 mod removal;
 mod summary;
+pub use checkpoint::ContextSource;
 use journal::Entry;
 pub use summary::SessionSummary;
 
@@ -150,7 +151,27 @@ pub struct Reply {
     pub text: String,
     pub result: ResponseResult,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) usage: Option<ResponseUsage>,
+    usage: Option<ResponseUsage>,
+}
+
+impl Reply {
+    pub fn new(
+        id: MessageId,
+        text: String,
+        result: ResponseResult,
+        usage: Option<ResponseUsage>,
+    ) -> Self {
+        Self {
+            id,
+            text,
+            result,
+            usage,
+        }
+    }
+
+    pub fn usage(&self) -> Option<ResponseUsage> {
+        self.usage
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,7 +237,7 @@ impl SessionStore {
         self.load_unlocked(id)
     }
 
-    pub(crate) fn context_metadata(
+    pub fn context_metadata(
         &self,
         id: SessionId,
     ) -> io::Result<Option<(String, Option<SendRestriction>)>> {
@@ -319,7 +340,7 @@ impl SessionStore {
         self.base_path(id).try_exists()
     }
 
-    pub(crate) fn create_session(&self, session: &Session) {
+    pub fn create_session(&self, session: &Session) {
         let _guard = self.lock();
         expect_execution(session.id, "session_created", self.create_unlocked(session));
     }
@@ -333,7 +354,7 @@ impl SessionStore {
         fs::rename(pending.path(), self.session_dir(session.id))
     }
 
-    pub(crate) fn start_turn(&self, session: &mut Session) -> TurnId {
+    pub fn start_turn(&self, session: &mut Session) -> TurnId {
         let _guard = self.lock();
         self.interrupt_unlocked(session, None);
         let turn = TurnId::new_v4();
@@ -341,12 +362,7 @@ impl SessionStore {
         turn
     }
 
-    pub(crate) fn accept_users(
-        &self,
-        session: &mut Session,
-        turn: TurnId,
-        users: Vec<UserMessage>,
-    ) {
+    pub fn accept_users(&self, session: &mut Session, turn: TurnId, users: Vec<UserMessage>) {
         let _guard = self.lock();
         for message in users {
             self.append_execution(
@@ -360,12 +376,12 @@ impl SessionStore {
         }
     }
 
-    pub(crate) fn record_response(&self, session: &mut Session, turn: TurnId, reply: Reply) {
+    pub fn record_response(&self, session: &mut Session, turn: TurnId, reply: Reply) {
         let _guard = self.lock();
         self.append_execution(session, Entry::ResponseRecorded { turn, reply });
     }
 
-    pub(crate) fn end_turn(&self, session: &mut Session, turn: TurnId, status: ReplyStatus) {
+    pub fn end_turn(&self, session: &mut Session, turn: TurnId, status: ReplyStatus) {
         let _guard = self.lock();
         self.append_execution(session, Entry::TurnEnded { turn, status });
     }
@@ -449,7 +465,7 @@ impl SessionStore {
     }
 }
 
-pub(crate) fn expect_execution<T>(session: SessionId, event: &str, result: io::Result<T>) -> T {
+pub fn expect_execution<T>(session: SessionId, event: &str, result: io::Result<T>) -> T {
     result.unwrap_or_else(|error| {
         tracing::error!(%session, event, %error, "会话执行存储操作失败");
         panic!("Session {session} storage operation {event} failed: {error}");

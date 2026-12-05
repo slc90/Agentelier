@@ -7,5 +7,4 @@ mod context;
 mod conversation;
 mod models;
 mod service;
-pub mod sessions;
 pub mod worker;

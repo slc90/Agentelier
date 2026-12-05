@@ -1,5 +1,4 @@
-use super::{SendRestriction, Session, SessionId, SessionStore, expect_execution};
-use crate::context::EffectiveContext;
+use super::{HistoryMessage, SendRestriction, Session, SessionId, SessionStore, expect_execution};
 use agentelier_agent_records::{read_record, temporary_write};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -26,32 +25,42 @@ struct Checkpoint {
     items: Vec<Value>,
 }
 
+pub enum ContextSource<'a> {
+    History(&'a Session),
+    Checkpoint(Vec<Value>),
+}
+
 impl SessionStore {
-    pub(crate) fn restore_context(&self, session: &Session) -> EffectiveContext {
-        let _guard = self.lock();
-        expect_execution(session.id, "context_restore", self.read_context(session))
-    }
-
-    fn read_context(&self, session: &Session) -> io::Result<EffectiveContext> {
-        let checkpoint: Checkpoint = match read_record(&self.checkpoint_path(session.id)) {
-            Err(reason) if reason.kind() == io::ErrorKind::NotFound => {
-                tracing::debug!(session = %session.id, "从完整会话记录恢复有效上下文");
-                return Ok(EffectiveContext::restore(session));
-            }
-            result => result?,
-        };
-        let covered_log_bytes = checkpoint.state.covered_log_bytes;
-        let mut context = EffectiveContext::from_items(checkpoint.items);
-        self.replay_context_suffix(session, covered_log_bytes, &mut context)?;
-        tracing::debug!(session = %session.id, covered_log_bytes, input_items = context.items().len(),
-            current_tokens = context.measure([]).current, "从检查点和后续记录恢复有效上下文");
-        Ok(context)
-    }
-
-    pub(crate) fn persisted_send_restriction(
+    pub fn restore_context<T>(
         &self,
-        id: SessionId,
-    ) -> io::Result<Option<SendRestriction>> {
+        session: &Session,
+        initialize: impl FnOnce(ContextSource<'_>) -> T,
+        mut append: impl FnMut(&mut T, &HistoryMessage),
+    ) -> T {
+        let _guard = self.lock();
+        expect_execution(
+            session.id,
+            "context_restore",
+            (|| {
+                let checkpoint: Checkpoint = match read_record(&self.checkpoint_path(session.id)) {
+                    Err(reason) if reason.kind() == io::ErrorKind::NotFound => {
+                        tracing::debug!(session = %session.id, "从完整会话记录恢复有效上下文");
+                        return Ok(initialize(ContextSource::History(session)));
+                    }
+                    result => result?,
+                };
+                let covered_log_bytes = checkpoint.state.covered_log_bytes;
+                let mut context = initialize(ContextSource::Checkpoint(checkpoint.items));
+                self.replay_context_suffix(session, covered_log_bytes, |message| {
+                    append(&mut context, &message);
+                })?;
+                tracing::debug!(session = %session.id, covered_log_bytes, "已读取检查点和后续记录");
+                Ok(context)
+            })(),
+        )
+    }
+
+    pub fn persisted_send_restriction(&self, id: SessionId) -> io::Result<Option<SendRestriction>> {
         let _guard = self.lock();
         self.read_send_restriction(id)
     }
@@ -79,7 +88,7 @@ impl SessionStore {
         Ok(state.send_restriction)
     }
 
-    pub(crate) fn save_checkpoint(
+    pub fn save_checkpoint(
         &self,
         session: &mut Session,
         items: &[Value],

@@ -1,8 +1,6 @@
 use crate::account::{AccessCredential, AccessError, AccountState, Agent, LoginError};
-use crate::{
-    conversation::SessionManager,
-    sessions::{SendRestriction, SessionId, SessionStore, UserMessage},
-};
+use crate::conversation::SessionManager;
+use agentelier_agent_session_store::{SendRestriction, SessionId, SessionStore, UserMessage};
 use std::{
     collections::{HashMap, hash_map::Entry},
     fmt, io,

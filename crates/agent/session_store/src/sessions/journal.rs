@@ -2,7 +2,6 @@ use super::{
     FILE_SHARE_READ, HistoryMessage, Reply, ReplyStatus, Session, SessionId, SessionName,
     SessionStore, Turn, TurnId, UserMessage, removal,
 };
-use crate::context::EffectiveContext;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions},
@@ -181,7 +180,7 @@ impl SessionStore {
         &self,
         session: &Session,
         mut offset: u64,
-        context: &mut EffectiveContext,
+        mut append: impl FnMut(HistoryMessage),
     ) -> io::Result<()> {
         let end = session.log_bytes;
         if offset > end {
@@ -210,8 +209,8 @@ impl SessionStore {
                     invalid(format!("会话 {} 的日志在 {offset} 提前结束", session.id))
                 })?;
             match entry {
-                Entry::UserAccepted { message, .. } => context.accept_user(&message),
-                Entry::ResponseRecorded { reply, .. } => context.record_reply(&reply),
+                Entry::UserAccepted { message, .. } => append(HistoryMessage::User(message)),
+                Entry::ResponseRecorded { reply, .. } => append(HistoryMessage::Assistant(reply)),
                 _ => {}
             }
             offset += bytes.len() as u64;

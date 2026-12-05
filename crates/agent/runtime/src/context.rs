@@ -1,8 +1,6 @@
-use crate::{
-    chat::{CHAT_INSTRUCTIONS, CHAT_TOOLS},
-    sessions::{HistoryMessage, Reply, ResponseResult, Session, UserMessage},
-};
+use crate::chat::{CHAT_INSTRUCTIONS, CHAT_TOOLS};
 use agentelier_agent_models::ResponseUsage;
+use agentelier_agent_session_store::{HistoryMessage, Reply, ResponseResult, Session, UserMessage};
 use serde_json::{Value, json};
 
 pub(crate) mod estimate;
@@ -75,7 +73,7 @@ impl EffectiveContext {
         if let ResponseResult::Completed(items) = &reply.result {
             self.count_items(items);
             self.items.extend(items.iter().cloned());
-            if let Some(usage) = reply.usage {
+            if let Some(usage) = reply.usage() {
                 self.baseline = Some(UsageBaseline {
                     usage,
                     covered_tokens: self.item_tokens,

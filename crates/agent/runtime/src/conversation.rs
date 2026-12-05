@@ -1,13 +1,13 @@
 use crate::{
     account::Agent,
     context::{ContextUsage, EffectiveContext},
-    sessions::{
-        self, MessageId, Reply, ReplyStatus, ResponseResult, SendRestriction, Session, SessionId,
-        SessionStore, TurnId, UserMessage,
-    },
     worker::SubmitError,
 };
 use agentelier_agent_models::ModelCapacity;
+use agentelier_agent_session_store::{
+    self as sessions, ContextSource, MessageId, Reply, ReplyStatus, ResponseResult,
+    SendRestriction, Session, SessionId, SessionStore, TurnId, UserMessage,
+};
 use std::{
     collections::{HashMap, VecDeque, hash_map::Entry},
     sync::{Arc, Mutex, MutexGuard},
@@ -297,7 +297,14 @@ impl SessionManager {
         let mut first = session.turns.iter().all(|turn| turn.first_user().is_none());
         let capacity = agent.model_capacity(&session.selection.model);
         tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
-        let mut context = store.restore_context(&session);
+        let mut context = store.restore_context(
+            &session,
+            |source| match source {
+                ContextSource::History(session) => EffectiveContext::restore(session),
+                ContextSource::Checkpoint(items) => EffectiveContext::from_items(items),
+            },
+            |context, message| context.append([message]),
+        );
         let turn = store.start_turn(Arc::make_mut(&mut session));
         deliver(ChatEvent::TurnStarted {
             session: id,
@@ -450,12 +457,7 @@ impl SessionManager {
             store.record_response(
                 Arc::make_mut(&mut session),
                 turn,
-                Reply {
-                    id: response,
-                    text,
-                    result,
-                    usage,
-                },
+                Reply::new(response, text, result, usage),
             );
             let reply = session
                 .turns

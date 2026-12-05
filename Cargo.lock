@@ -147,16 +147,28 @@ version = "0.1.0"
 dependencies = [
  "agentelier_agent_codex_oauth",
  "agentelier_agent_models",
- "agentelier_agent_projects",
- "agentelier_agent_records",
+ "agentelier_agent_session_store",
  "base64",
  "image",
  "reqwest",
  "serde",
  "serde_json",
- "tempfile",
  "tokio",
  "tokio-util",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "agentelier_agent_session_store"
+version = "0.1.0"
+dependencies = [
+ "agentelier_agent_models",
+ "agentelier_agent_projects",
+ "agentelier_agent_records",
+ "serde",
+ "serde_json",
+ "tempfile",
  "tracing",
  "uuid",
 ]
@@ -169,6 +181,7 @@ dependencies = [
  "agentelier_agent_models",
  "agentelier_agent_projects",
  "agentelier_agent_runtime",
+ "agentelier_agent_session_store",
  "agentelier_bridge_delivery",
 ]
 
