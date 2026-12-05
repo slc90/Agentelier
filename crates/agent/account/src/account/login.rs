@@ -1,4 +1,4 @@
-use super::{Account, Agent};
+use super::{Account, AccountHandle};
 use agentelier_agent_codex_oauth::{
     AuthorizationError, BrowserAuthorization, CodexAccountSummary, CodexCredentials,
     CredentialStore, CredentialStoreError,
@@ -35,23 +35,15 @@ pub(super) struct ActiveLogin {
 }
 
 pub struct LoginAttempt {
-    agent: Agent,
+    agent: AccountHandle,
     operation_id: u64,
     directory: PathBuf,
     cancellation: CancellationToken,
     released: bool,
 }
 
-impl Agent {
+impl AccountHandle {
     pub fn begin_login(
-        &self,
-        operation_id: u64,
-        directory: PathBuf,
-    ) -> Result<LoginAttempt, LoginError> {
-        self.begin_login_with_signal(operation_id, directory, CancellationToken::new())
-    }
-
-    pub(crate) fn begin_login_with_signal(
         &self,
         operation_id: u64,
         directory: PathBuf,
@@ -86,7 +78,7 @@ impl Agent {
             .is_some_and(|login| login.operation_id == operation_id && login.cancel())
     }
 
-    pub(crate) fn cancel_active_login(&self) {
+    pub fn cancel_active_login(&self) {
         if let Some(login) = &self.state().login {
             login.cancel();
         }

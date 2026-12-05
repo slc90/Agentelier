@@ -94,6 +94,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_agent_account"
+version = "0.1.0"
+dependencies = [
+ "agentelier_agent_codex_oauth",
+ "reqwest",
+ "tokio",
+ "tokio-util",
+ "tracing",
+]
+
+[[package]]
 name = "agentelier_agent_codex_oauth"
 version = "0.1.0"
 dependencies = [
@@ -157,7 +168,7 @@ dependencies = [
 name = "agentelier_agent_runtime"
 version = "0.1.0"
 dependencies = [
- "agentelier_agent_codex_oauth",
+ "agentelier_agent_account",
  "agentelier_agent_context",
  "agentelier_agent_models",
  "agentelier_agent_session_store",
@@ -188,6 +199,7 @@ dependencies = [
 name = "agentelier_bridge_connection"
 version = "0.1.0"
 dependencies = [
+ "agentelier_agent_account",
  "agentelier_agent_codex_oauth",
  "agentelier_agent_models",
  "agentelier_agent_projects",

@@ -1,4 +1,4 @@
-use super::{Account, AccountUnavailable, Agent};
+use super::{Account, AccountHandle, AccountUnavailable};
 use agentelier_agent_codex_oauth::{
     CodexCredentials, CodexIdentity, CredentialStore, CredentialStoreError, RefreshError, unix_time,
 };
@@ -67,7 +67,7 @@ struct Renewal {
     pending_save: Option<CodexCredentials>,
 }
 
-impl Agent {
+impl AccountHandle {
     pub async fn access_credential(&self) -> Result<AccessCredential, AccessError> {
         self.usable_credential(None).await
     }
@@ -138,7 +138,7 @@ impl Agent {
 }
 
 impl Renewal {
-    async fn run(mut self, agent: Agent) -> RenewalResult {
+    async fn run(mut self, agent: AccountHandle) -> RenewalResult {
         let replacement = match self.pending_save.take() {
             Some(credentials) => Ok(credentials),
             None => self.previous.renew().await,
@@ -150,7 +150,7 @@ impl Renewal {
 
     fn finish(
         self,
-        agent: &Agent,
+        agent: &AccountHandle,
         replacement: Result<CodexCredentials, RefreshError>,
     ) -> RenewalResult {
         let _writer = agent.account_writer();

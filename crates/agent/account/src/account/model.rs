@@ -1,4 +1,4 @@
-use super::{AccessCredential, AccessError, Agent};
+use super::{AccessCredential, AccessError, AccountHandle};
 use reqwest::StatusCode;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -28,7 +28,7 @@ impl OutputBoundary {
     }
 }
 
-impl Agent {
+impl AccountHandle {
     pub async fn send_model_request<Request, Response, E>(
         &self,
         request: &Request,

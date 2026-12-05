@@ -59,13 +59,12 @@ struct State {
 }
 
 #[derive(Clone, Default)]
-pub struct Agent {
+pub struct AccountHandle {
     state: Arc<Mutex<State>>,
     account_writer: Arc<Mutex<()>>,
-    pub(crate) model_catalog: Arc<Mutex<Vec<agentelier_agent_models::Model>>>,
 }
 
-impl Agent {
+impl AccountHandle {
     pub fn restore(&self, directory: Option<PathBuf>) -> AccountState {
         let _writer = self.account_writer();
         let credentials = match &directory {
@@ -98,13 +97,13 @@ impl Agent {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state
             .lock()
-            .unwrap_or_else(|_| panic!("Agent account state lock was poisoned"))
+            .unwrap_or_else(|_| panic!("Account state lock was poisoned"))
     }
 
     fn account_writer(&self) -> MutexGuard<'_, ()> {
         self.account_writer
             .lock()
-            .unwrap_or_else(|_| panic!("Agent account writer lock was poisoned"))
+            .unwrap_or_else(|_| panic!("Account writer lock was poisoned"))
     }
 }
 
@@ -113,7 +112,7 @@ impl State {
         self.revision = self
             .revision
             .checked_add(1)
-            .unwrap_or_else(|| panic!("Agent account revision exhausted"));
+            .unwrap_or_else(|| panic!("AccountHandle account revision exhausted"));
         self.directory = directory;
         self.account = account;
         self.renewal = renewal::RenewalState::default();

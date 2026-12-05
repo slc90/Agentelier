@@ -1,4 +1,4 @@
-use crate::{account::Agent, service};
+use crate::{model_service::ModelService, service};
 use agentelier_agent_models::{Model, ModelCapacity};
 use serde::Deserialize;
 use serde_json::Value;
@@ -9,7 +9,7 @@ struct Directory {
     models: Vec<Value>,
 }
 
-impl Agent {
+impl ModelService {
     pub(crate) fn model_capacity(&self, id: &str) -> ModelCapacity {
         self.find_model_capacity(id).unwrap_or_else(|| {
             tracing::error!(model = id, "已选模型未出现在模型目录中");
@@ -31,6 +31,7 @@ impl Agent {
     pub(crate) async fn load_models(&self) -> Result<Vec<Model>, String> {
         let client = service::client()?;
         let directory: Directory = self
+            .account
             .send_model_request(&(), async |_, credential, _| {
                 let request = client
                     .get("https://chatgpt.com/backend-api/codex/models?client_version=0.171.0")

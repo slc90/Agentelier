@@ -1,14 +1,12 @@
 use super::request_payload;
-use crate::{
-    account::{Agent, ModelSendError},
-    service,
-};
+use crate::{model_service::ModelService, service};
+use agentelier_agent_account::ModelSendError;
 use agentelier_agent_context::rebuild_history;
 use agentelier_agent_models::ModelSelection;
 use reqwest::Response;
 use serde_json::{Value, json};
 
-impl Agent {
+impl ModelService {
     pub(crate) async fn compact(
         &self,
         selection: &ModelSelection,
@@ -21,6 +19,7 @@ impl Agent {
         payload["tool_choice"] = json!("auto");
         let client = service::client()?;
         let summary = self
+            .account
             .send_model_request(&payload, async |body, credential, _| {
                 let response = service::send_responses(&client, body, credential).await?;
                 read_compaction(response).await

@@ -1,4 +1,4 @@
-use crate::account::{AccessCredential, ModelRequestError, ModelSendError};
+use agentelier_agent_account::{AccessCredential, ModelRequestError, ModelSendError};
 use reqwest::{Client, RequestBuilder, Response, redirect::Policy};
 use serde_json::Value;
 use std::{error::Error, time::Duration};

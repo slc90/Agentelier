@@ -1,7 +1,8 @@
 use crate::{
-    account::{Agent, ModelSendError, OutputBoundary},
+    model_service::ModelService,
     service::{self, protocol_error as protocol},
 };
+use agentelier_agent_account::{ModelSendError, OutputBoundary};
 use agentelier_agent_context::{CHAT_INSTRUCTIONS, CHAT_TOOLS};
 use agentelier_agent_models::{ModelSelection, ResponseUsage};
 use agentelier_agent_session_store::Session;
@@ -96,7 +97,7 @@ fn request_payload(selected: &ModelSelection, input: &[Value]) -> Value {
     })
 }
 
-impl Agent {
+impl ModelService {
     pub(crate) async fn reply(
         &self,
         operation_id: u64,
@@ -140,12 +141,13 @@ impl Agent {
         mut report: impl FnMut(&str),
     ) -> Result<Completion, String> {
         let client = service::client()?;
-        self.send_model_request(payload, async |body, credential, boundary| {
-            let response = service::send_responses(&client, body, credential).await?;
-            read_reply(response, boundary, output, &mut report).await
-        })
-        .await
-        .map_err(service::request_error)
+        self.account
+            .send_model_request(payload, async |body, credential, boundary| {
+                let response = service::send_responses(&client, body, credential).await?;
+                read_reply(response, boundary, output, &mut report).await
+            })
+            .await
+            .map_err(service::request_error)
     }
 }
 

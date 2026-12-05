@@ -1,4 +1,4 @@
-use crate::{account::Agent, worker::SubmitError};
+use crate::{model_service::ModelService, worker::SubmitError};
 use agentelier_agent_context::{ContextUsage, EffectiveContext};
 use agentelier_agent_models::ModelCapacity;
 use agentelier_agent_session_store::{
@@ -266,7 +266,7 @@ impl SessionManager {
 
     pub(crate) async fn run(
         &self,
-        agent: &Agent,
+        client: &ModelService,
         store: &SessionStore,
         target: SessionTarget,
         shutdown: &CancellationToken,
@@ -292,7 +292,7 @@ impl SessionManager {
             )),
         };
         let mut first = session.turns.iter().all(|turn| turn.first_user().is_none());
-        let capacity = agent.model_capacity(&session.selection.model);
+        let capacity = client.model_capacity(&session.selection.model);
         tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
         let mut context = EffectiveContext::load(store, &session);
         let turn = store.start_turn(Arc::make_mut(&mut session));
@@ -328,7 +328,7 @@ impl SessionManager {
                         self.sessions().remove(&id);
                         return;
                     }
-                    result = agent.compact(&session.selection, context.items()) => result,
+                    result = client.compact(&session.selection, context.items()) => result,
                 };
                 let items = match result {
                     Ok(items) => items,
@@ -421,7 +421,7 @@ impl SessionManager {
                     return;
                 }
                 () = stop.cancelled() => Err(ResponseResult::Stopped),
-                result = agent.reply(operation_id, &session, context.items(), &mut text, |assistant| {
+                result = client.reply(operation_id, &session, context.items(), &mut text, |assistant| {
                     deliver(ChatEvent::Progress { session: id, response, assistant: assistant.to_owned() });
                 }) => result.map_err(ResponseResult::Failed),
             };

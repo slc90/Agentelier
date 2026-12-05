@@ -1,5 +1,8 @@
-use crate::account::{AccessCredential, AccessError, AccountState, Agent, LoginError};
 use crate::conversation::SessionManager;
+use crate::model_service::ModelService;
+use agentelier_agent_account::{
+    AccessCredential, AccessError, AccountHandle, AccountState, LoginError,
+};
 use agentelier_agent_session_store::{SendRestriction, SessionId, SessionStore, UserMessage};
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -87,12 +90,25 @@ struct LoginSignal {
     running: bool,
 }
 
-#[derive(Default)]
 struct Shared {
-    agent: Agent,
+    account: AccountHandle,
+    client: ModelService,
     logins: Mutex<HashMap<u64, LoginSignal>>,
     sessions: SessionManager,
     shutdown: CancellationToken,
+}
+
+impl Default for Shared {
+    fn default() -> Self {
+        let account = AccountHandle::default();
+        Self {
+            client: ModelService::new(account.clone()),
+            account,
+            logins: Mutex::default(),
+            sessions: SessionManager::default(),
+            shutdown: CancellationToken::new(),
+        }
+    }
 }
 
 impl Shared {
@@ -196,7 +212,7 @@ impl Worker {
         let Some((model, send_restriction)) = store.context_metadata(id)? else {
             return Ok(None);
         };
-        let capacity = self.shared.agent.find_model_capacity(&model);
+        let capacity = self.shared.client.find_model_capacity(&model);
         let (phase, current_tokens) = self.shared.sessions.context_state(id);
         Ok(Some(ContextStatus {
             model,
@@ -213,7 +229,7 @@ impl Worker {
             return false;
         };
         if signal.running {
-            return self.shared.agent.cancel_login(operation_id);
+            return self.shared.account.cancel_login(operation_id);
         }
         if signal.cancellation.is_cancelled() {
             return false;
@@ -269,7 +285,7 @@ async fn run_worker(
         }
     }
     receiver.close();
-    shared.agent.cancel_active_login();
+    shared.account.cancel_active_login();
     while let Ok(command) = receiver.try_recv() {
         if let WorkerCommand::AccessCredential(reply) = command {
             drop(reply.send(Err(WorkerAccessError::Closed)));
@@ -293,14 +309,14 @@ fn dispatch(
         WorkerCommand::SubmitChat { store, target, .. } => {
             let shared = Arc::clone(shared);
             tasks.spawn_local(async move {
-                let before = shared.agent.account_state();
+                let before = shared.account.account_state();
                 shared
                     .sessions
-                    .run(&shared.agent, &store, target, &shared.shutdown, |event| {
+                    .run(&shared.client, &store, target, &shared.shutdown, |event| {
                         deliver(WorkerEvent::Chat(event))
                     })
                     .await;
-                let after = shared.agent.account_state();
+                let after = shared.account.account_state();
                 if before != after {
                     deliver(WorkerEvent::AccountChanged(after));
                 }
@@ -315,16 +331,16 @@ fn dispatch(
             let shared = Arc::clone(shared);
             tasks.spawn_local(async move {
                 debug!(operation_id, %session_id, model, "开始生成会话名称");
-                let before = shared.agent.account_state();
+                let before = shared.account.account_state();
                 let result = tokio::select! {
                     biased;
                     () = shared.shutdown.cancelled() => {
                         debug!(operation_id, %session_id, "应用关闭，取消会话命名");
                         return;
                     }
-                    result = shared.agent.name_session(&model, &first_message) => result,
+                    result = shared.client.name_session(&model, &first_message) => result,
                 };
-                let after = shared.agent.account_state();
+                let after = shared.account.account_state();
                 if before != after {
                     deliver(WorkerEvent::AccountChanged(after));
                 }
@@ -339,11 +355,11 @@ fn dispatch(
         WorkerCommand::LoadModels => {
             let shared = Arc::clone(shared);
             tasks.spawn_local(async move {
-                let before = shared.agent.account_state();
+                let before = shared.account.account_state();
                 tokio::select! {
                     () = shared.shutdown.cancelled() => (),
-                    result = shared.agent.load_models() => {
-                        let after = shared.agent.account_state();
+                    result = shared.client.load_models() => {
+                        let after = shared.account.account_state();
                         if before != after {
                             deliver(WorkerEvent::AccountChanged(after));
                         }
@@ -353,8 +369,9 @@ fn dispatch(
             });
         }
         WorkerCommand::Restore(directory) => {
-            let agent = shared.agent.clone();
-            tasks.spawn_blocking(move || deliver(WorkerEvent::Restored(agent.restore(directory))));
+            let account = shared.account.clone();
+            tasks
+                .spawn_blocking(move || deliver(WorkerEvent::Restored(account.restore(directory))));
         }
         WorkerCommand::Login {
             operation_id,
@@ -365,7 +382,7 @@ fn dispatch(
                 let signal = logins
                     .get_mut(&operation_id)
                     .unwrap_or_else(|| panic!("Queued login lost its signal"));
-                let attempt = shared.agent.begin_login_with_signal(
+                let attempt = shared.account.begin_login(
                     operation_id,
                     directory,
                     signal.cancellation.clone(),
@@ -403,13 +420,13 @@ fn dispatch(
         WorkerCommand::AccessCredential(reply) => {
             let shared = Arc::clone(shared);
             tasks.spawn(async move {
-                let before = shared.agent.account_state();
+                let before = shared.account.account_state();
                 let result = tokio::select! {
                     biased;
                     () = shared.shutdown.cancelled() => Err(WorkerAccessError::Closed),
-                    result = shared.agent.access_credential() => result.map_err(WorkerAccessError::Access),
+                    result = shared.account.access_credential() => result.map_err(WorkerAccessError::Access),
                 };
-                let after = shared.agent.account_state();
+                let after = shared.account.account_state();
                 if before != after {
                     deliver(WorkerEvent::AccountChanged(after));
                 }
