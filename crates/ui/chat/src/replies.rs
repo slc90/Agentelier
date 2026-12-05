@@ -1,4 +1,8 @@
-use crate::{Chat, assistant::Stage, history};
+use crate::{
+    Chat,
+    assistant::{ReplyTarget, Stage},
+    history,
+};
 use agentelier_bridge_connection::{
     ChatEvent, ConnectionEvent, MessageId, ReplyStatus, ResponseResult, SessionId, TurnId,
     UserMessage,
@@ -21,12 +25,17 @@ pub(super) struct Requests {
     active: HashMap<SessionId, Active>,
     pending: HashMap<SessionId, Vec<UserMessage>>,
     pub(super) structure: u64,
-    settling: Option<(SessionId, MessageId)>,
+    settling: Option<(ReplyTarget, Stage)>,
 }
 
 impl Requests {
     pub(super) fn submit(&mut self, id: SessionId, user: UserMessage) {
-        self.clear_settling();
+        if self
+            .settling
+            .is_some_and(|(_, stage)| stage == Stage::Settling)
+        {
+            self.clear_settling();
+        }
         self.pending.entry(id).or_default().push(user);
         self.structure += 1;
     }
@@ -37,9 +46,23 @@ impl Requests {
         }
     }
 
+    pub(super) fn finish_motion(&mut self, target: ReplyTarget) {
+        if self.settling.is_some_and(|(playing, _)| playing == target) {
+            self.clear_settling();
+        }
+    }
+
+    fn settle(&mut self, session: SessionId, response: MessageId, stage: Stage) {
+        self.settling = Some((ReplyTarget { session, response }, stage));
+        self.structure += 1;
+    }
+
     pub(super) fn stage(&self, session: SessionId, response: MessageId, text: &str) -> Stage {
-        if self.settling == Some((session, response)) {
-            return Stage::Settling;
+        if let Some((target, stage)) = self.settling
+            && target.session == session
+            && target.response == response
+        {
+            return stage;
         }
         if let Some(active) = self.active.get(&session)
             && (active.response == Some(response) || active.boundary == Some(response))
@@ -197,6 +220,11 @@ pub(super) fn receive(
                 assert_eq!(saved.id, *response);
                 active.boundary =
                     matches!(saved.result, ResponseResult::Completed(_)).then_some(*response);
+                if matches!(saved.result, ResponseResult::Failed(_))
+                    && chat.session().is_some_and(|open| open.id == session.id)
+                {
+                    requests.settle(session.id, *response, Stage::Failure);
+                }
                 let session = Arc::clone(session);
                 commands.queue(move |world: &mut World| history::record_snapshot(world, session));
             }
@@ -227,8 +255,10 @@ pub(super) fn receive(
                 if *status == ReplyStatus::Completed {
                     if chat.session().is_none_or(|open| open.id != session.id) {
                         unread.mark(session.id);
-                    } else if requests.pending(session.id).is_empty() {
-                        requests.settling = active.boundary.map(|response| (session.id, response));
+                    } else if requests.pending(session.id).is_empty()
+                        && let Some(response) = active.boundary
+                    {
+                        requests.settle(session.id, response, Stage::Settling);
                     }
                 }
                 let session = Arc::clone(session);

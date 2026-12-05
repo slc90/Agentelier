@@ -1,6 +1,6 @@
 use crate::{
     Chat,
-    assistant::{self, ReplyAssets, ReplyMotion, Stage},
+    assistant::{self, ReplyAssets, ReplyMotion, ReplyTarget, Stage},
     replies::Requests,
 };
 use agentelier_bridge_connection::{
@@ -136,11 +136,17 @@ pub(super) fn render(
                 }
                 None => {
                     let mut row = match entry.motion {
-                        Some(stage) => commands.spawn_scene_with_error_handler(reply_bubble(
-                            entry.text,
-                            stage,
-                            assets.avatar.clone(),
-                        )),
+                        Some(stage) => {
+                            let EntryKey::Message(session, response) = entry.key else {
+                                unreachable!("Reply motion without a response");
+                            };
+                            commands.spawn_scene_with_error_handler(reply_bubble(
+                                entry.text,
+                                stage,
+                                ReplyTarget { session, response },
+                                assets.avatar.clone(),
+                            ))
+                        }
                         None => {
                             commands.spawn_scene_with_error_handler(bubble(entry.text, entry.user))
                         }
@@ -225,15 +231,18 @@ fn project<'a>(
                     has_later_user = true;
                 }
                 HistoryMessage::Assistant(reply) => {
-                    if !reply.text.is_empty()
-                        && (!has_later_user || matches!(reply.result, ResponseResult::Completed(_)))
+                    let stage = requests.stage(session.id, reply.id, &reply.text);
+                    if stage == Stage::Failure
+                        || (!reply.text.is_empty()
+                            && (!has_later_user
+                                || matches!(reply.result, ResponseResult::Completed(_))))
                     {
                         entries.push(Entry {
                             key: EntryKey::Message(session.id, reply.id),
                             text: &reply.text,
                             user: false,
                             live: None,
-                            motion: Some(requests.stage(session.id, reply.id, &reply.text)),
+                            motion: Some(stage),
                         });
                     }
                 }
@@ -270,7 +279,12 @@ fn body_display(text: &str) -> Display {
     }
 }
 
-fn reply_bubble(message: &str, stage: Stage, avatar: Handle<Image>) -> impl Scene {
+fn reply_bubble(
+    message: &str,
+    stage: Stage,
+    target: ReplyTarget,
+    avatar: Handle<Image>,
+) -> impl Scene {
     let display = body_display(message);
     let message = message.to_owned();
     bsn! {
@@ -282,7 +296,7 @@ fn reply_bubble(message: &str, stage: Stage, avatar: Handle<Image>) -> impl Scen
             @assistant::avatar(avatar)--
             Text({message.clone()}) WidgetryText Node { display, max_width: percent(100) }
             TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }--
-            @assistant::motion(stage)
+            @assistant::motion(stage, target)
         ]
     }
 }

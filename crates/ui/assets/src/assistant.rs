@@ -25,16 +25,18 @@ pub enum AssistantMotionKind {
     Speaking,
     ReturnThinking,
     Finish,
+    Failure,
 }
 
 impl AssistantMotionKind {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::EnterThinking,
         Self::Thinking,
         Self::EnterSpeaking,
         Self::Speaking,
         Self::ReturnThinking,
         Self::Finish,
+        Self::Failure,
     ];
 }
 

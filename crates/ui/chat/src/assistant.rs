@@ -1,3 +1,4 @@
+use agentelier_bridge_connection::{MessageId, SessionId};
 use agentelier_ui_shell::sprite_animation::{SpriteAnimation, SpriteAnimationFinished, SpriteClip};
 use bevy::{prelude::*, ui::widget::NodeImageMode, window::RequestRedraw};
 use std::{collections::HashMap, sync::Arc};
@@ -12,6 +13,7 @@ pub enum ReplyAction {
     Speaking,
     ReturnThinking,
     Finish,
+    Failure,
 }
 
 use ReplyAction as Motion;
@@ -25,11 +27,19 @@ pub(super) enum Stage {
     },
     Speaking,
     Settling,
+    Failure,
 }
 
-#[derive(Component, Default)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) struct ReplyTarget {
+    pub(super) session: SessionId,
+    pub(super) response: MessageId,
+}
+
+#[derive(Component)]
 pub(super) struct ReplyMotion {
     pub(super) stage: Stage,
+    target: ReplyTarget,
     playing: Option<Motion>,
 }
 
@@ -63,11 +73,11 @@ pub(super) fn avatar(image: Handle<Image>) -> impl Scene {
     bsn! { @AgentelierAvatar { @image: image } }
 }
 
-pub(super) fn motion(stage: Stage) -> impl Scene {
+pub(super) fn motion(stage: Stage, target: ReplyTarget) -> impl Scene {
     bsn! {
         Name("ChatAssistantActivity") Pickable::IGNORE
         template(|_| Ok(SpriteAnimation::default()))
-        template(move |_| Ok(ReplyMotion { stage, ..default() }))
+        template(move |_| Ok(ReplyMotion { stage, target, playing: None }))
         Node { display: Display::None, width: px(ANIMATION_SIZE), height: px(ANIMATION_SIZE),
             flex_shrink: 0.0, margin: UiRect::new(px(0), px(0), px(4), px(0)) }
     }
@@ -104,11 +114,13 @@ fn sync(
                 Some(Motion::EnterThinking | Motion::Thinking | Motion::ReturnThinking),
             )
             | (Stage::Speaking, Some(Motion::EnterSpeaking | Motion::Speaking))
-            | (Stage::Settling, Some(Motion::Finish)) => continue,
+            | (Stage::Settling, Some(Motion::Finish))
+            | (Stage::Failure, Some(Motion::Failure)) => continue,
             (Stage::Thinking { returning: false }, _) => Motion::EnterThinking,
             (Stage::Thinking { returning: true }, _) => Motion::ReturnThinking,
             (Stage::Speaking, _) => Motion::EnterSpeaking,
             (Stage::Settling, _) => Motion::Finish,
+            (Stage::Failure, _) => Motion::Failure,
         };
         player.play(Arc::clone(&assets.clips[&next]));
         reply.playing = Some(next);
@@ -132,12 +144,12 @@ fn complete(
             Motion::Thinking
         }
         (Stage::Speaking, Some(Motion::EnterSpeaking)) => Motion::Speaking,
-        (Stage::Settling, Some(Motion::Finish)) => {
+        (Stage::Settling, Some(Motion::Finish)) | (Stage::Failure, Some(Motion::Failure)) => {
             player.stop();
             node.display = Display::None;
             reply.stage = Stage::Hidden;
             reply.playing = None;
-            requests.clear_settling();
+            requests.finish_motion(reply.target);
             redraw.write(RequestRedraw);
             return;
         }
@@ -158,6 +170,7 @@ impl ReplyMotion {
             Motion::Speaking => "speaking",
             Motion::ReturnThinking => "return_thinking",
             Motion::Finish => "finish",
+            Motion::Failure => "failure",
         })
     }
 }
