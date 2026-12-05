@@ -1,3 +1,7 @@
+mod folder_picker;
+
+pub use folder_picker::open_folder_picker;
+
 use bevy::{
     diagnostic::{FrameCount, update_frame_count},
     prelude::*,

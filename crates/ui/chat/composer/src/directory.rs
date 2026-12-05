@@ -1,26 +1,19 @@
-use crate::history::flat_button;
 use agentelier_bridge_connection::ProjectStore;
 use agentelier_ui_agent_host::AgentHost;
 use agentelier_ui_chat_session::{Chat, ChatState};
-use agentelier_ui_runtime::window::fixed_window;
-use bevy::{
-    prelude::*,
-    ui_widgets::Activate,
-    window::{MonitorSelection, PrimaryWindow, WindowPosition},
-};
+use agentelier_ui_runtime::window::open_folder_picker;
+use agentelier_ui_shell::flat_button::flat_button;
+use bevy::{prelude::*, ui_widgets::Activate, window::PrimaryWindow};
 use bevy_widgetry::{
     file_dialog::{
-        WidgetryFileDialog, WidgetryFileDialogAction, WidgetryFileDialogModality,
-        WidgetryFileDialogMode, WidgetryFileDialogResult, WidgetryFileDialogResultEvent,
-        WidgetryFileDialogWindow,
+        WidgetryFileDialog, WidgetryFileDialogAction, WidgetryFileDialogResult,
+        WidgetryFileDialogResultEvent,
     },
     icon::WidgetryIcon,
     path_display::display_path,
-    scene::spawn_scene,
     text::WidgetryText,
 };
 use bevy_widgetry_asset::BuiltinIcon;
-use std::path::PathBuf;
 
 const DIRECTORY_COLORS: [Color; 8] = [
     Color::srgb_u8(0xce, 0xb9, 0xed),
@@ -199,7 +192,7 @@ fn browse(world: &mut World) -> bool {
         .query_filtered::<Entity, With<PrimaryWindow>>()
         .single(world)
         .unwrap_or_else(|reason| panic!("Missing primary window: {reason}"));
-    match open_picker(
+    match open_folder_picker(
         world,
         parent,
         directory,
@@ -218,40 +211,6 @@ fn browse(world: &mut World) -> bool {
             false
         }
     }
-}
-
-pub(super) fn open_picker(
-    world: &mut World,
-    parent: Entity,
-    initial: Option<PathBuf>,
-    name: &'static str,
-    scope: &'static str,
-) -> std::io::Result<Entity> {
-    let fallback = std::env::current_dir()?;
-    let initial = initial.unwrap_or_else(|| fallback.clone());
-    let picker = spawn_scene(
-        world,
-        bsn! {
-            Name(name)
-            @WidgetryFileDialog {
-                @mode: {WidgetryFileDialogMode::PickDirectory},
-                @initial_directory: {Some(initial)},
-                @fallback_directory: {Some(fallback)},
-                @storage_scope: {Some(scope.into())},
-                @window: {Some(WidgetryFileDialogWindow {
-                    native: fixed_window(Window {
-                        title: "选择工作目录".into(),
-                        position: WindowPosition::Centered(MonitorSelection::Current),
-                        ..WidgetryFileDialogWindow::default().native
-                    }),
-                    parent: Some(parent),
-                    modality: WidgetryFileDialogModality::Modal,
-                })},
-            }
-        },
-    )
-    .unwrap_or_else(|reason| panic!("Cannot open working directory picker: {reason}"));
-    Ok(picker)
 }
 
 fn selected(

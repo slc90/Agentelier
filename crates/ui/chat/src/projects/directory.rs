@@ -1,9 +1,10 @@
-use crate::history::{flat_button, label};
+use crate::history::label;
 use crate::naming::NameDialog;
 use agentelier_bridge_connection::{ProjectId, ProjectStore};
 use agentelier_ui_agent_host::{AgentHost, AgentHostSystems};
 use agentelier_ui_chat_session::Projects;
 use agentelier_ui_runtime::window::{FinishWindowClosing, WindowClosePhase, modal};
+use agentelier_ui_shell::flat_button::flat_button;
 use bevy::{
     prelude::*,
     text::LineBreak,
@@ -185,7 +186,7 @@ fn browse(world: &mut World) -> bool {
     let initial = dialog_mut(world, root).pending.clone();
     let parent = widgetry_window_target(world, root)
         .unwrap_or_else(|| panic!("Missing project directory window"));
-    let picker = match crate::directory::open_picker(
+    let picker = match agentelier_ui_runtime::window::open_folder_picker(
         world,
         parent,
         initial,

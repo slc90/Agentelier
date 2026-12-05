@@ -215,14 +215,13 @@ dependencies = [
  "agentelier_bridge_connection",
  "agentelier_ui_agent_host",
  "agentelier_ui_chat_activity",
+ "agentelier_ui_chat_composer",
  "agentelier_ui_chat_session",
- "agentelier_ui_model_controls",
  "agentelier_ui_runtime",
  "agentelier_ui_shell",
  "bevy",
  "bevy_widgetry",
  "bevy_widgetry_asset",
- "getrandom",
  "schemars",
  "serde",
  "tracing",
@@ -235,6 +234,26 @@ dependencies = [
  "agentelier_bridge_connection",
  "agentelier_ui_runtime",
  "bevy",
+]
+
+[[package]]
+name = "agentelier_ui_chat_composer"
+version = "0.1.0"
+dependencies = [
+ "agentelier_bridge_connection",
+ "agentelier_ui_agent_host",
+ "agentelier_ui_chat_activity",
+ "agentelier_ui_chat_session",
+ "agentelier_ui_model_controls",
+ "agentelier_ui_runtime",
+ "agentelier_ui_shell",
+ "bevy",
+ "bevy_widgetry",
+ "bevy_widgetry_asset",
+ "getrandom",
+ "schemars",
+ "serde",
+ "tracing",
 ]
 
 [[package]]

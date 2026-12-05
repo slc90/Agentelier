@@ -6,7 +6,7 @@ use crate::{
 use agentelier_bridge_connection::{
     MessageId, ProjectId, Session, SessionId, SessionSummary, SessionTarget, UserMessage,
 };
-use agentelier_ui_agent_host::{AgentHost, ModelDefaults, ModelDirectory, ModelSelection};
+use agentelier_ui_agent_host::{AgentHost, ModelDefaults, ModelSelection};
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
 use bevy::prelude::*;
 use std::{path::PathBuf, sync::Arc};
@@ -173,21 +173,15 @@ pub(crate) fn set_default_selection(defaults: Res<ModelDefaults>, mut chat: ResM
     }
 }
 
-pub fn submit(world: &mut World) -> bool {
-    let draft = *world.resource::<DraftView>();
-    if (draft.picking)(world)
-        || world.resource::<AgentHost>().is_closing()
-        || !matches!(world.resource::<ModelDirectory>(), ModelDirectory::Ready(_))
-    {
-        return false;
-    }
-    let Some(field) = (draft.editor)(world) else {
-        return false;
-    };
-    let text = (draft.text)(world, field);
-    if text.trim().is_empty() {
-        return false;
-    }
+pub fn submit(
+    world: &mut World,
+    text: String,
+    dispatch: impl FnOnce(
+        &World,
+        SessionTarget,
+        UserMessage,
+    ) -> Result<(), agentelier_bridge_connection::SubmitError>,
+) -> bool {
     let chat = world.resource::<Chat>();
     if chat.selection().is_none() || chat.session().and_then(Session::send_restriction).is_some() {
         return false;
@@ -231,12 +225,7 @@ pub fn submit(world: &mut World) -> bool {
         id: MessageId::new_v4(),
         text,
     };
-    let result = world.resource::<AgentHost>().submit_chat(
-        Arc::clone(world.resource::<Records>().sessions()),
-        target,
-        user.clone(),
-    );
-    if let Err(reason) = result {
+    if let Err(reason) = dispatch(world, target, user.clone()) {
         tracing::error!(session = %id, error = %reason, "无法提交聊天消息");
         world.resource_mut::<Chat>().feedback = format!("无法接纳消息：{reason}");
         return false;
@@ -246,7 +235,6 @@ pub fn submit(world: &mut World) -> bool {
         world.resource_mut::<Chat>().open(session);
     }
     world.resource_mut::<Chat>().feedback.clear();
-    view::restore(world, field, SessionView::default());
     true
 }
 

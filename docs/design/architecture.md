@@ -13,7 +13,8 @@
   - `ui/model_controls` 为设置窗口与聊天区提供同一组模型、推理强度和 Fast 控件。
   - `ui/chat/activity` 按会话管理待接纳消息、回复进度、终态动作和未读。
   - `ui/chat/session` 管理项目和会话目录、选中会话、快照缓存与草稿和阅读位置恢复。
-  - `ui/chat` 将聊天输入与当前会话的模型设置放在同一个工作区。
+  - `ui/chat/composer` 提供输入区、模型栏和会话工作目录选择，并经宿主提交消息。
+  - `ui/chat` 装配聊天工作区、导航和记录编辑窗口。
 - `crates/bridge/` 负责界面与 Agent 之间的通信。
 - `crates/agent/` 提供后台能力。
 - `bevy_widgetry`：Git 默认分支依赖，提供窗口、UI Scale 和 App Logging 等能力。

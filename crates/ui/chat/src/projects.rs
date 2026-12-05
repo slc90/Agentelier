@@ -132,7 +132,7 @@ fn new_chat_clicked(event: On<Activate>, buttons: Query<&NewChat>, mut commands:
         .unwrap_or_else(|reason| panic!("Missing project chat button: {reason}"))
         .0;
     commands.queue(move |world: &mut World| {
-        crate::prepare(world, Some(id));
+        agentelier_ui_chat_session::prepare(world, Some(id));
     });
 }
 

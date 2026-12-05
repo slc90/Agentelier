@@ -1,11 +1,7 @@
-use crate::{Composer, Footer, edit_draft, prepare};
-use agentelier_ui_model_controls::model_controls;
+use agentelier_ui_chat_session::prepare;
 use agentelier_ui_shell::secondary_button;
 use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
-use bevy_widgetry::{
-    text::WidgetryText,
-    text_field::{AutoSize, WidgetryTextField},
-};
+use bevy_widgetry::text::WidgetryText;
 
 pub fn chat_sidebar(
     add_icon: AssetPath<'static>,
@@ -28,25 +24,7 @@ pub fn chat_area() -> impl SceneList {
         Name("ChatArea") Node { width: percent(100), height: percent(100), min_height: px(0), flex_direction: FlexDirection::Column }
         Children [
             @crate::transcript::scene()--
-            Name("ChatInputArea") Node {
-                flex_direction: FlexDirection::Column, flex_shrink: 0.0, padding: UiRect::all(px(12)),
-                row_gap: px(8), border: UiRect::top(px(1)),
-            } template(|_| Ok(BorderColor::all(Color::srgb_u8(65, 65, 65))))
-            Children [
-                Name("ChatFeedback") template(|_| Ok(crate::transcript::Feedback))
-                Text("") WidgetryText Node { display: Display::None }--
-                Name("ChatComposer") template(|_| Ok(Composer))
-                @WidgetryTextField { @multiline: true, @auto_size: {Some(AutoSize { min_rows: 2, max_rows: 6 })} }
-                template(|_| Ok(AccessibleLabel::new("消息")))
-                Node { width: percent(100), min_width: px(0) }--
-                Node { align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, column_gap: px(8) }
-                Children [
-                    Name("ChatModelFooter") @model_controls("chat") template(|_| Ok(Footer))
-                    Node { flex_shrink: 0.0 }
-                    on(edit_draft)--
-                    @crate::directory::scene()
-                ]
-            ]
+            @agentelier_ui_chat_composer::scene()
         ]
     }
 }

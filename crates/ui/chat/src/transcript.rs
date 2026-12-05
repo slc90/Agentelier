@@ -33,9 +33,6 @@ struct Entry<'a> {
 }
 
 #[derive(Component)]
-pub(super) struct Feedback;
-
-#[derive(Component)]
 pub(super) struct LiveReply {
     session: SessionId,
     response: MessageId,
@@ -90,8 +87,7 @@ pub(super) fn render(
     requests: Res<ChatActivity>,
     mut roots: Query<(Entity, &mut Transcript, Option<&Children>)>,
     rows: Query<(&EntryKey, Option<&Children>), Without<Transcript>>,
-    mut feedback: Query<(&mut Text, &mut Node), With<Feedback>>,
-    mut texts: Query<(&mut Text, &mut Node), Without<Feedback>>,
+    mut texts: Query<(&mut Text, &mut Node)>,
     mut motions: Query<&mut ReplyMotion>,
     assets: Res<AssistantAssets>,
     mut commands: Commands,
@@ -195,9 +191,6 @@ pub(super) fn render(
         {
             commands.entity(root).replace_children(&ordered);
         }
-    }
-    for (mut text, mut node) in &mut feedback {
-        set_body(&mut text, &mut node, chat.feedback());
     }
 }
 

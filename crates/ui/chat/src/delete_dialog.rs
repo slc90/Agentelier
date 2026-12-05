@@ -1,13 +1,10 @@
-use crate::{
-    Chat, deletion,
-    history::{flat_button, label},
-    projects::directory::editor_open,
-    row_menu::Target,
-};
+use crate::{deletion, history::label, projects::directory::editor_open, row_menu::Target};
 use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_chat_session::Chat;
 use agentelier_ui_chat_session::History;
 use agentelier_ui_runtime::window::{FinishWindowClosing, WindowClosePhase, modal};
 use agentelier_ui_shell::destructive_button_colors;
+use agentelier_ui_shell::flat_button::flat_button;
 use bevy::{
     prelude::*,
     text::LineBreak,

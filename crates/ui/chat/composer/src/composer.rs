@@ -1,7 +1,7 @@
-use crate::{Composer, submit};
-use agentelier_ui_agent_host::AgentHost;
+use crate::directory;
+use agentelier_ui_agent_host::{AgentHost, ModelDirectory};
 use agentelier_ui_chat_activity::ChatActivity;
-use agentelier_ui_chat_session::Chat;
+use agentelier_ui_chat_session::{Chat, ReadingPosition, ReadingView, Records, submit};
 use bevy::{
     input::{
         ButtonState, InputSystems,
@@ -13,6 +13,9 @@ use bevy::{
     window::PrimaryWindow,
 };
 use bevy_widgetry::text_field::WidgetryTextFieldHeadless;
+
+#[derive(Component)]
+pub(crate) struct Composer;
 
 #[derive(Message)]
 struct Send;
@@ -95,7 +98,7 @@ fn capture_shortcuts(
 fn dispatch_send(mut send: MessageReader<Send>, mut commands: Commands) {
     if send.read().count() > 0 {
         commands.queue(|world: &mut World| {
-            submit(world);
+            send_draft(world);
         });
     }
 }
@@ -103,4 +106,43 @@ fn dispatch_send(mut send: MessageReader<Send>, mut commands: Commands) {
 pub(super) fn stop(chat: &Chat, requests: &ChatActivity, host: &AgentHost) -> bool {
     chat.session()
         .is_some_and(|session| requests.contains(session.id) && host.stop_reply(session.id))
+}
+
+pub(crate) fn composer_entity(world: &mut World) -> Option<Entity> {
+    world
+        .query_filtered::<Entity, With<Composer>>()
+        .single(world)
+        .ok()
+}
+
+pub(crate) fn send_draft(world: &mut World) -> bool {
+    if directory::picking(world)
+        || world.resource::<AgentHost>().is_closing()
+        || !matches!(world.resource::<ModelDirectory>(), ModelDirectory::Ready(_))
+    {
+        return false;
+    }
+    let Some(field) = composer_entity(world) else {
+        return false;
+    };
+    let text = WidgetryTextFieldHeadless::text(world, field)
+        .unwrap_or_else(|error| panic!("Cannot read chat input: {error}"));
+    if text.trim().is_empty() {
+        return false;
+    }
+
+    if !submit(world, text, |world, target, user| {
+        let store = world.resource::<Records>().sessions().clone();
+        world
+            .resource::<AgentHost>()
+            .submit_chat(store, target, user)
+    }) {
+        return false;
+    }
+
+    WidgetryTextFieldHeadless::set_text_in_world(world, field, "")
+        .unwrap_or_else(|error| panic!("Cannot clear submitted chat draft: {error}"));
+    let reading = *world.resource::<ReadingView>();
+    (reading.restore)(world, ReadingPosition::Bottom);
+    true
 }

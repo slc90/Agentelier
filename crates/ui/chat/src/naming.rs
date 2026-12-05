@@ -1,13 +1,11 @@
-use crate::{
-    history::{flat_button, label},
-    projects,
-};
+use crate::{history::label, projects};
 use agentelier_bridge_connection::{ProjectId, SessionId};
 use agentelier_ui_agent_host::AgentHost;
 use agentelier_ui_chat_session::History;
 use agentelier_ui_runtime::window::{
     FinishWindowClosing, WindowClosePhase, WindowClosingPlugin, modal,
 };
+use agentelier_ui_shell::flat_button::flat_button;
 use bevy::{
     prelude::*,
     text::EditableText,

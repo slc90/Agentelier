@@ -24,7 +24,7 @@ agentelier_dev_dependencies = { path = "../../dev_dependencies", optional = true
 bevy.workspace = true
 bevy_brp_extras = { workspace = true, optional = true }
 bevy_remote = { workspace = true, optional = true }
-bevy_widgetry.workspace = true
+bevy_widgetry = { workspace = true, features = ["file_dialog"] }
 bevy_widgetry_asset = { workspace = true, optional = true }
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }

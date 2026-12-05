@@ -1,12 +1,12 @@
 use agentelier_bridge_connection::{ProjectId, SessionId};
 use agentelier_ui_chat_session::{Chat, History, open};
+use agentelier_ui_shell::flat_button::{
+    flat_button, flat_button_colors, flat_button_scene, flat_colors,
+};
 use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{
-    button::{WidgetryButton, WidgetryButtonColorOverrides, WidgetryButtonStateColorOverrides},
-    icon::WidgetryIcon,
-    scene::WidgetrySceneCommandsExt,
-    scroll_area::WidgetryScrollArea,
-    text::WidgetryText,
+    button::WidgetryButtonColorOverrides, icon::WidgetryIcon, scene::WidgetrySceneCommandsExt,
+    scroll_area::WidgetryScrollArea, text::WidgetryText,
 };
 use bevy_widgetry_asset::BuiltinIcon;
 use std::collections::HashSet;
@@ -17,8 +17,6 @@ pub(super) mod indicator;
 pub(super) const SIDEBAR_LEVEL_INDENT: f32 = 12.0;
 pub(super) const ACTION_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
 const ACTION_PRESSED: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
-const ROW_HOVER: Color = Color::srgb_u8(48, 48, 48);
-const ROW_PRESSED: Color = Color::srgb_u8(60, 60, 60);
 
 #[derive(Component, Clone, Copy, Eq, Hash, PartialEq)]
 pub(super) enum Group {
@@ -163,35 +161,11 @@ pub(super) fn label(text: &str) -> impl Scene + use<> {
     }
 }
 
-pub(super) fn flat_button(
-    alignment: JustifyContent,
-    children: impl SceneList + 'static,
-) -> impl Scene {
-    flat_button_scene(alignment, children, row_colors(false))
-}
-
 pub(super) fn sidebar_action(path: AssetPath<'static>) -> impl Scene {
     let colors = flat_colors(Color::NONE, ACTION_HOVER, ACTION_PRESSED);
     bsn! {
         @flat_button_scene(JustifyContent::Center, bsn_list! { @sidebar_icon(path, 16) }, colors)
         Node { width: px(32), height: px(32), padding: UiRect::ZERO }
-    }
-}
-
-fn flat_button_scene(
-    alignment: JustifyContent,
-    children: impl SceneList + 'static,
-    colors: WidgetryButtonColorOverrides,
-) -> impl Scene {
-    bsn! {
-        @WidgetryButton {
-            @colors: colors,
-            @content: {Some(Box::new(bsn! {
-                Node { justify_content: alignment, column_gap: px(6), overflow: Overflow::clip() }
-            }) as Box<dyn Scene>)},
-            @children: {Some(Box::new(children) as Box<dyn SceneList>)},
-        }
-        Node { width: percent(100), min_width: px(0), flex_shrink: 0.0, overflow: Overflow::clip() }
     }
 }
 
@@ -203,21 +177,7 @@ fn row_colors(selected: bool) -> WidgetryButtonColorOverrides {
             Color::srgb_u8(0x65, 0x7c, 0x6a),
         )
     } else {
-        flat_colors(Color::NONE, ROW_HOVER, ROW_PRESSED)
-    }
-}
-
-fn flat_colors(normal: Color, hovered: Color, pressed: Color) -> WidgetryButtonColorOverrides {
-    let state = |background| WidgetryButtonStateColorOverrides {
-        background: Some(background),
-        border: Some(Color::NONE),
-        foreground: Some(Color::srgb_u8(230, 230, 230)),
-    };
-    WidgetryButtonColorOverrides {
-        normal: state(normal),
-        hovered: state(hovered),
-        pressed: state(pressed),
-        ..default()
+        flat_button_colors()
     }
 }
 
