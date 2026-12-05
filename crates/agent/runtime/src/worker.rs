@@ -1,7 +1,7 @@
 use crate::account::{AccessCredential, AccessError, AccountState, Agent, LoginError};
 use crate::{
     conversation::SessionManager,
-    sessions::{SessionId, SessionStore, UserMessage},
+    sessions::{SendRestriction, SessionId, SessionStore, UserMessage},
 };
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -69,6 +69,7 @@ pub enum WorkerAccessError {
 pub enum SubmitError {
     Closed,
     DuplicateOperation,
+    SessionRestricted(SendRestriction),
 }
 
 impl fmt::Display for SubmitError {
@@ -76,6 +77,7 @@ impl fmt::Display for SubmitError {
         f.write_str(match self {
             Self::Closed => "Agent 后台已开始关闭",
             Self::DuplicateOperation => "Agent 已接收相同编号的操作",
+            Self::SessionRestricted(reason) => reason.message(),
         })
     }
 }
@@ -174,9 +176,12 @@ impl Worker {
         }
         self.shared
             .sessions
-            .enqueue(target, operation_id, user, |target| {
+            .enqueue(&store, target, operation_id, user, |target| {
                 self.sender
-                    .send(WorkerCommand::SubmitChat { store, target })
+                    .send(WorkerCommand::SubmitChat {
+                        store: Arc::clone(&store),
+                        target,
+                    })
                     .map_err(|_| SubmitError::Closed)
             })
     }

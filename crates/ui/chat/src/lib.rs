@@ -108,6 +108,12 @@ impl Chat {
             ChatState::Preparing { selection, .. } => selection.as_ref(),
         }
     }
+
+    fn feedback(&self) -> &str {
+        self.session()
+            .and_then(Session::send_restriction)
+            .map_or(self.feedback.as_str(), |restriction| restriction.message())
+    }
 }
 
 #[derive(Component)]
@@ -262,7 +268,7 @@ fn submit(world: &mut World) -> bool {
         return false;
     }
     let chat = world.resource::<Chat>();
-    if chat.selection().is_none() {
+    if chat.selection().is_none() || chat.session().and_then(Session::send_restriction).is_some() {
         return false;
     }
     let prepared = match &chat.state {

@@ -88,12 +88,22 @@ impl SessionManager {
 
     pub(crate) fn enqueue(
         &self,
+        store: &SessionStore,
         target: SessionTarget,
         operation_id: u64,
         user: UserMessage,
         wake: impl FnOnce(SessionTarget) -> Result<(), SubmitError>,
     ) -> Result<(), SubmitError> {
         let id = target.id();
+        if matches!(target, SessionTarget::Existing(_))
+            && let Some(reason) = sessions::expect_execution(
+                id,
+                "context_send_restriction",
+                store.persisted_send_restriction(id),
+            )
+        {
+            return Err(SubmitError::SessionRestricted(reason));
+        }
         let mut sessions = self.sessions();
         match sessions.entry(id) {
             Entry::Occupied(mut slot) => {

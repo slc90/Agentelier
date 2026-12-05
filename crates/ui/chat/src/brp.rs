@@ -226,7 +226,7 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         turns: session.map_or(0, |session| session.turns.len()),
         selection: chat.selection().map(SelectionView::from),
         draft,
-        feedback: chat.feedback.clone(),
+        feedback: chat.feedback().to_owned(),
     })
 }
 

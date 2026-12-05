@@ -38,6 +38,8 @@ pub struct Session {
     pub updated_at: u64,
     #[serde(skip)]
     log_bytes: u64,
+    #[serde(skip)]
+    send_restriction: Option<SendRestriction>,
 }
 
 impl Session {
@@ -67,11 +69,30 @@ impl Session {
             created_at: Some(created_at),
             updated_at: created_at,
             log_bytes: 0,
+            send_restriction: None,
         })
     }
 
     pub fn is_at_least_as_recent_as(&self, other: &Self) -> bool {
         self.log_bytes >= other.log_bytes
+    }
+
+    pub fn send_restriction(&self) -> Option<SendRestriction> {
+        self.send_restriction
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SendRestriction {
+    ContextAtCapacity,
+}
+
+impl SendRestriction {
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::ContextAtCapacity => "压缩后的上下文仍达到限制，请新建会话继续。",
+        }
     }
 }
 
@@ -217,6 +238,7 @@ impl SessionStore {
         removal::recover(self, id)?;
         let mut session = self.read_base(id)?;
         self.replay_log(&mut session)?;
+        session.send_restriction = self.read_send_restriction(id)?;
         Ok(session)
     }
 

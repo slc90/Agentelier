@@ -176,16 +176,7 @@ pub(super) fn render(
         }
     }
     for (mut text, mut node) in &mut feedback {
-        if text.0 != chat.feedback {
-            text.0.clone_from(&chat.feedback);
-        }
-        node.reborrow()
-            .map_unchanged(|node| &mut node.display)
-            .set_if_neq(if chat.feedback.is_empty() {
-                Display::None
-            } else {
-                Display::Flex
-            });
+        set_body(&mut text, &mut node, chat.feedback());
     }
 }
 
