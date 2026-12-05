@@ -214,6 +214,7 @@ version = "0.1.0"
 dependencies = [
  "agentelier_bridge_connection",
  "agentelier_ui_agent_host",
+ "agentelier_ui_chat_activity",
  "agentelier_ui_model_controls",
  "agentelier_ui_runtime",
  "agentelier_ui_shell",
@@ -224,6 +225,15 @@ dependencies = [
  "schemars",
  "serde",
  "tracing",
+]
+
+[[package]]
+name = "agentelier_ui_chat_activity"
+version = "0.1.0"
+dependencies = [
+ "agentelier_bridge_connection",
+ "agentelier_ui_runtime",
+ "bevy",
 ]
 
 [[package]]

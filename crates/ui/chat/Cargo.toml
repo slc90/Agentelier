@@ -9,6 +9,7 @@ crate-type = ["rlib", "dylib"]
 
 [features]
 brp = [
+  "agentelier_ui_chat_activity/brp",
   "agentelier_ui_model_controls/brp",
   "agentelier_ui_agent_host/brp",
   "agentelier_ui_runtime/brp",
@@ -17,6 +18,7 @@ brp = [
 ]
 
 [dependencies]
+agentelier_ui_chat_activity = { path = "activity" }
 agentelier_ui_agent_host = { path = "../agent_host" }
 agentelier_bridge_connection = { path = "../../bridge/connection" }
 agentelier_ui_model_controls = { path = "../model_controls" }

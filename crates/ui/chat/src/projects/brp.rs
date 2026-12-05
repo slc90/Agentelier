@@ -1,5 +1,6 @@
 use super::{NewChat, Projects};
 use crate::history::{CollapsedGroups, Group, GroupContent};
+use agentelier_ui_chat_activity::Unread;
 use agentelier_ui_runtime::brp::{
     BrpEntity, BrpError, BrpRegistrationPlugin, Request, register_method, track_named_entities,
 };
@@ -85,7 +86,7 @@ fn list(
     projects: Res<Projects>,
     groups: Res<CollapsedGroups>,
     history: Res<crate::history::History>,
-    unread: Res<crate::history::Unread>,
+    unread: Res<Unread>,
 ) -> Result<ProjectList, BrpError> {
     params?;
     Ok(ProjectList {

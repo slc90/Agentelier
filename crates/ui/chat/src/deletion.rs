@@ -1,12 +1,13 @@
 use crate::{
-    Chat, ChatState, Records, composer_entity, history, projects, replies::Requests, show_draft,
+    Chat, ChatState, Records, composer_entity, history, projects, show_draft,
     titles::NamingRequests,
 };
 use agentelier_bridge_connection::{ProjectId, SessionId};
+use agentelier_ui_chat_activity::ChatActivity;
 use bevy::prelude::*;
 
 pub(super) fn check(world: &World, id: SessionId) -> Result<(), String> {
-    if world.resource::<Requests>().contains(id) {
+    if world.resource::<ChatActivity>().contains(id) {
         return Err("请先停止该会话的回复，再删除。".into());
     }
     if !world
@@ -74,7 +75,7 @@ fn project_members(world: &World, id: ProjectId) -> Result<Vec<SessionId>, Strin
         .filter(|entry| entry.project_id == Some(id))
         .map(|entry| entry.id)
         .collect();
-    let replies = world.resource::<Requests>();
+    let replies = world.resource::<ChatActivity>();
     let naming = world.resource::<NamingRequests>();
     for &member in &members {
         if replies.contains(member) {

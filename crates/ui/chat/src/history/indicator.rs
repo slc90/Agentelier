@@ -1,6 +1,6 @@
-use super::{History, Unread};
-use crate::replies::Requests;
+use super::History;
 use agentelier_bridge_connection::{ProjectId, SessionId};
+use agentelier_ui_chat_activity::{ChatActivity, Unread};
 use agentelier_ui_shell::sprite_animation::{AnimationNodes, animation_visible};
 use bevy::{prelude::*, window::RequestRedraw};
 
@@ -128,7 +128,7 @@ pub(super) fn install(app: &mut App) {
 fn sync(
     history: Res<History>,
     unread: Res<Unread>,
-    requests: Res<Requests>,
+    requests: Res<ChatActivity>,
     mut markers: Query<(Ref<UnreadMarker>, &mut Node), Without<ActivityBubble>>,
     mut bubbles: Query<(&ActivityBubble, &mut Node)>,
 ) {
@@ -158,7 +158,7 @@ fn set_display(node: &mut Mut<Node>, visible: bool) {
 
 fn animate(
     time: Res<Time>,
-    requests: Res<Requests>,
+    requests: Res<ChatActivity>,
     mut dots: Query<(&ActivityDot, &ChildOf, &mut BackgroundColor)>,
     nodes: AnimationNodes,
     mut redraw: MessageWriter<RequestRedraw>,

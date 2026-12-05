@@ -1,6 +1,7 @@
 use crate::{Chat, composer_entity, prepare, submit};
 use agentelier_bridge_connection::{ContextPhase, ProjectId, ReplyStatus, SendRestriction};
 use agentelier_ui_agent_host::brp::SelectionView;
+use agentelier_ui_chat_activity::{ChatActivity, Unread};
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method, track_named_entities};
 use bevy::prelude::*;
 use bevy_widgetry::text_field::WidgetryTextFieldHeadless;
@@ -155,9 +156,9 @@ fn archive(In(params): Request<SessionParams>, world: &mut World) -> Result<bool
 fn sessions(
     In(params): Request,
     history: Res<crate::history::History>,
-    requests: Res<crate::replies::Requests>,
+    requests: Res<ChatActivity>,
     naming: Res<crate::titles::NamingRequests>,
-    unread: Res<crate::history::Unread>,
+    unread: Res<Unread>,
 ) -> Result<Vec<SessionView>, BrpError> {
     params?;
     Ok(history
@@ -234,7 +235,7 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
             (open.project_id, open.directory.clone())
         }
     };
-    let requests = world.resource::<crate::replies::Requests>();
+    let requests = world.resource::<ChatActivity>();
     let last = session.and_then(|s| {
         let turn = s.turns.last()?;
         Some(requests.displayed(s.id, turn))
@@ -277,7 +278,7 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
 fn stop(
     In(params): Request,
     chat: Res<Chat>,
-    requests: Res<crate::replies::Requests>,
+    requests: Res<ChatActivity>,
     host: Res<agentelier_ui_agent_host::AgentHost>,
 ) -> Result<bool, BrpError> {
     params?;
@@ -324,7 +325,10 @@ fn reply_motion(
     params?;
     Ok(replies.iter().find_map(|(entity, reply, animation, node)| {
         if node.display == Display::None
-            || !matches!(reply.target, crate::assistant::MotionTarget::Reply(_))
+            || !matches!(
+                reply.target,
+                agentelier_ui_chat_activity::MotionTarget::Reply(_)
+            )
         {
             return None;
         }
@@ -360,7 +364,8 @@ fn compaction_motion(
     Ok(motions
         .iter()
         .filter_map(|(entity, motion, animation, node)| {
-            let crate::assistant::MotionTarget::Compaction(target) = motion.target else {
+            let agentelier_ui_chat_activity::MotionTarget::Compaction(target) = motion.target
+            else {
                 return None;
             };
             if node.display == Display::None {

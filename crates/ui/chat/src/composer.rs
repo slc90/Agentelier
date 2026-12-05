@@ -1,5 +1,6 @@
-use crate::{Chat, Composer, replies::Requests, submit};
+use crate::{Chat, Composer, submit};
 use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_chat_activity::ChatActivity;
 use bevy::{
     input::{
         ButtonState, InputSystems,
@@ -35,7 +36,7 @@ fn capture_shortcuts(
     editors: Query<&EditableText>,
     mut send: MessageWriter<Send>,
     chat: Res<Chat>,
-    requests: Res<Requests>,
+    requests: Res<ChatActivity>,
     host: Res<AgentHost>,
 ) {
     let (Ok(window), Ok(field)) = (primary.single(), fields.single()) else {
@@ -98,7 +99,7 @@ fn dispatch_send(mut send: MessageReader<Send>, mut commands: Commands) {
     }
 }
 
-pub(super) fn stop(chat: &Chat, requests: &Requests, host: &AgentHost) -> bool {
+pub(super) fn stop(chat: &Chat, requests: &ChatActivity, host: &AgentHost) -> bool {
     chat.session()
         .is_some_and(|session| requests.contains(session.id) && host.stop_reply(session.id))
 }

@@ -1,11 +1,12 @@
 use crate::{
     Chat,
-    assistant::{self, CompactionTarget, MotionTarget, ReplyMotion, ReplyTarget, Stage},
-    replies::Requests,
+    assistant::{self, ReplyMotion},
 };
 use agentelier_bridge_connection::{
     HistoryMessage, MessageId, ReplyStatus, ResponseResult, SessionId, TurnId,
 };
+use agentelier_ui_chat_activity::ChatActivity;
+use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, ReplyTarget, Stage};
 use agentelier_ui_shell::AssistantAssets;
 use bevy::prelude::*;
 use bevy_widgetry::{
@@ -47,7 +48,7 @@ const REPLY_MOTION: usize = 2;
 const COMPACTION_MOTION: usize = 1;
 
 pub(super) fn show_progress(
-    requests: Res<Requests>,
+    requests: Res<ChatActivity>,
     replies: Query<(&LiveReply, &Children)>,
     mut texts: Query<(&mut Text, &mut Node)>,
     mut motions: Query<&mut ReplyMotion>,
@@ -88,7 +89,7 @@ pub(super) fn scene() -> impl Scene {
 
 pub(super) fn render(
     chat: Res<Chat>,
-    requests: Res<Requests>,
+    requests: Res<ChatActivity>,
     mut roots: Query<(Entity, &mut Transcript, Option<&Children>)>,
     rows: Query<(&EntryKey, Option<&Children>), Without<Transcript>>,
     mut feedback: Query<(&mut Text, &mut Node), With<Feedback>>,
@@ -98,10 +99,10 @@ pub(super) fn render(
     mut commands: Commands,
 ) {
     for (root, mut marker, children) in &mut roots {
-        if !chat.is_changed() && !marker.is_added() && marker.structure == requests.structure {
+        if !chat.is_changed() && !marker.is_added() && marker.structure == requests.structure() {
             continue;
         }
-        marker.structure = requests.structure;
+        marker.structure = requests.structure();
         let entries = chat
             .session()
             .map_or_else(Vec::new, |session| project(session, &requests));
@@ -204,7 +205,7 @@ pub(super) fn render(
 
 fn project<'a>(
     session: &'a agentelier_bridge_connection::Session,
-    requests: &'a Requests,
+    requests: &'a ChatActivity,
 ) -> Vec<Entry<'a>> {
     let mut entries = Vec::new();
     let pending = requests.pending(session.id);

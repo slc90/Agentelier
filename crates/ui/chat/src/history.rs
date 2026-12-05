@@ -1,5 +1,6 @@
-use crate::{Chat, Records, navigation_composer, replies::Requests};
+use crate::{Chat, Records, navigation_composer};
 use agentelier_bridge_connection::{ProjectId, Session, SessionId, SessionSummary};
+use agentelier_ui_chat_activity::{ChatActivity, Unread};
 use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{
     button::{WidgetryButton, WidgetryButtonColorOverrides, WidgetryButtonStateColorOverrides},
@@ -23,19 +24,6 @@ pub(super) const ACTION_HOVER: Color = Color::srgba(1.0, 1.0, 1.0, 0.16);
 const ACTION_PRESSED: Color = Color::srgba(1.0, 1.0, 1.0, 0.25);
 const ROW_HOVER: Color = Color::srgb_u8(48, 48, 48);
 const ROW_PRESSED: Color = Color::srgb_u8(60, 60, 60);
-
-#[derive(Default, Resource)]
-pub(super) struct Unread(HashSet<SessionId>);
-
-impl Unread {
-    pub(super) fn mark(&mut self, id: SessionId) {
-        self.0.insert(id);
-    }
-
-    pub(super) fn contains(&self, id: SessionId) -> bool {
-        self.0.contains(&id)
-    }
-}
 
 #[derive(Default, Resource)]
 pub(super) struct History {
@@ -106,8 +94,7 @@ pub(super) fn install(app: &mut App) {
     app.add_observer(register_entry);
     indicator::install(app);
     archive_list::install(app);
-    app.init_resource::<Unread>()
-        .init_resource::<History>()
+    app.init_resource::<History>()
         .init_resource::<SessionViews>()
         .init_resource::<CollapsedGroups>()
         .add_systems(Startup, load_history)
@@ -414,7 +401,7 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
     if session.archived {
         return false;
     }
-    world.resource_mut::<Requests>().change_view();
+    world.resource_mut::<ChatActivity>().change_view();
     restore_results(world, &mut session);
     remember_view(world, field);
     let view = world
@@ -430,13 +417,13 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
     let mut chat = world.resource_mut::<Chat>();
     chat.open(session);
     chat.feedback.clear();
-    world.resource_mut::<Unread>().0.remove(&id);
+    world.resource_mut::<Unread>().clear(id);
     true
 }
 
 fn restore_results(world: &World, session: &mut Arc<Session>) {
     let id = session.id;
-    if world.resource::<Requests>().contains(id) {
+    if world.resource::<ChatActivity>().contains(id) {
         return;
     }
     if session
@@ -458,7 +445,7 @@ pub(super) fn forget(world: &mut World, id: SessionId) {
         .entries
         .retain(|entry| entry.id != id);
     world.resource_mut::<SessionViews>().0.remove(&id);
-    world.resource_mut::<Unread>().0.remove(&id);
+    world.resource_mut::<Unread>().clear(id);
 }
 
 pub(super) fn rename(world: &mut World, id: SessionId, name: &str) -> std::io::Result<()> {
@@ -518,7 +505,7 @@ pub(super) fn archive(world: &mut World, id: SessionId) -> bool {
     {
         return false;
     }
-    if world.resource::<Requests>().contains(id) {
+    if world.resource::<ChatActivity>().contains(id) {
         tracing::info!(session = %id, "会话仍在回复，暂不能归档");
         world.resource_mut::<Chat>().feedback = "请先停止该会话的回复，再归档。".into();
         return false;

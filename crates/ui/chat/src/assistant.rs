@@ -1,4 +1,5 @@
-use agentelier_bridge_connection::{MessageId, SessionId, TurnId};
+use agentelier_ui_chat_activity::ChatActivity;
+use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, Stage};
 use agentelier_ui_shell::{
     AssistantAction as Motion, AssistantAssets,
     sprite_animation::{SpriteAnimation, SpriteAnimationFinished},
@@ -8,40 +9,6 @@ use std::sync::Arc;
 
 const AVATAR_SIZE: f32 = 32.0;
 const ANIMATION_SIZE: f32 = 64.0;
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum Stage {
-    #[default]
-    Hidden,
-    Thinking {
-        returning: bool,
-    },
-    Speaking,
-    Settling,
-    Failure,
-    Compacting,
-    CompactionSuccess,
-    CompactionFailure,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) struct ReplyTarget {
-    pub(super) session: SessionId,
-    pub(super) response: MessageId,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) struct CompactionTarget {
-    pub(super) session: SessionId,
-    pub(super) turn: TurnId,
-    pub(super) id: MessageId,
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum MotionTarget {
-    Reply(ReplyTarget),
-    Compaction(CompactionTarget),
-}
-
 #[derive(Component)]
 pub(super) struct ReplyMotion {
     pub(super) stage: Stage,
@@ -174,7 +141,7 @@ fn sync(
 fn complete(
     event: On<SpriteAnimationFinished>,
     assets: Res<AssistantAssets>,
-    mut requests: ResMut<crate::replies::Requests>,
+    mut requests: ResMut<ChatActivity>,
     mut replies: Query<(&mut ReplyMotion, &mut SpriteAnimation, &mut Node)>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {

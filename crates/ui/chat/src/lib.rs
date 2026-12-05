@@ -26,6 +26,7 @@ use agentelier_bridge_connection::{
 use agentelier_ui_agent_host::{
     AgentHost, AgentHostSystems, ModelDefaults, ModelDirectory, ModelSelection,
 };
+use agentelier_ui_chat_activity::{ChatActivity, ChatActivityPlugin};
 use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged};
 use bevy::prelude::*;
 use bevy_widgetry::text_field::{WidgetryTextFieldHeadless, WidgetryTextFieldPlugin};
@@ -127,7 +128,7 @@ impl Plugin for ChatPlugin {
             app.add_plugins(WidgetryTextFieldPlugin);
         }
         app.init_resource::<Chat>()
-            .init_resource::<replies::Requests>()
+            .add_plugins(ChatActivityPlugin)
             .insert_resource(Records {
                 sessions: Arc::new(SessionStore::new(self.0.join("sessions"))),
                 projects: ProjectStore::new(self.0.join("projects")),
@@ -234,7 +235,7 @@ fn show_draft(
     project_id: Option<ProjectId>,
     directory: Option<PathBuf>,
 ) {
-    world.resource_mut::<replies::Requests>().change_view();
+    world.resource_mut::<ChatActivity>().change_view();
     let defaults = world.resource::<ModelDefaults>().0.clone();
     history::remember_view(world, field);
     world
@@ -319,7 +320,7 @@ fn submit(world: &mut World) -> bool {
         world.resource_mut::<Chat>().feedback = format!("无法接纳消息：{reason}");
         return false;
     }
-    world.resource_mut::<replies::Requests>().submit(id, user);
+    world.resource_mut::<ChatActivity>().submit(id, user);
     if let Some(session) = prepared {
         world.resource_mut::<Chat>().open(session);
     }
