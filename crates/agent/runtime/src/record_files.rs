@@ -2,7 +2,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use std::{
     fs,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 use tempfile::NamedTempFile;
@@ -33,20 +33,19 @@ impl RecordFiles {
     }
 
     pub(super) fn read<T: DeserializeOwned>(&self, id: Uuid) -> io::Result<T> {
-        let file = fs::File::open(self.path(id))?;
-        Ok(serde_json::from_reader(io::BufReader::new(file))?)
+        read_record(&self.path(id))
     }
 
     pub(super) fn create(&self, id: Uuid, record: &impl Serialize) -> io::Result<()> {
         fs::create_dir_all(&self.0)?;
-        self.temporary(record)?
+        temporary_record(&self.0, record)?
             .persist_noclobber(self.path(id))
             .map_err(|error| error.error)?;
         Ok(())
     }
 
     pub(super) fn replace(&self, id: Uuid, record: &impl Serialize) -> io::Result<()> {
-        self.temporary(record)?
+        temporary_record(&self.0, record)?
             .persist(self.path(id))
             .map_err(|error| error.error)?;
         Ok(())
@@ -59,14 +58,22 @@ impl RecordFiles {
     pub(super) fn path(&self, id: Uuid) -> PathBuf {
         self.0.join(format!("{id}.json"))
     }
+}
 
-    pub(super) fn temporary(&self, record: &impl Serialize) -> io::Result<NamedTempFile> {
-        let mut file = NamedTempFile::new_in(&self.0)?;
-        serde_json::to_writer(&mut file, record)?;
-        file.flush()?;
-        file.as_file().sync_all()?;
-        Ok(file)
-    }
+pub(super) fn read_record<T: DeserializeOwned>(path: &Path) -> io::Result<T> {
+    let file = fs::File::open(path)?;
+    Ok(serde_json::from_reader(io::BufReader::new(file))?)
+}
+
+pub(super) fn temporary_record(
+    directory: &Path,
+    record: &impl Serialize,
+) -> io::Result<NamedTempFile> {
+    let mut file = NamedTempFile::new_in(directory)?;
+    serde_json::to_writer(&mut file, record)?;
+    file.flush()?;
+    file.as_file().sync_all()?;
+    Ok(file)
 }
 
 pub(super) fn now() -> u64 {

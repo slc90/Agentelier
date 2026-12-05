@@ -1,13 +1,9 @@
 use super::{NameSource, Session, SessionId, SessionName, SessionStore};
-use crate::{projects::ProjectId, record_files::RecordFiles};
-use serde::{
-    Deserialize, Deserializer, Serialize,
-    de::{Error, IgnoredAny, SeqAccess, Visitor},
-};
+use crate::{projects::ProjectId, record_files::temporary_record};
+use serde::{Deserialize, Serialize};
 use std::{
     cmp::Reverse,
-    fmt, fs, io,
-    marker::PhantomData,
+    fs, io,
     path::{Path, PathBuf},
     time::SystemTime,
 };
@@ -50,56 +46,13 @@ struct StoredSummary {
     summary: SessionSummary,
 }
 
-#[derive(Deserialize)]
-struct BaseSummary {
-    id: SessionId,
-    project_id: Option<ProjectId>,
-    name: Option<SessionName>,
-    #[serde(default)]
-    archived: bool,
-    updated_at: u64,
-}
-
-#[derive(Deserialize)]
-struct LegacyTitle {
-    #[serde(rename = "turns", deserialize_with = "first_turn")]
-    first: UserMessage,
-}
-
-#[derive(Deserialize)]
-struct UserMessage {
-    user: String,
-}
-
-fn first_turn<'de, D: Deserializer<'de>, T: Deserialize<'de>>(input: D) -> Result<T, D::Error> {
-    struct First<T>(PhantomData<T>);
-
-    impl<'de, T: Deserialize<'de>> Visitor<'de> for First<T> {
-        type Value = T;
-
-        fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-            formatter.write_str("a nonempty sequence of chat turns")
-        }
-
-        fn visit_seq<A: SeqAccess<'de>>(self, mut turns: A) -> Result<T, A::Error> {
-            let first = turns
-                .next_element()?
-                .ok_or_else(|| A::Error::invalid_length(0, &self))?;
-            while turns.next_element::<IgnoredAny>()?.is_some() {}
-            Ok(first)
-        }
-    }
-
-    input.deserialize_seq(First(PhantomData))
-}
-
 impl SessionStore {
-    pub(super) fn summary_path(&self, id: SessionId) -> PathBuf {
-        self.files.0.join(format!("{id}.summary.json"))
+    fn summary_path(&self, id: SessionId) -> PathBuf {
+        self.session_dir(id).join("summary.json")
     }
 
     fn revision(&self, id: SessionId) -> io::Result<RecordRevision> {
-        let base = FileRevision::read(&self.files.path(id))?;
+        let base = FileRevision::read(&self.base_path(id))?;
         let journal = match FileRevision::read(&self.log_path(id)) {
             Ok(revision) => Some(revision),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,
@@ -122,11 +75,7 @@ impl SessionStore {
             }
             _ => {}
         }
-        let summary = if revision.journal.is_none() {
-            SessionSummary::read_base(&self.files, id)?
-        } else {
-            SessionSummary::from(&self.load_unlocked(id)?)
-        };
+        let summary = SessionSummary::from(&self.load_unlocked(id)?);
         Ok(self.store_summary(summary, revision))
     }
 
@@ -147,7 +96,7 @@ impl SessionStore {
     fn store_summary(&self, summary: SessionSummary, revision: RecordRevision) -> SessionSummary {
         let id = summary.id;
         let stored = StoredSummary { revision, summary };
-        let result = self.files.temporary(&stored).and_then(|file| {
+        let result = temporary_record(&self.session_dir(id), &stored).and_then(|file| {
             file.persist(self.summary_path(id))
                 .map_err(|error| error.error)
         });
@@ -161,31 +110,6 @@ impl SessionStore {
 impl SessionSummary {
     pub fn newest_first(&self) -> Reverse<(u64, SessionId)> {
         Reverse((self.updated_at, self.id))
-    }
-
-    fn read_base(files: &RecordFiles, id: SessionId) -> io::Result<Self> {
-        let summary: BaseSummary = files.read(id)?;
-        if summary.id != id {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("无效的会话记录 {id}"),
-            ));
-        }
-        let name = match summary.name {
-            Some(name) => name,
-            None => {
-                let legacy: LegacyTitle = files.read(id)?;
-                SessionName::temporary(&legacy.first.user)
-            }
-        };
-        Ok(Self {
-            id,
-            project_id: summary.project_id,
-            title: name.text,
-            name_source: name.source,
-            archived: summary.archived,
-            updated_at: summary.updated_at,
-        })
     }
 }
 

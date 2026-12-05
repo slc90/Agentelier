@@ -1,6 +1,6 @@
 use super::{
     HistoryMessage, Reply, ReplyStatus, Session, SessionId, SessionName, SessionStore, Turn,
-    TurnId, UserMessage, legacy, removal,
+    TurnId, UserMessage, removal,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -28,17 +28,6 @@ pub(super) enum Entry {
     },
     TurnEnded {
         turn: TurnId,
-        status: ReplyStatus,
-    },
-    User {
-        turn: usize,
-        user: String,
-        updated_at: u64,
-    },
-    Finished {
-        turn: usize,
-        #[serde(default, skip_serializing_if = "String::is_empty")]
-        assistant: String,
         status: ReplyStatus,
     },
     Name {
@@ -95,19 +84,6 @@ impl Entry {
                 }
                 Ok(true)
             }
-            Self::User { turn, .. } if *turn == session.turns.len() => Ok(true),
-            Self::Finished { turn, status, .. }
-                if *status != ReplyStatus::Pending
-                    && session
-                        .turns
-                        .get(*turn)
-                        .is_some_and(|target| target.status == ReplyStatus::Pending) =>
-            {
-                Ok(true)
-            }
-            Self::User { turn, .. } | Self::Finished { turn, .. } => {
-                Err(invalid(format!("旧版记录与已有轮次 {turn} 冲突")))
-            }
             Self::Name { name } => Ok(session.name.as_ref() != Some(name)),
             Self::Archive { archived } => Ok(session.archived != *archived),
         }
@@ -138,30 +114,6 @@ impl Entry {
                     .find(|item| item.id == turn)
                     .unwrap_or_else(|| panic!("End event has no turn {turn}"));
                 Arc::make_mut(target).status = status;
-            }
-            Self::User {
-                turn,
-                user,
-                updated_at,
-            } => {
-                session.turns.push(Arc::new(legacy::old_turn(
-                    turn,
-                    user,
-                    String::new(),
-                    ReplyStatus::Pending,
-                )));
-                session.updated_at = updated_at;
-            }
-            Self::Finished {
-                turn,
-                status,
-                assistant,
-            } => {
-                let target = Arc::make_mut(&mut session.turns[turn]);
-                if let Some(reply) = legacy::old_reply(turn, assistant, &status) {
-                    target.messages.push(HistoryMessage::Assistant(reply));
-                }
-                target.status = status;
             }
             Self::Name { name } => session.name = Some(name),
             Self::Archive { archived } => session.archived = archived,
@@ -211,7 +163,7 @@ fn replay(file: &mut File, session: &mut Session) -> io::Result<()> {
 
 impl SessionStore {
     pub(super) fn log_path(&self, id: SessionId) -> PathBuf {
-        self.files.path(id).with_extension("jsonl")
+        self.session_dir(id).join("session.jsonl")
     }
 
     pub(super) fn replay_log(&self, session: &mut Session) -> io::Result<()> {
@@ -228,7 +180,7 @@ impl SessionStore {
         let _base = OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ)
-            .open(self.files.path(session.id))?;
+            .open(self.base_path(session.id))?;
         let path = self.log_path(session.id);
         let mut open = OpenOptions::new();
         open.read(true).write(true).share_mode(FILE_SHARE_READ);

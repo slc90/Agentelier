@@ -1,11 +1,12 @@
 use crate::{
     models::ModelSelection,
     projects::ProjectId,
-    record_files::{RecordFiles, now},
+    record_files::{now, read_record, temporary_record},
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    io,
+    collections::hash_map::Entry as HashEntry,
+    fs, io,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
 };
@@ -17,6 +18,8 @@ mod summary;
 use journal::Entry;
 pub use summary::SessionSummary;
 
+const BASE_FILE: &str = "session.json";
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
     pub id: SessionId,
@@ -26,7 +29,6 @@ pub struct Session {
     #[serde(default)]
     pub archived: bool,
     pub selection: ModelSelection,
-    #[serde(deserialize_with = "deserialize_turns")]
     pub turns: Vec<Arc<Turn>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<u64>,
@@ -168,16 +170,8 @@ impl Turn {
     }
 }
 
-mod legacy;
-
-fn deserialize_turns<'de, D: serde::Deserializer<'de>>(
-    input: D,
-) -> Result<Vec<Arc<Turn>>, D::Error> {
-    legacy::deserialize_turns(input)
-}
-
 pub struct SessionStore {
-    files: RecordFiles,
+    directory: PathBuf,
     operations: Mutex<()>,
 }
 
@@ -189,7 +183,7 @@ pub struct SessionListing {
 impl SessionStore {
     pub fn new(directory: PathBuf) -> Self {
         Self {
-            files: RecordFiles(directory),
+            directory,
             operations: Mutex::default(),
         }
     }
@@ -207,23 +201,52 @@ impl SessionStore {
 
     fn load_unlocked(&self, id: SessionId) -> io::Result<Session> {
         removal::recover(self, id)?;
-        let mut session: Session = self.files.read(id)?;
+        let mut session = self.read_base(id)?;
+        self.replay_log(&mut session)?;
+        Ok(session)
+    }
+
+    fn read_base(&self, id: SessionId) -> io::Result<Session> {
+        let session: Session = read_record(&self.base_path(id))?;
         if session.id != id {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("无效的会话记录 {id}"),
             ));
         }
-        self.replay_log(&mut session)?;
         Ok(session)
+    }
+
+    fn session_dir(&self, id: SessionId) -> PathBuf {
+        self.directory.join(id.to_string())
+    }
+
+    fn base_path(&self, id: SessionId) -> PathBuf {
+        self.session_dir(id).join(BASE_FILE)
     }
 
     pub fn summaries(&self) -> io::Result<SessionListing> {
         let _guard = self.lock();
         let mut failures = removal::recover_all(self)?;
         let mut entries = Vec::new();
-        for id in self.files.ids()? {
-            if let std::collections::hash_map::Entry::Vacant(slot) = failures.entry(id) {
+        let directories = match fs::read_dir(&self.directory) {
+            Err(reason) if reason.kind() == io::ErrorKind::NotFound => {
+                return Ok(SessionListing {
+                    entries,
+                    errors: Vec::new(),
+                });
+            }
+            result => result?,
+        };
+        for directory in directories {
+            let directory = directory?;
+            if directory.file_type()?.is_dir()
+                && let Some(id) = directory
+                    .file_name()
+                    .to_str()
+                    .and_then(|name| name.parse().ok())
+                && let HashEntry::Vacant(slot) = failures.entry(id)
+            {
                 match self.read_summary(id) {
                     Ok(summary) => entries.push(summary),
                     Err(reason) => {
@@ -247,16 +270,21 @@ impl SessionStore {
 
     pub fn contains(&self, id: SessionId) -> io::Result<bool> {
         let _guard = self.lock();
-        self.files.path(id).try_exists()
+        self.base_path(id).try_exists()
     }
 
     pub(crate) fn create_session(&self, session: &Session) {
         let _guard = self.lock();
-        expect_execution(
-            session.id,
-            "session_created",
-            self.files.create(session.id, session),
-        );
+        expect_execution(session.id, "session_created", self.create_unlocked(session));
+    }
+
+    fn create_unlocked(&self, session: &Session) -> io::Result<()> {
+        fs::create_dir_all(&self.directory)?;
+        let pending = tempfile::tempdir_in(&self.directory)?;
+        temporary_record(pending.path(), session)?
+            .persist_noclobber(pending.path().join(BASE_FILE))
+            .map_err(|error| error.error)?;
+        fs::rename(pending.path(), self.session_dir(session.id))
     }
 
     pub(crate) fn start_turn(&self, session: &mut Session) -> TurnId {

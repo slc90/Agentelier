@@ -44,7 +44,7 @@ impl ChatPlugin {
             executable
                 .parent()
                 .unwrap_or_else(|| panic!("Executable has no parent directory"))
-                .to_owned(),
+                .join("gpt_space"),
         )
     }
 }
