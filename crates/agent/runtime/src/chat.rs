@@ -1,7 +1,7 @@
 use crate::{
     account::{Agent, ModelSendError, OutputBoundary},
     service,
-    sessions::Session,
+    sessions::{ResponseUsage, Session},
 };
 use reqwest::Response;
 use serde_json::{Value, json};
@@ -12,10 +12,15 @@ pub(crate) const CHAT_TOOLS: &[Value] = &[];
 pub(crate) struct Completion {
     pub(crate) items: Vec<Value>,
     pub(crate) end_turn: Option<bool>,
+    pub(crate) usage: Option<ResponseUsage>,
 }
 
 impl Completion {
-    fn from_event(event: &Value, text: &mut String) -> Result<Self, ModelSendError<String>> {
+    fn from_event(
+        event: &Value,
+        text: &mut String,
+        includes_reasoning: bool,
+    ) -> Result<Self, ModelSendError<String>> {
         let output = event.pointer("/response/output").and_then(Value::as_array);
         let message =
             output.and_then(|items| items.iter().rev().find(|item| item["type"] == "message"));
@@ -59,7 +64,21 @@ impl Completion {
             })],
             _ => Vec::new(),
         };
-        Ok(Self { items, end_turn })
+        let usage = event
+            .pointer("/response/usage")
+            .filter(|value| !value.is_null())
+            .map(|value| {
+                let mut usage: ResponseUsage = serde_json::from_value(value.clone())
+                    .map_err(|error| protocol(format!("完成事件中的用量无效：{error}")))?;
+                usage.includes_reasoning = includes_reasoning;
+                Ok(usage)
+            })
+            .transpose()?;
+        Ok(Self {
+            items,
+            end_turn,
+            usage,
+        })
     }
 }
 
@@ -142,6 +161,7 @@ async fn read_reply(
     text: &mut String,
     report: &mut impl FnMut(&str),
 ) -> Result<Completion, ModelSendError<String>> {
+    let includes_reasoning = response.headers().contains_key("x-reasoning-included");
     let mut buffered = Vec::new();
     let mut data = String::new();
     while let Some(chunk) = response.chunk().await.map_err(service::transport_error)? {
@@ -153,9 +173,13 @@ async fn read_reply(
             let line = std::str::from_utf8(bytes.strip_suffix(b"\r").unwrap_or(bytes))
                 .map_err(|error| protocol(error.to_string()))?;
             if line.is_empty() && !data.is_empty() {
-                if let Some(output) =
-                    handle_event(data.trim_end_matches('\n'), text, boundary, report)?
-                {
+                if let Some(output) = handle_event(
+                    data.trim_end_matches('\n'),
+                    text,
+                    boundary,
+                    report,
+                    includes_reasoning,
+                )? {
                     return Ok(output);
                 }
                 data.clear();
@@ -174,6 +198,7 @@ fn handle_event(
     text: &mut String,
     boundary: &mut OutputBoundary,
     report: &mut impl FnMut(&str),
+    includes_reasoning: bool,
 ) -> Result<Option<Completion>, ModelSendError<String>> {
     if data == "[DONE]" {
         return Err(protocol("服务未返回模型完成事件"));
@@ -190,7 +215,9 @@ fn handle_event(
                 report(text);
             }
         }
-        Some("response.completed") => return Completion::from_event(&value, text).map(Some),
+        Some("response.completed") => {
+            return Completion::from_event(&value, text, includes_reasoning).map(Some);
+        }
         Some("response.failed" | "response.incomplete" | "error") => {
             let reason = [
                 "/response/error/message",

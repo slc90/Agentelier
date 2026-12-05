@@ -233,11 +233,12 @@ impl SessionManager {
                     deliver(ChatEvent::Progress { session: id, response, assistant: assistant.to_owned() });
                 }) => result.map_err(ResponseResult::Failed),
             };
-            let (result, status, end_turn) = match completion {
+            let (result, status, end_turn, usage) = match completion {
                 Ok(completion) => (
                     ResponseResult::Completed(completion.items),
                     ReplyStatus::Completed,
                     completion.end_turn,
+                    completion.usage,
                 ),
                 Err(result) => {
                     let status = match &result {
@@ -247,10 +248,10 @@ impl SessionManager {
                             unreachable!("Completed response as an error")
                         }
                     };
-                    (result, status, None)
+                    (result, status, None, None)
                 }
             };
-            tracing::debug!(session = %id, %turn, %response, ?end_turn, "模型请求已结束");
+            tracing::debug!(session = %id, %turn, %response, ?end_turn, ?usage, "模型请求已结束");
             store.record_response(
                 Arc::make_mut(&mut session),
                 turn,
@@ -258,6 +259,7 @@ impl SessionManager {
                     id: response,
                     text,
                     result,
+                    usage,
                 },
             );
             let reply = session
