@@ -1,10 +1,12 @@
 use crate::{
     Chat,
-    assistant::{self, ReplyAssets, ReplyMotion, ReplyTarget, Stage},
+    assistant::{
+        self, CompactionTarget, MotionTarget, ReplyAssets, ReplyMotion, ReplyTarget, Stage,
+    },
     replies::Requests,
 };
 use agentelier_bridge_connection::{
-    HistoryMessage, MessageId, ReplyStatus, ResponseResult, SessionId,
+    HistoryMessage, MessageId, ReplyStatus, ResponseResult, SessionId, TurnId,
 };
 use bevy::prelude::*;
 use bevy_widgetry::{
@@ -19,11 +21,13 @@ pub(super) struct Transcript {
 #[derive(Clone, Copy, Component, PartialEq, Eq, Hash)]
 pub(super) enum EntryKey {
     Message(SessionId, MessageId),
-    Notice(SessionId, MessageId),
+    Notice(SessionId, TurnId),
+    Compaction(CompactionTarget),
 }
 
 struct Entry<'a> {
     key: EntryKey,
+    turn: Option<TurnId>,
     text: &'a str,
     user: bool,
     live: Option<LiveReply>,
@@ -34,10 +38,14 @@ struct Entry<'a> {
 pub(super) struct Feedback;
 
 #[derive(Component)]
-pub(super) struct LiveReply(MessageId, SessionId);
+pub(super) struct LiveReply {
+    session: SessionId,
+    response: MessageId,
+}
 
 const REPLY_BODY: usize = 1;
 const REPLY_MOTION: usize = 2;
+const COMPACTION_MOTION: usize = 1;
 
 pub(super) fn show_progress(
     requests: Res<Requests>,
@@ -50,7 +58,7 @@ pub(super) fn show_progress(
     }
     for (live, children) in &replies {
         if let Some(assistant) = requests
-            .progress(live.0, live.1)
+            .progress(live.session, live.response)
             .filter(|text| !text.is_empty())
         {
             let (mut text, mut node) = texts
@@ -116,10 +124,10 @@ pub(super) fn render(
                         .get(entity)
                         .unwrap_or_else(|reason| panic!("Missing transcript row: {reason}"));
                     let children = children.unwrap_or_else(|| panic!("Transcript row has no body"));
-                    let body = if entry.motion.is_some() {
-                        REPLY_BODY
-                    } else {
-                        0
+                    let (body, motion_index) = match entry.key {
+                        EntryKey::Compaction(_) => (0, COMPACTION_MOTION),
+                        _ if entry.motion.is_some() => (REPLY_BODY, REPLY_MOTION),
+                        _ => (0, 0),
                     };
                     let (mut text, mut node) = texts
                         .get_mut(children[body])
@@ -127,7 +135,7 @@ pub(super) fn render(
                     set_body(&mut text, &mut node, entry.text);
                     if let Some(stage) = entry.motion {
                         motions
-                            .get_mut(children[REPLY_MOTION])
+                            .get_mut(children[motion_index])
                             .unwrap_or_else(|reason| panic!("Missing reply motion: {reason}"))
                             .map_unchanged(|motion| &mut motion.stage)
                             .set_if_neq(stage);
@@ -135,29 +143,38 @@ pub(super) fn render(
                     entity
                 }
                 None => {
-                    let mut row = match entry.motion {
-                        Some(stage) => {
-                            let EntryKey::Message(session, response) = entry.key else {
-                                unreachable!("Reply motion without a response");
-                            };
-                            commands.spawn_scene_with_error_handler(reply_bubble(
+                    let mut row = match (entry.key, entry.motion) {
+                        (EntryKey::Message(session, response), Some(stage)) => commands
+                            .spawn_scene_with_error_handler(reply_bubble(
                                 entry.text,
                                 stage,
                                 ReplyTarget { session, response },
                                 assets.avatar.clone(),
-                            ))
-                        }
-                        None => {
+                            )),
+                        (EntryKey::Compaction(target), Some(stage)) => commands
+                            .spawn_scene_with_error_handler(compaction_bubble(
+                                entry.text, stage, target,
+                            )),
+                        (_, None) => {
                             commands.spawn_scene_with_error_handler(bubble(entry.text, entry.user))
                         }
+                        _ => unreachable!("Unexpected transcript motion target"),
                     };
                     row.insert(entry.key);
                     #[cfg(feature = "brp")]
-                    if let EntryKey::Message(session, message) = entry.key {
-                        row.insert(agentelier_ui_runtime::brp::BrpEntity::new(
-                            "chat",
-                            format!("session/{session}/message/{message}"),
-                        ));
+                    {
+                        let key = match entry.key {
+                            EntryKey::Message(session, message) => {
+                                format!("session/{session}/message/{message}")
+                            }
+                            EntryKey::Notice(session, turn) => {
+                                format!("session/{session}/turn/{turn}/notice")
+                            }
+                            EntryKey::Compaction(target) => {
+                                format!("session/{}/compaction/{}", target.session, target.id)
+                            }
+                        };
+                        row.insert(agentelier_ui_runtime::brp::BrpEntity::new("chat", key));
                     }
                     row.id()
                 }
@@ -209,6 +226,7 @@ fn project<'a>(
         if let Some(text) = notice {
             entries.push(Entry {
                 key: EntryKey::Notice(session.id, turn.id),
+                turn: Some(turn.id),
                 text,
                 user: false,
                 live: None,
@@ -218,16 +236,20 @@ fn project<'a>(
         if let Some((response, assistant)) = requests.response(session.id, turn.id) {
             entries.push(Entry {
                 key: EntryKey::Message(session.id, response),
+                turn: Some(turn.id),
                 text: assistant,
                 user: false,
-                live: Some(LiveReply(session.id, response)),
+                live: Some(LiveReply {
+                    session: session.id,
+                    response,
+                }),
                 motion: Some(requests.stage(session.id, response, assistant)),
             });
         }
         for entry in turn.messages.iter().rev() {
             match entry {
                 HistoryMessage::User(user) => {
-                    entries.push(user_entry(session.id, user));
+                    entries.push(user_entry(session.id, Some(turn.id), user));
                     has_later_user = true;
                 }
                 HistoryMessage::Assistant(reply) => {
@@ -239,6 +261,7 @@ fn project<'a>(
                     {
                         entries.push(Entry {
                             key: EntryKey::Message(session.id, reply.id),
+                            turn: Some(turn.id),
                             text: &reply.text,
                             user: false,
                             live: None,
@@ -250,13 +273,50 @@ fn project<'a>(
         }
     }
     entries.reverse();
-    entries.extend(pending.iter().map(|user| user_entry(session.id, user)));
+    entries.extend(
+        pending
+            .iter()
+            .map(|user| user_entry(session.id, None, user)),
+    );
+    for activity in requests.compactions(session.id) {
+        let target = activity.target;
+        let position = activity
+            .after_reply
+            .and_then(|reply| {
+                entries
+                    .iter()
+                    .position(|entry| entry.key == EntryKey::Message(session.id, reply))
+                    .map(|index| index + 1)
+            })
+            .or_else(|| {
+                entries
+                    .iter()
+                    .position(|entry| entry.turn == Some(target.turn))
+            })
+            .unwrap_or(entries.len());
+        entries.insert(
+            position,
+            Entry {
+                key: EntryKey::Compaction(target),
+                turn: Some(target.turn),
+                text: "正在压缩上下文…",
+                user: false,
+                live: None,
+                motion: Some(activity.stage),
+            },
+        );
+    }
     entries
 }
 
-fn user_entry(id: SessionId, user: &agentelier_bridge_connection::UserMessage) -> Entry<'_> {
+fn user_entry(
+    id: SessionId,
+    turn: Option<TurnId>,
+    user: &agentelier_bridge_connection::UserMessage,
+) -> Entry<'_> {
     Entry {
         key: EntryKey::Message(id, user.id),
+        turn,
         text: &user.text,
         user: true,
         live: None,
@@ -296,7 +356,22 @@ fn reply_bubble(
             @assistant::avatar(avatar)--
             Text({message.clone()}) WidgetryText Node { display, max_width: percent(100) }
             TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }--
-            @assistant::motion(stage, target)
+            @assistant::motion(stage, MotionTarget::Reply(target))
+        ]
+    }
+}
+
+fn compaction_bubble(message: &str, stage: Stage, target: CompactionTarget) -> impl Scene {
+    let message = message.to_owned();
+    bsn! {
+        Name("ChatCompaction")
+        Node { max_width: percent(85), align_self: AlignSelf::Start, padding: UiRect::axes(px(12), px(8)),
+            flex_direction: FlexDirection::Column, align_items: AlignItems::Start, row_gap: px(4),
+            border_radius: BorderRadius::all(px(8)) }
+        BackgroundColor(Color::srgb_u8(43, 43, 43))
+        Children [
+            Text({message.clone()}) WidgetryText--
+            @assistant::motion(stage, MotionTarget::Compaction(target))
         ]
     }
 }

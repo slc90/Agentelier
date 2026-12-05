@@ -235,7 +235,7 @@ fn show_draft(
     project_id: Option<ProjectId>,
     directory: Option<PathBuf>,
 ) {
-    world.resource_mut::<replies::Requests>().clear_settling();
+    world.resource_mut::<replies::Requests>().change_view();
     let defaults = world.resource::<ModelDefaults>().0.clone();
     history::remember_view(world, field);
     world

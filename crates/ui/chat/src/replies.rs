@@ -1,6 +1,6 @@
 use crate::{
     Chat,
-    assistant::{ReplyTarget, Stage},
+    assistant::{CompactionTarget, MotionTarget, ReplyTarget, Stage},
     history,
 };
 use agentelier_bridge_connection::{
@@ -20,12 +20,19 @@ struct Active {
     returning: bool,
 }
 
+pub(super) struct CompactionActivity {
+    pub(super) target: CompactionTarget,
+    pub(super) after_reply: Option<MessageId>,
+    pub(super) stage: Stage,
+}
+
 #[derive(Resource, Default)]
 pub(super) struct Requests {
     active: HashMap<SessionId, Active>,
     pending: HashMap<SessionId, Vec<UserMessage>>,
     pub(super) structure: u64,
     settling: Option<(ReplyTarget, Stage)>,
+    compactions: Vec<CompactionActivity>,
 }
 
 impl Requests {
@@ -40,16 +47,45 @@ impl Requests {
         self.structure += 1;
     }
 
-    pub(super) fn clear_settling(&mut self) {
+    fn clear_settling(&mut self) {
         if self.settling.take().is_some() {
             self.structure += 1;
         }
     }
 
-    pub(super) fn finish_motion(&mut self, target: ReplyTarget) {
-        if self.settling.is_some_and(|(playing, _)| playing == target) {
-            self.clear_settling();
+    pub(super) fn change_view(&mut self) {
+        self.clear_settling();
+        let before = self.compactions.len();
+        self.compactions
+            .retain(|activity| activity.stage == Stage::Compacting);
+        if before != self.compactions.len() {
+            self.structure += 1;
         }
+    }
+
+    pub(super) fn finish_motion(&mut self, target: MotionTarget) {
+        match target {
+            MotionTarget::Reply(target)
+                if self.settling.is_some_and(|(playing, _)| playing == target) =>
+            {
+                self.clear_settling();
+            }
+            MotionTarget::Compaction(target) => {
+                let before = self.compactions.len();
+                self.compactions
+                    .retain(|activity| activity.target != target);
+                if before != self.compactions.len() {
+                    self.structure += 1;
+                }
+            }
+            MotionTarget::Reply(_) => {}
+        }
+    }
+
+    pub(super) fn compactions(&self, id: SessionId) -> impl Iterator<Item = &CompactionActivity> {
+        self.compactions
+            .iter()
+            .filter(move |activity| activity.target.session == id)
     }
 
     fn settle(&mut self, session: SessionId, response: MessageId, stage: Stage) {
@@ -65,7 +101,7 @@ impl Requests {
             return stage;
         }
         if let Some(active) = self.active.get(&session)
-            && (active.response == Some(response) || active.boundary == Some(response))
+            && active.response == Some(response)
         {
             return if text.is_empty() {
                 Stage::Thinking {
@@ -239,7 +275,58 @@ pub(super) fn receive(
                     active.assistant.clone_from(assistant);
                 }
             }
-            ChatEvent::CompactionStarted { .. } | ChatEvent::CompactionFinished { .. } => {}
+            ChatEvent::CompactionStarted {
+                session,
+                turn,
+                compaction,
+            } => {
+                let active = requests.active.get(session).unwrap_or_else(|| {
+                    panic!("Compaction started without an active turn in {session}")
+                });
+                assert_eq!(active.turn, *turn);
+                assert!(
+                    active.response.is_none(),
+                    "Compaction overlapped an open reply in {session}"
+                );
+                let after_reply = active.boundary;
+                requests.compactions.push(CompactionActivity {
+                    target: CompactionTarget {
+                        session: *session,
+                        turn: *turn,
+                        id: *compaction,
+                    },
+                    after_reply,
+                    stage: Stage::Compacting,
+                });
+                requests.structure += 1;
+            }
+            ChatEvent::CompactionFinished {
+                session,
+                turn,
+                compaction,
+                result,
+            } => {
+                let target = CompactionTarget {
+                    session: *session,
+                    turn: *turn,
+                    id: *compaction,
+                };
+                let index = requests
+                    .compactions
+                    .iter()
+                    .position(|activity| activity.target == target)
+                    .unwrap_or_else(|| panic!("Compaction {compaction} finished without a start"));
+                if chat.session().is_some_and(|open| open.id == *session) {
+                    requests.compactions[index].stage = if result.is_ok() {
+                        Stage::CompactionSuccess
+                    } else {
+                        Stage::CompactionFailure
+                    };
+                } else {
+                    requests.compactions.remove(index);
+                }
+                requests.structure += 1;
+            }
             ChatEvent::Finished {
                 operation_id,
                 session,

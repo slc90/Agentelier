@@ -299,20 +299,34 @@ pub(super) fn install_reply_motion(app: &mut App) {
         "Read the current assistant reply animation and its atlas frame.",
         reply_motion,
     );
+    register_method(
+        app,
+        "chat_compaction_motion",
+        "Read visible context-compaction animations with session, turn and request IDs.",
+        compaction_motion,
+    );
 }
+
+type MotionQuery<'world, 'state> = Query<
+    'world,
+    'state,
+    (
+        Entity,
+        &'static crate::assistant::ReplyMotion,
+        &'static agentelier_ui_shell::sprite_animation::SpriteAnimation,
+        &'static Node,
+    ),
+>;
 
 fn reply_motion(
     In(params): Request,
-    replies: Query<(
-        Entity,
-        &crate::assistant::ReplyMotion,
-        &agentelier_ui_shell::sprite_animation::SpriteAnimation,
-        &Node,
-    )>,
+    replies: MotionQuery,
 ) -> Result<Option<ReplyMotionView>, BrpError> {
     params?;
     Ok(replies.iter().find_map(|(entity, reply, animation, node)| {
-        if node.display == Display::None {
+        if node.display == Display::None
+            || !matches!(reply.target, crate::assistant::MotionTarget::Reply(_))
+        {
             return None;
         }
         Some(ReplyMotionView {
@@ -321,4 +335,40 @@ fn reply_motion(
             frame: animation.frame(),
         })
     }))
+}
+
+#[derive(Serialize, JsonSchema)]
+struct CompactionMotionView {
+    entity: u64,
+    session: String,
+    turn: String,
+    compaction: String,
+    action: &'static str,
+    frame: Option<usize>,
+}
+
+fn compaction_motion(
+    In(params): Request,
+    motions: MotionQuery,
+) -> Result<Vec<CompactionMotionView>, BrpError> {
+    params?;
+    Ok(motions
+        .iter()
+        .filter_map(|(entity, motion, animation, node)| {
+            let crate::assistant::MotionTarget::Compaction(target) = motion.target else {
+                return None;
+            };
+            if node.display == Display::None {
+                return None;
+            }
+            Some(CompactionMotionView {
+                entity: entity.to_bits(),
+                session: target.session.to_string(),
+                turn: target.turn.to_string(),
+                compaction: target.id.to_string(),
+                action: motion.action()?,
+                frame: animation.frame(),
+            })
+        })
+        .collect())
 }

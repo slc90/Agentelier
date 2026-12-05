@@ -1,4 +1,4 @@
-use agentelier_bridge_connection::{MessageId, SessionId};
+use agentelier_bridge_connection::{MessageId, SessionId, TurnId};
 use agentelier_ui_shell::sprite_animation::{SpriteAnimation, SpriteAnimationFinished, SpriteClip};
 use bevy::{prelude::*, ui::widget::NodeImageMode, window::RequestRedraw};
 use std::{collections::HashMap, sync::Arc};
@@ -31,6 +31,9 @@ pub(super) enum Stage {
     Speaking,
     Settling,
     Failure,
+    Compacting,
+    CompactionSuccess,
+    CompactionFailure,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,10 +42,23 @@ pub(super) struct ReplyTarget {
     pub(super) response: MessageId,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) struct CompactionTarget {
+    pub(super) session: SessionId,
+    pub(super) turn: TurnId,
+    pub(super) id: MessageId,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum MotionTarget {
+    Reply(ReplyTarget),
+    Compaction(CompactionTarget),
+}
+
 #[derive(Component)]
 pub(super) struct ReplyMotion {
     pub(super) stage: Stage,
-    target: ReplyTarget,
+    pub(super) target: MotionTarget,
     playing: Option<Motion>,
 }
 
@@ -76,7 +92,7 @@ pub(super) fn avatar(image: Handle<Image>) -> impl Scene {
     bsn! { @AgentelierAvatar { @image: image } }
 }
 
-pub(super) fn motion(stage: Stage, target: ReplyTarget) -> impl Scene {
+pub(super) fn motion(stage: Stage, target: MotionTarget) -> impl Scene {
     bsn! {
         Name("ChatAssistantActivity") Pickable::IGNORE
         template(|_| Ok(SpriteAnimation::default()))
@@ -118,12 +134,18 @@ fn sync(
             )
             | (Stage::Speaking, Some(Motion::EnterSpeaking | Motion::Speaking))
             | (Stage::Settling, Some(Motion::Finish))
-            | (Stage::Failure, Some(Motion::Failure)) => continue,
+            | (Stage::Failure, Some(Motion::Failure))
+            | (Stage::Compacting, Some(Motion::Compacting))
+            | (Stage::CompactionSuccess, Some(Motion::CompactionSuccess))
+            | (Stage::CompactionFailure, Some(Motion::CompactionFailure)) => continue,
             (Stage::Thinking { returning: false }, _) => Motion::EnterThinking,
             (Stage::Thinking { returning: true }, _) => Motion::ReturnThinking,
             (Stage::Speaking, _) => Motion::EnterSpeaking,
             (Stage::Settling, _) => Motion::Finish,
             (Stage::Failure, _) => Motion::Failure,
+            (Stage::Compacting, _) => Motion::Compacting,
+            (Stage::CompactionSuccess, _) => Motion::CompactionSuccess,
+            (Stage::CompactionFailure, _) => Motion::CompactionFailure,
         };
         player.play(Arc::clone(&assets.clips[&next]));
         reply.playing = Some(next);
@@ -147,7 +169,10 @@ fn complete(
             Motion::Thinking
         }
         (Stage::Speaking, Some(Motion::EnterSpeaking)) => Motion::Speaking,
-        (Stage::Settling, Some(Motion::Finish)) | (Stage::Failure, Some(Motion::Failure)) => {
+        (Stage::Settling, Some(Motion::Finish))
+        | (Stage::Failure, Some(Motion::Failure))
+        | (Stage::CompactionSuccess, Some(Motion::CompactionSuccess))
+        | (Stage::CompactionFailure, Some(Motion::CompactionFailure)) => {
             player.stop();
             node.display = Display::None;
             reply.stage = Stage::Hidden;
