@@ -74,15 +74,9 @@ impl Connection {
         store: Arc<SessionStore>,
         target: SessionTarget,
         user: UserMessage,
-    ) -> Result<u64, SubmitError> {
+    ) -> Result<(), SubmitError> {
         let operation_id = self.allocate_operation();
-        self.worker().submit(WorkerCommand::SubmitChat {
-            operation_id,
-            store,
-            target,
-            user,
-        })?;
-        Ok(operation_id)
+        self.worker().submit_chat(operation_id, store, target, user)
     }
 
     pub fn name_session(

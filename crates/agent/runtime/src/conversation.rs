@@ -7,7 +7,7 @@ use crate::{
     worker::SubmitError,
 };
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::{HashMap, VecDeque, hash_map::Entry},
     sync::{Arc, Mutex, MutexGuard},
 };
 use tokio_util::sync::CancellationToken;
@@ -27,11 +27,15 @@ impl SessionTarget {
 }
 
 pub enum ChatEvent {
-    Accepted {
-        operation_id: u64,
-        session: Arc<Session>,
+    TurnStarted {
+        session: SessionId,
         turn: TurnId,
-        message: MessageId,
+        operation_id: u64,
+    },
+    Accepted {
+        session: Arc<Session>,
+        messages: Vec<MessageId>,
+        first: bool,
     },
     ResponseStarted {
         session: SessionId,
@@ -51,12 +55,19 @@ pub enum ChatEvent {
         operation_id: u64,
         session: Arc<Session>,
         status: ReplyStatus,
+        discarded: Vec<MessageId>,
     },
 }
 
 struct SessionRuntime {
     operation_id: u64,
     stop: CancellationToken,
+    queue: VecDeque<UserMessage>,
+}
+
+enum Boundary {
+    Continue(Vec<UserMessage>),
+    End(ReplyStatus, Vec<MessageId>),
 }
 
 #[derive(Default)]
@@ -69,22 +80,57 @@ impl SessionManager {
             .unwrap_or_else(|_| panic!("Session manager lock was poisoned"))
     }
 
-    pub(crate) fn start(&self, id: SessionId, operation_id: u64) -> Result<(), SubmitError> {
+    pub(crate) fn enqueue(
+        &self,
+        target: SessionTarget,
+        operation_id: u64,
+        user: UserMessage,
+        wake: impl FnOnce(SessionTarget) -> Result<(), SubmitError>,
+    ) -> Result<(), SubmitError> {
+        let id = target.id();
         let mut sessions = self.sessions();
-        let Entry::Vacant(slot) = sessions.entry(id) else {
-            return Err(SubmitError::DuplicateOperation);
-        };
-        slot.insert(SessionRuntime {
-            operation_id,
-            stop: CancellationToken::new(),
-        });
-        Ok(())
+        match sessions.entry(id) {
+            Entry::Occupied(mut slot) => {
+                slot.get_mut().queue.push_back(user);
+                Ok(())
+            }
+            Entry::Vacant(slot) => {
+                wake(target)?;
+                slot.insert(SessionRuntime {
+                    operation_id,
+                    stop: CancellationToken::new(),
+                    queue: VecDeque::from([user]),
+                });
+                Ok(())
+            }
+        }
     }
 
-    pub(crate) fn finish(&self, id: SessionId) {
-        self.sessions()
-            .remove(&id)
-            .unwrap_or_else(|| panic!("Active session {id} disappeared"));
+    fn boundary(&self, id: SessionId, status: ReplyStatus, model_continues: bool) -> Boundary {
+        let mut sessions = self.sessions();
+        let Entry::Occupied(mut slot) = sessions.entry(id) else {
+            panic!("Active session {id} disappeared");
+        };
+        let runtime = slot.get_mut();
+        if status == ReplyStatus::Completed
+            && !runtime.stop.is_cancelled()
+            && (model_continues || !runtime.queue.is_empty())
+        {
+            return Boundary::Continue(runtime.queue.drain(..).collect());
+        }
+        let status = if status == ReplyStatus::Completed && runtime.stop.is_cancelled() {
+            ReplyStatus::Stopped
+        } else {
+            status
+        };
+        Boundary::End(
+            status,
+            slot.remove()
+                .queue
+                .into_iter()
+                .map(|user| user.id)
+                .collect(),
+        )
     }
 
     pub(crate) fn stop(&self, id: SessionId) -> bool {
@@ -104,16 +150,22 @@ impl SessionManager {
         agent: &Agent,
         store: &SessionStore,
         target: SessionTarget,
-        user: UserMessage,
         shutdown: &CancellationToken,
         deliver: impl Fn(ChatEvent),
     ) {
         let id = target.id();
-        let (operation_id, stop) = {
-            let sessions = self.sessions();
-            let runtime = &sessions[&id];
-            (runtime.operation_id, runtime.stop.clone())
+        let (operation_id, stop, mut batch) = {
+            let mut sessions = self.sessions();
+            let runtime = sessions
+                .get_mut(&id)
+                .unwrap_or_else(|| panic!("Queued session {id} has no runtime"));
+            (
+                runtime.operation_id,
+                runtime.stop.clone(),
+                runtime.queue.drain(..).collect::<Vec<_>>(),
+            )
         };
+        let mut first = matches!(target, SessionTarget::New(_));
         let mut session = match target {
             SessionTarget::New(session) => {
                 store.create_session(&session);
@@ -125,17 +177,29 @@ impl SessionManager {
                 store.load(id),
             )),
         };
-        let message = user.id;
-        let turn = store.start_turn(Arc::make_mut(&mut session), user);
-        deliver(ChatEvent::Accepted {
-            operation_id,
-            session: Arc::clone(&session),
+        let turn = store.start_turn(Arc::make_mut(&mut session));
+        deliver(ChatEvent::TurnStarted {
+            session: id,
             turn,
-            message,
+            operation_id,
         });
-        let status = loop {
+        let (status, discarded) = loop {
+            if !batch.is_empty() {
+                let messages = batch.iter().map(|user| user.id).collect();
+                store.accept_users(Arc::make_mut(&mut session), turn, batch);
+                deliver(ChatEvent::Accepted {
+                    session: Arc::clone(&session),
+                    messages,
+                    first,
+                });
+                first = false;
+            }
             if stop.is_cancelled() {
-                break ReplyStatus::Stopped;
+                let Boundary::End(status, dropped) = self.boundary(id, ReplyStatus::Stopped, false)
+                else {
+                    unreachable!("Stopped session continued");
+                };
+                break (status, dropped);
             }
             let response = MessageId::new_v4();
             deliver(ChatEvent::ResponseStarted {
@@ -147,7 +211,7 @@ impl SessionManager {
             let completion = tokio::select! {
                 biased;
                 () = shutdown.cancelled() => {
-                    self.finish(id);
+                    self.sessions().remove(&id);
                     return;
                 }
                 () = stop.cancelled() => Err(ResponseResult::Stopped),
@@ -186,17 +250,18 @@ impl SessionManager {
                 session: Arc::clone(&session),
                 response,
             });
-            if end_turn != Some(false) {
-                break status;
-            }
             tokio::task::yield_now().await;
+            match self.boundary(id, status, end_turn == Some(false)) {
+                Boundary::Continue(next) => batch = next,
+                Boundary::End(status, dropped) => break (status, dropped),
+            }
         };
         store.end_turn(Arc::make_mut(&mut session), turn, status.clone());
-        self.finish(id);
         deliver(ChatEvent::Finished {
             operation_id,
             session,
             status,
+            discarded,
         });
     }
 }

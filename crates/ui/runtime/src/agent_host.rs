@@ -120,7 +120,7 @@ impl AgentHost {
         store: Arc<SessionStore>,
         target: SessionTarget,
         user: UserMessage,
-    ) -> Result<u64, SubmitError> {
+    ) -> Result<(), SubmitError> {
         if !matches!(self.lifecycle, Lifecycle::Running) {
             return Err(SubmitError::Closed);
         }

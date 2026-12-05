@@ -21,10 +21,8 @@ pub use crate::conversation::{ChatEvent, SessionTarget};
 
 pub enum WorkerCommand {
     SubmitChat {
-        operation_id: u64,
         store: Arc<SessionStore>,
         target: SessionTarget,
-        user: UserMessage,
     },
     NameSession {
         session_id: SessionId,
@@ -145,20 +143,6 @@ impl Worker {
         if self.shared.shutdown.is_cancelled() {
             return Err(SubmitError::Closed);
         }
-        if let WorkerCommand::SubmitChat {
-            operation_id,
-            target,
-            ..
-        } = &command
-        {
-            let id = target.id();
-            self.shared.sessions.start(id, *operation_id)?;
-            if self.sender.send(command).is_err() {
-                self.shared.sessions.finish(id);
-                return Err(SubmitError::Closed);
-            }
-            return Ok(());
-        }
         if let WorkerCommand::Login { operation_id, .. } = &command {
             let operation_id = *operation_id;
             let Entry::Vacant(entry) = logins.entry(operation_id) else {
@@ -175,6 +159,26 @@ impl Worker {
             return Ok(());
         }
         self.sender.send(command).map_err(|_| SubmitError::Closed)
+    }
+
+    pub fn submit_chat(
+        &self,
+        operation_id: u64,
+        store: Arc<SessionStore>,
+        target: SessionTarget,
+        user: UserMessage,
+    ) -> Result<(), SubmitError> {
+        let _submissions = self.shared.logins();
+        if self.shared.shutdown.is_cancelled() {
+            return Err(SubmitError::Closed);
+        }
+        self.shared
+            .sessions
+            .enqueue(target, operation_id, user, |target| {
+                self.sender
+                    .send(WorkerCommand::SubmitChat { store, target })
+                    .map_err(|_| SubmitError::Closed)
+            })
     }
 
     pub fn stop_reply(&self, id: SessionId) -> bool {
@@ -264,25 +268,15 @@ fn dispatch(
 ) {
     let deliver = Arc::clone(deliver);
     match command {
-        WorkerCommand::SubmitChat {
-            store,
-            target,
-            user,
-            ..
-        } => {
+        WorkerCommand::SubmitChat { store, target, .. } => {
             let shared = Arc::clone(shared);
             tasks.spawn_local(async move {
                 let before = shared.agent.account_state();
                 shared
                     .sessions
-                    .run(
-                        &shared.agent,
-                        &store,
-                        target,
-                        user,
-                        &shared.shutdown,
-                        |event| deliver(WorkerEvent::Chat(event)),
-                    )
+                    .run(&shared.agent, &store, target, &shared.shutdown, |event| {
+                        deliver(WorkerEvent::Chat(event))
+                    })
                     .await;
                 let after = shared.agent.account_state();
                 if before != after {

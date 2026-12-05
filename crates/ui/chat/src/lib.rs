@@ -130,7 +130,7 @@ impl Plugin for ChatPlugin {
                 (
                     bind_footer,
                     transcript::render,
-                    transcript::show_progress.after(replies::receive),
+                    transcript::show_progress.after(transcript::render),
                 )
                     .after(AgentHostSystems),
             );
@@ -249,13 +249,6 @@ fn submit(world: &mut World) -> bool {
     {
         return false;
     }
-    let chat = world.resource::<Chat>();
-    if chat
-        .session()
-        .is_some_and(|session| world.resource::<replies::Requests>().contains(session.id))
-    {
-        return false;
-    }
     let Some(field) = composer_entity(world) else {
         return false;
     };
@@ -308,23 +301,17 @@ fn submit(world: &mut World) -> bool {
         id: MessageId::new_v4(),
         text,
     };
-    let message = user.id;
     let result = world.resource::<AgentHost>().submit_chat(
         Arc::clone(&world.resource::<Records>().sessions),
         target,
-        user,
+        user.clone(),
     );
-    let operation = match result {
-        Ok(operation) => operation,
-        Err(reason) => {
-            tracing::error!(session = %id, error = %reason, "无法提交聊天消息");
-            world.resource_mut::<Chat>().feedback = format!("无法接纳消息：{reason}");
-            return false;
-        }
-    };
-    world
-        .resource_mut::<replies::Requests>()
-        .submit(id, operation, message, prepared.is_some());
+    if let Err(reason) = result {
+        tracing::error!(session = %id, error = %reason, "无法提交聊天消息");
+        world.resource_mut::<Chat>().feedback = format!("无法接纳消息：{reason}");
+        return false;
+    }
+    world.resource_mut::<replies::Requests>().submit(id, user);
     if let Some(session) = prepared {
         world.resource_mut::<Chat>().open(session);
     }

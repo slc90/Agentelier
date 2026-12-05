@@ -1,6 +1,6 @@
 use crate::{Chat, history};
 use agentelier_bridge_connection::{
-    ChatEvent, ConnectionEvent, MessageId, ReplyStatus, SessionId, TurnId,
+    ChatEvent, ConnectionEvent, MessageId, ReplyStatus, SessionId, TurnId, UserMessage,
 };
 use agentelier_ui_runtime::AgentMessage;
 use bevy::prelude::*;
@@ -9,41 +9,51 @@ use std::{collections::HashMap, sync::Arc};
 struct Active {
     assistant: String,
     operation: u64,
-    pending: MessageId,
-    request: Option<(TurnId, MessageId)>,
-    first: bool,
+    turn: TurnId,
+    response: Option<MessageId>,
 }
 
 #[derive(Resource, Default)]
 pub(super) struct Requests {
     active: HashMap<SessionId, Active>,
+    pending: HashMap<SessionId, Vec<UserMessage>>,
+    pub(super) structure: u64,
 }
 
 impl Requests {
-    pub(super) fn submit(
-        &mut self,
-        id: SessionId,
-        operation: u64,
-        pending: MessageId,
-        first: bool,
-    ) {
-        let previous = self.active.insert(
-            id,
-            Active {
-                assistant: String::new(),
-                operation,
-                pending,
-                request: None,
-                first,
-            },
+    pub(super) fn submit(&mut self, id: SessionId, user: UserMessage) {
+        self.pending.entry(id).or_default().push(user);
+        self.structure += 1;
+    }
+
+    pub(super) fn pending(&self, id: SessionId) -> &[UserMessage] {
+        self.pending.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    fn remove_pending(&mut self, id: SessionId, messages: &[MessageId]) {
+        if messages.is_empty() {
+            return;
+        }
+        let users = self
+            .pending
+            .get_mut(&id)
+            .unwrap_or_else(|| panic!("No pending messages in session {id}"));
+        let before = users.len();
+        users.retain(|user| !messages.contains(&user.id));
+        assert_eq!(
+            before - users.len(),
+            messages.len(),
+            "Unknown submitted message in {id}"
         );
-        assert!(previous.is_none(), "Concurrent requests for session {id}");
+        if users.is_empty() {
+            self.pending.remove(&id);
+        }
+        self.structure += 1;
     }
 
     pub(super) fn response(&self, id: SessionId, turn: TurnId) -> Option<(MessageId, &str)> {
         let active = self.active.get(&id)?;
-        let (owner, response) = active.request?;
-        (owner == turn).then_some((response, &active.assistant))
+        (active.turn == turn).then_some((active.response?, active.assistant.as_str()))
     }
 
     #[cfg(feature = "brp")]
@@ -54,11 +64,7 @@ impl Requests {
     pub(super) fn progress(&self, id: SessionId, response: MessageId) -> Option<&str> {
         self.active
             .get(&id)
-            .filter(|active| {
-                active
-                    .request
-                    .is_some_and(|(_, current)| current == response)
-            })
+            .filter(|active| active.response == Some(response))
             .map(|active| active.assistant.as_str())
     }
 
@@ -82,7 +88,7 @@ impl Requests {
     }
 
     pub(super) fn contains(&self, id: SessionId) -> bool {
-        self.active.contains_key(&id)
+        self.active.contains_key(&id) || self.pending.contains_key(&id)
     }
 }
 
@@ -98,22 +104,29 @@ pub(super) fn receive(
             continue;
         };
         match event {
-            ChatEvent::Accepted {
-                operation_id,
+            ChatEvent::TurnStarted {
                 session,
                 turn,
-                message,
+                operation_id,
             } => {
-                let active = requests
-                    .active
-                    .get_mut(&session.id)
-                    .unwrap_or_else(|| panic!("Acceptance for unknown session {}", session.id));
-                assert_eq!(
-                    (active.operation, active.pending),
-                    (*operation_id, *message)
+                let previous = requests.active.insert(
+                    *session,
+                    Active {
+                        operation: *operation_id,
+                        turn: *turn,
+                        response: None,
+                        assistant: String::new(),
+                    },
                 );
-                assert_eq!(session.turns.last().map(|item| item.id), Some(*turn));
-                let first = active.first;
+                assert!(previous.is_none(), "Concurrent turns for {session}");
+            }
+            ChatEvent::Accepted {
+                session,
+                messages,
+                first,
+            } => {
+                requests.remove_pending(session.id, messages);
+                let first = *first;
                 let session = Arc::clone(session);
                 commands.queue(move |world: &mut World| {
                     if first {
@@ -130,14 +143,16 @@ pub(super) fn receive(
                 let active = requests.active.get_mut(session).unwrap_or_else(|| {
                     panic!("Response started without an active turn in {session}")
                 });
-                assert!(active.request.replace((*turn, *response)).is_none());
+                assert_eq!(active.turn, *turn);
+                assert!(active.response.replace(*response).is_none());
                 active.assistant.clear();
+                requests.structure += 1;
             }
             ChatEvent::ResponseRecorded { session, response } => {
                 let active = requests.active.get_mut(&session.id).unwrap_or_else(|| {
                     panic!("Response ended without an active turn in {}", session.id)
                 });
-                assert_eq!(active.request.take().map(|(_, id)| id), Some(*response));
+                assert_eq!(active.response.take(), Some(*response));
                 let session = Arc::clone(session);
                 commands.queue(move |world: &mut World| history::record_snapshot(world, session));
             }
@@ -147,9 +162,7 @@ pub(super) fn receive(
                 assistant,
             } => {
                 if let Some(active) = requests.active.get_mut(session)
-                    && active
-                        .request
-                        .is_some_and(|(_, current)| current == *response)
+                    && active.response == Some(*response)
                 {
                     active.assistant.clone_from(assistant);
                 }
@@ -158,12 +171,14 @@ pub(super) fn receive(
                 operation_id,
                 session,
                 status,
+                discarded,
             } => {
                 let active = requests
                     .active
                     .remove(&session.id)
                     .unwrap_or_else(|| panic!("Completion for unknown session {}", session.id));
                 assert_eq!(active.operation, *operation_id);
+                requests.remove_pending(session.id, discarded);
                 if *status == ReplyStatus::Completed
                     && chat.session().is_none_or(|open| open.id != session.id)
                 {

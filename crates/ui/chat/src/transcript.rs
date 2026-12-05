@@ -7,8 +7,24 @@ use bevy_widgetry::{
     scene::WidgetrySceneCommandsExt, scroll_area::WidgetryScrollArea, text::WidgetryText,
 };
 
-#[derive(Component)]
-pub(super) struct Transcript;
+#[derive(Component, Default)]
+pub(super) struct Transcript {
+    structure: u64,
+}
+
+#[derive(Clone, Copy, Component, PartialEq, Eq, Hash)]
+pub(super) enum EntryKey {
+    Message(SessionId, MessageId),
+    Notice(SessionId, MessageId),
+}
+
+struct Entry<'a> {
+    key: EntryKey,
+    text: &'a str,
+    user: bool,
+    live: Option<LiveReply>,
+}
+
 #[derive(Component)]
 pub(super) struct Feedback;
 
@@ -44,7 +60,7 @@ pub(super) fn scene() -> impl Scene {
     bsn! {
         Name("ChatTranscriptScroll") template(|_| Ok(crate::reading::ScrollRoot))
         @WidgetryScrollArea { @children: bsn_list! {
-            Name("ChatTranscript") template(|_| Ok(Transcript))
+            Name("ChatTranscript") template(|_| Ok(Transcript::default()))
             Node { width: percent(100), padding: UiRect::all(px(14)), flex_direction: FlexDirection::Column, row_gap: px(10) }
         } }
         Node { flex_grow: 1.0, min_height: px(0), width: percent(100) }
@@ -53,68 +69,77 @@ pub(super) fn scene() -> impl Scene {
 
 pub(super) fn render(
     chat: Res<Chat>,
-    requests: Res<crate::replies::Requests>,
-    roots: Query<(Entity, Ref<Transcript>)>,
-    live_replies: Query<&LiveReply>,
+    requests: Res<Requests>,
+    mut roots: Query<(Entity, &mut Transcript, Option<&Children>)>,
+    rows: Query<(&EntryKey, Option<&Children>), Without<Transcript>>,
     mut feedback: Query<(&mut Text, &mut Node), With<Feedback>>,
+    mut texts: Query<&mut Text, Without<Feedback>>,
     mut commands: Commands,
 ) {
-    for (root, marker) in &roots {
-        if !chat.is_changed()
-            && !marker.is_added()
-            && !session_response_changed(chat.session(), &requests, &live_replies)
-        {
+    for (root, mut marker, children) in &mut roots {
+        if !chat.is_changed() && !marker.is_added() && marker.structure == requests.structure {
             continue;
         }
-        commands.entity(root).despawn_children();
-        if let Some(session) = chat.session() {
-            let mut has_later_user = false;
-            let mut entries = Vec::new();
-            for turn in session.turns.iter().rev() {
-                let notice = match &turn.status {
-                    ReplyStatus::Interrupted => Some("回复已中断"),
-                    ReplyStatus::Stopped => Some("回复已停止"),
-                    ReplyStatus::Failed(reason) => Some(reason.as_str()),
-                    _ => None,
-                };
-                if let Some(notice) = notice {
-                    entries.push((notice, false, None));
-                }
-                if let Some((response, assistant)) = requests.response(session.id, turn.id) {
-                    entries.push((
-                        if assistant.is_empty() {
-                            WAITING
-                        } else {
-                            assistant
-                        },
-                        false,
-                        Some(LiveReply(session.id, response)),
-                    ));
-                }
-                for entry in turn.messages.iter().rev() {
-                    match entry {
-                        HistoryMessage::User(user) => {
-                            entries.push((&user.text, true, None));
-                            has_later_user = true;
-                        }
-                        HistoryMessage::Assistant(reply) => {
-                            if !reply.text.is_empty()
-                                && (!has_later_user
-                                    || matches!(reply.result, ResponseResult::Completed(_)))
-                            {
-                                entries.push((&reply.text, false, None));
-                            }
-                        }
+        marker.structure = requests.structure;
+        let entries = chat
+            .session()
+            .map_or_else(Vec::new, |session| project(session, &requests));
+        let mut previous: std::collections::HashMap<_, _> = children
+            .into_iter()
+            .flatten()
+            .map(|child| {
+                let (key, _) = rows
+                    .get(*child)
+                    .unwrap_or_else(|reason| panic!("Missing transcript row: {reason}"));
+                (*key, *child)
+            })
+            .collect();
+        let mut ordered = Vec::with_capacity(entries.len());
+        for entry in entries {
+            let entity = match previous.remove(&entry.key) {
+                Some(entity) => {
+                    let (_, children) = rows
+                        .get(entity)
+                        .unwrap_or_else(|reason| panic!("Missing transcript row: {reason}"));
+                    let mut text = texts
+                        .get_mut(children.unwrap_or_else(|| panic!("Reply has no body"))[0])
+                        .unwrap_or_else(|reason| panic!("Missing transcript body: {reason}"));
+                    if text.0 != entry.text {
+                        text.0 = entry.text.to_owned();
                     }
+                    entity
                 }
-            }
-            for (text, user, live) in entries.into_iter().rev() {
-                let mut row = commands.spawn_scene_with_error_handler(bubble(text, user));
-                row.insert(ChildOf(root));
-                if let Some(live) = live {
-                    row.insert(live);
+                None => {
+                    let mut row =
+                        commands.spawn_scene_with_error_handler(bubble(entry.text, entry.user));
+                    row.insert(entry.key);
+                    #[cfg(feature = "brp")]
+                    if let EntryKey::Message(session, message) = entry.key {
+                        row.insert(agentelier_ui_runtime::brp::BrpEntity::new(
+                            "chat",
+                            format!("session/{session}/message/{message}"),
+                        ));
+                    }
+                    row.id()
                 }
+            };
+            if let Some(live) = entry.live {
+                commands.entity(entity).insert(live);
+            } else {
+                commands.entity(entity).remove::<LiveReply>();
             }
+            ordered.push(entity);
+        }
+        for removed in previous.into_values() {
+            commands.entity(removed).despawn();
+        }
+        if !children
+            .into_iter()
+            .flatten()
+            .copied()
+            .eq(ordered.iter().copied())
+        {
+            commands.entity(root).replace_children(&ordered);
         }
     }
     for (mut text, mut node) in &mut feedback {
@@ -131,18 +156,73 @@ pub(super) fn render(
     }
 }
 
-fn session_response_changed(
-    session: Option<&agentelier_bridge_connection::Session>,
-    requests: &Requests,
-    live: &Query<&LiveReply>,
-) -> bool {
-    let current = session.and_then(|session| {
-        let turn = session.turns.last()?;
-        requests
-            .response(session.id, turn.id)
-            .map(|(response, _)| response)
-    });
-    current != live.iter().next().map(|entry| entry.1)
+fn project<'a>(
+    session: &'a agentelier_bridge_connection::Session,
+    requests: &'a Requests,
+) -> Vec<Entry<'a>> {
+    let mut entries = Vec::new();
+    let pending = requests.pending(session.id);
+    let mut has_later_user = !pending.is_empty();
+    for turn in session.turns.iter().rev() {
+        let notice = match &turn.status {
+            ReplyStatus::Interrupted => Some("回复已中断"),
+            ReplyStatus::Stopped => Some("回复已停止"),
+            ReplyStatus::Failed(reason) => Some(reason.as_str()),
+            _ => None,
+        };
+        if let Some(text) = notice {
+            entries.push(Entry {
+                key: EntryKey::Notice(session.id, turn.id),
+                text,
+                user: false,
+                live: None,
+            });
+        }
+        if let Some((response, assistant)) = requests.response(session.id, turn.id) {
+            entries.push(Entry {
+                key: EntryKey::Message(session.id, response),
+                text: if assistant.is_empty() {
+                    WAITING
+                } else {
+                    assistant
+                },
+                user: false,
+                live: Some(LiveReply(session.id, response)),
+            });
+        }
+        for entry in turn.messages.iter().rev() {
+            match entry {
+                HistoryMessage::User(user) => {
+                    entries.push(user_entry(session.id, user));
+                    has_later_user = true;
+                }
+                HistoryMessage::Assistant(reply) => {
+                    if !reply.text.is_empty()
+                        && (!has_later_user || matches!(reply.result, ResponseResult::Completed(_)))
+                    {
+                        entries.push(Entry {
+                            key: EntryKey::Message(session.id, reply.id),
+                            text: &reply.text,
+                            user: false,
+                            live: None,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    entries.reverse();
+    entries.extend(pending.iter().map(|user| user_entry(session.id, user)));
+    entries
+}
+
+fn user_entry(id: SessionId, user: &agentelier_bridge_connection::UserMessage) -> Entry<'_> {
+    Entry {
+        key: EntryKey::Message(id, user.id),
+        text: &user.text,
+        user: true,
+        live: None,
+    }
 }
 
 fn bubble(message: &str, user: bool) -> impl Scene {

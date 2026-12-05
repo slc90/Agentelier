@@ -162,6 +162,8 @@ struct View {
     status: Option<&'static str>,
     waiting: bool,
     operation_id: Option<u64>,
+    response_id: Option<String>,
+    pending_message_ids: Vec<String>,
     assistant: Option<String>,
     reply: Option<Result<String, String>>,
     selection: Option<SelectionView>,
@@ -201,6 +203,14 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         waiting: session.is_some_and(|s| requests.contains(s.id)),
         assistant: last.map(|(_, assistant)| assistant.to_owned()),
         operation_id: session.and_then(|s| requests.operation(s.id)),
+        response_id: session
+            .and_then(|s| requests.response(s.id, s.turns.last()?.id))
+            .map(|(id, _)| id.to_string()),
+        pending_message_ids: session
+            .into_iter()
+            .flat_map(|s| requests.pending(s.id))
+            .map(|user| user.id.to_string())
+            .collect(),
         reply: last.and_then(|(status, assistant)| match status {
             ReplyStatus::Completed => Some(Ok(assistant.to_owned())),
             ReplyStatus::Failed(reason) => Some(Err(reason.clone())),

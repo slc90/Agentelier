@@ -259,20 +259,31 @@ impl SessionStore {
         );
     }
 
-    pub(crate) fn start_turn(&self, session: &mut Session, user: UserMessage) -> TurnId {
+    pub(crate) fn start_turn(&self, session: &mut Session) -> TurnId {
         let _guard = self.lock();
         self.interrupt_unlocked(session, None);
         let turn = TurnId::new_v4();
         self.append_execution(session, Entry::TurnStarted { turn });
-        self.append_execution(
-            session,
-            Entry::UserAccepted {
-                turn,
-                message: user,
-                updated_at: now(),
-            },
-        );
         turn
+    }
+
+    pub(crate) fn accept_users(
+        &self,
+        session: &mut Session,
+        turn: TurnId,
+        users: Vec<UserMessage>,
+    ) {
+        let _guard = self.lock();
+        for message in users {
+            self.append_execution(
+                session,
+                Entry::UserAccepted {
+                    turn,
+                    message,
+                    updated_at: now(),
+                },
+            );
+        }
     }
 
     pub(crate) fn record_response(&self, session: &mut Session, turn: TurnId, reply: Reply) {
