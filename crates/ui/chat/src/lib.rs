@@ -1,6 +1,7 @@
 #[cfg(not(all(target_os = "windows", target_pointer_width = "64")))]
 compile_error!("This application supports Windows x64 only");
 
+mod assistant;
 #[cfg(feature = "brp")]
 mod brp;
 mod cache;
@@ -26,6 +27,7 @@ use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged};
 use agentelier_ui_runtime::{
     AgentHost, AgentHostSystems, ModelDefaults, ModelDirectory, ModelSelection,
 };
+pub use assistant::{ReplyAction, ReplyAssets};
 use bevy::prelude::*;
 use bevy_widgetry::text_field::{WidgetryTextFieldHeadless, WidgetryTextFieldPlugin};
 use std::{
@@ -134,6 +136,7 @@ impl Plugin for ChatPlugin {
                 )
                     .after(AgentHostSystems),
             );
+        assistant::install(app);
         composer::install(app);
         delete_dialog::install(app);
         directory::install(app);
@@ -226,6 +229,7 @@ fn show_draft(
     project_id: Option<ProjectId>,
     directory: Option<PathBuf>,
 ) {
+    world.resource_mut::<replies::Requests>().clear_settling();
     let defaults = world.resource::<ModelDefaults>().0.clone();
     history::remember_view(world, field);
     world

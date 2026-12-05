@@ -65,7 +65,6 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             .map_err(|failure| failure.into_bevy_error())?,
     )
     .add_plugins(WidgetryUiScalePlugin);
-    app.add_plugins(agentelier_ui_shell::sprite_animation::SpriteAnimationPlugin);
     app.insert_resource(WinitSettings::desktop_app());
 
     #[cfg(feature = "brp")]
@@ -92,6 +91,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             }),
     );
     assets::install(&mut app);
+    crate::assistant_assets::install(&mut app);
     app.add_plugins(assets::main_window_icon().map_err(|failure| failure.into_bevy_error())?);
     #[cfg(feature = "brp")]
     if start_in_background {
@@ -111,6 +111,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         .insert_resource(loaded.file)
         .add_plugins((
             ShellPlugin,
+            agentelier_ui_shell::sprite_animation::SpriteAnimationPlugin,
             WidgetryWindowPlugin,
             AgentHostPlugin,
             LoginUiPlugin::new(&executable),

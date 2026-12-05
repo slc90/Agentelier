@@ -1,6 +1,7 @@
-use crate::{Chat, history};
+use crate::{Chat, assistant::Stage, history};
 use agentelier_bridge_connection::{
-    ChatEvent, ConnectionEvent, MessageId, ReplyStatus, SessionId, TurnId, UserMessage,
+    ChatEvent, ConnectionEvent, MessageId, ReplyStatus, ResponseResult, SessionId, TurnId,
+    UserMessage,
 };
 use agentelier_ui_runtime::AgentMessage;
 use bevy::prelude::*;
@@ -11,6 +12,8 @@ struct Active {
     operation: u64,
     turn: TurnId,
     response: Option<MessageId>,
+    boundary: Option<MessageId>,
+    returning: bool,
 }
 
 #[derive(Resource, Default)]
@@ -18,12 +21,38 @@ pub(super) struct Requests {
     active: HashMap<SessionId, Active>,
     pending: HashMap<SessionId, Vec<UserMessage>>,
     pub(super) structure: u64,
+    settling: Option<(SessionId, MessageId)>,
 }
 
 impl Requests {
     pub(super) fn submit(&mut self, id: SessionId, user: UserMessage) {
+        self.clear_settling();
         self.pending.entry(id).or_default().push(user);
         self.structure += 1;
+    }
+
+    pub(super) fn clear_settling(&mut self) {
+        if self.settling.take().is_some() {
+            self.structure += 1;
+        }
+    }
+
+    pub(super) fn stage(&self, session: SessionId, response: MessageId, text: &str) -> Stage {
+        if self.settling == Some((session, response)) {
+            return Stage::Settling;
+        }
+        if let Some(active) = self.active.get(&session)
+            && (active.response == Some(response) || active.boundary == Some(response))
+        {
+            return if text.is_empty() {
+                Stage::Thinking {
+                    returning: active.returning,
+                }
+            } else {
+                Stage::Speaking
+            };
+        }
+        Stage::Hidden
     }
 
     pub(super) fn pending(&self, id: SessionId) -> &[UserMessage] {
@@ -119,6 +148,8 @@ pub(super) fn receive(
                         operation: *operation_id,
                         turn: *turn,
                         response: None,
+                        boundary: None,
+                        returning: false,
                         assistant: String::new(),
                     },
                 );
@@ -149,6 +180,7 @@ pub(super) fn receive(
                 });
                 assert_eq!(active.turn, *turn);
                 assert!(active.response.replace(*response).is_none());
+                active.returning = active.boundary.take().is_some();
                 active.assistant.clear();
                 requests.structure += 1;
             }
@@ -157,6 +189,14 @@ pub(super) fn receive(
                     panic!("Response ended without an active turn in {}", session.id)
                 });
                 assert_eq!(active.response.take(), Some(*response));
+                let saved = session
+                    .turns
+                    .last()
+                    .and_then(|turn| turn.last_reply())
+                    .unwrap_or_else(|| panic!("Missing recorded response {response}"));
+                assert_eq!(saved.id, *response);
+                active.boundary =
+                    matches!(saved.result, ResponseResult::Completed(_)).then_some(*response);
                 let session = Arc::clone(session);
                 commands.queue(move |world: &mut World| history::record_snapshot(world, session));
             }
@@ -183,10 +223,12 @@ pub(super) fn receive(
                     .unwrap_or_else(|| panic!("Completion for unknown session {}", session.id));
                 assert_eq!(active.operation, *operation_id);
                 requests.remove_pending(session.id, discarded);
-                if *status == ReplyStatus::Completed
-                    && chat.session().is_none_or(|open| open.id != session.id)
-                {
-                    unread.mark(session.id);
+                if *status == ReplyStatus::Completed {
+                    if chat.session().is_none_or(|open| open.id != session.id) {
+                        unread.mark(session.id);
+                    } else if requests.pending(session.id).is_empty() {
+                        requests.settling = active.boundary.map(|response| (session.id, response));
+                    }
                 }
                 let session = Arc::clone(session);
                 commands.queue(move |world: &mut World| history::record_snapshot(world, session));

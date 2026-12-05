@@ -239,3 +239,41 @@ fn stop(
     params?;
     Ok(crate::composer::stop(&chat, &requests, &host))
 }
+
+#[derive(Serialize, JsonSchema)]
+struct ReplyMotionView {
+    entity: u64,
+    action: &'static str,
+    frame: Option<usize>,
+}
+
+pub(super) fn install_reply_motion(app: &mut App) {
+    register_method(
+        app,
+        "chat_reply_motion",
+        "Read the current assistant reply animation and its atlas frame.",
+        reply_motion,
+    );
+}
+
+fn reply_motion(
+    In(params): Request,
+    replies: Query<(
+        Entity,
+        &crate::assistant::ReplyMotion,
+        &agentelier_ui_shell::sprite_animation::SpriteAnimation,
+        &Node,
+    )>,
+) -> Result<Option<ReplyMotionView>, BrpError> {
+    params?;
+    Ok(replies.iter().find_map(|(entity, reply, animation, node)| {
+        if node.display == Display::None {
+            return None;
+        }
+        Some(ReplyMotionView {
+            entity: entity.to_bits(),
+            action: reply.action()?,
+            frame: animation.frame(),
+        })
+    }))
+}

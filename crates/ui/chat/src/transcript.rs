@@ -1,4 +1,8 @@
-use crate::{Chat, replies::Requests};
+use crate::{
+    Chat,
+    assistant::{self, ReplyAssets, ReplyMotion, Stage},
+    replies::Requests,
+};
 use agentelier_bridge_connection::{
     HistoryMessage, MessageId, ReplyStatus, ResponseResult, SessionId,
 };
@@ -23,6 +27,7 @@ struct Entry<'a> {
     text: &'a str,
     user: bool,
     live: Option<LiveReply>,
+    motion: Option<Stage>,
 }
 
 #[derive(Component)]
@@ -31,12 +36,14 @@ pub(super) struct Feedback;
 #[derive(Component)]
 pub(super) struct LiveReply(MessageId, SessionId);
 
-const WAITING: &str = "正在等待回复…";
+const REPLY_BODY: usize = 1;
+const REPLY_MOTION: usize = 2;
 
 pub(super) fn show_progress(
     requests: Res<Requests>,
     replies: Query<(&LiveReply, &Children)>,
-    mut texts: Query<&mut Text>,
+    mut texts: Query<(&mut Text, &mut Node)>,
+    mut motions: Query<&mut ReplyMotion>,
 ) {
     if !requests.is_changed() {
         return;
@@ -46,12 +53,17 @@ pub(super) fn show_progress(
             .progress(live.0, live.1)
             .filter(|text| !text.is_empty())
         {
-            let mut text = texts
-                .get_mut(children[0])
+            let (mut text, mut node) = texts
+                .get_mut(children[REPLY_BODY])
                 .unwrap_or_else(|reason| panic!("Missing streaming reply text: {reason}"));
-            if text.0 != assistant {
-                text.0 = assistant.to_owned();
-            }
+            set_body(&mut text, &mut node, assistant);
+            let mut motion = motions
+                .get_mut(children[REPLY_MOTION])
+                .unwrap_or_else(|reason| panic!("Missing streaming reply motion: {reason}"));
+            motion
+                .reborrow()
+                .map_unchanged(|motion| &mut motion.stage)
+                .set_if_neq(Stage::Speaking);
         }
     }
 }
@@ -73,7 +85,9 @@ pub(super) fn render(
     mut roots: Query<(Entity, &mut Transcript, Option<&Children>)>,
     rows: Query<(&EntryKey, Option<&Children>), Without<Transcript>>,
     mut feedback: Query<(&mut Text, &mut Node), With<Feedback>>,
-    mut texts: Query<&mut Text, Without<Feedback>>,
+    mut texts: Query<(&mut Text, &mut Node), Without<Feedback>>,
+    mut motions: Query<&mut ReplyMotion>,
+    assets: Res<ReplyAssets>,
     mut commands: Commands,
 ) {
     for (root, mut marker, children) in &mut roots {
@@ -101,17 +115,36 @@ pub(super) fn render(
                     let (_, children) = rows
                         .get(entity)
                         .unwrap_or_else(|reason| panic!("Missing transcript row: {reason}"));
-                    let mut text = texts
-                        .get_mut(children.unwrap_or_else(|| panic!("Reply has no body"))[0])
+                    let children = children.unwrap_or_else(|| panic!("Transcript row has no body"));
+                    let body = if entry.motion.is_some() {
+                        REPLY_BODY
+                    } else {
+                        0
+                    };
+                    let (mut text, mut node) = texts
+                        .get_mut(children[body])
                         .unwrap_or_else(|reason| panic!("Missing transcript body: {reason}"));
-                    if text.0 != entry.text {
-                        text.0 = entry.text.to_owned();
+                    set_body(&mut text, &mut node, entry.text);
+                    if let Some(stage) = entry.motion {
+                        motions
+                            .get_mut(children[REPLY_MOTION])
+                            .unwrap_or_else(|reason| panic!("Missing reply motion: {reason}"))
+                            .map_unchanged(|motion| &mut motion.stage)
+                            .set_if_neq(stage);
                     }
                     entity
                 }
                 None => {
-                    let mut row =
-                        commands.spawn_scene_with_error_handler(bubble(entry.text, entry.user));
+                    let mut row = match entry.motion {
+                        Some(stage) => commands.spawn_scene_with_error_handler(reply_bubble(
+                            entry.text,
+                            stage,
+                            assets.avatar.clone(),
+                        )),
+                        None => {
+                            commands.spawn_scene_with_error_handler(bubble(entry.text, entry.user))
+                        }
+                    };
                     row.insert(entry.key);
                     #[cfg(feature = "brp")]
                     if let EntryKey::Message(session, message) = entry.key {
@@ -176,18 +209,16 @@ fn project<'a>(
                 text,
                 user: false,
                 live: None,
+                motion: None,
             });
         }
         if let Some((response, assistant)) = requests.response(session.id, turn.id) {
             entries.push(Entry {
                 key: EntryKey::Message(session.id, response),
-                text: if assistant.is_empty() {
-                    WAITING
-                } else {
-                    assistant
-                },
+                text: assistant,
                 user: false,
                 live: Some(LiveReply(session.id, response)),
+                motion: Some(requests.stage(session.id, response, assistant)),
             });
         }
         for entry in turn.messages.iter().rev() {
@@ -205,6 +236,7 @@ fn project<'a>(
                             text: &reply.text,
                             user: false,
                             live: None,
+                            motion: Some(requests.stage(session.id, reply.id, &reply.text)),
                         });
                     }
                 }
@@ -222,6 +254,39 @@ fn user_entry(id: SessionId, user: &agentelier_bridge_connection::UserMessage) -
         text: &user.text,
         user: true,
         live: None,
+        motion: None,
+    }
+}
+
+fn set_body(text: &mut Text, node: &mut Node, value: &str) {
+    if text.0 != value {
+        text.0 = value.to_owned();
+        node.display = body_display(value);
+    }
+}
+
+fn body_display(text: &str) -> Display {
+    if text.is_empty() {
+        Display::None
+    } else {
+        Display::Flex
+    }
+}
+
+fn reply_bubble(message: &str, stage: Stage, avatar: Handle<Image>) -> impl Scene {
+    let display = body_display(message);
+    let message = message.to_owned();
+    bsn! {
+        Node { max_width: percent(85), align_self: AlignSelf::Start, padding: UiRect::axes(px(12),px(8)),
+            flex_direction: FlexDirection::Column, align_items: AlignItems::Start, row_gap: px(5),
+            border_radius: BorderRadius::all(px(8)) }
+        BackgroundColor(Color::srgb_u8(43, 43, 43))
+        Children [
+            @assistant::avatar(avatar)--
+            Text({message.clone()}) WidgetryText Node { display, max_width: percent(100) }
+            TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }--
+            @assistant::motion(stage)
+        ]
     }
 }
 

@@ -414,6 +414,7 @@ pub(super) fn open(world: &mut World, id: SessionId) -> bool {
     if session.archived {
         return false;
     }
+    world.resource_mut::<Requests>().clear_settling();
     restore_results(world, &mut session);
     remember_view(world, field);
     let view = world
