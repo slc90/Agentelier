@@ -11,6 +11,7 @@ crate-type = ["rlib", "dylib"]
 dev = ["agentelier_agent_records/dev"]
 
 [dependencies]
+agentelier_agent_projects = { path = "../projects" }
 agentelier_agent_records = { path = "../records" }
 agentelier_agent_models = { path = "../models" }
 base64.workspace = true

@@ -1,0 +1,16 @@
+[package]
+name = "agentelier_agent_projects"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[dependencies]
+agentelier_agent_records = { path = "../records" }
+serde.workspace = true
+uuid = { workspace = true, features = ["v7"] }
+
+[lints]
+workspace = true

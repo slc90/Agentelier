@@ -6,8 +6,6 @@ mod chat;
 mod context;
 mod conversation;
 mod models;
-pub mod projects;
-mod record_files;
 mod service;
 pub mod sessions;
 pub mod worker;

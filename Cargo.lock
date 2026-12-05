@@ -123,6 +123,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_agent_projects"
+version = "0.1.0"
+dependencies = [
+ "agentelier_agent_records",
+ "serde",
+ "uuid",
+]
+
+[[package]]
 name = "agentelier_agent_records"
 version = "0.1.0"
 dependencies = [
@@ -138,6 +147,7 @@ version = "0.1.0"
 dependencies = [
  "agentelier_agent_codex_oauth",
  "agentelier_agent_models",
+ "agentelier_agent_projects",
  "agentelier_agent_records",
  "base64",
  "image",
@@ -157,6 +167,7 @@ version = "0.1.0"
 dependencies = [
  "agentelier_agent_codex_oauth",
  "agentelier_agent_models",
+ "agentelier_agent_projects",
  "agentelier_agent_runtime",
  "agentelier_bridge_delivery",
 ]

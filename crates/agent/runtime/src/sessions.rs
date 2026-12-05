@@ -1,5 +1,5 @@
-use crate::projects::ProjectId;
 use agentelier_agent_models::{ModelSelection, ResponseUsage};
+use agentelier_agent_projects::{ProjectId, ProjectStore};
 use agentelier_agent_records::{now, read_record, temporary_record};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -47,7 +47,7 @@ impl Session {
         selection: ModelSelection,
     ) -> io::Result<Self> {
         if let Some(path) = &directory {
-            crate::projects::ProjectStore::check_directory(path).map_err(|reason| {
+            ProjectStore::check_directory(path).map_err(|reason| {
                 io::Error::new(
                     reason.kind(),
                     format!("工作目录不可用，请重新选择或清除：{reason}"),
