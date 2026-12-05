@@ -4,7 +4,7 @@ use agentelier_ui_chat_session::archive::{
     ArchiveAction, ArchiveList, ArchiveQuery, ArchivedSession, ProjectId, SessionId,
 };
 use agentelier_ui_runtime::window::{FinishWindowClosing, WindowClosePhase, modal};
-use agentelier_ui_shell::secondary_button;
+use agentelier_ui_theme::secondary_button;
 use bevy::{
     prelude::*,
     text::EditableText,

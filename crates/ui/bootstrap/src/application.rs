@@ -129,6 +129,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
     app.insert_resource(loaded.config)
         .insert_resource(loaded.file)
         .add_plugins((
+            agentelier_ui_theme::ThemePlugin,
             ShellPlugin,
             agentelier_ui_sprite_animation::SpriteAnimationPlugin,
             WidgetryWindowPlugin,

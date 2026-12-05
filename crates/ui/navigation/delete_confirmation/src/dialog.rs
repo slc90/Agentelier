@@ -4,8 +4,8 @@ use agentelier_ui_chat_session::{DeleteRequest, History, RecordTarget as Target,
 use agentelier_ui_runtime::window::{
     FinishWindowClosing, WindowClosePhase, WindowClosingPlugin, modal,
 };
-use agentelier_ui_shell::destructive_button_colors;
 use agentelier_ui_shell::flat_button::{flat_button, label};
+use agentelier_ui_theme::destructive_button_colors;
 use bevy::{
     prelude::*,
     text::LineBreak,

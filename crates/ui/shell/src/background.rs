@@ -1,4 +1,4 @@
-use crate::theme;
+use agentelier_ui_theme as theme;
 use bevy::{
     prelude::*,
     render::render_resource::{AsBindGroup, RenderPipelineDescriptor},

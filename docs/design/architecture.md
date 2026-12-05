@@ -7,7 +7,8 @@
   - `ui/runtime` 为主窗口外壳等界面提供窗口、诊断及通用 BRP 登记。
   - `ui/config` 为启动层、宿主与设置界面提供配置加载和保存。
   - `ui/agent_host` 经 Bridge 接入后台 Worker，由启动层与主窗口外壳分别装配。
-  - `ui/shell` 提供主题、主窗口外壳和工作区布局。
+  - `ui/theme` 安装全局 Widgetry 主题并提供窗口和控件的应用样式。
+  - `ui/shell` 提供主窗口外壳和工作区布局。
   - `ui/login` 管理登录入口和登录流程，
   - `ui/settings` 管理设置窗口和设置交互。
   - `ui/assistant_animation` 装配正文共享的助手头像、动作片段和图集布局。

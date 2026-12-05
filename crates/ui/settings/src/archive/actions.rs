@@ -4,7 +4,7 @@ use agentelier_ui_chat_session::archive::{
     ArchiveAction, ArchiveRequest, ArchiveResult, SessionId,
 };
 use agentelier_ui_runtime::window::WindowClosePhase;
-use agentelier_ui_shell::destructive_button_colors;
+use agentelier_ui_theme::destructive_button_colors;
 use bevy::{prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{button::WidgetryButton, text::WidgetryText};
 use std::collections::HashSet;

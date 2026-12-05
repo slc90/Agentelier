@@ -17,12 +17,12 @@ brp = [
 ]
 
 [dependencies]
+agentelier_ui_theme = { path = "../theme" }
 agentelier_ui_chat_session = { path = "../chat/session" }
 agentelier_ui_config = { path = "../config" }
 agentelier_ui_agent_host = { path = "../agent_host" }
 agentelier_ui_model_controls = { path = "../model_controls" }
 agentelier_ui_runtime = { path = "../runtime" }
-agentelier_ui_shell = { path = "../shell" }
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = [
   "button",

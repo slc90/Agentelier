@@ -1,5 +1,5 @@
 use agentelier_ui_chat_session::prepare;
-use agentelier_ui_shell::secondary_button;
+use agentelier_ui_theme::secondary_button;
 use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::text::WidgetryText;
 

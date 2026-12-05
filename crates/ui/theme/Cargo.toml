@@ -1,0 +1,16 @@
+[package]
+name = "agentelier_ui_theme"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[dependencies]
+agentelier_ui_runtime = { path = "../runtime" }
+bevy.workspace = true
+bevy_widgetry = { workspace = true, features = ["button"] }
+
+[lints]
+workspace = true

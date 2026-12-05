@@ -27,9 +27,9 @@ use bevy_widgetry::{
 };
 
 const TITLE_BAR: Color = Color::srgba_u8(0x18, 0x18, 0x18, 0xB3);
-pub(super) const SIDEBAR: Color = gray(0x20);
-pub(super) const WORKSPACE: Color = gray(0x29);
-pub(super) const DIVIDER: Color = gray(0x41);
+pub const SIDEBAR: Color = gray(0x20);
+pub const WORKSPACE: Color = gray(0x29);
+pub const DIVIDER: Color = gray(0x41);
 const DIALOG: Color = gray(0x26);
 const CONTROL: Color = gray(0x22);
 const CONTROL_BORDER: Color = gray(0x77);
@@ -37,7 +37,7 @@ const TEXT: Color = gray(0xEA);
 const MUTED: Color = gray(0xAD);
 const HOVER: Color = gray(0x30);
 const SELECTED: Color = gray(0x3C);
-pub(super) const FOCUS: Color = gray(0xBD);
+pub const FOCUS: Color = gray(0xBD);
 const DISABLED: Color = gray(0x2B);
 const DISABLED_TEXT: Color = gray(0x82);
 const PRIMARY: Color = gray(0xE1);
@@ -68,13 +68,17 @@ const fn gray(value: u8) -> Color {
     Color::srgb_u8(value, value, value)
 }
 
-pub(super) fn install(app: &mut App) {
-    app.add_plugins(WidgetryThemePlugin);
-    WidgetryTheme::set_in_world(app.world_mut(), app_theme())
-        .unwrap_or_else(|error| panic!("Invalid application theme: {error}"));
+pub struct ThemePlugin;
+
+impl Plugin for ThemePlugin {
+    fn build(&self, app: &mut App) {
+        app.add_plugins(WidgetryThemePlugin);
+        WidgetryTheme::set_in_world(app.world_mut(), app_theme())
+            .unwrap_or_else(|error| panic!("Invalid application theme: {error}"));
+    }
 }
 
-pub(super) fn main_window_colors() -> WidgetryWindowColorOverrides {
+pub fn main_window_colors() -> WidgetryWindowColorOverrides {
     let surface = |background| WidgetryWindowSurfaceColorOverrides {
         normal: WidgetryWindowStateColorOverrides {
             background: Some(background),

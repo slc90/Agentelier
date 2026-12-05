@@ -1,4 +1,4 @@
-use crate::theme;
+use agentelier_ui_theme as theme;
 use bevy::{
     asset::AssetPath,
     input_focus::{

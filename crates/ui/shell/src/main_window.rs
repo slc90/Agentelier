@@ -1,5 +1,6 @@
-use crate::{background::WindowBackground, theme, workspace::workspace};
+use crate::{background::WindowBackground, workspace::workspace};
 use agentelier_ui_runtime::window::FIXED_WINDOW_CONTROLS;
+use agentelier_ui_theme as theme;
 use bevy::{input_focus::tab_navigation::TabGroup, prelude::*, shader::Shader};
 use bevy_widgetry::window::{WidgetryWindowBackground, widgetry_window};
 

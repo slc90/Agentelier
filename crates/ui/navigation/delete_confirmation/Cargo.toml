@@ -11,6 +11,7 @@ crate-type = ["rlib", "dylib"]
 brp = ["agentelier_ui_runtime/brp", "dep:schemars", "dep:serde"]
 
 [dependencies]
+agentelier_ui_theme = { path = "../../theme" }
 agentelier_bridge_connection = { path = "../../../bridge/connection" }
 agentelier_ui_agent_host = { path = "../../agent_host" }
 agentelier_ui_chat_session = { path = "../../chat/session" }

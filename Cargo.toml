@@ -24,6 +24,7 @@ members = [
   "crates/ui/settings",
   "crates/ui/shell",
   "crates/ui/sprite_animation",
+  "crates/ui/theme",
   "crates/bridge/connection",
   "crates/bridge/delivery",
   "crates/agent/codex_oauth",

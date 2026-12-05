@@ -2,7 +2,7 @@ use super::{LoginUi, errors};
 use agentelier_ui_agent_host::{AgentHost, AgentHostSystems};
 use agentelier_ui_config::{AppConfig, AvatarSettings, ConfigFile};
 use agentelier_ui_runtime::window::{FinishWindowClosing, WindowClosePhase, fixed_window, modal};
-use agentelier_ui_shell::secondary_button;
+use agentelier_ui_theme::secondary_button;
 use bevy::{
     diagnostic::FrameCount,
     prelude::*,

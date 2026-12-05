@@ -5,7 +5,7 @@ use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged, model_c
 use agentelier_ui_runtime::window::{
     FIXED_WINDOW_CONTROLS, FinishWindowClosing, WindowClosePhase, fixed_window,
 };
-use agentelier_ui_shell::secondary_button;
+use agentelier_ui_theme::secondary_button;
 use bevy::{
     prelude::*,
     ui::UiSystems,
