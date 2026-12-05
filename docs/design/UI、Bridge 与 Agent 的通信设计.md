@@ -1,5 +1,7 @@
 # UI、Bridge 与 Agent 的通信设计
 
+Bridge 将聊天提交和停止请求交给 Worker。Worker 把提交映射为轮次库的入队操作，停止按 Session ID 直接定位轮次库持有的取消信号。轮次事件经同一 Worker 和 Bridge 回到界面。
+
 UI 和 Agent 之间有**两条方向相反的队列**：UI 把要后台做的事放进命令队列，Agent 把发生了什么放进结果队列。两条队列都不设容量上限。登录和聊天共用同一个 Bridge 连接（`Connection`），不各开一组队列。
 
 ```mermaid

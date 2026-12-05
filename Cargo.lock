@@ -182,9 +182,9 @@ version = "0.1.0"
 dependencies = [
  "agentelier_agent_account",
  "agentelier_agent_codex_client",
- "agentelier_agent_context",
  "agentelier_agent_models",
  "agentelier_agent_session_store",
+ "agentelier_agent_turns",
  "tokio",
  "tokio-util",
  "tracing",
@@ -202,6 +202,19 @@ dependencies = [
  "tempfile",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "agentelier_agent_turns"
+version = "0.1.0"
+dependencies = [
+ "agentelier_agent_codex_client",
+ "agentelier_agent_context",
+ "agentelier_agent_models",
+ "agentelier_agent_session_store",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]

@@ -1,0 +1,20 @@
+[package]
+name = "agentelier_agent_turns"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[dependencies]
+agentelier_agent_codex_client = { path = "../codex_client" }
+agentelier_agent_context = { path = "../context" }
+agentelier_agent_models = { path = "../models" }
+agentelier_agent_session_store = { path = "../session_store" }
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

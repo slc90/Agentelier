@@ -1,4 +1,3 @@
-use crate::worker::SubmitError;
 use agentelier_agent_codex_client::{CodexClient, RequestInput};
 use agentelier_agent_context::{
     CHAT_INSTRUCTIONS, CHAT_TOOLS, ContextUsage, EffectiveContext, rebuild_history,
@@ -20,7 +19,7 @@ pub enum SessionTarget {
 }
 
 impl SessionTarget {
-    pub(crate) fn id(&self) -> SessionId {
+    fn id(&self) -> SessionId {
         match self {
             Self::New(session) => session.id,
             Self::Existing(id) => *id,
@@ -108,8 +107,13 @@ struct PreparedRequest {
     messages: Vec<MessageId>,
 }
 
+pub enum EnqueueError {
+    WorkerUnavailable,
+    Restricted(SendRestriction),
+}
+
 #[derive(Default)]
-pub(crate) struct SessionManager(Mutex<HashMap<SessionId, SessionRuntime>>);
+pub struct SessionManager(Mutex<HashMap<SessionId, SessionRuntime>>);
 
 impl SessionManager {
     fn sessions(&self) -> MutexGuard<'_, HashMap<SessionId, SessionRuntime>> {
@@ -118,14 +122,14 @@ impl SessionManager {
             .unwrap_or_else(|_| panic!("Session manager lock was poisoned"))
     }
 
-    pub(crate) fn enqueue(
+    pub fn enqueue(
         &self,
         store: &SessionStore,
         target: SessionTarget,
         operation_id: u64,
         user: UserMessage,
-        wake: impl FnOnce(SessionTarget) -> Result<(), SubmitError>,
-    ) -> Result<(), SubmitError> {
+        wake: impl FnOnce(SessionTarget) -> bool,
+    ) -> Result<(), EnqueueError> {
         let id = target.id();
         if matches!(target, SessionTarget::Existing(_))
             && let Some(reason) = sessions::expect_execution(
@@ -134,7 +138,7 @@ impl SessionManager {
                 store.persisted_send_restriction(id),
             )
         {
-            return Err(SubmitError::SessionRestricted(reason));
+            return Err(EnqueueError::Restricted(reason));
         }
         let mut sessions = self.sessions();
         match sessions.entry(id) {
@@ -143,7 +147,9 @@ impl SessionManager {
                 Ok(())
             }
             Entry::Vacant(slot) => {
-                wake(target)?;
+                if !wake(target) {
+                    return Err(EnqueueError::WorkerUnavailable);
+                }
                 slot.insert(SessionRuntime {
                     operation_id,
                     stop: CancellationToken::new(),
@@ -214,7 +220,7 @@ impl SessionManager {
             .current_tokens = Some(current_tokens);
     }
 
-    pub(crate) fn context_state(&self, id: SessionId) -> (ContextPhase, Option<u64>) {
+    pub fn context_state(&self, id: SessionId) -> (ContextPhase, Option<u64>) {
         self.sessions()
             .get(&id)
             .map_or((ContextPhase::Idle, None), |runtime| {
@@ -254,7 +260,7 @@ impl SessionManager {
         queue.drain(..prepared.messages.len()).collect()
     }
 
-    pub(crate) fn stop(&self, id: SessionId) -> bool {
+    pub fn stop(&self, id: SessionId) -> bool {
         let sessions = self.sessions();
         if let Some(runtime) = sessions.get(&id)
             && runtime.phase != ContextPhase::Compacting
@@ -267,7 +273,7 @@ impl SessionManager {
         false
     }
 
-    pub(crate) async fn run(
+    pub async fn run(
         &self,
         client: &CodexClient,
         store: &SessionStore,

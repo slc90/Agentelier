@@ -1,9 +1,9 @@
-use crate::conversation::SessionManager;
 use agentelier_agent_account::{
     AccessCredential, AccessError, AccountHandle, AccountState, LoginError,
 };
 use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_session_store::{SendRestriction, SessionId, SessionStore, UserMessage};
+use agentelier_agent_turns::{EnqueueError, SessionManager};
 use std::{
     collections::{HashMap, hash_map::Entry},
     fmt, io,
@@ -18,7 +18,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
-pub use crate::conversation::{ChatEvent, ContextPhase, ContextStatus, SessionTarget};
+pub use agentelier_agent_turns::{ChatEvent, ContextPhase, ContextStatus, SessionTarget};
 
 pub enum WorkerCommand {
     SubmitChat {
@@ -196,7 +196,11 @@ impl Worker {
                         store: Arc::clone(&store),
                         target,
                     })
-                    .map_err(|_| SubmitError::Closed)
+                    .is_ok()
+            })
+            .map_err(|error| match error {
+                EnqueueError::WorkerUnavailable => SubmitError::Closed,
+                EnqueueError::Restricted(reason) => SubmitError::SessionRestricted(reason),
             })
     }
 

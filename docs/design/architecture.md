@@ -30,6 +30,8 @@
 - `crates/agent/` 提供后台能力。
   - `agent/projects` 保存项目及默认目录，供会话准备时校验工作目录。
   - `agent/session_store` 保存会话起始状态、追加日志、摘要与检查点，并提供一致的历史恢复入口。
+  - `agent/runtime` 管理 Worker 线程、任务、命令分派和关闭。
+  - `agent/turns` 管理会话等待队列与取消，准备模型请求并把执行结果写回存储。
   - `agent/codex_client` 读取模型目录并执行回复、命名与压缩请求，向轮次交回服务结果。
   - `agent/account` 持有账号、授权与续期状态，使用 OAuth 库读取和保存凭据。
   - `agent/context` 将存储交付的历史恢复为有效输入，计算当前与预计用量，重组压缩后的历史。
