@@ -487,9 +487,10 @@ pub(super) fn record_snapshot(world: &mut World, session: Arc<Session>) {
     {
         return;
     }
-    world
-        .resource_mut::<History>()
-        .record(session.as_ref().into());
+    let summary = SessionSummary::from(session.as_ref());
+    if !world.resource::<History>().entries.contains(&summary) {
+        world.resource_mut::<History>().record(summary);
+    }
     refresh_cached(world.resource_mut::<Chat>(), session);
 }
 

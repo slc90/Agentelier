@@ -130,7 +130,7 @@ fn sessions(
                 agentelier_bridge_connection::NameSource::Model => "model",
             },
             updated_at: entry.updated_at,
-            waiting: requests.contains(entry.id),
+            waiting: requests.is_active(entry.id),
             naming_operation_id: naming.operation(entry.id),
             unread: unread.contains(entry.id),
         })
@@ -200,7 +200,7 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         project_id: project_id.map(|id| id.to_string()),
         draft_directory,
         read_only: session.is_some(),
-        waiting: session.is_some_and(|s| requests.contains(s.id)),
+        waiting: session.is_some_and(|s| requests.is_active(s.id)),
         assistant: last.map(|(_, assistant)| assistant.to_owned()),
         operation_id: session.and_then(|s| requests.operation(s.id)),
         response_id: session

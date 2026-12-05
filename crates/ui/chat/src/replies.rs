@@ -87,6 +87,10 @@ impl Requests {
         )
     }
 
+    pub(super) fn is_active(&self, id: SessionId) -> bool {
+        self.active.contains_key(&id)
+    }
+
     pub(super) fn contains(&self, id: SessionId) -> bool {
         self.active.contains_key(&id) || self.pending.contains_key(&id)
     }

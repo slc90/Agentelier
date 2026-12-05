@@ -12,7 +12,7 @@ use std::{
     time::SystemTime,
 };
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, PartialEq, Eq)]
 pub struct SessionSummary {
     pub id: SessionId,
     pub project_id: Option<ProjectId>,
