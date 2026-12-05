@@ -188,6 +188,9 @@ impl SessionManager {
             operation_id,
         });
         let (status, discarded) = loop {
+            let usage = context.measure(&batch);
+            tracing::debug!(session = %id, %turn, current_tokens = usage.current,
+                projected_tokens = usage.projected, "已估算普通请求上下文");
             if !batch.is_empty() {
                 let count = batch.len();
                 let messages = batch.iter().map(|user| user.id).collect();

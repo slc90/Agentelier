@@ -8,6 +8,8 @@ edition.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [dependencies]
+base64.workspace = true
+image.workspace = true
 agentelier_agent_codex_oauth = { path = "../codex_oauth" }
 reqwest.workspace = true
 serde = { workspace = true, features = ["rc"] }

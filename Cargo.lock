@@ -117,6 +117,8 @@ name = "agentelier_agent_runtime"
 version = "0.1.0"
 dependencies = [
  "agentelier_agent_codex_oauth",
+ "base64",
+ "image",
  "reqwest",
  "serde",
  "serde_json",

@@ -6,6 +6,9 @@ use crate::{
 use reqwest::Response;
 use serde_json::{Value, json};
 
+pub(crate) const CHAT_INSTRUCTIONS: &str = "";
+pub(crate) const CHAT_TOOLS: &[Value] = &[];
+
 pub(crate) struct Completion {
     pub(crate) items: Vec<Value>,
     pub(crate) end_turn: Option<bool>,
@@ -67,7 +70,7 @@ fn reply_payload(session: &Session, input: &[Value], operation_id: u64) -> Value
         effort = selected.effort, fast = selected.fast, service_tier = tier, input_items = input.len(), "发送会话模型请求");
     json!({
         "model":selected.model, "reasoning":{"effort":selected.effort}, "service_tier":tier,
-        "instructions":"", "input":input, "stream":true, "store":false,
+        "instructions":CHAT_INSTRUCTIONS, "tools":CHAT_TOOLS, "input":input, "stream":true, "store":false,
         "include":["reasoning.encrypted_content"],
     })
 }
