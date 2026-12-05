@@ -49,7 +49,7 @@ const SAVING: &str = "正在保存头像…";
 struct AvatarDirectory(PathBuf);
 
 #[derive(Resource)]
-struct DefaultImage(AssetPath<'static>);
+pub struct DefaultUserAvatar(AssetPath<'static>);
 
 #[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
 pub enum AvatarAccess {
@@ -129,7 +129,7 @@ impl AvatarUi {
 
 #[derive(Clone, Copy)]
 enum Face {
-    Title,
+    Account,
     Popup,
 }
 
@@ -155,7 +155,7 @@ impl Plugin for AvatarPlugin {
     fn build(&self, app: &mut App) {
         editor::install(app);
         app.insert_resource(AvatarDirectory(self.directory.clone()))
-            .insert_resource(DefaultImage(self.default_image.clone()))
+            .insert_resource(DefaultUserAvatar(self.default_image.clone()))
             .init_resource::<AvatarAccess>()
             .init_resource::<AvatarUi>()
             .add_systems(Startup, restore)
@@ -188,7 +188,13 @@ fn current_access(world: &World) -> AvatarAccess {
 }
 
 pub fn title_avatar(path: AssetPath<'static>, size: u32) -> impl Scene {
-    face(Face::Title, size, "TitleAvatarImage", path)
+    face(Face::Account, size, "TitleAvatarImage", path)
+}
+
+impl DefaultUserAvatar {
+    pub fn message_avatar(&self, size: u32) -> impl Scene + use<> {
+        face(Face::Account, size, "ChatUserAvatarImage", self.0.clone())
+    }
 }
 
 fn face(
@@ -279,7 +285,7 @@ pub fn open_popup(world: &mut World) -> bool {
         .query_filtered::<Entity, With<PrimaryWindow>>()
         .single(world)
         .unwrap_or_else(|_| panic!("Avatar popup requires the primary window"));
-    let path = world.resource::<DefaultImage>().0.clone();
+    let path = world.resource::<DefaultUserAvatar>().0.clone();
     let root = world
         .commands()
         .spawn_scene_with_error_handler(popup(parent, path))
@@ -603,7 +609,7 @@ fn sync_faces(
     mut images: Query<(&CustomFace, &mut Visibility, &mut ImageNode)>,
 ) {
     let applied = |face| match face {
-        Face::Title if *access == AvatarAccess::Unavailable => None,
+        Face::Account if *access == AvatarAccess::Unavailable => None,
         _ => ui.applied.as_ref(),
     };
     for (face, mut visibility) in &mut defaults {

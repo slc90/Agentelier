@@ -405,6 +405,7 @@ version = "0.1.0"
 dependencies = [
  "agentelier_bridge_connection",
  "agentelier_ui_assistant_animation",
+ "agentelier_ui_avatar",
  "agentelier_ui_chat_activity",
  "agentelier_ui_chat_session",
  "agentelier_ui_runtime",

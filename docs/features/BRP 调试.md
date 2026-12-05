@@ -43,6 +43,8 @@
 
 在 `chat` 作用域中用 `session.title` 定位底栏的当前会话名称。
 
+打开会话后，用 `session/<会话标识>/message/<消息标识>/avatar` 定位用户消息或助手回复的头像。
+
 在 `chat` 作用域中，`transcript.scroll` 对应聊天滚动区。用 `agentelier/chat_reading_position` 读取布局后的垂直偏移、最大偏移（逻辑像素）及是否跟随底部。
 
 `agentelier/chat_session_context` 接收会话 `id`。它返回固定模型及上下文容量、执行阶段和持久发送限制。只有 Agent 已为当次执行恢复上下文时，`current_tokens` 才返回数值。查询无需切换到该会话。

@@ -4,7 +4,6 @@ use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, Stage};
 use agentelier_ui_sprite_animation::{SpriteAnimation, SpriteAnimationFinished};
 use bevy::{prelude::*, ui::widget::NodeImageMode, window::RequestRedraw};
 
-const AVATAR_SIZE: f32 = 32.0;
 const ANIMATION_SIZE: f32 = 64.0;
 #[derive(Component)]
 pub(super) struct ReplyMotion {
@@ -16,28 +15,13 @@ pub(super) struct ReplyMotion {
 #[derive(Component)]
 pub(super) struct CompactionScatter;
 
-#[derive(SceneComponent, Clone, Default)]
-#[scene(AvatarProps)]
-struct AgentelierAvatar;
-
-#[derive(Clone, Default)]
-struct AvatarProps {
-    image: Handle<Image>,
-}
-
-impl AgentelierAvatar {
-    fn scene(props: AvatarProps) -> impl Scene {
-        bsn! {
-            Name("ChatAssistantAvatar") Pickable::IGNORE
-            Node { width: px(AVATAR_SIZE), height: px(AVATAR_SIZE), flex_shrink: 0.0,
-                border_radius: BorderRadius::all(percent(50)) }
-            template(move |_| Ok(ImageNode { image: props.image.clone(), image_mode: NodeImageMode::Stretch, ..default() }))
-        }
+pub(super) fn avatar(image: Handle<Image>, size: u32) -> impl Scene {
+    let size = px(size as f32);
+    bsn! {
+        Name("ChatAssistantAvatar") Pickable::IGNORE
+        Node { width: size, height: size, flex_shrink: 0.0, border_radius: BorderRadius::all(percent(50)) }
+        ImageNode { image: {image.clone()}, image_mode: NodeImageMode::Stretch }
     }
-}
-
-pub(super) fn avatar(image: Handle<Image>) -> impl Scene {
-    bsn! { @AgentelierAvatar { @image: image } }
 }
 
 pub(super) fn motion(stage: Stage, target: MotionTarget) -> impl Scene {

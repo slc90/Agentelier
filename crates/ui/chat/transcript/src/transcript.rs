@@ -3,6 +3,7 @@ use agentelier_bridge_connection::{
     HistoryMessage, MessageId, ReplyStatus, ResponseResult, SessionId, TurnId,
 };
 use agentelier_ui_assistant_animation::AssistantAssets;
+use agentelier_ui_avatar::DefaultUserAvatar;
 use agentelier_ui_chat_activity::ChatActivity;
 use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, ReplyTarget, Stage};
 use agentelier_ui_chat_session::Chat;
@@ -27,7 +28,6 @@ struct Entry<'a> {
     key: EntryKey,
     turn: Option<TurnId>,
     text: &'a str,
-    user: bool,
     live: Option<LiveReply>,
     motion: Option<Stage>,
 }
@@ -38,7 +38,8 @@ pub(super) struct LiveReply {
     response: MessageId,
 }
 
-const REPLY_BODY: usize = 1;
+const MESSAGE_AVATAR_SIZE: u32 = 48;
+const MESSAGE_BODY: usize = 1;
 const REPLY_MOTION: usize = 2;
 const COMPACTION_MOTION: usize = 1;
 
@@ -57,7 +58,7 @@ pub(super) fn show_progress(
             .filter(|text| !text.is_empty())
         {
             let (mut text, mut node) = texts
-                .get_mut(children[REPLY_BODY])
+                .get_mut(children[MESSAGE_BODY])
                 .unwrap_or_else(|reason| panic!("Missing streaming reply text: {reason}"));
             set_body(&mut text, &mut node, assistant);
             let mut motion = motions
@@ -90,6 +91,7 @@ pub(super) fn render(
     mut texts: Query<(&mut Text, &mut Node)>,
     mut motions: Query<&mut ReplyMotion>,
     assets: Res<AssistantAssets>,
+    user_avatar: Res<DefaultUserAvatar>,
     mut commands: Commands,
 ) {
     for (root, mut marker, children) in &mut roots {
@@ -120,8 +122,8 @@ pub(super) fn render(
                     let children = children.unwrap_or_else(|| panic!("Transcript row has no body"));
                     let (body, motion_index) = match entry.key {
                         EntryKey::Compaction(_) => (0, COMPACTION_MOTION),
-                        _ if entry.motion.is_some() => (REPLY_BODY, REPLY_MOTION),
-                        _ => (0, 0),
+                        EntryKey::Message(..) => (MESSAGE_BODY, REPLY_MOTION),
+                        EntryKey::Notice(..) => (0, 0),
                     };
                     let (mut text, mut node) = texts
                         .get_mut(children[body])
@@ -149,8 +151,15 @@ pub(super) fn render(
                             .spawn_scene_with_error_handler(compaction_bubble(
                                 entry.text, stage, target,
                             )),
-                        (_, None) => {
-                            commands.spawn_scene_with_error_handler(bubble(entry.text, entry.user))
+                        (EntryKey::Message(session, message), None) => commands
+                            .spawn_scene_with_error_handler(user_bubble(
+                                entry.text,
+                                session,
+                                message,
+                                &user_avatar,
+                            )),
+                        (EntryKey::Notice(..), None) => {
+                            commands.spawn_scene_with_error_handler(notice_bubble(entry.text))
                         }
                         _ => unreachable!("Unexpected transcript motion target"),
                     };
@@ -219,7 +228,6 @@ fn project<'a>(
                 key: EntryKey::Notice(session.id, turn.id),
                 turn: Some(turn.id),
                 text,
-                user: false,
                 live: None,
                 motion: None,
             });
@@ -229,7 +237,6 @@ fn project<'a>(
                 key: EntryKey::Message(session.id, response),
                 turn: Some(turn.id),
                 text: assistant,
-                user: false,
                 live: Some(LiveReply {
                     session: session.id,
                     response,
@@ -254,7 +261,6 @@ fn project<'a>(
                             key: EntryKey::Message(session.id, reply.id),
                             turn: Some(turn.id),
                             text: &reply.text,
-                            user: false,
                             live: None,
                             motion: Some(stage),
                         });
@@ -291,7 +297,6 @@ fn project<'a>(
                 key: EntryKey::Compaction(target),
                 turn: Some(target.turn),
                 text: "正在压缩上下文…",
-                user: false,
                 live: None,
                 motion: Some(activity.stage),
             },
@@ -309,7 +314,6 @@ fn user_entry(
         key: EntryKey::Message(id, user.id),
         turn,
         text: &user.text,
-        user: true,
         live: None,
         motion: None,
     }
@@ -344,7 +348,7 @@ fn reply_bubble(
             border_radius: BorderRadius::all(px(8)) }
         BackgroundColor(Color::srgb_u8(43, 43, 43))
         Children [
-            @assistant::avatar(avatar)--
+            @assistant::avatar(avatar, MESSAGE_AVATAR_SIZE) @avatar_address(target.session, target.response)--
             Text({message.clone()}) WidgetryText Node { display, max_width: percent(100) }
             TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }--
             @assistant::motion(stage, MotionTarget::Reply(target))
@@ -367,21 +371,43 @@ fn compaction_bubble(message: &str, stage: Stage, target: CompactionTarget) -> i
     }
 }
 
-fn bubble(message: &str, user: bool) -> impl Scene {
-    let message = message.to_owned();
-    let side = if user {
-        AlignSelf::End
-    } else {
-        AlignSelf::Start
-    };
-    let color = if user {
-        Color::srgb_u8(65, 65, 65)
-    } else {
-        Color::srgb_u8(43, 43, 43)
-    };
+fn user_bubble(
+    text: &str,
+    session: SessionId,
+    message: MessageId,
+    avatar: &DefaultUserAvatar,
+) -> impl Scene + use<> {
+    let text = text.to_owned();
+    let avatar = avatar.message_avatar(MESSAGE_AVATAR_SIZE);
     bsn! {
-        Node { max_width: percent(85), align_self: side, padding: UiRect::axes(px(12),px(8)), border_radius: BorderRadius::all(px(8)) }
-        BackgroundColor(color)
+        Node { width: percent(85), align_self: AlignSelf::End,
+            flex_direction: FlexDirection::Column, align_items: AlignItems::End, row_gap: px(5) }
+        Children [
+            @avatar @avatar_address(session, message)--
+            Text({text.clone()}) WidgetryText
+            TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
+            Node { max_width: percent(100), padding: UiRect::axes(px(12), px(8)), border_radius: BorderRadius::all(px(8)) }
+            BackgroundColor(Color::srgb_u8(65, 65, 65))
+        ]
+    }
+}
+
+fn notice_bubble(message: &str) -> impl Scene {
+    let message = message.to_owned();
+    bsn! {
+        Node { max_width: percent(85), align_self: AlignSelf::Start, padding: UiRect::axes(px(12),px(8)), border_radius: BorderRadius::all(px(8)) }
+        BackgroundColor(Color::srgb_u8(43, 43, 43))
         Children [ Text({message.clone()}) WidgetryText TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter } ]
     }
+}
+
+fn avatar_address(_session: SessionId, _message: MessageId) -> impl Scene {
+    #[cfg(feature = "brp")]
+    return bsn! {
+        template(move |_| Ok(agentelier_ui_runtime::brp::BrpEntity::new(
+            "chat", format!("session/{_session}/message/{_message}/avatar"),
+        )))
+    };
+    #[cfg(not(feature = "brp"))]
+    bsn! {}
 }

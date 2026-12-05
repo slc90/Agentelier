@@ -3,4 +3,6 @@ compile_error!("This application supports Windows x64 only");
 
 mod avatar;
 
-pub use avatar::{AvatarAccess, AvatarPlugin, avatar_access_from, open_popup, title_avatar};
+pub use avatar::{
+    AvatarAccess, AvatarPlugin, DefaultUserAvatar, avatar_access_from, open_popup, title_avatar,
+};

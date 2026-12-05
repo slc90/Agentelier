@@ -12,6 +12,7 @@ brp = ["agentelier_ui_runtime/brp", "dep:schemars", "dep:serde"]
 
 [dependencies]
 agentelier_ui_assistant_animation = { path = "../../assistant_animation" }
+agentelier_ui_avatar = { path = "../../avatar" }
 agentelier_ui_sprite_animation = { path = "../../sprite_animation" }
 agentelier_bridge_connection = { path = "../../../bridge/connection" }
 agentelier_ui_chat_activity = { path = "../activity" }
