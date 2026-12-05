@@ -9,7 +9,9 @@ use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, ReplyTarget, S
 use agentelier_ui_chat_session::Chat;
 use bevy::prelude::*;
 use bevy_widgetry::{
-    scene::WidgetrySceneCommandsExt, scroll_area::WidgetryScrollArea, text::WidgetryText,
+    scene::WidgetrySceneCommandsExt,
+    scroll_area::WidgetryScrollArea,
+    text::{WidgetryText, WidgetryTextColorOverrides, WidgetryTextStateColorOverrides},
 };
 
 #[derive(Component, Default)]
@@ -24,12 +26,28 @@ pub(super) enum EntryKey {
     Compaction(CompactionTarget),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Speaker {
+    User,
+    Assistant,
+}
+
 struct Entry<'a> {
     key: EntryKey,
     turn: Option<TurnId>,
     text: &'a str,
     live: Option<LiveReply>,
     motion: Option<Stage>,
+}
+
+impl Entry<'_> {
+    fn speaker(&self) -> Option<Speaker> {
+        match (self.key, self.motion) {
+            (EntryKey::Message(..), None) => Some(Speaker::User),
+            (EntryKey::Message(..), Some(_)) => Some(Speaker::Assistant),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Component)]
@@ -39,6 +57,10 @@ pub(super) struct LiveReply {
 }
 
 const MESSAGE_AVATAR_SIZE: u32 = 48;
+const SPEAKER_CHANGE_MARGIN: f32 = 8.0;
+const USER_BUBBLE: Color = Color::srgb_u8(0xCB, 0xE5, 0xFA);
+const ASSISTANT_BUBBLE: Color = Color::srgb_u8(0xD8, 0xEB, 0xDF);
+const MESSAGE_TEXT: Color = Color::srgb_u8(0x24, 0x24, 0x24);
 const MESSAGE_BODY: usize = 1;
 const REPLY_MOTION: usize = 2;
 const COMPACTION_MOTION: usize = 1;
@@ -87,8 +109,8 @@ pub(super) fn render(
     chat: Res<Chat>,
     requests: Res<ChatActivity>,
     mut roots: Query<(Entity, &mut Transcript, Option<&Children>)>,
-    rows: Query<(&EntryKey, Option<&Children>), Without<Transcript>>,
-    mut texts: Query<(&mut Text, &mut Node)>,
+    mut rows: Query<(&EntryKey, Option<&Children>, &mut Node)>,
+    mut texts: Query<(&mut Text, &mut Node), Without<EntryKey>>,
     mut motions: Query<&mut ReplyMotion>,
     assets: Res<AssistantAssets>,
     user_avatar: Res<DefaultUserAvatar>,
@@ -106,19 +128,33 @@ pub(super) fn render(
             .into_iter()
             .flatten()
             .map(|child| {
-                let (key, _) = rows
+                let (key, _, _) = rows
                     .get(*child)
                     .unwrap_or_else(|reason| panic!("Missing transcript row: {reason}"));
                 (*key, *child)
             })
             .collect();
         let mut ordered = Vec::with_capacity(entries.len());
+        let mut previous_speaker = None;
         for entry in entries {
+            let switches_speaker = entry.speaker().is_some_and(|speaker| {
+                previous_speaker
+                    .replace(speaker)
+                    .is_some_and(|previous| previous != speaker)
+            });
+            let top_margin = if switches_speaker {
+                px(SPEAKER_CHANGE_MARGIN)
+            } else {
+                px(0)
+            };
             let entity = match previous.remove(&entry.key) {
                 Some(entity) => {
-                    let (_, children) = rows
-                        .get(entity)
+                    let (_, children, mut row) = rows
+                        .get_mut(entity)
                         .unwrap_or_else(|reason| panic!("Missing transcript row: {reason}"));
+                    row.reborrow()
+                        .map_unchanged(|node| &mut node.margin.top)
+                        .set_if_neq(top_margin);
                     let children = children.unwrap_or_else(|| panic!("Transcript row has no body"));
                     let (body, motion_index) = match entry.key {
                         EntryKey::Compaction(_) => (0, COMPACTION_MOTION),
@@ -146,6 +182,7 @@ pub(super) fn render(
                                 stage,
                                 ReplyTarget { session, response },
                                 assets.avatar(),
+                                top_margin,
                             )),
                         (EntryKey::Compaction(target), Some(stage)) => commands
                             .spawn_scene_with_error_handler(compaction_bubble(
@@ -157,6 +194,7 @@ pub(super) fn render(
                                 session,
                                 message,
                                 &user_avatar,
+                                top_margin,
                             )),
                         (EntryKey::Notice(..), None) => {
                             commands.spawn_scene_with_error_handler(notice_bubble(entry.text))
@@ -339,18 +377,14 @@ fn reply_bubble(
     stage: Stage,
     target: ReplyTarget,
     avatar: Handle<Image>,
+    top_margin: Val,
 ) -> impl Scene {
-    let display = body_display(message);
-    let message = message.to_owned();
+    let body = message_body(message, ASSISTANT_BUBBLE);
     bsn! {
-        Node { max_width: percent(85), align_self: AlignSelf::Start, padding: UiRect::axes(px(12),px(8)),
-            flex_direction: FlexDirection::Column, align_items: AlignItems::Start, row_gap: px(5),
-            border_radius: BorderRadius::all(px(8)) }
-        BackgroundColor(Color::srgb_u8(43, 43, 43))
+        @message_row(Speaker::Assistant, top_margin)
         Children [
             @assistant::avatar(avatar, MESSAGE_AVATAR_SIZE) @avatar_address(target.session, target.response)--
-            Text({message.clone()}) WidgetryText Node { display, max_width: percent(100) }
-            TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }--
+            @body--
             @assistant::motion(stage, MotionTarget::Reply(target))
         ]
     }
@@ -376,19 +410,45 @@ fn user_bubble(
     session: SessionId,
     message: MessageId,
     avatar: &DefaultUserAvatar,
+    top_margin: Val,
 ) -> impl Scene + use<> {
-    let text = text.to_owned();
+    let body = message_body(text, USER_BUBBLE);
     let avatar = avatar.message_avatar(MESSAGE_AVATAR_SIZE);
     bsn! {
-        Node { width: percent(85), align_self: AlignSelf::End,
-            flex_direction: FlexDirection::Column, align_items: AlignItems::End, row_gap: px(5) }
+        @message_row(Speaker::User, top_margin)
         Children [
             @avatar @avatar_address(session, message)--
-            Text({text.clone()}) WidgetryText
-            TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
-            Node { max_width: percent(100), padding: UiRect::axes(px(12), px(8)), border_radius: BorderRadius::all(px(8)) }
-            BackgroundColor(Color::srgb_u8(65, 65, 65))
+            @body
         ]
+    }
+}
+
+fn message_row(speaker: Speaker, top_margin: Val) -> impl Scene {
+    let (align_self, align_items) = match speaker {
+        Speaker::User => (AlignSelf::End, AlignItems::End),
+        Speaker::Assistant => (AlignSelf::Start, AlignItems::Start),
+    };
+    bsn! {
+        Node { width: percent(85), align_self, align_items, flex_direction: FlexDirection::Column,
+            row_gap: px(5), margin: {UiRect::top(top_margin)} }
+    }
+}
+
+fn message_body(message: &str, background: Color) -> impl Scene + use<> {
+    let display = body_display(message);
+    let message = message.to_owned();
+    let colors = WidgetryTextColorOverrides {
+        normal: WidgetryTextStateColorOverrides {
+            foreground: Some(MESSAGE_TEXT),
+        },
+        ..default()
+    };
+    bsn! {
+        Text({message.clone()}) @WidgetryText { @colors: colors }
+        TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
+        Node { display, max_width: percent(100), padding: UiRect::axes(px(12), px(8)),
+            border_radius: BorderRadius::all(px(8)) }
+        BackgroundColor(background)
     }
 }
 
