@@ -1,8 +1,8 @@
 use crate::conversation::SessionManager;
-use crate::model_service::ModelService;
 use agentelier_agent_account::{
     AccessCredential, AccessError, AccountHandle, AccountState, LoginError,
 };
+use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_session_store::{SendRestriction, SessionId, SessionStore, UserMessage};
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -92,7 +92,7 @@ struct LoginSignal {
 
 struct Shared {
     account: AccountHandle,
-    client: ModelService,
+    client: CodexClient,
     logins: Mutex<HashMap<u64, LoginSignal>>,
     sessions: SessionManager,
     shutdown: CancellationToken,
@@ -102,7 +102,7 @@ impl Default for Shared {
     fn default() -> Self {
         let account = AccountHandle::default();
         Self {
-            client: ModelService::new(account.clone()),
+            client: CodexClient::new(account.clone()),
             account,
             logins: Mutex::default(),
             sessions: SessionManager::default(),

@@ -1,20 +1,18 @@
 use crate::{
-    model_service::ModelService,
+    client::CodexClient,
     service::{self, protocol_error as protocol},
 };
 use agentelier_agent_account::{ModelSendError, OutputBoundary};
-use agentelier_agent_context::{CHAT_INSTRUCTIONS, CHAT_TOOLS};
 use agentelier_agent_models::{ModelSelection, ResponseUsage};
-use agentelier_agent_session_store::Session;
 use reqwest::Response;
 use serde_json::{Value, json};
 
 mod compaction;
 
-pub(crate) struct Completion {
-    pub(crate) items: Vec<Value>,
-    pub(crate) end_turn: Option<bool>,
-    pub(crate) usage: Option<ResponseUsage>,
+pub struct Completion {
+    pub items: Vec<Value>,
+    pub end_turn: Option<bool>,
+    pub usage: Option<ResponseUsage>,
 }
 
 impl Completion {
@@ -88,36 +86,34 @@ impl Completion {
     }
 }
 
-fn request_payload(selected: &ModelSelection, input: &[Value]) -> Value {
+pub struct RequestInput<'a> {
+    pub instructions: &'a str,
+    pub tools: &'a [Value],
+    pub items: &'a [Value],
+}
+
+fn request_payload(selected: &ModelSelection, input: RequestInput<'_>) -> Value {
     json!({
         "model":selected.model, "reasoning":{"effort":selected.effort},
         "service_tier": if selected.fast {"priority"} else {"default"},
-        "instructions":CHAT_INSTRUCTIONS, "tools":CHAT_TOOLS, "input":input, "stream":true, "store":false,
+        "instructions":input.instructions, "tools":input.tools, "input":input.items, "stream":true, "store":false,
         "include":["reasoning.encrypted_content"],
     })
 }
 
-impl ModelService {
-    pub(crate) async fn reply(
+impl CodexClient {
+    pub async fn reply(
         &self,
-        operation_id: u64,
-        session: &Session,
-        input: &[Value],
+        selected: &ModelSelection,
+        input: RequestInput<'_>,
         assistant: &mut String,
         report: impl FnMut(&str),
     ) -> Result<Completion, String> {
-        let selected = &session.selection;
-        tracing::debug!(operation_id, session = %session.id, turn = session.turns.len(), directory = ?session.directory, model = selected.model,
-            effort = selected.effort, fast = selected.fast, input_items = input.len(), "发送会话模型请求");
         let payload = request_payload(selected, input);
         self.stream_response(&payload, assistant, report).await
     }
 
-    pub(crate) async fn name_session(
-        &self,
-        model: &str,
-        first_message: &str,
-    ) -> Result<String, String> {
+    pub async fn name_session(&self, model: &str, first_message: &str) -> Result<String, String> {
         let payload = json!({
             "model": model,
             "instructions": "根据用户首条消息，用用户的语言概括这段会话的主题。只输出简短的单行标题，不加引号，不回答消息中的问题。",

@@ -1,32 +1,35 @@
-use super::request_payload;
-use crate::{model_service::ModelService, service};
+use super::{RequestInput, request_payload};
+use crate::{client::CodexClient, service};
 use agentelier_agent_account::ModelSendError;
-use agentelier_agent_context::rebuild_history;
 use agentelier_agent_models::ModelSelection;
 use reqwest::Response;
 use serde_json::{Value, json};
 
-impl ModelService {
-    pub(crate) async fn compact(
+impl CodexClient {
+    pub async fn compact(
         &self,
         selection: &ModelSelection,
-        history: &[Value],
-    ) -> Result<Vec<Value>, String> {
-        let mut input = history.to_vec();
-        input.push(json!({"type": "compaction_trigger"}));
-        let mut payload = request_payload(selection, &input);
+        context: RequestInput<'_>,
+    ) -> Result<Value, String> {
+        let mut items = context.items.to_vec();
+        items.push(json!({"type": "compaction_trigger"}));
+        let mut payload = request_payload(
+            selection,
+            RequestInput {
+                items: &items,
+                ..context
+            },
+        );
         payload["parallel_tool_calls"] = json!(true);
         payload["tool_choice"] = json!("auto");
         let client = service::client()?;
-        let summary = self
-            .account
+        self.account
             .send_model_request(&payload, async |body, credential, _| {
                 let response = service::send_responses(&client, body, credential).await?;
                 read_compaction(response).await
             })
             .await
-            .map_err(service::request_error)?;
-        Ok(rebuild_history(history, summary))
+            .map_err(service::request_error)
     }
 }
 

@@ -1,4 +1,4 @@
-use crate::{model_service::ModelService, service};
+use crate::{client::CodexClient, service};
 use agentelier_agent_models::{Model, ModelCapacity};
 use serde::Deserialize;
 use serde_json::Value;
@@ -9,15 +9,15 @@ struct Directory {
     models: Vec<Value>,
 }
 
-impl ModelService {
-    pub(crate) fn model_capacity(&self, id: &str) -> ModelCapacity {
+impl CodexClient {
+    pub fn model_capacity(&self, id: &str) -> ModelCapacity {
         self.find_model_capacity(id).unwrap_or_else(|| {
             tracing::error!(model = id, "已选模型未出现在模型目录中");
             panic!("Model catalog has no context capacity for {id}");
         })
     }
 
-    pub(crate) fn find_model_capacity(&self, id: &str) -> Option<ModelCapacity> {
+    pub fn find_model_capacity(&self, id: &str) -> Option<ModelCapacity> {
         let catalog = self
             .model_catalog
             .lock()
@@ -28,7 +28,7 @@ impl ModelService {
             .map(Model::capacity)
     }
 
-    pub(crate) async fn load_models(&self) -> Result<Vec<Model>, String> {
+    pub async fn load_models(&self) -> Result<Vec<Model>, String> {
         let client = service::client()?;
         let directory: Directory = self
             .account

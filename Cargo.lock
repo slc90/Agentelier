@@ -105,6 +105,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_agent_codex_client"
+version = "0.1.0"
+dependencies = [
+ "agentelier_agent_account",
+ "agentelier_agent_models",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tracing",
+]
+
+[[package]]
 name = "agentelier_agent_codex_oauth"
 version = "0.1.0"
 dependencies = [
@@ -169,16 +181,13 @@ name = "agentelier_agent_runtime"
 version = "0.1.0"
 dependencies = [
  "agentelier_agent_account",
+ "agentelier_agent_codex_client",
  "agentelier_agent_context",
  "agentelier_agent_models",
  "agentelier_agent_session_store",
- "reqwest",
- "serde",
- "serde_json",
  "tokio",
  "tokio-util",
  "tracing",
- "uuid",
 ]
 
 [[package]]

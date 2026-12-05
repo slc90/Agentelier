@@ -1,5 +1,8 @@
-use crate::{model_service::ModelService, worker::SubmitError};
-use agentelier_agent_context::{ContextUsage, EffectiveContext};
+use crate::worker::SubmitError;
+use agentelier_agent_codex_client::{CodexClient, RequestInput};
+use agentelier_agent_context::{
+    CHAT_INSTRUCTIONS, CHAT_TOOLS, ContextUsage, EffectiveContext, rebuild_history,
+};
 use agentelier_agent_models::ModelCapacity;
 use agentelier_agent_session_store::{
     self as sessions, MessageId, Reply, ReplyStatus, ResponseResult, SendRestriction, Session,
@@ -266,7 +269,7 @@ impl SessionManager {
 
     pub(crate) async fn run(
         &self,
-        client: &ModelService,
+        client: &CodexClient,
         store: &SessionStore,
         target: SessionTarget,
         shutdown: &CancellationToken,
@@ -328,10 +331,10 @@ impl SessionManager {
                         self.sessions().remove(&id);
                         return;
                     }
-                    result = client.compact(&session.selection, context.items()) => result,
+                    result = client.compact(&session.selection, request_input(&context)) => result,
                 };
-                let items = match result {
-                    Ok(items) => items,
+                let summary = match result {
+                    Ok(summary) => summary,
                     Err(error) => {
                         tracing::error!(session = %id, %turn, %compaction, %error,
                             before_tokens = before, "会话上下文压缩失败");
@@ -346,7 +349,8 @@ impl SessionManager {
                         break self.end(id, ReplyStatus::Failed(reason));
                     }
                 };
-                let replacement = EffectiveContext::from_items(items);
+                let replacement =
+                    EffectiveContext::from_items(rebuild_history(context.items(), summary));
                 let after = replacement.measure([]).current;
                 let restriction =
                     (after >= capacity.auto_compact).then_some(SendRestriction::ContextAtCapacity);
@@ -414,6 +418,7 @@ impl SessionManager {
                 response,
             });
             let mut text = String::new();
+            let selected = &session.selection;
             let completion = tokio::select! {
                 biased;
                 () = shutdown.cancelled() => {
@@ -421,9 +426,14 @@ impl SessionManager {
                     return;
                 }
                 () = stop.cancelled() => Err(ResponseResult::Stopped),
-                result = client.reply(operation_id, &session, context.items(), &mut text, |assistant| {
-                    deliver(ChatEvent::Progress { session: id, response, assistant: assistant.to_owned() });
-                }) => result.map_err(ResponseResult::Failed),
+                result = async {
+                    tracing::debug!(operation_id, session = %id, turn = session.turns.len(), directory = ?session.directory,
+                        model = selected.model, effort = selected.effort, fast = selected.fast, input_items = context.items().len(),
+                        "发送会话模型请求");
+                    client.reply(selected, request_input(&context), &mut text, |assistant| {
+                        deliver(ChatEvent::Progress { session: id, response, assistant: assistant.to_owned() });
+                    }).await
+                } => result.map_err(ResponseResult::Failed),
             };
             let (result, status, end_turn, usage) = match completion {
                 Ok(completion) => (
@@ -472,5 +482,13 @@ impl SessionManager {
             status,
             discarded,
         });
+    }
+}
+
+fn request_input(context: &EffectiveContext) -> RequestInput<'_> {
+    RequestInput {
+        instructions: CHAT_INSTRUCTIONS,
+        tools: CHAT_TOOLS,
+        items: context.items(),
     }
 }
