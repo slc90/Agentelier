@@ -7,7 +7,11 @@ edition.workspace = true
 [lib]
 crate-type = ["rlib", "dylib"]
 
+[features]
+dev = ["agentelier_agent_records/dev"]
+
 [dependencies]
+agentelier_agent_records = { path = "../records" }
 agentelier_agent_models = { path = "../models" }
 base64.workspace = true
 image.workspace = true

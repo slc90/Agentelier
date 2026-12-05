@@ -31,6 +31,7 @@ members = [
   "crates/bridge/delivery",
   "crates/agent/codex_oauth",
   "crates/agent/models",
+  "crates/agent/records",
   "crates/agent/runtime",
 ]
 

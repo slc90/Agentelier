@@ -9,6 +9,7 @@ crate-type = ["rlib", "dylib"]
 
 [features]
 dev = [
+  "agentelier_agent_runtime/dev",
   "agentelier_agent_models/dev",
   "agentelier_agent_codex_oauth/dev",
   "agentelier_bridge_delivery/dev",

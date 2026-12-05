@@ -123,11 +123,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_agent_records"
+version = "0.1.0"
+dependencies = [
+ "agentelier_dev_dependencies",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "agentelier_agent_runtime"
 version = "0.1.0"
 dependencies = [
  "agentelier_agent_codex_oauth",
  "agentelier_agent_models",
+ "agentelier_agent_records",
  "base64",
  "image",
  "reqwest",

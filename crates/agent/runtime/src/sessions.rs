@@ -1,8 +1,6 @@
-use crate::{
-    projects::ProjectId,
-    record_files::{now, read_record, temporary_record},
-};
+use crate::projects::ProjectId;
 use agentelier_agent_models::{ModelSelection, ResponseUsage};
+use agentelier_agent_records::{now, read_record, temporary_record};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::hash_map::Entry as HashEntry,

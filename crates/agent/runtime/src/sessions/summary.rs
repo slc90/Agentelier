@@ -1,5 +1,6 @@
 use super::{NameSource, Session, SessionId, SessionName, SessionStore};
-use crate::{projects::ProjectId, record_files::temporary_record};
+use crate::projects::ProjectId;
+use agentelier_agent_records::temporary_record;
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Reverse,

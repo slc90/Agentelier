@@ -1,8 +1,6 @@
 use super::{SendRestriction, Session, SessionId, SessionStore, expect_execution};
-use crate::{
-    context::EffectiveContext,
-    record_files::{read_record, temporary_write},
-};
+use crate::context::EffectiveContext;
+use agentelier_agent_records::{read_record, temporary_write};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
