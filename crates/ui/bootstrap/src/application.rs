@@ -114,7 +114,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         .insert_resource(loaded.file)
         .add_plugins((
             ShellPlugin,
-            agentelier_ui_shell::sprite_animation::SpriteAnimationPlugin,
+            agentelier_ui_sprite_animation::SpriteAnimationPlugin,
             WidgetryWindowPlugin,
             AgentHostPlugin,
             LoginUiPlugin::new(&executable),

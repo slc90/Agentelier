@@ -10,6 +10,7 @@
   - `ui/shell` 提供主题、主窗口外壳和工作区布局。
   - `ui/login` 管理登录入口和登录流程，
   - `ui/settings` 管理设置窗口和设置交互。
+  - `ui/sprite_animation` 提供正文的精灵帧播放、结束事件和侧栏复用的节点可见性查询。
   - `ui/model_controls` 为设置窗口与聊天区提供同一组模型、推理强度和 Fast 控件。
   - `ui/chat/activity` 按会话管理待接纳消息、回复进度、终态动作和未读。
   - `ui/chat/session` 管理项目和会话目录、选中会话、快照缓存与草稿和阅读位置恢复。

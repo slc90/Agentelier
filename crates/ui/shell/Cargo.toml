@@ -8,14 +8,13 @@ edition.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [features]
-brp = ["agentelier_ui_runtime/brp", "dep:schemars", "dep:serde"]
+brp = ["agentelier_ui_runtime/brp"]
 
 [dependencies]
+agentelier_ui_sprite_animation = { path = "../sprite_animation" }
 agentelier_ui_runtime = { path = "../runtime" }
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = ["button"] }
-schemars = { workspace = true, optional = true }
-serde = { workspace = true, optional = true }
 
 [lints]
 workspace = true

@@ -36,7 +36,7 @@ type MotionQuery<'world, 'state> = Query<
     (
         Entity,
         &'static crate::assistant::ReplyMotion,
-        &'static agentelier_ui_shell::sprite_animation::SpriteAnimation,
+        &'static agentelier_ui_sprite_animation::SpriteAnimation,
         &'static Node,
     ),
 >;
@@ -79,7 +79,7 @@ fn compaction_motion(
     motions: MotionQuery,
     children: Query<&Children>,
     scatter: Query<
-        &agentelier_ui_shell::sprite_animation::SpriteAnimation,
+        &agentelier_ui_sprite_animation::SpriteAnimation,
         With<crate::assistant::CompactionScatter>,
     >,
 ) -> Result<Vec<CompactionMotionView>, BrpError> {
@@ -106,7 +106,7 @@ fn compaction_motion(
                     .ok()
                     .and_then(|children| children.first())
                     .and_then(|layer| scatter.get(*layer).ok())
-                    .and_then(agentelier_ui_shell::sprite_animation::SpriteAnimation::frame),
+                    .and_then(agentelier_ui_sprite_animation::SpriteAnimation::frame),
             })
         })
         .collect())

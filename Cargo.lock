@@ -210,6 +210,7 @@ dependencies = [
  "agentelier_ui_runtime",
  "agentelier_ui_settings",
  "agentelier_ui_shell",
+ "agentelier_ui_sprite_animation",
  "bevy",
  "bevy_brp_runtime",
  "bevy_widgetry",
@@ -269,6 +270,7 @@ dependencies = [
  "agentelier_ui_chat_session",
  "agentelier_ui_runtime",
  "agentelier_ui_shell",
+ "agentelier_ui_sprite_animation",
  "bevy",
  "bevy_widgetry",
  "schemars",
@@ -393,6 +395,7 @@ dependencies = [
  "agentelier_ui_navigation_sidebar",
  "agentelier_ui_runtime",
  "agentelier_ui_shell",
+ "agentelier_ui_sprite_animation",
  "bevy",
  "bevy_widgetry",
 ]
@@ -449,8 +452,17 @@ name = "agentelier_ui_shell"
 version = "0.1.0"
 dependencies = [
  "agentelier_ui_runtime",
+ "agentelier_ui_sprite_animation",
  "bevy",
  "bevy_widgetry",
+]
+
+[[package]]
+name = "agentelier_ui_sprite_animation"
+version = "0.1.0"
+dependencies = [
+ "agentelier_ui_runtime",
+ "bevy",
  "schemars",
  "serde",
 ]

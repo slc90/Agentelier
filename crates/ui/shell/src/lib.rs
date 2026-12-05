@@ -6,7 +6,6 @@ mod background;
 mod circle_button;
 pub mod flat_button;
 mod main_window;
-pub mod sprite_animation;
 mod theme;
 mod workspace;
 

@@ -1,9 +1,7 @@
 use agentelier_ui_chat_activity::ChatActivity;
 use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, Stage};
-use agentelier_ui_shell::{
-    AssistantAction as Motion, AssistantAssets,
-    sprite_animation::{SpriteAnimation, SpriteAnimationFinished},
-};
+use agentelier_ui_shell::{AssistantAction as Motion, AssistantAssets};
+use agentelier_ui_sprite_animation::{SpriteAnimation, SpriteAnimationFinished};
 use bevy::{prelude::*, ui::widget::NodeImageMode, window::RequestRedraw};
 use std::sync::Arc;
 

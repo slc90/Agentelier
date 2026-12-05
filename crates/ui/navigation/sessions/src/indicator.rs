@@ -1,6 +1,6 @@
 use agentelier_bridge_connection::SessionId;
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
-use agentelier_ui_shell::sprite_animation::{AnimationNodes, animation_visible};
+use agentelier_ui_sprite_animation::{AnimationNodes, animation_visible};
 use bevy::{prelude::*, window::RequestRedraw};
 
 #[derive(Clone, Copy, Component)]

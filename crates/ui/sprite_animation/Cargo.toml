@@ -1,0 +1,20 @@
+[package]
+name = "agentelier_ui_sprite_animation"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[features]
+brp = ["agentelier_ui_runtime/brp", "dep:schemars", "dep:serde"]
+
+[dependencies]
+agentelier_ui_runtime = { path = "../runtime", optional = true }
+bevy.workspace = true
+schemars = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+
+[lints]
+workspace = true

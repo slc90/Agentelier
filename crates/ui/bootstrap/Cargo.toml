@@ -24,6 +24,7 @@ brp = [
   "agentelier_ui_runtime/brp",
   "agentelier_ui_settings/brp",
   "agentelier_ui_shell/brp",
+  "agentelier_ui_sprite_animation/brp",
   "dep:bevy_brp_runtime",
 ]
 dev = [
@@ -35,6 +36,7 @@ dev = [
 ]
 
 [dependencies]
+agentelier_ui_sprite_animation = { path = "../sprite_animation" }
 agentelier_ui_navigation_project_directory = { path = "../navigation/project_directory" }
 agentelier_ui_navigation_delete_confirmation = { path = "../navigation/delete_confirmation" }
 agentelier_ui_navigation_naming = { path = "../navigation/naming" }

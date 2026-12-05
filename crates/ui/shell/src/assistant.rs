@@ -1,4 +1,4 @@
-use crate::sprite_animation::SpriteClip;
+use agentelier_ui_sprite_animation::SpriteClip;
 use bevy::prelude::*;
 use std::{collections::HashMap, sync::Arc};
 

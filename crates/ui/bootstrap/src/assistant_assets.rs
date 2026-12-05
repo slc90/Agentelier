@@ -3,10 +3,8 @@ use agentelier_ui_assets::{
     assistant_compaction_atlas, assistant_compaction_motion, assistant_failure_atlas,
     assistant_failure_motion, assistant_reply_atlas, assistant_reply_motion,
 };
-use agentelier_ui_shell::{
-    AssistantAction, AssistantAssets,
-    sprite_animation::{Playback, SpriteClip},
-};
+use agentelier_ui_shell::{AssistantAction, AssistantAssets};
+use agentelier_ui_sprite_animation::{Playback, SpriteClip};
 use bevy::{asset::LoadState, prelude::*};
 use std::sync::Arc;
 
