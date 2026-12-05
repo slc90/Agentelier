@@ -2,8 +2,8 @@ use crate::{
     account::Agent,
     context::{ContextUsage, EffectiveContext},
     sessions::{
-        self, MessageId, Reply, ReplyStatus, ResponseResult, Session, SessionId, SessionStore,
-        TurnId, UserMessage,
+        self, MessageId, Reply, ReplyStatus, ResponseResult, SendRestriction, Session, SessionId,
+        SessionStore, TurnId, UserMessage,
     },
     worker::SubmitError,
 };
@@ -38,6 +38,17 @@ pub enum ChatEvent {
         messages: Vec<MessageId>,
         first: bool,
     },
+    CompactionStarted {
+        session: SessionId,
+        turn: TurnId,
+        compaction: MessageId,
+    },
+    CompactionFinished {
+        session: SessionId,
+        turn: TurnId,
+        compaction: MessageId,
+        result: Result<(), String>,
+    },
     ResponseStarted {
         session: SessionId,
         turn: TurnId,
@@ -64,11 +75,21 @@ struct SessionRuntime {
     operation_id: u64,
     stop: CancellationToken,
     queue: VecDeque<UserMessage>,
+    phase: RequestPhase,
 }
 
-enum Boundary {
-    Continue,
-    End(ReplyStatus, Vec<MessageId>),
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RequestPhase {
+    Preparing,
+    Compacting,
+    Responding,
+}
+
+impl SessionRuntime {
+    fn conclude(self, status: ReplyStatus) -> (ReplyStatus, Vec<MessageId>) {
+        let discarded = self.queue.into_iter().map(|user| user.id).collect();
+        (status, discarded)
+    }
 }
 
 struct PreparedRequest {
@@ -116,13 +137,19 @@ impl SessionManager {
                     operation_id,
                     stop: CancellationToken::new(),
                     queue: VecDeque::from([user]),
+                    phase: RequestPhase::Preparing,
                 });
                 Ok(())
             }
         }
     }
 
-    fn boundary(&self, id: SessionId, status: ReplyStatus, model_continues: bool) -> Boundary {
+    fn boundary(
+        &self,
+        id: SessionId,
+        status: ReplyStatus,
+        model_continues: bool,
+    ) -> Option<(ReplyStatus, Vec<MessageId>)> {
         let mut sessions = self.sessions();
         let Entry::Occupied(mut slot) = sessions.entry(id) else {
             panic!("Active session {id} disappeared");
@@ -132,29 +159,49 @@ impl SessionManager {
             && !runtime.stop.is_cancelled()
             && (model_continues || !runtime.queue.is_empty())
         {
-            return Boundary::Continue;
+            return None;
         }
         let status = if status == ReplyStatus::Completed && runtime.stop.is_cancelled() {
             ReplyStatus::Stopped
         } else {
             status
         };
-        Boundary::End(
-            status,
-            slot.remove()
-                .queue
-                .into_iter()
-                .map(|user| user.id)
-                .collect(),
-        )
+        Some(slot.remove().conclude(status))
+    }
+
+    fn end(&self, id: SessionId, status: ReplyStatus) -> (ReplyStatus, Vec<MessageId>) {
+        self.sessions()
+            .remove(&id)
+            .unwrap_or_else(|| panic!("Active session {id} disappeared"))
+            .conclude(status)
+    }
+
+    fn begin_compaction(&self, id: SessionId) -> bool {
+        let mut sessions = self.sessions();
+        let runtime = sessions
+            .get_mut(&id)
+            .unwrap_or_else(|| panic!("Active session {id} disappeared"));
+        if runtime.stop.is_cancelled() {
+            return false;
+        }
+        runtime.phase = RequestPhase::Compacting;
+        true
+    }
+
+    fn set_phase(&self, id: SessionId, phase: RequestPhase) {
+        self.sessions()
+            .get_mut(&id)
+            .unwrap_or_else(|| panic!("Active session {id} disappeared"))
+            .phase = phase;
     }
 
     fn prepare(&self, id: SessionId, context: &EffectiveContext) -> PreparedRequest {
-        let sessions = self.sessions();
-        let queue = &sessions
-            .get(&id)
-            .unwrap_or_else(|| panic!("Active session {id} disappeared"))
-            .queue;
+        let mut sessions = self.sessions();
+        let runtime = sessions
+            .get_mut(&id)
+            .unwrap_or_else(|| panic!("Active session {id} disappeared"));
+        runtime.phase = RequestPhase::Preparing;
+        let queue = &runtime.queue;
         PreparedRequest {
             usage: context.measure(queue),
             messages: queue.iter().map(|user| user.id).collect(),
@@ -181,6 +228,7 @@ impl SessionManager {
     pub(crate) fn stop(&self, id: SessionId) -> bool {
         let sessions = self.sessions();
         if let Some(runtime) = sessions.get(&id)
+            && runtime.phase != RequestPhase::Compacting
             && !runtime.stop.is_cancelled()
         {
             runtime.stop.cancel();
@@ -206,7 +254,6 @@ impl SessionManager {
                 .unwrap_or_else(|| panic!("Queued session {id} has no runtime"));
             (runtime.operation_id, runtime.stop.clone())
         };
-        let mut first = matches!(target, SessionTarget::New(_));
         let mut session = match target {
             SessionTarget::New(session) => {
                 store.create_session(&session);
@@ -218,6 +265,7 @@ impl SessionManager {
                 store.load(id),
             )),
         };
+        let mut first = session.turns.iter().all(|turn| turn.first_user().is_none());
         let capacity = agent.model_capacity(&session.selection.model);
         tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
         let mut context = store.restore_context(&session);
@@ -229,15 +277,87 @@ impl SessionManager {
         });
         let (status, discarded) = loop {
             if stop.is_cancelled() {
-                let Boundary::End(status, dropped) = self.boundary(id, ReplyStatus::Stopped, false)
-                else {
-                    unreachable!("Stopped session continued");
-                };
-                break (status, dropped);
+                break self.end(id, ReplyStatus::Stopped);
             }
-            let prepared = self.prepare(id, &context);
+            let mut prepared = self.prepare(id, &context);
             tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
                 projected_tokens = prepared.usage.projected, "已估算普通请求上下文");
+            if prepared.usage.projected >= capacity.auto_compact {
+                if !self.begin_compaction(id) {
+                    break self.end(id, ReplyStatus::Stopped);
+                }
+                let compaction = MessageId::new_v4();
+                let before = prepared.usage.current;
+                tracing::info!(session = %id, %turn, %compaction, current_tokens = before,
+                    projected_tokens = prepared.usage.projected, threshold = capacity.auto_compact,
+                    "预计占用达到阈值，开始压缩会话上下文");
+                deliver(ChatEvent::CompactionStarted {
+                    session: id,
+                    turn,
+                    compaction,
+                });
+                let result = tokio::select! {
+                    biased;
+                    () = shutdown.cancelled() => {
+                        self.sessions().remove(&id);
+                        return;
+                    }
+                    result = agent.compact(&session.selection, context.items()) => result,
+                };
+                let items = match result {
+                    Ok(items) => items,
+                    Err(error) => {
+                        tracing::error!(session = %id, %turn, %compaction, %error,
+                            before_tokens = before, "会话上下文压缩失败");
+                        let reason = format!("上下文压缩失败：{error}");
+                        self.set_phase(id, RequestPhase::Preparing);
+                        deliver(ChatEvent::CompactionFinished {
+                            session: id,
+                            turn,
+                            compaction,
+                            result: Err(reason.clone()),
+                        });
+                        break self.end(id, ReplyStatus::Failed(reason));
+                    }
+                };
+                let replacement = EffectiveContext::from_items(items);
+                let after = replacement.measure([]).current;
+                let restriction =
+                    (after >= capacity.auto_compact).then_some(SendRestriction::ContextAtCapacity);
+                store.save_checkpoint(
+                    Arc::make_mut(&mut session),
+                    replacement.items(),
+                    restriction,
+                );
+                context = replacement;
+                tracing::info!(session = %id, %turn, %compaction, before_tokens = before,
+                    after_tokens = after, ?restriction, "会话上下文压缩完成");
+                self.set_phase(id, RequestPhase::Preparing);
+                deliver(ChatEvent::CompactionFinished {
+                    session: id,
+                    turn,
+                    compaction,
+                    result: Ok(()),
+                });
+                if let Some(reason) = restriction {
+                    break self.end(id, ReplyStatus::Failed(reason.message().to_owned()));
+                }
+                prepared = self.prepare(id, &context);
+            }
+            if stop.is_cancelled() {
+                break self.end(id, ReplyStatus::Stopped);
+            }
+            if prepared.usage.projected > capacity.effective {
+                tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
+                    projected_tokens = prepared.usage.projected, effective_capacity = capacity.effective,
+                    "本批待接纳消息超过会话模型的有效容量");
+                break self.end(
+                    id,
+                    ReplyStatus::Failed(
+                        "本次输入与上下文合计超过模型容量，请减少输入内容。".to_owned(),
+                    ),
+                );
+            }
             if !prepared.messages.is_empty() {
                 let count = prepared.messages.len();
                 let users = self.take_prepared(id, &prepared);
@@ -256,13 +376,10 @@ impl SessionManager {
                 first = false;
             }
             if stop.is_cancelled() {
-                let Boundary::End(status, dropped) = self.boundary(id, ReplyStatus::Stopped, false)
-                else {
-                    unreachable!("Stopped session continued");
-                };
-                break (status, dropped);
+                break self.end(id, ReplyStatus::Stopped);
             }
             let response = MessageId::new_v4();
+            self.set_phase(id, RequestPhase::Responding);
             deliver(ChatEvent::ResponseStarted {
                 session: id,
                 turn,
@@ -320,9 +437,8 @@ impl SessionManager {
                 response,
             });
             tokio::task::yield_now().await;
-            match self.boundary(id, status, end_turn == Some(false)) {
-                Boundary::Continue => {}
-                Boundary::End(status, dropped) => break (status, dropped),
+            if let Some(ending) = self.boundary(id, status, end_turn == Some(false)) {
+                break ending;
             }
         };
         store.end_turn(Arc::make_mut(&mut session), turn, status.clone());

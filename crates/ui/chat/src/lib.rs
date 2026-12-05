@@ -283,7 +283,6 @@ fn submit(world: &mut World) -> bool {
                 selection
                     .clone()
                     .unwrap_or_else(|| panic!("Missing model selection")),
-                &text,
             ) {
                 Ok(session) => Some(Arc::new(session)),
                 Err(reason) => {

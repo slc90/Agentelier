@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 const RETAINED_USER_TOKENS: u64 = 64_000;
 
 impl Agent {
-    pub async fn compact(
+    pub(crate) async fn compact(
         &self,
         selection: &ModelSelection,
         history: &[Value],

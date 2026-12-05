@@ -81,7 +81,7 @@ impl SessionStore {
         Ok(state.send_restriction)
     }
 
-    pub fn save_checkpoint(
+    pub(crate) fn save_checkpoint(
         &self,
         session: &mut Session,
         items: &[Value],

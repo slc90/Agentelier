@@ -20,17 +20,15 @@ pub(super) fn install(app: &mut App) {
 
 pub(super) fn start(world: &mut World, session: &Session) {
     let id = session.id;
-    let [first] = session.turns.as_slice() else {
-        panic!("Expected one accepted turn for new session {id}");
-    };
+    let first = session
+        .turns
+        .iter()
+        .find_map(|turn| turn.first_user())
+        .unwrap_or_else(|| panic!("Missing first accepted user message for {id}"));
     match world.resource::<AgentHost>().name_session(
         id,
         session.selection.model.clone(),
-        first
-            .first_user()
-            .unwrap_or_else(|| panic!("Missing first user message"))
-            .text
-            .clone(),
+        first.text.clone(),
     ) {
         Ok(operation) => {
             let previous = world

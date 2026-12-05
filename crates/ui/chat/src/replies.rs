@@ -211,6 +211,7 @@ pub(super) fn receive(
                     active.assistant.clone_from(assistant);
                 }
             }
+            ChatEvent::CompactionStarted { .. } | ChatEvent::CompactionFinished { .. } => {}
             ChatEvent::Finished {
                 operation_id,
                 session,

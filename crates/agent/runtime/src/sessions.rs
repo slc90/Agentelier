@@ -47,7 +47,6 @@ impl Session {
         project_id: Option<ProjectId>,
         directory: Option<PathBuf>,
         selection: ModelSelection,
-        first_user: &str,
     ) -> io::Result<Self> {
         if let Some(path) = &directory {
             crate::projects::ProjectStore::check_directory(path).map_err(|reason| {
@@ -63,7 +62,7 @@ impl Session {
             project_id,
             directory,
             selection,
-            name: Some(SessionName::temporary(first_user)),
+            name: Some(SessionName::temporary("新聊天")),
             archived: false,
             turns: Vec::new(),
             created_at: Some(created_at),

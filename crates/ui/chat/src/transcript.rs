@@ -191,7 +191,13 @@ fn project<'a>(
         let notice = match &turn.status {
             ReplyStatus::Interrupted => Some("回复已中断"),
             ReplyStatus::Stopped => Some("回复已停止"),
-            ReplyStatus::Failed(reason) => Some(reason.as_str()),
+            ReplyStatus::Failed(reason)
+                if !session
+                    .send_restriction()
+                    .is_some_and(|limit| limit.message() == reason) =>
+            {
+                Some(reason.as_str())
+            }
             _ => None,
         };
         if let Some(text) = notice {
