@@ -1,6 +1,6 @@
 use agentelier_bridge_connection::{ProjectId, ProjectStore};
 use agentelier_ui_agent_host::{AgentHost, AgentHostSystems};
-use agentelier_ui_chat_session::{Projects, RecordEditor, editor_open};
+use agentelier_ui_chat_session::{ProjectDirectoryRequest, Projects, RecordEditor, editor_open};
 use agentelier_ui_runtime::window::{FinishWindowClosing, WindowClosePhase, modal};
 use agentelier_ui_shell::flat_button::{flat_button, label};
 use bevy::{
@@ -24,17 +24,14 @@ use bevy_widgetry::{
 use std::path::PathBuf;
 use tracing::{error, info};
 
-#[cfg(feature = "brp")]
-mod brp;
-
 const WINDOW_SIZE: (u32, u32) = (520, 224);
 
 #[derive(Component)]
-struct DirectoryDialog {
-    project_id: ProjectId,
-    pending: Option<PathBuf>,
-    picker: Option<Entity>,
-    feedback: String,
+pub(super) struct DirectoryDialog {
+    pub(super) project_id: ProjectId,
+    pub(super) pending: Option<PathBuf>,
+    pub(super) picker: Option<Entity>,
+    pub(super) feedback: String,
 }
 
 #[derive(Component)]
@@ -43,7 +40,9 @@ enum DirectoryText {
     Feedback,
 }
 
-pub(super) fn install(app: &mut App) {
+pub(crate) fn install(app: &mut App) {
+    app.add_message::<ProjectDirectoryRequest>()
+        .add_systems(Update, open_requested);
     if !app.is_plugin_added::<WidgetryFileDialogPlugin>() {
         app.add_plugins(WidgetryFileDialogPlugin);
     }
@@ -55,8 +54,14 @@ pub(super) fn install(app: &mut App) {
                 .after(CursorSystems::Update)
                 .before(FinishWindowClosing),
         );
-    #[cfg(feature = "brp")]
-    brp::install(app);
+}
+
+fn open_requested(mut requests: MessageReader<ProjectDirectoryRequest>, mut commands: Commands) {
+    for &ProjectDirectoryRequest(id) in requests.read() {
+        commands.queue(move |world: &mut World| {
+            open(world, id);
+        });
+    }
 }
 
 pub(crate) fn open(world: &mut World, project_id: ProjectId) -> bool {
@@ -165,7 +170,7 @@ fn dialog_mut(world: &mut World, root: Entity) -> Mut<'_, DirectoryDialog> {
         .unwrap_or_else(|| panic!("Missing project directory dialog {root}"))
 }
 
-fn browse(world: &mut World) -> bool {
+pub(super) fn browse(world: &mut World) -> bool {
     let Some(root) = editable(world) else {
         return false;
     };
@@ -217,7 +222,7 @@ fn selected(event: On<WidgetryFileDialogResultEvent>, mut dialogs: Query<&mut Di
     }
 }
 
-fn clear(world: &mut World) -> bool {
+pub(super) fn clear(world: &mut World) -> bool {
     let Some(root) = editable(world) else {
         return false;
     };
@@ -228,7 +233,7 @@ fn clear(world: &mut World) -> bool {
     true
 }
 
-fn save(world: &mut World) -> bool {
+pub(super) fn save(world: &mut World) -> bool {
     let Some(root) = editable(world) else {
         return false;
     };
@@ -254,7 +259,7 @@ fn save(world: &mut World) -> bool {
     }
 }
 
-fn cancel(world: &mut World) -> bool {
+pub(super) fn cancel(world: &mut World) -> bool {
     let Some(root) = editable(world) else {
         return false;
     };

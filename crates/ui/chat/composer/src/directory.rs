@@ -6,8 +6,8 @@ use agentelier_ui_shell::flat_button::flat_button;
 use bevy::{prelude::*, ui_widgets::Activate, window::PrimaryWindow};
 use bevy_widgetry::{
     file_dialog::{
-        WidgetryFileDialog, WidgetryFileDialogAction, WidgetryFileDialogResult,
-        WidgetryFileDialogResultEvent,
+        WidgetryFileDialog, WidgetryFileDialogAction, WidgetryFileDialogPlugin,
+        WidgetryFileDialogResult, WidgetryFileDialogResultEvent,
     },
     icon::WidgetryIcon,
     path_display::display_path,
@@ -51,6 +51,9 @@ enum DirectoryControl {
 }
 
 pub(super) fn install(app: &mut App) {
+    if !app.is_plugin_added::<WidgetryFileDialogPlugin>() {
+        app.add_plugins(WidgetryFileDialogPlugin);
+    }
     app.init_resource::<DraftPicker>()
         .add_observer(selected)
         .add_systems(Update, (display, close_on_shutdown));

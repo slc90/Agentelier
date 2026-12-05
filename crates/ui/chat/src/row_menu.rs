@@ -1,4 +1,4 @@
-use crate::{history::ACTION_HOVER, projects::directory};
+use crate::history::ACTION_HOVER;
 use agentelier_bridge_connection::{ProjectId, SessionId};
 use agentelier_ui_shell::{delete_text_colors, flat_button::label};
 use bevy::{
@@ -158,7 +158,7 @@ fn activate(event: On<Activate>, controls: Query<&Control>, mut commands: Comman
             world.write_message(agentelier_ui_chat_session::DeleteRequest(target));
         }
         Control::Directory(id) => {
-            directory::open(world, id);
+            world.write_message(agentelier_ui_chat_session::ProjectDirectoryRequest(id));
         }
         Control::Button(_) => unreachable!("Menu action expected"),
     });

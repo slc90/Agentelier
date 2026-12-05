@@ -30,3 +30,6 @@ pub struct DeleteRequest(pub RecordTarget);
 
 #[derive(Message)]
 pub struct ProjectRemoved(pub ProjectId);
+
+#[derive(Message)]
+pub struct ProjectDirectoryRequest(pub ProjectId);

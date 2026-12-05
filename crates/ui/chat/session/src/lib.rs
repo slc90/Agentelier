@@ -20,7 +20,8 @@ use std::{path::Path, path::PathBuf};
 pub use history::History;
 pub use projects::Projects;
 pub use record_editor::{
-    DeleteRequest, NameRequest, ProjectRemoved, RecordEditor, RecordTarget, editor_open,
+    DeleteRequest, NameRequest, ProjectDirectoryRequest, ProjectRemoved, RecordEditor,
+    RecordTarget, editor_open,
 };
 pub use records::Records;
 pub use selection::{Chat, ChatState, archive as archive_session, open, prepare, rename, submit};

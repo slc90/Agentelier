@@ -10,7 +10,6 @@ use bevy_widgetry_asset::BuiltinIcon;
 
 #[cfg(feature = "brp")]
 mod brp;
-pub(super) mod directory;
 
 #[derive(Component)]
 struct Rows {
@@ -46,7 +45,6 @@ pub(super) fn install(app: &mut App) {
         )
             .chain(),
     );
-    directory::install(app);
     #[cfg(feature = "brp")]
     brp::install(app);
 }

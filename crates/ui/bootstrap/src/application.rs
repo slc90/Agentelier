@@ -122,6 +122,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             agentelier_ui_chat::ChatPlugin::new(&executable),
             agentelier_ui_navigation_naming::NamingPlugin,
             agentelier_ui_navigation_delete_confirmation::DeleteConfirmationPlugin,
+            agentelier_ui_navigation_project_directory::ProjectDirectoryPlugin,
         ))
         .add_systems(Startup, setup);
     debug!("应用装配完成，进入主循环");

@@ -1,4 +1,4 @@
-use super::DirectoryDialog;
+use crate::dialog::DirectoryDialog;
 use agentelier_bridge_connection::ProjectId;
 use agentelier_ui_runtime::brp::{
     BrpEntity, BrpError, BrpRegistrationPlugin, Request, register_close_button, register_method,
@@ -12,7 +12,7 @@ use std::path::PathBuf;
 
 const DIALOG: &str = "project.directory";
 
-pub(super) fn install(app: &mut App) {
+pub(crate) fn install(app: &mut App) {
     if !app.is_plugin_added::<BrpRegistrationPlugin>() {
         return;
     }
@@ -47,25 +47,25 @@ pub(super) fn install(app: &mut App) {
         app,
         "project_browse_directory",
         "Open the folder picker from the directory settings.",
-        action(super::browse),
+        action(crate::dialog::browse),
     );
     register_method(
         app,
         "project_clear_directory",
         "Clear the pending project directory.",
-        action(super::clear),
+        action(crate::dialog::clear),
     );
     register_method(
         app,
         "project_save_directory",
         "Save the pending project directory.",
-        action(super::save),
+        action(crate::dialog::save),
     );
     register_method(
         app,
         "project_cancel_directory",
         "Discard the pending directory and close settings.",
-        action(super::cancel),
+        action(crate::dialog::cancel),
     );
 }
 
@@ -90,7 +90,7 @@ struct ProjectParams {
 }
 
 fn open(In(params): Request<ProjectParams>, world: &mut World) -> Result<bool, BrpError> {
-    Ok(super::open(world, params?.project_id))
+    Ok(crate::dialog::open(world, params?.project_id))
 }
 
 #[derive(Serialize, JsonSchema)]
