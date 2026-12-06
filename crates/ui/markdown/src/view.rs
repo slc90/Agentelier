@@ -8,7 +8,7 @@ const PARAGRAPH_GAP: f32 = 10.0;
 const BLOCK_GAP: f32 = 14.0;
 const RULE_SPACE: f32 = 8.0;
 const RULE_WIDTH: f32 = 1.0;
-const INK: Color = Color::srgb_u8(0x24, 0x24, 0x24);
+pub(super) const INK: Color = Color::srgb_u8(0x24, 0x24, 0x24);
 const INLINE_CODE: Color = Color::srgb_u8(0x66, 0xBF, 0xA4);
 const RULE_INK: Color = Color::srgb_u8(0x98, 0xAA, 0x9E);
 const QUOTE_INSET: f32 = 16.0;
@@ -72,6 +72,7 @@ fn block_scene(block: Block, font: &Handle<Font>) -> Box<dyn Scene> {
             BODY_SIZE,
             false,
         ),
+        Block::Code(text) => Box::new(crate::code::scene(text)),
         Block::Rule => Box::new(bsn! {
             Name("MarkdownRule")
             Node { width: percent(100), padding: UiRect::vertical(px(RULE_SPACE)) }

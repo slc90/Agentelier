@@ -126,6 +126,7 @@ features = [
   "png",
   "complex_script_segmentation",
   "system_clipboard",
+  "system_font_discovery",
 ]
 
 [workspace.lints.rust]

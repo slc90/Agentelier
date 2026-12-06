@@ -6,6 +6,7 @@ pub(super) enum Block {
     Heading(u8, Vec<Inline>),
     Rule,
     Literal(String),
+    Code(String),
     Quote(Vec<Block>),
     List {
         start: Option<u64>,
@@ -127,6 +128,16 @@ fn block(element: &Element<'_>, source: &str) -> Block {
         Event::Start(Tag::Paragraph) => Block::Paragraph(inline()),
         Event::Start(Tag::Heading { level, .. }) => Block::Heading(*level as u8, inline()),
         Event::Start(Tag::BlockQuote(_)) => Block::Quote(blocks(&element.children, source)),
+        Event::Start(Tag::CodeBlock(_)) => Block::Code(
+            element
+                .children
+                .iter()
+                .filter_map(|element| match &element.event {
+                    Event::Text(text) => Some(text.as_ref()),
+                    _ => None,
+                })
+                .collect(),
+        ),
         Event::Start(Tag::List(start)) => Block::List {
             start: *start,
             items: element
