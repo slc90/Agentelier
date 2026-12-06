@@ -13,6 +13,8 @@ bevy_widgetry = { workspace = true, features = ["button", "scroll_area"] }
 pulldown-cmark.workspace = true
 parley.workspace = true
 latex-rust.workspace = true
+merman.workspace = true
+image.workspace = true
 resvg.workspace = true
 
 [lints]

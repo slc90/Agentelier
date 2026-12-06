@@ -2,6 +2,7 @@
 compile_error!("This application supports Windows x64 only");
 
 mod code;
+mod diagram;
 mod link;
 mod math;
 mod parse;
@@ -9,7 +10,12 @@ mod raster;
 mod selection;
 mod view;
 
-pub use selection::install;
 #[cfg(feature = "brp")]
 pub use selection::selected_text;
 pub use view::scene;
+
+pub fn install(app: &mut bevy::prelude::App) {
+    selection::install(app);
+    math::install(app);
+    diagram::install(app);
+}

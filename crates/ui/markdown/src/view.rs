@@ -79,6 +79,7 @@ fn block_scene(block: Block, font: &Handle<Font>) -> Box<dyn Scene> {
                 .map_or_else(|| literal(original, font), math::display)
         }
         Block::Code(text) => Box::new(crate::code::scene(text)),
+        Block::Mermaid(text) => Box::new(crate::diagram::scene(text, font)),
         Block::Table(table) => table_scene(table, font),
         Block::Rule => Box::new(bsn! {
             Name("MarkdownRule")
@@ -107,7 +108,7 @@ fn block_scene(block: Block, font: &Handle<Font>) -> Box<dyn Scene> {
     }
 }
 
-fn literal(text: String, font: &Handle<Font>) -> Box<dyn Scene> {
+pub(super) fn literal(text: String, font: &Handle<Font>) -> Box<dyn Scene> {
     paragraph(
         vec![Inline {
             text,

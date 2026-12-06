@@ -1,4 +1,4 @@
-use pulldown_cmark::{Alignment, Event, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
@@ -14,6 +14,7 @@ pub(super) enum Block {
     Rule,
     Literal(String),
     Code(String),
+    Mermaid(String),
     Formula {
         latex: String,
         original: String,
@@ -206,16 +207,23 @@ fn block(element: &Element<'_>, source: &str) -> Block {
                 })
                 .collect(),
         }),
-        Event::Start(Tag::CodeBlock(_)) => Block::Code(
-            element
+        Event::Start(Tag::CodeBlock(kind)) => {
+            let text = element
                 .children
                 .iter()
                 .filter_map(|element| match &element.event {
                     Event::Text(text) => Some(text.as_ref()),
                     _ => None,
                 })
-                .collect(),
-        ),
+                .collect();
+            if matches!(kind, CodeBlockKind::Fenced(language)
+                if language.split_ascii_whitespace().next().is_some_and(|name| name.eq_ignore_ascii_case("mermaid")))
+            {
+                Block::Mermaid(text)
+            } else {
+                Block::Code(text)
+            }
+        }
         Event::Start(Tag::List(start)) => Block::List {
             start: *start,
             items: element

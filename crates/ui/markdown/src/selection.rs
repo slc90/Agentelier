@@ -111,10 +111,9 @@ impl Selected {
     }
 }
 
-pub fn install(app: &mut App) {
+pub(super) fn install(app: &mut App) {
     app.init_resource::<ReplySelection>()
         .add_systems(PostUpdate, paint.after(UiSystems::PostLayout));
-    crate::math::install(app);
 }
 
 pub(super) fn selectable() -> impl Scene {

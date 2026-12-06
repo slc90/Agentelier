@@ -78,6 +78,7 @@ image = { version = "0.25", default-features = false, features = [
 pulldown-cmark = { version = "0.13.6", default-features = false }
 parley = { version = "0.11", default-features = false, features = ["std"] }
 latex-rust = "=3.0.3"
+merman = { version = "0.12.1", features = ["png", "system-fonts"] }
 resvg = { version = "0.48.1", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = [
   "form",
