@@ -1,6 +1,7 @@
-use crate::parse::{self, Block, Inline, InlineStyle, ListItem};
+use crate::parse::{self, Block, Inline, InlineStyle, ListItem, Table};
 use bevy::prelude::*;
 use bevy::text::{FontSource, FontStyle, FontWeight, Justify, LineBreak, Strikethrough};
+use pulldown_cmark::Alignment;
 
 const BODY_SIZE: f32 = 16.0;
 const HEADING_SIZES: [f32; 6] = [28.0, 24.0, 20.0, BODY_SIZE, BODY_SIZE, BODY_SIZE];
@@ -20,6 +21,8 @@ const LIST_ITEM_GAP: f32 = 6.0;
 const TASK_BOX: f32 = LIST_INDENT - MARKER_GAP;
 const TASK_BOX_TOP: f32 = 3.0;
 const TASK_BORDER: f32 = 1.0;
+const CELL_INSET_X: f32 = 8.0;
+const CELL_INSET_Y: f32 = 4.0;
 
 pub fn scene(source: &str, font: &Handle<Font>) -> impl Scene + use<> {
     let blocks = block_scenes(parse::document(source), font);
@@ -73,6 +76,7 @@ fn block_scene(block: Block, font: &Handle<Font>) -> Box<dyn Scene> {
             false,
         ),
         Block::Code(text) => Box::new(crate::code::scene(text)),
+        Block::Table(table) => table_scene(table, font),
         Block::Rule => Box::new(bsn! {
             Name("MarkdownRule")
             Node { width: percent(100), padding: UiRect::vertical(px(RULE_SPACE)) }
@@ -177,6 +181,59 @@ fn task_box(checked: bool) -> Box<dyn Scene> {
 }
 
 fn paragraph(runs: Vec<Inline>, font: &Handle<Font>, size: f32, heading: bool) -> Box<dyn Scene> {
+    text_flow(runs, font, size, heading, Justify::Left)
+}
+
+fn table_scene(table: Table, font: &Handle<Font>) -> Box<dyn Scene> {
+    let columns: Vec<_> = table
+        .alignments
+        .iter()
+        .map(|_| {
+            GridTrack::minmax(
+                MinTrackSizingFunction::Px(0.0),
+                MaxTrackSizingFunction::Fraction(1.0),
+            )
+        })
+        .collect();
+    let row_count = table.rows.len();
+    let mut cells = Vec::<Box<dyn Scene>>::with_capacity(row_count * columns.len());
+    for (row, entries) in table.rows.into_iter().enumerate() {
+        assert_eq!(
+            entries.len(),
+            columns.len(),
+            "Markdown table row has mismatched columns"
+        );
+        let divider = if row + 1 < row_count { RULE_WIDTH } else { 0.0 };
+        for (runs, alignment) in entries.into_iter().zip(&table.alignments) {
+            let justify = match alignment {
+                Alignment::None | Alignment::Left => Justify::Left,
+                Alignment::Center => Justify::Center,
+                Alignment::Right => Justify::Right,
+            };
+            let text = text_flow(runs, font, BODY_SIZE, row == 0, justify);
+            cells.push(Box::new(bsn! {
+                Name("MarkdownTableCell")
+                Node { min_width: px(0), padding: UiRect::axes(px(CELL_INSET_X), px(CELL_INSET_Y)),
+                    border: UiRect::bottom(px(divider)) }
+                BorderColor::all(RULE_INK)
+                Children [@{text}]
+            }));
+        }
+    }
+    Box::new(bsn! {
+        Name("MarkdownTable")
+        Node { display: Display::Grid, width: percent(100), min_width: px(0), grid_template_columns: columns }
+        Children [{cells}]
+    })
+}
+
+fn text_flow(
+    runs: Vec<Inline>,
+    font: &Handle<Font>,
+    size: f32,
+    heading: bool,
+    justify: Justify,
+) -> Box<dyn Scene> {
     let name = if heading {
         "MarkdownHeading"
     } else {
@@ -201,7 +258,7 @@ fn paragraph(runs: Vec<Inline>, font: &Handle<Font>, size: f32, heading: bool) -
     Box::new(bsn! {
         Name(name)
         Text("")
-        TextLayout { justify: Justify::Left, linebreak: LineBreak::WordOrCharacter }
+        TextLayout { justify, linebreak: LineBreak::WordOrCharacter }
         template(move |_| Ok(root_font.clone()))
         TextColor(INK)
         Node { width: percent(100), min_width: px(0), flex_shrink: 0.0 }

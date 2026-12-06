@@ -1,4 +1,4 @@
-use pulldown_cmark::{Event, Options, Parser, Tag};
+use pulldown_cmark::{Alignment, Event, Options, Parser, Tag};
 use std::ops::Range;
 
 pub(super) enum Block {
@@ -7,11 +7,17 @@ pub(super) enum Block {
     Rule,
     Literal(String),
     Code(String),
+    Table(Table),
     Quote(Vec<Block>),
     List {
         start: Option<u64>,
         items: Vec<ListItem>,
     },
+}
+
+pub(super) struct Table {
+    pub alignments: Vec<Alignment>,
+    pub rows: Vec<Vec<Vec<Inline>>>,
 }
 
 pub(super) struct ListItem {
@@ -41,7 +47,8 @@ struct Element<'a> {
 pub(super) fn document(source: &str) -> Vec<Block> {
     let mut stack = Vec::<Element<'_>>::new();
     let mut roots = Vec::new();
-    let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    let options =
+        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
     for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
         let element = match event {
             Event::Start(_) => {
@@ -128,6 +135,23 @@ fn block(element: &Element<'_>, source: &str) -> Block {
         Event::Start(Tag::Paragraph) => Block::Paragraph(inline()),
         Event::Start(Tag::Heading { level, .. }) => Block::Heading(*level as u8, inline()),
         Event::Start(Tag::BlockQuote(_)) => Block::Quote(blocks(&element.children, source)),
+        Event::Start(Tag::Table(alignments)) => Block::Table(Table {
+            alignments: alignments.clone(),
+            rows: element
+                .children
+                .iter()
+                .map(|row| {
+                    row.children
+                        .iter()
+                        .map(|cell| {
+                            let mut runs = Vec::new();
+                            inlines(&cell.children, source, InlineStyle::default(), &mut runs);
+                            runs
+                        })
+                        .collect()
+                })
+                .collect(),
+        }),
         Event::Start(Tag::CodeBlock(_)) => Block::Code(
             element
                 .children
