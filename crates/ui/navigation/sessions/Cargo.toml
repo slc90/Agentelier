@@ -19,7 +19,7 @@ agentelier_ui_navigation_sidebar = { path = "../sidebar" }
 agentelier_ui_runtime = { path = "../../runtime" }
 agentelier_ui_shell = { path = "../../shell" }
 bevy.workspace = true
-bevy_widgetry = { workspace = true, features = ["button"] }
+bevy_widgetry = { workspace = true, features = ["button", "tooltip"] }
 
 [lints]
 workspace = true

@@ -3,11 +3,10 @@ use agentelier_ui_chat_session::{Chat, History, open};
 use agentelier_ui_navigation_sidebar::{
     Group, GroupContent, SIDEBAR_LEVEL_INDENT, row_colors, section_button, sidebar_row,
 };
-use agentelier_ui_shell::flat_button::label;
 use bevy::{prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{button::WidgetryButtonColorOverrides, scene::WidgetrySceneCommandsExt};
 
-use crate::indicator;
+use crate::{indicator, title};
 
 #[derive(Component)]
 struct Entry(SessionId);
@@ -66,8 +65,7 @@ fn populate(
             commands
                 .spawn_scene_with_error_handler(bsn! {
                     @sidebar_row(bsn_list! {
-                        @label(&entry.title)
-                        Node { min_width: px(0), flex_grow: 1.0, overflow: Overflow::clip() }--
+                        @title::scene(&entry.title)--
                         {indicators}
                     })
                     template(move |_| Ok(Entry(id)))

@@ -2405,6 +2405,7 @@ dependencies = [
  "bevy_widgetry_text_field",
  "bevy_widgetry_theme",
  "bevy_widgetry_toggle_button",
+ "bevy_widgetry_tooltip",
  "bevy_widgetry_tray",
  "bevy_widgetry_ui_scale",
  "bevy_widgetry_window",
