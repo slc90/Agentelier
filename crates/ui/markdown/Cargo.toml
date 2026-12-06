@@ -4,10 +4,14 @@ publish = false
 version.workspace = true
 edition.workspace = true
 
+[features]
+brp = []
+
 [dependencies]
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = ["button", "scroll_area"] }
 pulldown-cmark.workspace = true
+parley.workspace = true
 
 [lints]
 workspace = true

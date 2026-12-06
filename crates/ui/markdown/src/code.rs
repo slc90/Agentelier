@@ -31,6 +31,7 @@ pub(super) fn scene(text: String) -> impl Scene {
                 template(move |_| Ok(font.clone()))
                 LineHeight::Px(CODE_LINE_HEIGHT) TextLayout::linebreak(LineBreak::NoWrap)
                 Node { flex_shrink: 0.0 }
+                @crate::selection::selectable()
             }
         }
         Name("MarkdownCodeScroll")

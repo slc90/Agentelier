@@ -273,6 +273,7 @@ fn text_flow(
         TextColor(INK)
         Node { width: percent(100), min_width: px(0), flex_shrink: 0.0 }
         @interaction
+        @crate::selection::selectable()
         Children [{spans}]
     };
     if urls.is_empty() {

@@ -4,6 +4,10 @@ compile_error!("This application supports Windows x64 only");
 mod code;
 mod link;
 mod parse;
+mod selection;
 mod view;
 
+pub use selection::install;
+#[cfg(feature = "brp")]
+pub use selection::selected_text;
 pub use view::scene;

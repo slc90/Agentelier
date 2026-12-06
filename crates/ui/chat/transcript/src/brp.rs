@@ -12,7 +12,18 @@ pub(crate) fn install(app: &mut App) {
         "Read the ordered chat rows and the source messages in each displayed assistant reply.",
         transcript,
     );
+    register_method(
+        app,
+        "chat_reply_selection",
+        "Read the selected text in the focused assistant reply block.",
+        reply_selection,
+    );
     install_reply_motion(app);
+}
+
+fn reply_selection(In(params): Request, world: &mut World) -> Result<Option<String>, BrpError> {
+    params?;
+    Ok(agentelier_markdown::selected_text(world))
 }
 
 #[derive(Serialize, JsonSchema)]

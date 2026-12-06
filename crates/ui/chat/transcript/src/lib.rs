@@ -18,6 +18,7 @@ pub struct TranscriptPlugin;
 
 impl Plugin for TranscriptPlugin {
     fn build(&self, app: &mut App) {
+        agentelier_markdown::install(app);
         app.add_systems(
             Update,
             (transcript::render, transcript::show_progress)

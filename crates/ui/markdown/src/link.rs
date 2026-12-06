@@ -165,9 +165,10 @@ fn click(
     parents: Query<&ChildOf>,
     children: Query<&Children>,
     openers: Query<&WidgetryOpenUrlState>,
+    selection: Res<crate::selection::ReplySelection>,
     mut commands: Commands,
 ) {
-    if event.button != PointerButton::Primary {
+    if event.button != PointerButton::Primary || selection.dragged(event.entity, event.pointer.id) {
         return;
     }
     if let Some(link) = hit.link_at(event.entity, &event.pointer) {
