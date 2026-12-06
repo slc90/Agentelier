@@ -55,6 +55,7 @@ pub fn run() -> std::process::ExitCode {
 
 fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result<AppExit> {
     let executable = std::env::current_exe().map_err(diagnostics::operation)?;
+    let data_root = executable.with_file_name("data");
     let logging = AppLogging::new(executable.with_file_name("logs"))
         .map_err(|failure| failure.into_bevy_error())?;
     let mut app = App::new();
@@ -62,6 +63,14 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
     *guard = Some(logging.install(&mut app));
     app.add_plugins(crate::logging::plugin());
     *logging_ready = true;
+
+    let gpt_space = data_root.join("gpt_space");
+    std::fs::create_dir_all(&gpt_space).unwrap_or_else(|error| {
+        panic!(
+            "Failed to create GPT workspace at {}: {error}",
+            gpt_space.display()
+        )
+    });
 
     let loaded = load_config(executable.with_file_name("config").join("config.ron"));
     app.insert_resource(
@@ -140,7 +149,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             WidgetryWindowPlugin,
             AgentHostPlugin,
             LoginUiPlugin,
-            AvatarPlugin::new(&executable, assets::user_avatar()),
+            AvatarPlugin::new(&data_root, assets::user_avatar()),
             ModelControlsPlugin::new(assets::fast_icon(false), assets::fast_icon(true)),
             SettingsPlugin,
             agentelier_ui_archive_window::ArchiveWindowPlugin,
@@ -150,9 +159,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         ))
         .add_plugins((
             agentelier_ui_chat_activity::ChatActivityPlugin,
-            agentelier_ui_chat_session::SessionDirectoryPlugin::new(
-                &executable.with_file_name("gpt_space"),
-            ),
+            agentelier_ui_chat_session::SessionDirectoryPlugin::new(&data_root),
             agentelier_ui_chat_composer::ComposerPlugin,
             agentelier_ui_chat_transcript::TranscriptPlugin,
             agentelier_ui_navigation_sidebar::SidebarPlugin,

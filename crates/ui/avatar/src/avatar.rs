@@ -40,7 +40,6 @@ mod brp;
 mod editor;
 mod storage;
 
-const DATA_SPACE: &str = "gpt_space";
 const USER_DIRECTORY: &str = "user";
 const READING: &str = "正在读取头像图片…";
 const SAVING: &str = "正在保存头像…";
@@ -72,9 +71,9 @@ pub struct AvatarPlugin {
 }
 
 impl AvatarPlugin {
-    pub fn new(executable: &Path, default_image: AssetPath<'static>) -> Self {
+    pub fn new(data_root: &Path, default_image: AssetPath<'static>) -> Self {
         Self {
-            directory: executable.with_file_name(DATA_SPACE).join(USER_DIRECTORY),
+            directory: data_root.join(USER_DIRECTORY),
             default_image,
         }
     }
