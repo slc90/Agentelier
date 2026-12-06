@@ -1,4 +1,5 @@
 use crate::assistant::{self, ReplyMotion};
+use crate::body::ReplyBody;
 use crate::projection::{EntryKey, LiveReply, ReplyLine, project};
 use agentelier_bridge_connection::{MessageId, SessionId};
 use agentelier_ui_assistant_animation::AssistantAssets;
@@ -44,7 +45,6 @@ impl EntryKey {
 const MESSAGE_AVATAR_SIZE: u32 = 48;
 const SPEAKER_CHANGE_MARGIN: f32 = 8.0;
 const USER_BUBBLE: Color = Color::srgb_u8(0xCB, 0xE5, 0xFA);
-const ASSISTANT_BUBBLE: Color = Color::srgb_u8(0xD8, 0xEB, 0xDF);
 const MESSAGE_TEXT: Color = Color::srgb_u8(0x24, 0x24, 0x24);
 const MESSAGE_BODY: usize = 1;
 const REPLY_MOTION: usize = 2;
@@ -53,7 +53,8 @@ const COMPACTION_MOTION: usize = 1;
 pub(super) fn show_progress(
     requests: Res<ChatActivity>,
     replies: Query<(&LiveReply, &ReplyLine, &Children)>,
-    mut texts: Query<(&mut Text, &mut Node)>,
+    mut bodies: Query<(&mut ReplyBody, &Children)>,
+    mut texts: Query<&mut Text>,
 ) {
     if !requests.is_changed() {
         return;
@@ -72,10 +73,10 @@ pub(super) fn show_progress(
                     value.push_str(&message.text);
                 }
             }
-            let (mut text, mut node) = texts
+            let (mut body, children) = bodies
                 .get_mut(children[MESSAGE_BODY])
                 .unwrap_or_else(|reason| panic!("Missing streaming reply text: {reason}"));
-            set_body(&mut text, &mut node, &value);
+            body.update_raw(&value, children, &mut texts);
         }
     }
 }
@@ -95,10 +96,12 @@ pub(super) fn render(
     chat: Res<Chat>,
     requests: Res<ChatActivity>,
     mut roots: Query<(Entity, &mut Transcript, Option<&Children>)>,
-    mut rows: Query<(&EntryKey, Option<&Children>, &mut Node)>,
-    mut texts: Query<(&mut Text, &mut Node), Without<EntryKey>>,
+    mut rows: Query<(&EntryKey, Option<&Children>, &mut Node), Without<ReplyBody>>,
+    mut bodies: Query<(Entity, &mut ReplyBody, &Children, &mut Node)>,
+    mut texts: Query<&mut Text>,
     mut motions: Query<&mut ReplyMotion>,
     assets: Res<AssistantAssets>,
+    asset_server: Res<AssetServer>,
     user_avatar: Res<DefaultUserAvatar>,
     mut commands: Commands,
 ) {
@@ -107,6 +110,7 @@ pub(super) fn render(
             continue;
         }
         marker.structure = requests.structure();
+        let font = asset_server.load(bevy_widgetry_asset::BuiltinFont::Default.path());
         let entries = chat
             .session()
             .map_or_else(Vec::new, |session| project(session, &requests));
@@ -123,6 +127,7 @@ pub(super) fn render(
         let mut ordered = Vec::with_capacity(entries.len());
         let mut previous_speaker = None;
         for entry in entries {
+            let formatted = entry.line.as_ref().is_some_and(|line| line.terminal);
             let switches_speaker = entry.key.speaker().is_some_and(|speaker| {
                 previous_speaker
                     .replace(speaker)
@@ -142,10 +147,31 @@ pub(super) fn render(
                         .map_unchanged(|node| &mut node.margin.top)
                         .set_if_neq(top_margin);
                     let children = children.unwrap_or_else(|| panic!("Transcript row has no body"));
-                    let (mut text, mut node) = texts
-                        .get_mut(children[entry.key.body_index()])
-                        .unwrap_or_else(|reason| panic!("Missing transcript body: {reason}"));
-                    set_body(&mut text, &mut node, &entry.text);
+                    let body_entity = children[entry.key.body_index()];
+                    if matches!(entry.key, EntryKey::Assistant(..)) {
+                        let (entity, mut body, children, mut node) = bodies
+                            .get_mut(body_entity)
+                            .unwrap_or_else(|reason| panic!("Missing reply body: {reason}"));
+                        if body.raw != entry.text || body.formatted != formatted {
+                            body.update(
+                                &entry.text,
+                                formatted,
+                                &font,
+                                entity,
+                                children,
+                                &mut node,
+                                &mut texts,
+                                &mut commands,
+                            );
+                        }
+                    } else {
+                        let mut text = texts
+                            .get_mut(body_entity)
+                            .unwrap_or_else(|reason| panic!("Missing transcript text: {reason}"));
+                        if text.0 != entry.text {
+                            text.0 = entry.text.to_string();
+                        }
+                    }
                     if let Some((target, stage)) = entry.motion {
                         let motion_index = if matches!(target, MotionTarget::Compaction(_)) {
                             COMPACTION_MOTION
@@ -171,7 +197,7 @@ pub(super) fn render(
                             EntryKey::Assistant(session, source),
                             Some((MotionTarget::Reply(target), stage)),
                         ) => commands.spawn_scene_with_error_handler(reply_bubble(
-                            &entry.text,
+                            ReplyBody::scene(&entry.text, formatted, &font),
                             stage,
                             target,
                             assets.avatar(),
@@ -245,13 +271,6 @@ pub(super) fn render(
     }
 }
 
-fn set_body(text: &mut Text, node: &mut Node, value: &str) {
-    if text.0 != value {
-        text.0 = value.to_owned();
-        node.display = body_display(value);
-    }
-}
-
 fn body_display(text: &str) -> Display {
     if text.is_empty() {
         Display::None
@@ -261,14 +280,13 @@ fn body_display(text: &str) -> Display {
 }
 
 fn reply_bubble(
-    message: &str,
+    body: impl Scene,
     stage: Stage,
     target: ReplyTarget,
     avatar: Handle<Image>,
     top_margin: Val,
     address: String,
 ) -> impl Scene {
-    let body = message_body(message, ASSISTANT_BUBBLE);
     bsn! {
         @message_row(Speaker::Assistant, top_margin)
         Children [
@@ -347,19 +365,23 @@ fn message_row(speaker: Speaker, top_margin: Val) -> impl Scene {
 fn message_body(message: &str, background: Color) -> impl Scene + use<> {
     let display = body_display(message);
     let message = message.to_owned();
+    bsn! {
+        Text({message.clone()}) @message_ink()
+        TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
+        Node { display, max_width: percent(100), padding: UiRect::axes(px(12), px(8)),
+            border_radius: BorderRadius::all(px(8)) }
+        BackgroundColor(background)
+    }
+}
+
+pub(super) fn message_ink() -> impl Scene {
     let colors = WidgetryTextColorOverrides {
         normal: WidgetryTextStateColorOverrides {
             foreground: Some(MESSAGE_TEXT),
         },
         ..default()
     };
-    bsn! {
-        Text({message.clone()}) @WidgetryText { @colors: colors }
-        TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
-        Node { display, max_width: percent(100), padding: UiRect::axes(px(12), px(8)),
-            border_radius: BorderRadius::all(px(8)) }
-        BackgroundColor(background)
-    }
+    bsn! { @WidgetryText { @colors: colors } }
 }
 
 fn notice_bubble(message: &str) -> impl Scene {

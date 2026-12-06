@@ -1,3 +1,4 @@
+use crate::body::ReplyBody;
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method, track_named_entities};
 use bevy::prelude::*;
 use schemars::JsonSchema;
@@ -22,6 +23,7 @@ struct TranscriptRow {
     phase: Option<&'static str>,
     sources: Vec<SourceView>,
     text: String,
+    formatted: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -34,7 +36,7 @@ fn transcript(
     In(params): Request,
     roots: Query<&Children, With<Transcript>>,
     rows: Query<(&EntryKey, &Children, Option<&ReplyLine>)>,
-    text: Query<&Text>,
+    text: Query<(Option<&ReplyBody>, Option<&Text>)>,
 ) -> Result<Vec<TranscriptRow>, BrpError> {
     params?;
     let Ok(children) = roots.single() else {
@@ -52,9 +54,13 @@ fn transcript(
                 EntryKey::Compaction(..) => ("compaction", None),
                 EntryKey::Notice(..) => ("notice", None),
             };
-            let text = text
+            let (body, text) = text
                 .get(children[key.body_index()])
                 .unwrap_or_else(|error| panic!("Missing transcript body: {error}"));
+            let raw = body
+                .map(|body| &body.raw)
+                .or_else(|| text.map(|text| &text.0))
+                .unwrap_or_else(|| panic!("Missing transcript source"));
             TranscriptRow {
                 entity: entity.to_bits(),
                 kind,
@@ -70,7 +76,8 @@ fn transcript(
                         output_index: source.output_index,
                     })
                     .collect(),
-                text: text.0.clone(),
+                text: raw.clone(),
+                formatted: body.is_some_and(|body| body.formatted),
             }
         })
         .collect())

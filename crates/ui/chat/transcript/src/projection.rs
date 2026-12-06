@@ -27,6 +27,7 @@ pub(super) struct ReplyLine {
     pub turn: TurnId,
     pub phase: Option<AssistantPhase>,
     pub sources: Vec<SourceMessage>,
+    pub terminal: bool,
 }
 
 #[derive(Component, PartialEq, Eq)]
@@ -96,6 +97,7 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
                         &messages,
                         stage,
                         false,
+                        turn.status != ReplyStatus::Pending,
                     );
                 }
             }
@@ -119,6 +121,7 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
                 messages,
                 stage,
                 true,
+                false,
             );
         }
         let notice = match &turn.status {
@@ -184,6 +187,7 @@ fn push_response(
     messages: &[AssistantMessage],
     stage: Stage,
     active: bool,
+    terminal: bool,
 ) {
     let visible = messages.iter().filter(|message| !message.text.is_empty());
     if visible.clone().next().is_none() {
@@ -235,6 +239,7 @@ fn push_response(
                 turn,
                 phase: message.phase,
                 sources: vec![source],
+                terminal,
             }),
             live: active.then(|| LiveReply {
                 target,

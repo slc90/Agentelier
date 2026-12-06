@@ -16,6 +16,7 @@ members = [
   "crates/ui/circle_button",
   "crates/ui/config",
   "crates/ui/login",
+  "crates/ui/markdown",
   "crates/ui/model_controls",
   "crates/ui/navigation/delete_confirmation",
   "crates/ui/navigation/naming",
@@ -74,6 +75,7 @@ image = { version = "0.25", default-features = false, features = [
   "jpeg",
   "png",
 ] }
+pulldown-cmark = { version = "0.13.6", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = [
   "form",
   "json",

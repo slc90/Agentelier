@@ -2,6 +2,7 @@
 compile_error!("This application supports Windows x64 only");
 
 mod assistant;
+mod body;
 #[cfg(feature = "brp")]
 mod brp;
 mod projection;

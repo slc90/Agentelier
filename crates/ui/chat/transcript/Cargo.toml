@@ -11,6 +11,7 @@ crate-type = ["rlib", "dylib"]
 brp = ["agentelier_ui_runtime/brp", "dep:schemars", "dep:serde"]
 
 [dependencies]
+agentelier_markdown = { path = "../../markdown" }
 agentelier_ui_assistant_animation = { path = "../../assistant_animation" }
 agentelier_ui_avatar = { path = "../../avatar" }
 agentelier_ui_sprite_animation = { path = "../../sprite_animation" }
@@ -20,6 +21,7 @@ agentelier_ui_chat_session = { path = "../session" }
 agentelier_ui_runtime = { path = "../../runtime" }
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = ["scroll_area"] }
+bevy_widgetry_asset.workspace = true
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 
