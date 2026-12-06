@@ -1,7 +1,6 @@
 use crate::assistant::{self, ReplyMotion};
-use agentelier_bridge_connection::{
-    HistoryMessage, MessageId, ReplyStatus, ResponseResult, SessionId, TurnId,
-};
+use crate::projection::{EntryKey, LiveReply, ReplyLine, project};
+use agentelier_bridge_connection::{MessageId, SessionId};
 use agentelier_ui_assistant_animation::AssistantAssets;
 use agentelier_ui_avatar::DefaultUserAvatar;
 use agentelier_ui_chat_activity::ChatActivity;
@@ -19,41 +18,27 @@ pub(super) struct Transcript {
     structure: u64,
 }
 
-#[derive(Clone, Copy, Component, PartialEq, Eq, Hash)]
-pub(super) enum EntryKey {
-    Message(SessionId, MessageId),
-    Notice(SessionId, TurnId),
-    Compaction(CompactionTarget),
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Speaker {
     User,
     Assistant,
 }
 
-struct Entry<'a> {
-    key: EntryKey,
-    turn: Option<TurnId>,
-    text: &'a str,
-    live: Option<LiveReply>,
-    motion: Option<Stage>,
-}
-
-impl Entry<'_> {
-    fn speaker(&self) -> Option<Speaker> {
-        match (self.key, self.motion) {
-            (EntryKey::Message(..), None) => Some(Speaker::User),
-            (EntryKey::Message(..), Some(_)) => Some(Speaker::Assistant),
+impl EntryKey {
+    fn speaker(self) -> Option<Speaker> {
+        match self {
+            Self::User(..) => Some(Speaker::User),
+            Self::Assistant(..) => Some(Speaker::Assistant),
             _ => None,
         }
     }
-}
 
-#[derive(Component)]
-pub(super) struct LiveReply {
-    session: SessionId,
-    response: MessageId,
+    pub(super) fn body_index(self) -> usize {
+        match self {
+            Self::User(..) | Self::Assistant(..) => MESSAGE_BODY,
+            Self::Notice(..) | Self::Compaction(..) => 0,
+        }
+    }
 }
 
 const MESSAGE_AVATAR_SIZE: u32 = 48;
@@ -67,29 +52,30 @@ const COMPACTION_MOTION: usize = 1;
 
 pub(super) fn show_progress(
     requests: Res<ChatActivity>,
-    replies: Query<(&LiveReply, &Children)>,
+    replies: Query<(&LiveReply, &ReplyLine, &Children)>,
     mut texts: Query<(&mut Text, &mut Node)>,
-    mut motions: Query<&mut ReplyMotion>,
 ) {
     if !requests.is_changed() {
         return;
     }
-    for (live, children) in &replies {
-        if let Some(assistant) = requests
-            .progress(live.session, live.response)
-            .filter(|text| !text.is_empty())
+    for (live, line, children) in &replies {
+        if let Some(messages) =
+            requests.progress_messages(live.target.session, live.target.response)
         {
+            let mut value = live.prefix.clone();
+            for source in &line.sources {
+                if source.response == live.target.response
+                    && let Some(message) = messages
+                        .iter()
+                        .find(|message| message.output_index == source.output_index)
+                {
+                    value.push_str(&message.text);
+                }
+            }
             let (mut text, mut node) = texts
                 .get_mut(children[MESSAGE_BODY])
                 .unwrap_or_else(|reason| panic!("Missing streaming reply text: {reason}"));
-            set_body(&mut text, &mut node, assistant);
-            let mut motion = motions
-                .get_mut(children[REPLY_MOTION])
-                .unwrap_or_else(|reason| panic!("Missing streaming reply motion: {reason}"));
-            motion
-                .reborrow()
-                .map_unchanged(|motion| &mut motion.stage)
-                .set_if_neq(Stage::Speaking);
+            set_body(&mut text, &mut node, &value);
         }
     }
 }
@@ -137,7 +123,7 @@ pub(super) fn render(
         let mut ordered = Vec::with_capacity(entries.len());
         let mut previous_speaker = None;
         for entry in entries {
-            let switches_speaker = entry.speaker().is_some_and(|speaker| {
+            let switches_speaker = entry.key.speaker().is_some_and(|speaker| {
                 previous_speaker
                     .replace(speaker)
                     .is_some_and(|previous| previous != speaker)
@@ -156,19 +142,24 @@ pub(super) fn render(
                         .map_unchanged(|node| &mut node.margin.top)
                         .set_if_neq(top_margin);
                     let children = children.unwrap_or_else(|| panic!("Transcript row has no body"));
-                    let (body, motion_index) = match entry.key {
-                        EntryKey::Compaction(_) => (0, COMPACTION_MOTION),
-                        EntryKey::Message(..) => (MESSAGE_BODY, REPLY_MOTION),
-                        EntryKey::Notice(..) => (0, 0),
-                    };
                     let (mut text, mut node) = texts
-                        .get_mut(children[body])
+                        .get_mut(children[entry.key.body_index()])
                         .unwrap_or_else(|reason| panic!("Missing transcript body: {reason}"));
-                    set_body(&mut text, &mut node, entry.text);
-                    if let Some(stage) = entry.motion {
-                        motions
+                    set_body(&mut text, &mut node, &entry.text);
+                    if let Some((target, stage)) = entry.motion {
+                        let motion_index = if matches!(target, MotionTarget::Compaction(_)) {
+                            COMPACTION_MOTION
+                        } else {
+                            REPLY_MOTION
+                        };
+                        let mut motion = motions
                             .get_mut(children[motion_index])
-                            .unwrap_or_else(|reason| panic!("Missing reply motion: {reason}"))
+                            .unwrap_or_else(|reason| panic!("Missing reply motion: {reason}"));
+                        motion
+                            .reborrow()
+                            .map_unchanged(|motion| &mut motion.target)
+                            .set_if_neq(target);
+                        motion
                             .map_unchanged(|motion| &mut motion.stage)
                             .set_if_neq(stage);
                     }
@@ -176,28 +167,35 @@ pub(super) fn render(
                 }
                 None => {
                     let mut row = match (entry.key, entry.motion) {
-                        (EntryKey::Message(session, response), Some(stage)) => commands
-                            .spawn_scene_with_error_handler(reply_bubble(
-                                entry.text,
-                                stage,
-                                ReplyTarget { session, response },
-                                assets.avatar(),
-                                top_margin,
-                            )),
-                        (EntryKey::Compaction(target), Some(stage)) => commands
-                            .spawn_scene_with_error_handler(compaction_bubble(
-                                entry.text, stage, target,
-                            )),
-                        (EntryKey::Message(session, message), None) => commands
+                        (
+                            EntryKey::Assistant(session, source),
+                            Some((MotionTarget::Reply(target), stage)),
+                        ) => commands.spawn_scene_with_error_handler(reply_bubble(
+                            &entry.text,
+                            stage,
+                            target,
+                            assets.avatar(),
+                            top_margin,
+                            assistant_address(session, source),
+                        )),
+                        (
+                            EntryKey::Compaction(target),
+                            Some((MotionTarget::Compaction(_), stage)),
+                        ) => commands.spawn_scene_with_error_handler(compaction_bubble(
+                            &entry.text,
+                            stage,
+                            target,
+                        )),
+                        (EntryKey::User(session, message), None) => commands
                             .spawn_scene_with_error_handler(user_bubble(
-                                entry.text,
+                                &entry.text,
                                 session,
                                 message,
                                 &user_avatar,
                                 top_margin,
                             )),
                         (EntryKey::Notice(..), None) => {
-                            commands.spawn_scene_with_error_handler(notice_bubble(entry.text))
+                            commands.spawn_scene_with_error_handler(notice_bubble(&entry.text))
                         }
                         _ => unreachable!("Unexpected transcript motion target"),
                     };
@@ -205,8 +203,11 @@ pub(super) fn render(
                     #[cfg(feature = "brp")]
                     {
                         let key = match entry.key {
-                            EntryKey::Message(session, message) => {
+                            EntryKey::User(session, message) => {
                                 format!("session/{session}/message/{message}")
+                            }
+                            EntryKey::Assistant(session, source) => {
+                                assistant_address(session, source)
                             }
                             EntryKey::Notice(session, turn) => {
                                 format!("session/{session}/turn/{turn}/notice")
@@ -220,6 +221,9 @@ pub(super) fn render(
                     row.id()
                 }
             };
+            if let Some(line) = entry.line {
+                commands.entity(entity).insert(line);
+            }
             if let Some(live) = entry.live {
                 commands.entity(entity).insert(live);
             } else {
@@ -238,122 +242,6 @@ pub(super) fn render(
         {
             commands.entity(root).replace_children(&ordered);
         }
-    }
-}
-
-fn project<'a>(
-    session: &'a agentelier_bridge_connection::Session,
-    requests: &'a ChatActivity,
-) -> Vec<Entry<'a>> {
-    let mut entries = Vec::new();
-    let pending = requests.pending(session.id);
-    let mut has_later_user = !pending.is_empty();
-    for turn in session.turns.iter().rev() {
-        let notice = match &turn.status {
-            ReplyStatus::Interrupted => Some("回复已中断"),
-            ReplyStatus::Stopped => Some("回复已停止"),
-            ReplyStatus::Failed(reason)
-                if !session
-                    .send_restriction()
-                    .is_some_and(|limit| limit.message() == reason) =>
-            {
-                Some(reason.as_str())
-            }
-            _ => None,
-        };
-        if let Some(text) = notice {
-            entries.push(Entry {
-                key: EntryKey::Notice(session.id, turn.id),
-                turn: Some(turn.id),
-                text,
-                live: None,
-                motion: None,
-            });
-        }
-        if let Some((response, assistant)) = requests.response(session.id, turn.id) {
-            entries.push(Entry {
-                key: EntryKey::Message(session.id, response),
-                turn: Some(turn.id),
-                text: assistant,
-                live: Some(LiveReply {
-                    session: session.id,
-                    response,
-                }),
-                motion: Some(requests.stage(session.id, response, assistant)),
-            });
-        }
-        for entry in turn.messages.iter().rev() {
-            match entry {
-                HistoryMessage::User(user) => {
-                    entries.push(user_entry(session.id, Some(turn.id), user));
-                    has_later_user = true;
-                }
-                HistoryMessage::Assistant(reply) => {
-                    let stage = requests.stage(session.id, reply.id, &reply.text);
-                    if stage == Stage::Failure
-                        || (!reply.text.is_empty()
-                            && (!has_later_user
-                                || !matches!(reply.result, ResponseResult::Failed(_))))
-                    {
-                        entries.push(Entry {
-                            key: EntryKey::Message(session.id, reply.id),
-                            turn: Some(turn.id),
-                            text: &reply.text,
-                            live: None,
-                            motion: Some(stage),
-                        });
-                    }
-                }
-            }
-        }
-    }
-    entries.reverse();
-    entries.extend(
-        pending
-            .iter()
-            .map(|user| user_entry(session.id, None, user)),
-    );
-    for activity in requests.compactions(session.id) {
-        let target = activity.target;
-        let position = activity
-            .after_reply
-            .and_then(|reply| {
-                entries
-                    .iter()
-                    .position(|entry| entry.key == EntryKey::Message(session.id, reply))
-                    .map(|index| index + 1)
-            })
-            .or_else(|| {
-                entries
-                    .iter()
-                    .position(|entry| entry.turn == Some(target.turn))
-            })
-            .unwrap_or(entries.len());
-        entries.insert(
-            position,
-            Entry {
-                key: EntryKey::Compaction(target),
-                turn: Some(target.turn),
-                text: "正在压缩上下文…",
-                live: None,
-                motion: Some(activity.stage),
-            },
-        );
-    }
-    entries
-}
-
-fn user_entry(
-    id: SessionId,
-    turn: Option<TurnId>,
-    user: &agentelier_bridge_connection::UserMessage,
-) -> Entry<'_> {
-    Entry {
-        key: EntryKey::Message(id, user.id),
-        turn,
-        text: &user.text,
-        live: None,
-        motion: None,
     }
 }
 
@@ -378,16 +266,38 @@ fn reply_bubble(
     target: ReplyTarget,
     avatar: Handle<Image>,
     top_margin: Val,
+    address: String,
 ) -> impl Scene {
     let body = message_body(message, ASSISTANT_BUBBLE);
     bsn! {
         @message_row(Speaker::Assistant, top_margin)
         Children [
-            @assistant::avatar(avatar, MESSAGE_AVATAR_SIZE) @avatar_address(target.session, target.response)--
+            @assistant::avatar(avatar, MESSAGE_AVATAR_SIZE) @reply_avatar_address(address)--
             @body--
             @assistant::motion(stage, MotionTarget::Reply(target))
         ]
     }
+}
+
+fn assistant_address(session: SessionId, source: crate::projection::SourceMessage) -> String {
+    match source.output_index {
+        Some(index) => format!(
+            "session/{session}/response/{}/output/{index}",
+            source.response
+        ),
+        None => format!("session/{session}/message/{}", source.response),
+    }
+}
+
+fn reply_avatar_address(_address: String) -> impl Scene {
+    #[cfg(feature = "brp")]
+    return bsn! {
+        template(move |_| Ok(agentelier_ui_runtime::brp::BrpEntity::new(
+            "chat", format!("{_address}/avatar"),
+        )))
+    };
+    #[cfg(not(feature = "brp"))]
+    bsn! {}
 }
 
 fn compaction_bubble(message: &str, stage: Stage, target: CompactionTarget) -> impl Scene {

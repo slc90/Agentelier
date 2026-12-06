@@ -1,0 +1,249 @@
+use agentelier_bridge_connection::{
+    AssistantMessage, AssistantPhase, HistoryMessage, MessageId, ReplyStatus, ResponseResult,
+    Session, SessionId, TurnId, UserMessage,
+};
+use agentelier_ui_chat_activity::{
+    ChatActivity, CompactionTarget, MotionTarget, ReplyTarget, Stage,
+};
+use bevy::prelude::*;
+use std::borrow::Cow;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) struct SourceMessage {
+    pub response: MessageId,
+    pub output_index: Option<usize>,
+}
+
+#[derive(Clone, Copy, Component, PartialEq, Eq, Hash)]
+pub(super) enum EntryKey {
+    User(SessionId, MessageId),
+    Assistant(SessionId, SourceMessage),
+    Notice(SessionId, TurnId),
+    Compaction(CompactionTarget),
+}
+
+#[derive(Clone, Component, PartialEq, Eq)]
+pub(super) struct ReplyLine {
+    pub turn: TurnId,
+    pub phase: Option<AssistantPhase>,
+    pub sources: Vec<SourceMessage>,
+}
+
+#[derive(Component, PartialEq, Eq)]
+pub(super) struct LiveReply {
+    pub target: ReplyTarget,
+    pub prefix: String,
+}
+
+pub(super) struct Entry<'a> {
+    pub key: EntryKey,
+    turn: Option<TurnId>,
+    pub text: Cow<'a, str>,
+    pub line: Option<ReplyLine>,
+    pub live: Option<LiveReply>,
+    pub motion: Option<(MotionTarget, Stage)>,
+}
+
+impl<'a> Entry<'a> {
+    fn simple(key: EntryKey, turn: Option<TurnId>, text: &'a str) -> Self {
+        Self {
+            key,
+            turn,
+            text: Cow::Borrowed(text),
+            line: None,
+            live: None,
+            motion: None,
+        }
+    }
+
+    fn user(id: SessionId, turn: Option<TurnId>, user: &'a UserMessage) -> Self {
+        Self::simple(EntryKey::User(id, user.id), turn, &user.text)
+    }
+}
+
+pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> Vec<Entry<'a>> {
+    let mut entries = Vec::new();
+    let pending = requests.pending(session.id);
+    let mut later_users = pending.len()
+        + session
+            .turns
+            .iter()
+            .flat_map(|turn| &turn.messages)
+            .filter(|message| matches!(message, HistoryMessage::User(_)))
+            .count();
+    for turn in &session.turns {
+        for entry in &turn.messages {
+            match entry {
+                HistoryMessage::User(user) => {
+                    entries.push(Entry::user(session.id, Some(turn.id), user));
+                    later_users -= 1;
+                }
+                HistoryMessage::Assistant(reply) => {
+                    let failed = matches!(reply.result, ResponseResult::Failed(_));
+                    let stage = requests.stage(session.id, reply.id, &reply.text);
+                    let messages = if failed && later_users != 0 {
+                        Cow::Borrowed(&[][..])
+                    } else {
+                        reply.messages()
+                    };
+                    push_response(
+                        &mut entries,
+                        turn.id,
+                        ReplyTarget {
+                            session: session.id,
+                            response: reply.id,
+                        },
+                        &messages,
+                        stage,
+                        false,
+                    );
+                }
+            }
+        }
+        if let Some((response, messages)) = requests.response_messages(session.id, turn.id) {
+            let stage = requests.stage(
+                session.id,
+                response,
+                messages
+                    .iter()
+                    .find(|message| !message.text.is_empty())
+                    .map_or("", |message| &message.text),
+            );
+            push_response(
+                &mut entries,
+                turn.id,
+                ReplyTarget {
+                    session: session.id,
+                    response,
+                },
+                messages,
+                stage,
+                true,
+            );
+        }
+        let notice = match &turn.status {
+            ReplyStatus::Interrupted => Some("回复已中断"),
+            ReplyStatus::Stopped => Some("回复已停止"),
+            ReplyStatus::Failed(reason)
+                if !session
+                    .send_restriction()
+                    .is_some_and(|limit| limit.message() == reason) =>
+            {
+                Some(reason.as_str())
+            }
+            _ => None,
+        };
+        if let Some(text) = notice {
+            entries.push(Entry::simple(
+                EntryKey::Notice(session.id, turn.id),
+                Some(turn.id),
+                text,
+            ));
+        }
+    }
+    entries.extend(
+        pending
+            .iter()
+            .map(|user| Entry::user(session.id, None, user)),
+    );
+    for activity in requests.compactions(session.id) {
+        let target = activity.target;
+        let position = activity
+            .after_reply
+            .and_then(|reply| {
+                entries
+                    .iter()
+                    .rposition(|entry| {
+                        entry.line.as_ref().is_some_and(|line| {
+                            line.sources.iter().any(|source| source.response == reply)
+                        })
+                    })
+                    .map(|index| index + 1)
+            })
+            .or_else(|| {
+                entries
+                    .iter()
+                    .position(|entry| entry.turn == Some(target.turn))
+            })
+            .unwrap_or(entries.len());
+        let mut entry = Entry::simple(
+            EntryKey::Compaction(target),
+            Some(target.turn),
+            "正在压缩上下文…",
+        );
+        entry.motion = Some((MotionTarget::Compaction(target), activity.stage));
+        entries.insert(position, entry);
+    }
+    entries
+}
+
+fn push_response(
+    entries: &mut Vec<Entry<'_>>,
+    turn: TurnId,
+    target: ReplyTarget,
+    messages: &[AssistantMessage],
+    stage: Stage,
+    active: bool,
+) {
+    let visible = messages.iter().filter(|message| !message.text.is_empty());
+    if visible.clone().next().is_none() {
+        if stage != Stage::Hidden {
+            let source = SourceMessage {
+                response: target.response,
+                output_index: None,
+            };
+            let mut entry =
+                Entry::simple(EntryKey::Assistant(target.session, source), Some(turn), "");
+            entry.motion = Some((MotionTarget::Reply(target), stage));
+            entries.push(entry);
+        }
+        return;
+    }
+    for message in visible {
+        let source = SourceMessage {
+            response: target.response,
+            output_index: message.output_index,
+        };
+        if message.phase == Some(AssistantPhase::FinalAnswer)
+            && let Some(entry) = entries.last_mut()
+            && let Some(line) = &mut entry.line
+            && line.turn == turn
+            && line.phase == message.phase
+        {
+            if line
+                .sources
+                .last()
+                .is_some_and(|last| last.response != target.response)
+            {
+                entry.text.to_mut().push_str("\n\n");
+            }
+            if active && entry.live.is_none() {
+                entry.live = Some(LiveReply {
+                    target,
+                    prefix: entry.text.to_string(),
+                });
+            }
+            line.sources.push(source);
+            entry.text.to_mut().push_str(&message.text);
+            continue;
+        }
+        entries.push(Entry {
+            key: EntryKey::Assistant(target.session, source),
+            turn: Some(turn),
+            text: Cow::Owned(message.text.clone()),
+            line: Some(ReplyLine {
+                turn,
+                phase: message.phase,
+                sources: vec![source],
+            }),
+            live: active.then(|| LiveReply {
+                target,
+                prefix: String::new(),
+            }),
+            motion: Some((MotionTarget::Reply(target), Stage::Hidden)),
+        });
+    }
+    if let Some(entry) = entries.last_mut() {
+        entry.motion = Some((MotionTarget::Reply(target), stage));
+    }
+}

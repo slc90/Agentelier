@@ -171,13 +171,6 @@ impl ChatActivity {
         self.active.get(&id).map(|active| active.operation)
     }
 
-    pub fn progress(&self, id: SessionId, response: MessageId) -> Option<&str> {
-        self.active
-            .get(&id)
-            .filter(|active| active.response == Some(response))
-            .map(|active| active.assistant.as_str())
-    }
-
     pub fn response_messages(
         &self,
         id: SessionId,
@@ -185,6 +178,17 @@ impl ChatActivity {
     ) -> Option<(MessageId, &[AssistantMessage])> {
         let active = self.active.get(&id)?;
         (active.turn == turn).then_some((active.response?, &active.messages))
+    }
+
+    pub fn progress_messages(
+        &self,
+        id: SessionId,
+        response: MessageId,
+    ) -> Option<&[AssistantMessage]> {
+        self.active
+            .get(&id)
+            .filter(|active| active.response == Some(response))
+            .map(|active| active.messages.as_slice())
     }
 
     #[cfg(feature = "brp")]
@@ -282,6 +286,19 @@ impl ChatActivity {
                 if let Some(active) = self.active.get_mut(session)
                     && active.response == Some(*response)
                 {
+                    let shape = |message: &AssistantMessage| (message.output_index, message.phase);
+                    if !active
+                        .messages
+                        .iter()
+                        .filter(|message| !message.text.is_empty())
+                        .map(shape)
+                        .eq(messages
+                            .iter()
+                            .filter(|message| !message.text.is_empty())
+                            .map(shape))
+                    {
+                        self.structure += 1;
+                    }
                     active.assistant.clone_from(assistant);
                     active.messages.clone_from(messages);
                 }

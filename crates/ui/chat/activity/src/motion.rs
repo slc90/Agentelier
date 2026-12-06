@@ -28,7 +28,7 @@ pub struct CompactionTarget {
     pub id: MessageId,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MotionTarget {
     Reply(ReplyTarget),
     Compaction(CompactionTarget),

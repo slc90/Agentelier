@@ -4,6 +4,7 @@ compile_error!("This application supports Windows x64 only");
 mod assistant;
 #[cfg(feature = "brp")]
 mod brp;
+mod projection;
 mod reading;
 mod transcript;
 

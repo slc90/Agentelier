@@ -5,7 +5,75 @@ use serde::Serialize;
 
 pub(crate) fn install(app: &mut App) {
     track_named_entities(app, "chat", &[("ChatTranscript", "transcript")]);
+    register_method(
+        app,
+        "chat_transcript",
+        "Read the ordered chat rows and the source messages in each displayed assistant reply.",
+        transcript,
+    );
     install_reply_motion(app);
+}
+
+#[derive(Serialize, JsonSchema)]
+struct TranscriptRow {
+    entity: u64,
+    kind: &'static str,
+    user: Option<String>,
+    phase: Option<&'static str>,
+    sources: Vec<SourceView>,
+    text: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct SourceView {
+    response: String,
+    output_index: Option<usize>,
+}
+
+fn transcript(
+    In(params): Request,
+    roots: Query<&Children, With<Transcript>>,
+    rows: Query<(&EntryKey, &Children, Option<&ReplyLine>)>,
+    text: Query<&Text>,
+) -> Result<Vec<TranscriptRow>, BrpError> {
+    params?;
+    let Ok(children) = roots.single() else {
+        return Ok(Vec::new());
+    };
+    Ok(children
+        .iter()
+        .map(|entity| {
+            let (key, children, reply) = rows
+                .get(entity)
+                .unwrap_or_else(|error| panic!("Missing transcript row: {error}"));
+            let (kind, user) = match key {
+                EntryKey::User(_, user) => ("user", Some(user.to_string())),
+                EntryKey::Assistant(..) => ("assistant", None),
+                EntryKey::Compaction(..) => ("compaction", None),
+                EntryKey::Notice(..) => ("notice", None),
+            };
+            let text = text
+                .get(children[key.body_index()])
+                .unwrap_or_else(|error| panic!("Missing transcript body: {error}"));
+            TranscriptRow {
+                entity: entity.to_bits(),
+                kind,
+                user,
+                phase: reply
+                    .and_then(|line| line.phase)
+                    .map(|phase| phase.as_str()),
+                sources: reply
+                    .into_iter()
+                    .flat_map(|line| &line.sources)
+                    .map(|source| SourceView {
+                        response: source.response.to_string(),
+                        output_index: source.output_index,
+                    })
+                    .collect(),
+                text: text.0.clone(),
+            }
+        })
+        .collect())
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -111,3 +179,7 @@ fn compaction_motion(
         })
         .collect())
 }
+use crate::{
+    projection::{EntryKey, ReplyLine},
+    transcript::Transcript,
+};
