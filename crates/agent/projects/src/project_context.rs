@@ -1,17 +1,39 @@
+use serde::{Deserialize, Serialize};
 use std::{
-    fmt, fs, io,
+    fmt,
+    fmt::Write as _,
+    fs, io,
+    io::Read as _,
     path::{self, Path, PathBuf},
 };
 
-pub struct DiscoveredInstructions {
+const INSTRUCTION_BYTES: usize = 32 * 1024;
+
+struct DiscoveredInstructions {
     directory: Option<PathBuf>,
     project_root: Option<PathBuf>,
     sources: Vec<InstructionSource>,
 }
 
-pub struct InstructionSource {
+struct InstructionSource {
+    path: PathBuf,
+    scope: PathBuf,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ProjectInstructions {
+    directory: Option<PathBuf>,
+    project_root: Option<PathBuf>,
+    sources: Vec<LoadedInstruction>,
+    model_text: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LoadedInstruction {
     pub path: PathBuf,
     pub scope: PathBuf,
+    pub body: String,
+    pub truncated: bool,
 }
 
 #[derive(Debug)]
@@ -38,7 +60,7 @@ impl std::error::Error for InstructionLoadError {
 }
 
 impl DiscoveredInstructions {
-    pub fn find(directory: Option<&Path>) -> Result<Self, InstructionLoadError> {
+    fn find(directory: Option<&Path>) -> Result<Self, InstructionLoadError> {
         let Some(directory) = directory else {
             return Ok(Self {
                 directory: None,
@@ -78,18 +100,130 @@ impl DiscoveredInstructions {
             sources,
         })
     }
+}
 
-    pub fn directory(&self) -> Option<&Path> {
-        self.directory.as_deref()
+impl ProjectInstructions {
+    pub fn load(directory: Option<&Path>) -> Result<Self, InstructionLoadError> {
+        let DiscoveredInstructions {
+            directory,
+            project_root,
+            sources,
+        } = DiscoveredInstructions::find(directory)?;
+        let mut remaining = INSTRUCTION_BYTES;
+        let mut loaded = Vec::new();
+        for InstructionSource { path, scope } in sources {
+            if remaining == 0 {
+                break;
+            }
+            let (body, truncated) =
+                read_instruction(&path, &mut remaining).map_err(|reason| at(&path, reason))?;
+            loaded.push(LoadedInstruction {
+                path,
+                scope,
+                body,
+                truncated,
+            });
+        }
+        let model_text = directory
+            .as_deref()
+            .and_then(|directory| compose_text(directory, project_root.as_deref(), &loaded));
+        Ok(Self {
+            directory,
+            project_root,
+            sources: loaded,
+            model_text,
+        })
     }
 
-    pub fn project_root(&self) -> Option<&Path> {
-        self.project_root.as_deref()
-    }
-
-    pub fn sources(&self) -> &[InstructionSource] {
+    pub fn sources(&self) -> &[LoadedInstruction] {
         &self.sources
     }
+
+    pub fn model_text(&self) -> Option<&str> {
+        self.model_text.as_deref()
+    }
+}
+
+fn read_instruction(path: &Path, remaining: &mut usize) -> io::Result<(String, bool)> {
+    let mut file = fs::File::open(path)?;
+    let mut prefix = Vec::new();
+    (&mut file)
+        .take(*remaining as u64)
+        .read_to_end(&mut prefix)?;
+    *remaining -= prefix.len();
+    let valid_end = match str::from_utf8(&prefix) {
+        Ok(_) => prefix.len(),
+        Err(error) if *remaining == 0 && error.error_len().is_none() => error.valid_up_to(),
+        Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidData, error)),
+    };
+    let truncated = *remaining == 0 && validate_tail(&mut file, &prefix[valid_end..])?;
+    let body = str::from_utf8(&prefix[..valid_end])
+        .unwrap_or_else(|error| panic!("Validated instruction prefix is invalid: {error}"));
+    Ok((
+        body.strip_prefix('\u{feff}').unwrap_or(body).to_owned(),
+        truncated,
+    ))
+}
+
+fn validate_tail(file: &mut fs::File, partial_character: &[u8]) -> io::Result<bool> {
+    // A truncated source must still be valid UTF-8. Keep only a partial character between reads.
+    let mut buffer = [0; 8 * 1024];
+    let mut pending = partial_character.len();
+    buffer[..pending].copy_from_slice(partial_character);
+    let mut truncated = false;
+    loop {
+        let bytes = match file.read(&mut buffer[pending..]) {
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        let end = pending + bytes;
+        match str::from_utf8(&buffer[..end]) {
+            Ok(_) if bytes == 0 => return Ok(truncated),
+            Ok(_) => pending = 0,
+            Err(error) if bytes != 0 && error.error_len().is_none() => {
+                pending = end - error.valid_up_to();
+                buffer.copy_within(error.valid_up_to()..end, 0);
+            }
+            Err(error) => return Err(io::Error::new(io::ErrorKind::InvalidData, error)),
+        }
+        truncated = true;
+    }
+}
+
+fn compose_text(
+    directory: &Path,
+    project_root: Option<&Path>,
+    sources: &[LoadedInstruction],
+) -> Option<String> {
+    if sources.iter().all(|source| source.body.is_empty()) {
+        return None;
+    }
+    let mut text = format!(
+        "Project instructions for working directory: {}\n",
+        directory.display()
+    );
+    match project_root {
+        Some(root) => writeln!(text, "Project root: {}", root.display()),
+        None => writeln!(text, "Discovery scope: {}", directory.display()),
+    }
+    .unwrap_or_else(|error| panic!("Cannot format project instruction scope: {error}"));
+    for source in sources {
+        writeln!(
+            text,
+            "\nSource: {}\nApplies to: {} and its descendants{}\n",
+            source.path.display(),
+            source.scope.display(),
+            if source.truncated {
+                "\nSource truncated at the project instruction byte limit."
+            } else {
+                ""
+            },
+        )
+        .unwrap_or_else(|error| panic!("Cannot format project instruction source: {error}"));
+        text.push_str(&source.body);
+        text.push('\n');
+    }
+    Some(text)
 }
 
 fn is_marker(
