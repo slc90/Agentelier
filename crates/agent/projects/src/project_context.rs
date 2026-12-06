@@ -29,11 +29,11 @@ pub struct ProjectInstructions {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct LoadedInstruction {
-    pub path: PathBuf,
-    pub scope: PathBuf,
-    pub body: String,
-    pub truncated: bool,
+struct LoadedInstruction {
+    path: PathBuf,
+    scope: PathBuf,
+    body: String,
+    truncated: bool,
 }
 
 #[derive(Debug)]
@@ -133,10 +133,6 @@ impl ProjectInstructions {
             sources: loaded,
             model_text,
         })
-    }
-
-    pub fn sources(&self) -> &[LoadedInstruction] {
-        &self.sources
     }
 
     pub fn model_text(&self) -> Option<&str> {

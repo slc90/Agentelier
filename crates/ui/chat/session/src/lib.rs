@@ -26,10 +26,7 @@ pub use record_editor::{
     RecordTarget, editor_open,
 };
 pub use records::Records;
-pub use selection::{
-    Chat, ChatState, ProjectInstructionState, archive as archive_session, open, prepare, rename,
-    submit,
-};
+pub use selection::{Chat, ChatState, archive as archive_session, open, prepare, rename, submit};
 pub use titles::NamingRequests;
 pub use view::{DraftView, ReadingPosition, ReadingView};
 

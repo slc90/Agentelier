@@ -6,9 +6,7 @@ mod connection;
 use agentelier_agent_codex_oauth::CredentialStore;
 use std::path::Path;
 
-pub use agentelier_agent_projects::{
-    InstructionLoadError, LoadedInstruction, Project, ProjectId, ProjectStore,
-};
+pub use agentelier_agent_projects::{Project, ProjectId, ProjectStore};
 pub use agentelier_agent_session_store::{
     AttachmentCopy, HistoryMessage, MessageId, NameSource, Reply, ReplyStatus, ResponseResult,
     SendRestriction, Session, SessionId, SessionStore, SessionSummary, Turn, TurnId, UserMessage,
