@@ -28,6 +28,7 @@ bevy.workspace = true
 bevy_widgetry = { workspace = true, features = [
   "file_dialog",
   "path_display",
+  "scroll_area",
   "text_field",
 ] }
 bevy_widgetry_asset.workspace = true

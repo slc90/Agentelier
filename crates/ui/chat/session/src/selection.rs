@@ -4,7 +4,8 @@ use crate::{
     view::{self, DraftView, SessionView, SessionViews},
 };
 use agentelier_bridge_connection::{
-    MessageId, ProjectId, Session, SessionId, SessionSummary, SessionTarget, UserMessage,
+    InstructionLoadError, LoadedInstruction, MessageId, ProjectId, Session, SessionId,
+    SessionSummary, SessionTarget, UserMessage,
 };
 use agentelier_ui_agent_host::{AgentHost, ModelDefaults, ModelSelection};
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
@@ -16,6 +17,7 @@ pub struct Chat {
     state: ChatState,
     cache: SessionCache,
     feedback: String,
+    instruction_failure: Option<String>,
     session_open_revision: u64,
 }
 
@@ -26,6 +28,13 @@ pub enum ChatState {
         selection: Option<ModelSelection>,
     },
     Open(SessionId),
+}
+
+pub enum ProjectInstructionState<'a> {
+    Pending,
+    Empty,
+    Loaded(&'a [LoadedInstruction]),
+    Failed(&'a str),
 }
 
 impl Default for ChatState {
@@ -59,6 +68,7 @@ impl Chat {
 
     pub fn clear_feedback(&mut self) {
         self.feedback.clear();
+        self.instruction_failure = None;
     }
 
     pub fn set_feedback(&mut self, text: String) {
@@ -72,6 +82,7 @@ impl Chat {
 
     fn open(&mut self, session: Arc<Session>) {
         self.state = ChatState::Open(session.id);
+        self.instruction_failure = None;
         self.session_open_revision += 1;
         self.cache.opened(session);
     }
@@ -101,9 +112,32 @@ impl Chat {
     }
 
     pub fn feedback(&self) -> &str {
+        let feedback = if self.feedback.is_empty() {
+            self.instruction_failure.as_deref().unwrap_or_default()
+        } else {
+            self.feedback.as_str()
+        };
         self.session()
             .and_then(Session::send_restriction)
-            .map_or(self.feedback.as_str(), |restriction| restriction.message())
+            .map_or(feedback, |restriction| restriction.message())
+    }
+
+    pub fn project_instruction_state(&self) -> ProjectInstructionState<'_> {
+        if let Some(reason) = &self.instruction_failure {
+            return ProjectInstructionState::Failed(reason);
+        }
+        match self.session().and_then(Session::project_instructions) {
+            Some(snapshot) if snapshot.model_text().is_some() => {
+                ProjectInstructionState::Loaded(snapshot.sources())
+            }
+            Some(_) => ProjectInstructionState::Empty,
+            None => ProjectInstructionState::Pending,
+        }
+    }
+
+    fn show_instruction_failure(&mut self, reason: &InstructionLoadError) {
+        self.feedback.clear();
+        self.instruction_failure = Some(reason.to_string());
     }
 }
 
@@ -147,7 +181,7 @@ fn show_draft(
         directory,
         selection: defaults,
     };
-    chat.feedback.clear();
+    chat.clear_feedback();
     view::restore(world, field, SessionView::default());
 }
 
@@ -202,9 +236,15 @@ pub fn submit(
             .sessions()
             .initialize_project_instructions(id)
         {
-            Ok(session) => refresh_cached(world.resource_mut::<Chat>(), Arc::new(session)),
+            Ok(session) => {
+                let mut chat = world.resource_mut::<Chat>();
+                chat.instruction_failure = None;
+                refresh_cached(chat, Arc::new(session));
+            }
             Err(reason) => {
-                world.resource_mut::<Chat>().feedback = format!("无法接纳消息：{reason}");
+                world
+                    .resource_mut::<Chat>()
+                    .show_instruction_failure(&reason);
                 return false;
             }
         }
@@ -225,7 +265,15 @@ pub fn submit(
             ) {
                 Ok(session) => Some(Arc::new(session)),
                 Err(reason) => {
-                    world.resource_mut::<Chat>().feedback = format!("无法接纳消息：{reason}");
+                    let mut chat = world.resource_mut::<Chat>();
+                    if let Some(reason) = reason
+                        .get_ref()
+                        .and_then(|cause| cause.downcast_ref::<InstructionLoadError>())
+                    {
+                        chat.show_instruction_failure(reason);
+                    } else {
+                        chat.set_feedback(format!("无法接纳消息：{reason}"));
+                    }
                     return false;
                 }
             }

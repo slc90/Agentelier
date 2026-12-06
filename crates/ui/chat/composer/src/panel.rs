@@ -20,6 +20,7 @@ pub fn scene() -> impl Scene {
         row_gap: px(8), border: UiRect::top(px(1)),
     } template(|_| Ok(BorderColor::all(Color::srgb_u8(65, 65, 65))))
     Children [
+        @crate::instructions::panel()--
         Name("ChatFeedback") template(|_| Ok(Feedback))
         Text("") WidgetryText Node { display: Display::None }--
         Name("ChatComposer") template(|_| Ok(Composer))
@@ -32,6 +33,7 @@ pub fn scene() -> impl Scene {
             Node { flex_shrink: 0.0 }
             on(edit_draft)--
             @crate::readout::title()--
+            @crate::instructions::entry()--
             @crate::directory::scene()
         ]
     ]
