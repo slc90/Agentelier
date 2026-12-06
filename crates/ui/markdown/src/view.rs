@@ -1,4 +1,4 @@
-use crate::parse::{self, Block, Inline, InlineStyle};
+use crate::parse::{self, Block, Inline, InlineStyle, ListItem};
 use bevy::prelude::*;
 use bevy::text::{FontSource, FontStyle, FontWeight, Justify, LineBreak, Strikethrough};
 
@@ -11,6 +11,15 @@ const RULE_WIDTH: f32 = 1.0;
 const INK: Color = Color::srgb_u8(0x24, 0x24, 0x24);
 const INLINE_CODE: Color = Color::srgb_u8(0x66, 0xBF, 0xA4);
 const RULE_INK: Color = Color::srgb_u8(0x98, 0xAA, 0x9E);
+const QUOTE_INSET: f32 = 16.0;
+const QUOTE_BORDER: f32 = 3.0;
+const QUOTE_GAP: f32 = 8.0;
+const LIST_INDENT: f32 = 20.0;
+const MARKER_GAP: f32 = 8.0;
+const LIST_ITEM_GAP: f32 = 6.0;
+const TASK_BOX: f32 = LIST_INDENT - MARKER_GAP;
+const TASK_BOX_TOP: f32 = 3.0;
+const TASK_BORDER: f32 = 1.0;
 
 pub fn scene(source: &str, font: &Handle<Font>) -> impl Scene + use<> {
     let blocks = block_scenes(parse::document(source), font);
@@ -71,7 +80,99 @@ fn block_scene(block: Block, font: &Handle<Font>) -> Box<dyn Scene> {
                 BackgroundColor(RULE_INK)
             ]
         }),
+        Block::Quote(blocks) => {
+            let blocks = block_scenes(blocks, font);
+            Box::new(bsn! {
+                Name("MarkdownQuote")
+                @column()
+                Node { padding: UiRect::left(px(QUOTE_INSET)) }
+                Children [
+                    Name("MarkdownQuoteBody")
+                    @column()
+                    Node { border: UiRect::left(px(QUOTE_BORDER)), padding: UiRect::left(px(QUOTE_GAP)) }
+                    BorderColor::all(RULE_INK)
+                    Children [{blocks}]
+                ]
+            })
+        }
+        Block::List { start, items } => list(start, items, font),
     }
+}
+
+fn list(start: Option<u64>, items: Vec<ListItem>, font: &Handle<Font>) -> Box<dyn Scene> {
+    let columns = vec![
+        GridTrack::auto(),
+        GridTrack::minmax(
+            MinTrackSizingFunction::Px(0.0),
+            MaxTrackSizingFunction::Fraction(1.0),
+        ),
+    ];
+    let mut children = Vec::<Box<dyn Scene>>::with_capacity(items.len() * 2);
+    for (index, item) in items.into_iter().enumerate() {
+        let marker = match item.checked {
+            Some(checked) => task_box(checked),
+            None => list_marker(
+                start.map_or_else(
+                    || "•".to_owned(),
+                    |start| format!("{}.", u128::from(start) + index as u128),
+                ),
+                font,
+            ),
+        };
+        children.push(marker);
+        let blocks = block_scenes(item.blocks, font);
+        children.push(Box::new(bsn! {
+            Name("MarkdownListItem")
+            @column()
+            Children [{blocks}]
+        }));
+    }
+    Box::new(bsn! {
+        Name("MarkdownList")
+        Node { display: Display::Grid, width: percent(100), min_width: px(0),
+            grid_template_columns: columns, row_gap: px(LIST_ITEM_GAP), column_gap: px(MARKER_GAP) }
+        Children [{children}]
+    })
+}
+
+fn list_marker(marker: String, font: &Handle<Font>) -> Box<dyn Scene> {
+    let marker_font = text_font(font, BODY_SIZE, false, InlineStyle::default());
+    Box::new(bsn! {
+        Name("MarkdownListMarker")
+        Text(marker)
+        TextColor(INK)
+        template(move |_| Ok(marker_font.clone()))
+        TextLayout { justify: Justify::Right, linebreak: LineBreak::NoWrap }
+        Node { min_width: px(LIST_INDENT - MARKER_GAP), align_self: AlignSelf::Start }
+    })
+}
+
+fn task_box(checked: bool) -> Box<dyn Scene> {
+    let (name, color) = if checked {
+        ("MarkdownTaskChecked", INLINE_CODE)
+    } else {
+        ("MarkdownTaskUnchecked", INK)
+    };
+    let check_width = px(TASK_BOX / 3.0);
+    let check_height = px(TASK_BOX * 0.6);
+    let check_border = UiRect {
+        right: px(TASK_BORDER),
+        bottom: px(TASK_BORDER),
+        ..default()
+    };
+    let check = checked.then_some(bsn! {
+        Node { width: check_width, height: check_height, border: check_border }
+        UiTransform::from_rotation(Rot2::degrees(45.0))
+        BorderColor::all(color)
+    });
+    Box::new(bsn! {
+        Name(name)
+        Node { width: px(TASK_BOX), height: px(TASK_BOX), align_self: AlignSelf::Start,
+            justify_self: JustifySelf::End, margin: UiRect::top(px(TASK_BOX_TOP)),
+            border: UiRect::all(px(TASK_BORDER)), align_items: AlignItems::Center, justify_content: JustifyContent::Center }
+        BorderColor::all(color)
+        Children [@check]
+    })
 }
 
 fn paragraph(runs: Vec<Inline>, font: &Handle<Font>, size: f32, heading: bool) -> Box<dyn Scene> {

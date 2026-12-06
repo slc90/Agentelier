@@ -6,6 +6,16 @@ pub(super) enum Block {
     Heading(u8, Vec<Inline>),
     Rule,
     Literal(String),
+    Quote(Vec<Block>),
+    List {
+        start: Option<u64>,
+        items: Vec<ListItem>,
+    },
+}
+
+pub(super) struct ListItem {
+    pub checked: Option<bool>,
+    pub blocks: Vec<Block>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -30,8 +40,8 @@ struct Element<'a> {
 pub(super) fn document(source: &str) -> Vec<Block> {
     let mut stack = Vec::<Element<'_>>::new();
     let mut roots = Vec::new();
-    for (event, range) in Parser::new_ext(source, Options::ENABLE_STRIKETHROUGH).into_offset_iter()
-    {
+    let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS;
+    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
         let element = match event {
             Event::Start(_) => {
                 stack.push(Element {
@@ -61,7 +71,50 @@ pub(super) fn document(source: &str) -> Vec<Block> {
         }
     }
     assert!(stack.is_empty(), "Markdown parser left unclosed elements");
-    roots.iter().map(|element| block(element, source)).collect()
+    blocks(&roots, source)
+}
+
+fn blocks(mut elements: &[Element<'_>], source: &str) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    while let Some((first, rest)) = elements.split_first() {
+        if inline_event(&first.event) {
+            // Tight lists omit paragraph events around their text.
+            let end = elements
+                .iter()
+                .take_while(|element| inline_event(&element.event))
+                .count();
+            let (paragraph, rest) = elements.split_at(end);
+            let mut runs = Vec::new();
+            inlines(paragraph, source, InlineStyle::default(), &mut runs);
+            if !runs.is_empty() {
+                blocks.push(Block::Paragraph(runs));
+            }
+            elements = rest;
+        } else {
+            blocks.push(block(first, source));
+            elements = rest;
+        }
+    }
+    blocks
+}
+
+fn inline_event(event: &Event<'_>) -> bool {
+    matches!(
+        event,
+        Event::Text(_)
+            | Event::Code(_)
+            | Event::InlineHtml(_)
+            | Event::SoftBreak
+            | Event::HardBreak
+            | Event::TaskListMarker(_)
+            | Event::Start(
+                Tag::Strong
+                    | Tag::Emphasis
+                    | Tag::Strikethrough
+                    | Tag::Link { .. }
+                    | Tag::Image { .. }
+            )
+    )
 }
 
 fn block(element: &Element<'_>, source: &str) -> Block {
@@ -73,8 +126,39 @@ fn block(element: &Element<'_>, source: &str) -> Block {
     match &element.event {
         Event::Start(Tag::Paragraph) => Block::Paragraph(inline()),
         Event::Start(Tag::Heading { level, .. }) => Block::Heading(*level as u8, inline()),
+        Event::Start(Tag::BlockQuote(_)) => Block::Quote(blocks(&element.children, source)),
+        Event::Start(Tag::List(start)) => Block::List {
+            start: *start,
+            items: element
+                .children
+                .iter()
+                .map(|item| list_item(item, source))
+                .collect(),
+        },
         Event::Rule => Block::Rule,
         _ => Block::Literal(source[element.range.clone()].to_owned()),
+    }
+}
+
+fn list_item(item: &Element<'_>, source: &str) -> ListItem {
+    assert!(
+        matches!(item.event, Event::Start(Tag::Item)),
+        "List contains a non-item element"
+    );
+    let checked = item.children.first().and_then(|first| {
+        let marker = if matches!(first.event, Event::Start(Tag::Paragraph)) {
+            first.children.first()?
+        } else {
+            first
+        };
+        match marker.event {
+            Event::TaskListMarker(checked) => Some(checked),
+            _ => None,
+        }
+    });
+    ListItem {
+        checked,
+        blocks: blocks(&item.children, source),
     }
 }
 
@@ -99,6 +183,7 @@ fn inlines(elements: &[Element<'_>], source: &str, style: InlineStyle, runs: &mu
             }
             Event::SoftBreak => " ",
             Event::HardBreak => "\n",
+            Event::TaskListMarker(_) => continue,
             _ => &source[element.range.clone()],
         };
         if let Some(previous) = runs.last_mut().filter(|previous| previous.style == local) {
