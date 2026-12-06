@@ -6,20 +6,23 @@ use bevy::{
     asset::RenderAssetUsages,
     prelude::*,
     tasks::{IoTaskPool, Task, futures::check_ready},
-    ui::widget::NodeImageMode,
     window::RequestRedraw,
 };
-use bevy_widgetry::scene::WidgetrySceneCommandsExt;
+use reqwest::blocking::Client;
 use std::{
     fs::File,
     io::{Cursor, Read},
     path::{Component as PathComponent, Path, PathBuf, Prefix},
-    sync::Arc,
+    sync::{Arc, OnceLock},
+    time::Duration,
 };
+use url::Url;
 
 const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_IMAGE_EDGE: u32 = 8192;
 const MAX_DECODE_BYTES: u64 = 128 * 1024 * 1024;
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15);
+static REMOTE_IMAGES: OnceLock<Option<Client>> = OnceLock::new();
 
 #[derive(Component)]
 pub(super) enum AttachmentLoad {
@@ -73,13 +76,19 @@ fn start(
 }
 
 fn finish(
-    mut requests: Query<(Entity, &ImageReference, &Children, &mut AttachmentLoad)>,
+    mut requests: Query<(
+        Entity,
+        &ImageReference,
+        &Children,
+        &mut Node,
+        &mut AttachmentLoad,
+    )>,
     mut labels: Query<&mut Text>,
     mut images: ResMut<Assets<Image>>,
     mut commands: Commands,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    for (entity, reference, children, mut request) in &mut requests {
+    for (entity, reference, children, mut node, mut request) in &mut requests {
         let AttachmentLoad::Loading(task) = &mut *request else {
             continue;
         };
@@ -89,14 +98,15 @@ fn finish(
         };
         if let Some(image) = result {
             let size = image.size_f32();
-            let aspect_ratio = Some(size.x / size.y);
             let handle = images.add(image);
+            node.width = Val::Px(size.x);
+            node.max_width = Val::Percent(100.0);
             commands.entity(children[0]).despawn();
-            commands.spawn_scene_with_error_handler(bsn! {
-                ChildOf(entity)
-                Name("MarkdownAttachmentImage")
-                Node { width: px(size.x), max_width: percent(100), aspect_ratio }
-                ImageNode { image: handle, image_mode: NodeImageMode::Stretch }
+            commands.entity(entity).insert(ImageNode {
+                image: handle,
+                // Measure the entire image even after its pixels move to the render world.
+                rect: Some(Rect::from_corners(Vec2::ZERO, size)),
+                ..default()
             });
             *request = AttachmentLoad::Ready;
         } else {
@@ -132,6 +142,11 @@ fn load_image(
 }
 
 fn source_bytes(target: &str, directory: Option<&Path>) -> Option<Vec<u8>> {
+    if let Ok(url) = Url::parse(target)
+        && matches!(url.scheme(), "http" | "https")
+    {
+        return remote_bytes(url);
+    }
     let path = local_path(target, directory)?;
     if !path.metadata().ok()?.is_file() {
         return None;
@@ -139,14 +154,29 @@ fn source_bytes(target: &str, directory: Option<&Path>) -> Option<Vec<u8>> {
     read_capped(File::open(path).ok()?)
 }
 
+fn remote_bytes(url: Url) -> Option<Vec<u8>> {
+    let client = REMOTE_IMAGES
+        .get_or_init(|| Client::builder().timeout(DOWNLOAD_TIMEOUT).build().ok())
+        .as_ref()?;
+    let response = client.get(url).send().ok()?;
+    if !response.status().is_success()
+        || response
+            .content_length()
+            .is_some_and(|length| length > MAX_IMAGE_BYTES)
+    {
+        return None;
+    }
+    read_capped(response)
+}
+
 fn local_path(target: &str, directory: Option<&Path>) -> Option<PathBuf> {
     let direct = Path::new(target);
     let path = if direct.is_absolute() {
         direct.to_owned()
     } else {
-        let url = match url::Url::parse(target) {
+        let url = match Url::parse(target) {
             Ok(url) => url,
-            Err(_) => url::Url::from_directory_path(directory?)
+            Err(_) => Url::from_directory_path(directory?)
                 .ok()?
                 .join(target)
                 .ok()?,
