@@ -26,30 +26,7 @@ pub(super) struct Link {
 struct LinkSpan(Arc<Link>);
 
 pub(super) fn supported(target: &str) -> bool {
-    let Some((scheme, rest)) = target.split_once("://") else {
-        return false;
-    };
-    if !["http", "https"]
-        .iter()
-        .any(|web| scheme.eq_ignore_ascii_case(web))
-        || rest.is_empty()
-        || rest.starts_with(['/', '?', '#'])
-        || target.contains('\\')
-        || target
-            .chars()
-            .any(|character| character.is_control() || character.is_whitespace())
-    {
-        return false;
-    }
-    let violation = std::cell::Cell::new(false);
-    url::Url::options()
-        .syntax_violation_callback(Some(&|warning| {
-            if warning != url::SyntaxViolation::EmbeddedCredentials {
-                violation.set(true);
-            }
-        }))
-        .parse(target)
-        .is_ok_and(|url| url.has_host() && !violation.get())
+    WidgetryOpenUrl::supports_url(target)
 }
 
 pub(super) fn span(link: Arc<Link>) -> impl Scene {

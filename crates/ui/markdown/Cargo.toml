@@ -8,7 +8,6 @@ edition.workspace = true
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = ["button", "scroll_area"] }
 pulldown-cmark.workspace = true
-url.workspace = true
 
 [lints]
 workspace = true
