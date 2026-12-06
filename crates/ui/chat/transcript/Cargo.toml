@@ -27,6 +27,8 @@ agentelier_ui_runtime = { path = "../../runtime" }
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = ["button", "scroll_area"] }
 bevy_widgetry_asset.workspace = true
+image.workspace = true
+url.workspace = true
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 

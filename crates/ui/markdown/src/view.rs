@@ -9,7 +9,7 @@ use bevy::text::{
 use latex_rust::MathStyle;
 use pulldown_cmark::Alignment;
 
-const BODY_SIZE: f32 = 16.0;
+pub(super) const BODY_SIZE: f32 = 16.0;
 const HEADING_SIZES: [f32; 6] = [28.0, 24.0, 20.0, BODY_SIZE, BODY_SIZE, BODY_SIZE];
 const PARAGRAPH_GAP: f32 = 10.0;
 const BLOCK_GAP: f32 = 14.0;
@@ -115,6 +115,7 @@ pub(super) fn literal(text: String, font: &Handle<Font>) -> Box<dyn Scene> {
             style: InlineStyle::default(),
             link: None,
             latex: None,
+            image: None,
         }],
         font,
         BODY_SIZE,
@@ -246,6 +247,44 @@ fn table_scene(table: Table, font: &Handle<Font>) -> Box<dyn Scene> {
 }
 
 fn text_flow(
+    runs: Vec<Inline>,
+    font: &Handle<Font>,
+    size: f32,
+    heading: bool,
+    justify: Justify,
+) -> Box<dyn Scene> {
+    if !runs.iter().any(|run| run.image.is_some()) {
+        return text_line(runs, font, size, heading, justify);
+    }
+    let mut reading = Vec::new();
+    let mut parts = Vec::new();
+    for mut run in runs {
+        if let Some(image) = run.image.take() {
+            if !reading.is_empty() {
+                parts.push(text_line(
+                    std::mem::take(&mut reading),
+                    font,
+                    size,
+                    heading,
+                    justify,
+                ));
+            }
+            parts.push(crate::image_reference::scene(image, font));
+        } else {
+            reading.push(run);
+        }
+    }
+    if !reading.is_empty() {
+        parts.push(text_line(reading, font, size, heading, justify));
+    }
+    Box::new(bsn! {
+        @column()
+        Node { row_gap: px(BLOCK_GAP) }
+        Children [{parts}]
+    })
+}
+
+fn text_line(
     runs: Vec<Inline>,
     font: &Handle<Font>,
     size: f32,

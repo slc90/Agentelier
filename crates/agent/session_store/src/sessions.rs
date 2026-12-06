@@ -12,10 +12,12 @@ use std::{
 };
 pub use uuid::Uuid as SessionId;
 
+mod attachments;
 mod checkpoint;
 mod journal;
 mod removal;
 mod summary;
+pub use attachments::AttachmentCopy;
 pub use checkpoint::{ContextEvent, ContextSource};
 use journal::Entry;
 pub use summary::SessionSummary;

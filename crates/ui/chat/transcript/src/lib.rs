@@ -2,6 +2,7 @@
 compile_error!("This application supports Windows x64 only");
 
 mod assistant;
+mod attachments;
 mod body;
 #[cfg(feature = "brp")]
 mod brp;
@@ -31,6 +32,7 @@ impl Plugin for TranscriptPlugin {
                 .after(SessionSystems),
         );
         assistant::install(app);
+        attachments::install(app);
         reading::install(app);
         #[cfg(feature = "brp")]
         brp::install(app);

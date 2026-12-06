@@ -3,6 +3,7 @@ compile_error!("This application supports Windows x64 only");
 
 mod code;
 mod diagram;
+mod image_reference;
 mod link;
 mod math;
 mod parse;
@@ -10,6 +11,7 @@ mod raster;
 mod selection;
 mod view;
 
+pub use image_reference::ImageReference;
 #[cfg(feature = "brp")]
 pub use selection::selected_text;
 pub use view::scene;

@@ -1,0 +1,195 @@
+use crate::{projection::EntryKey, transcript};
+use agentelier_bridge_connection::{AttachmentCopy, SessionId, SessionStore};
+use agentelier_markdown::ImageReference;
+use agentelier_ui_chat_session::{Chat, Records, SessionSystems};
+use bevy::{
+    asset::RenderAssetUsages,
+    prelude::*,
+    tasks::{IoTaskPool, Task, futures::check_ready},
+    ui::widget::NodeImageMode,
+    window::RequestRedraw,
+};
+use bevy_widgetry::scene::WidgetrySceneCommandsExt;
+use std::{
+    fs::File,
+    io::{Cursor, Read},
+    path::{Component as PathComponent, Path, PathBuf, Prefix},
+    sync::Arc,
+};
+
+const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_IMAGE_EDGE: u32 = 8192;
+const MAX_DECODE_BYTES: u64 = 128 * 1024 * 1024;
+
+#[derive(Component)]
+pub(super) enum AttachmentLoad {
+    Loading(Task<Option<Image>>),
+    Ready,
+    Missing,
+}
+
+pub(super) fn install(app: &mut App) {
+    app.add_systems(
+        Update,
+        (start, finish)
+            .chain()
+            .after(SessionSystems)
+            .after(transcript::render),
+    );
+}
+
+fn start(
+    added: Query<(Entity, &ImageReference), Added<ImageReference>>,
+    parents: Query<&ChildOf>,
+    entries: Query<&EntryKey>,
+    chat: Res<Chat>,
+    records: Res<Records>,
+    mut commands: Commands,
+) {
+    for (entity, reference) in &added {
+        let session = parents
+            .iter_ancestors(entity)
+            .find_map(|ancestor| {
+                if let Ok(EntryKey::Assistant(session, _)) = entries.get(ancestor) {
+                    Some(*session)
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_else(|| panic!("Markdown image has no owning reply"));
+        let current = chat
+            .session()
+            .filter(|current| current.id == session)
+            .unwrap_or_else(|| panic!("Markdown image belongs to a different session"));
+        let directory = current.directory.clone();
+        let target = reference.target.clone();
+        let store = Arc::clone(records.sessions());
+        let task = IoTaskPool::get()
+            .spawn(async move { load_image(&store, session, &target, directory.as_deref()) });
+        commands
+            .entity(entity)
+            .insert(AttachmentLoad::Loading(task));
+    }
+}
+
+fn finish(
+    mut requests: Query<(Entity, &ImageReference, &Children, &mut AttachmentLoad)>,
+    mut labels: Query<&mut Text>,
+    mut images: ResMut<Assets<Image>>,
+    mut commands: Commands,
+    mut redraw: MessageWriter<RequestRedraw>,
+) {
+    for (entity, reference, children, mut request) in &mut requests {
+        let AttachmentLoad::Loading(task) = &mut *request else {
+            continue;
+        };
+        redraw.write(RequestRedraw);
+        let Some(result) = check_ready(task) else {
+            continue;
+        };
+        if let Some(image) = result {
+            let size = image.size_f32();
+            let aspect_ratio = Some(size.x / size.y);
+            let handle = images.add(image);
+            commands.entity(children[0]).despawn();
+            commands.spawn_scene_with_error_handler(bsn! {
+                ChildOf(entity)
+                Name("MarkdownAttachmentImage")
+                Node { width: px(size.x), max_width: percent(100), aspect_ratio }
+                ImageNode { image: handle, image_mode: NodeImageMode::Stretch }
+            });
+            *request = AttachmentLoad::Ready;
+        } else {
+            let label = if reference.description.trim().is_empty() {
+                "图片无法显示".to_owned()
+            } else {
+                format!("图片无法显示 · {}", reference.description)
+            };
+            labels
+                .get_mut(children[0])
+                .unwrap_or_else(|error| panic!("Missing image placeholder text: {error}"))
+                .0 = label;
+            *request = AttachmentLoad::Missing;
+        }
+    }
+}
+
+fn load_image(
+    store: &SessionStore,
+    session: SessionId,
+    target: &str,
+    directory: Option<&Path>,
+) -> Option<Image> {
+    if let Some(attachment) = store.open_attachment(session, target).ok()? {
+        return decode(&read_capped(attachment)?);
+    }
+    let bytes = source_bytes(target, directory)?;
+    let image = decode(&bytes)?;
+    match store.save_attachment(session, target, &bytes).ok()? {
+        AttachmentCopy::Stored => Some(image),
+        AttachmentCopy::Existing(attachment) => decode(&read_capped(attachment)?),
+    }
+}
+
+fn source_bytes(target: &str, directory: Option<&Path>) -> Option<Vec<u8>> {
+    let path = local_path(target, directory)?;
+    if !path.metadata().ok()?.is_file() {
+        return None;
+    }
+    read_capped(File::open(path).ok()?)
+}
+
+fn local_path(target: &str, directory: Option<&Path>) -> Option<PathBuf> {
+    let direct = Path::new(target);
+    let path = if direct.is_absolute() {
+        direct.to_owned()
+    } else {
+        let url = match url::Url::parse(target) {
+            Ok(url) => url,
+            Err(_) => url::Url::from_directory_path(directory?)
+                .ok()?
+                .join(target)
+                .ok()?,
+        };
+        if url.scheme() != "file" || url.query().is_some() || url.fragment().is_some() {
+            return None;
+        }
+        url.to_file_path().ok()?
+    };
+    matches!(
+        path.components().next(),
+        Some(PathComponent::Prefix(prefix)) if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+    ).then_some(path)
+}
+
+fn read_capped(reader: impl Read) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    reader
+        .take(MAX_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    (bytes.len() as u64 <= MAX_IMAGE_BYTES).then_some(bytes)
+}
+
+fn decode(bytes: &[u8]) -> Option<Image> {
+    let mut reader = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    if !matches!(
+        reader.format(),
+        Some(image::ImageFormat::Png | image::ImageFormat::Jpeg)
+    ) {
+        return None;
+    }
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_EDGE);
+    limits.max_image_height = Some(MAX_IMAGE_EDGE);
+    limits.max_alloc = Some(MAX_DECODE_BYTES);
+    reader.limits(limits);
+    let image = reader.decode().ok()?;
+    Some(Image::from_dynamic(
+        image,
+        true,
+        RenderAssetUsages::RENDER_WORLD,
+    ))
+}

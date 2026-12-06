@@ -50,6 +50,7 @@ pub(super) struct Inline {
     pub style: InlineStyle,
     pub link: Option<Arc<crate::link::Link>>,
     pub latex: Option<String>,
+    pub image: Option<crate::ImageReference>,
 }
 
 struct Element<'a> {
@@ -306,6 +307,28 @@ fn inlines(
                 }
                 continue;
             }
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                let mut description = Vec::new();
+                inlines(
+                    &element.children,
+                    source,
+                    InlineStyle::default(),
+                    None,
+                    &mut description,
+                );
+                let description = description.into_iter().map(|part| part.text).collect();
+                runs.push(Inline {
+                    text: String::new(),
+                    style: local,
+                    link: None,
+                    latex: None,
+                    image: Some(crate::ImageReference {
+                        target: dest_url.to_string(),
+                        description,
+                    }),
+                });
+                continue;
+            }
             Event::Text(text) | Event::InlineHtml(text) | Event::Html(text) => text.as_ref(),
             Event::Code(text) => {
                 local.code = true;
@@ -326,6 +349,7 @@ fn inlines(
                         style: local,
                         link: link.cloned(),
                         latex: Some(latex.to_string()),
+                        image: None,
                     });
                     continue;
                 }
@@ -346,7 +370,10 @@ fn push_inline(
     link: Option<&Arc<crate::link::Link>>,
 ) {
     if let Some(previous) = runs.last_mut().filter(|previous| {
-        previous.style == style && previous.link.as_ref() == link && previous.latex.is_none()
+        previous.style == style
+            && previous.link.as_ref() == link
+            && previous.latex.is_none()
+            && previous.image.is_none()
     }) {
         previous.text.push_str(text);
     } else if !text.is_empty() {
@@ -355,6 +382,7 @@ fn push_inline(
             style,
             link: link.cloned(),
             latex: None,
+            image: None,
         });
     }
 }

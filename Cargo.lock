@@ -428,8 +428,10 @@ dependencies = [
  "bevy",
  "bevy_widgetry",
  "bevy_widgetry_asset",
+ "image",
  "schemars",
  "serde",
+ "url",
 ]
 
 [[package]]

@@ -1,4 +1,5 @@
-use crate::body::ReplyBody;
+use crate::{attachments::AttachmentLoad, body::ReplyBody};
+use agentelier_markdown::ImageReference;
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method, track_named_entities};
 use bevy::prelude::*;
 use schemars::JsonSchema;
@@ -18,12 +19,46 @@ pub(crate) fn install(app: &mut App) {
         "Read the selected text in the focused assistant reply block.",
         reply_selection,
     );
+    register_method(
+        app,
+        "chat_reply_images",
+        "Read the image references and their loading state in displayed assistant replies.",
+        reply_images,
+    );
     install_reply_motion(app);
 }
 
 fn reply_selection(In(params): Request, world: &mut World) -> Result<Option<String>, BrpError> {
     params?;
     Ok(agentelier_markdown::selected_text(world))
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ReplyImage {
+    entity: u64,
+    target: String,
+    description: String,
+    state: &'static str,
+}
+
+fn reply_images(
+    In(params): Request,
+    images: Query<(Entity, &ImageReference, Option<&AttachmentLoad>)>,
+) -> Result<Vec<ReplyImage>, BrpError> {
+    params?;
+    Ok(images
+        .iter()
+        .map(|(entity, reference, load)| ReplyImage {
+            entity: entity.to_bits(),
+            target: reference.target.clone(),
+            description: reference.description.clone(),
+            state: match load {
+                Some(AttachmentLoad::Ready) => "ready",
+                Some(AttachmentLoad::Missing) => "missing",
+                _ => "loading",
+            },
+        })
+        .collect())
 }
 
 #[derive(Serialize, JsonSchema)]
