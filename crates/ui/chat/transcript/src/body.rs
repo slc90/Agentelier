@@ -13,7 +13,6 @@ impl ReplyBody {
     pub fn scene(raw: &str, formatted: bool, font: &Handle<Font>) -> impl Scene + use<> {
         let content = content(raw, formatted, font);
         let display = display(raw);
-        let width = width(formatted);
         let body = Self {
             raw: raw.to_owned(),
             formatted,
@@ -21,7 +20,7 @@ impl ReplyBody {
         bsn! {
             Name("ChatReplyBody")
             template(move |_| Ok(body.clone()))
-            Node { display, width, max_width: percent(100), min_width: px(0),
+            Node { display, width: percent(100), max_width: percent(100), min_width: px(0),
                 flex_direction: FlexDirection::Column, padding: UiRect::axes(px(12), px(8)),
                 border_radius: BorderRadius::all(px(8)) }
             BackgroundColor(BACKGROUND)
@@ -53,7 +52,6 @@ impl ReplyBody {
         }
         self.formatted = formatted;
         node.display = display(raw);
-        node.width = width(formatted);
     }
 
     pub fn update_raw(&mut self, raw: &str, children: &Children, texts: &mut Query<&mut Text>) {
@@ -75,7 +73,8 @@ fn content(raw: &str, formatted: bool, font: &Handle<Font>) -> Box<dyn Scene> {
         Box::new(bsn! {
             Name("ChatReplyRaw") Text(raw) @crate::transcript::message_ink()
             TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
-            Node { max_width: percent(100), min_width: px(0) }
+            // Keep intrinsic text overflow out of the transcript's scroll extent.
+            Node { width: percent(100), min_width: px(0), overflow: Overflow::clip_y() }
         })
     }
 }
@@ -86,8 +85,4 @@ fn display(raw: &str) -> Display {
     } else {
         Display::Flex
     }
-}
-
-fn width(formatted: bool) -> Val {
-    if formatted { percent(100) } else { Val::Auto }
 }
