@@ -1,5 +1,6 @@
 use pulldown_cmark::{Alignment, Event, Options, Parser, Tag};
 use std::ops::Range;
+use std::sync::Arc;
 
 pub(super) enum Block {
     Paragraph(Vec<Inline>),
@@ -36,6 +37,7 @@ pub(super) struct InlineStyle {
 pub(super) struct Inline {
     pub text: String,
     pub style: InlineStyle,
+    pub link: Option<Arc<crate::link::Link>>,
 }
 
 struct Element<'a> {
@@ -93,7 +95,7 @@ fn blocks(mut elements: &[Element<'_>], source: &str) -> Vec<Block> {
                 .count();
             let (paragraph, rest) = elements.split_at(end);
             let mut runs = Vec::new();
-            inlines(paragraph, source, InlineStyle::default(), &mut runs);
+            inlines(paragraph, source, InlineStyle::default(), None, &mut runs);
             if !runs.is_empty() {
                 blocks.push(Block::Paragraph(runs));
             }
@@ -128,7 +130,13 @@ fn inline_event(event: &Event<'_>) -> bool {
 fn block(element: &Element<'_>, source: &str) -> Block {
     let inline = || {
         let mut runs = Vec::new();
-        inlines(&element.children, source, InlineStyle::default(), &mut runs);
+        inlines(
+            &element.children,
+            source,
+            InlineStyle::default(),
+            None,
+            &mut runs,
+        );
         runs
     };
     match &element.event {
@@ -145,7 +153,13 @@ fn block(element: &Element<'_>, source: &str) -> Block {
                         .iter()
                         .map(|cell| {
                             let mut runs = Vec::new();
-                            inlines(&cell.children, source, InlineStyle::default(), &mut runs);
+                            inlines(
+                                &cell.children,
+                                source,
+                                InlineStyle::default(),
+                                None,
+                                &mut runs,
+                            );
                             runs
                         })
                         .collect()
@@ -197,7 +211,13 @@ fn list_item(item: &Element<'_>, source: &str) -> ListItem {
     }
 }
 
-fn inlines(elements: &[Element<'_>], source: &str, style: InlineStyle, runs: &mut Vec<Inline>) {
+fn inlines(
+    elements: &[Element<'_>],
+    source: &str,
+    style: InlineStyle,
+    link: Option<&Arc<crate::link::Link>>,
+    runs: &mut Vec<Inline>,
+) {
     for element in elements {
         let mut local = style;
         let text = match &element.event {
@@ -208,7 +228,34 @@ fn inlines(elements: &[Element<'_>], source: &str, style: InlineStyle, runs: &mu
                     Tag::Strikethrough => local.strike = true,
                     _ => unreachable!("Expected an inline style"),
                 }
-                inlines(&element.children, source, local, runs);
+                inlines(&element.children, source, local, link, runs);
+                continue;
+            }
+            Event::Start(Tag::Link { dest_url, .. }) => {
+                let target = dest_url.as_ref();
+                let active = crate::link::supported(target).then(|| {
+                    Arc::new(crate::link::Link {
+                        offset: element.range.start,
+                        target: target.to_owned(),
+                    })
+                });
+                let mut label = Vec::new();
+                inlines(
+                    &element.children,
+                    source,
+                    local,
+                    active.as_ref(),
+                    &mut label,
+                );
+                if label.is_empty() {
+                    push_inline(runs, target, local, active.as_ref());
+                } else {
+                    let already_visible = label.len() == 1 && label[0].text == target;
+                    runs.extend(label);
+                    if active.is_none() && !already_visible {
+                        push_inline(runs, &format!(" ({target})"), local, None);
+                    }
+                }
                 continue;
             }
             Event::Text(text) | Event::InlineHtml(text) | Event::Html(text) => text.as_ref(),
@@ -221,13 +268,26 @@ fn inlines(elements: &[Element<'_>], source: &str, style: InlineStyle, runs: &mu
             Event::TaskListMarker(_) => continue,
             _ => &source[element.range.clone()],
         };
-        if let Some(previous) = runs.last_mut().filter(|previous| previous.style == local) {
-            previous.text.push_str(text);
-        } else if !text.is_empty() {
-            runs.push(Inline {
-                text: text.to_owned(),
-                style: local,
-            });
-        }
+        push_inline(runs, text, local, link);
+    }
+}
+
+fn push_inline(
+    runs: &mut Vec<Inline>,
+    text: &str,
+    style: InlineStyle,
+    link: Option<&Arc<crate::link::Link>>,
+) {
+    if let Some(previous) = runs
+        .last_mut()
+        .filter(|previous| previous.style == style && previous.link.as_ref() == link)
+    {
+        previous.text.push_str(text);
+    } else if !text.is_empty() {
+        runs.push(Inline {
+            text: text.to_owned(),
+            style,
+            link: link.cloned(),
+        });
     }
 }

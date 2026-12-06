@@ -260,6 +260,7 @@ dependencies = [
  "bevy",
  "bevy_widgetry",
  "pulldown-cmark",
+ "url",
 ]
 
 [[package]]

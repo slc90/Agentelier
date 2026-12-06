@@ -70,6 +70,7 @@ fn block_scene(block: Block, font: &Handle<Font>) -> Box<dyn Scene> {
             vec![Inline {
                 text,
                 style: InlineStyle::default(),
+                link: None,
             }],
             font,
             BODY_SIZE,
@@ -240,6 +241,7 @@ fn text_flow(
         "MarkdownParagraph"
     };
     let root_font = text_font(font, size, heading, InlineStyle::default());
+    let mut urls = Vec::<String>::new();
     let spans: Vec<_> = runs
         .into_iter()
         .map(|run| {
@@ -247,22 +249,42 @@ fn text_flow(
             let text = run.text;
             let color = if run.style.code { INLINE_CODE } else { INK };
             let strike = run.style.strike.then_some(bsn! { Strikethrough });
+            let link = run.link.map(|link| {
+                if !urls.contains(&link.target) {
+                    urls.push(link.target.clone());
+                }
+                crate::link::span(link)
+            });
             Box::new(bsn! {
                 TextSpan(text)
                 TextColor(color)
                 template(move |_| Ok(properties.clone()))
                 @strike
+                @link
             }) as Box<dyn Scene>
         })
         .collect();
-    Box::new(bsn! {
+    let interaction = (!urls.is_empty()).then_some(crate::link::interaction());
+    let paragraph = bsn! {
         Name(name)
         Text("")
         TextLayout { justify, linebreak: LineBreak::WordOrCharacter }
         template(move |_| Ok(root_font.clone()))
         TextColor(INK)
         Node { width: percent(100), min_width: px(0), flex_shrink: 0.0 }
+        @interaction
         Children [{spans}]
+    };
+    if urls.is_empty() {
+        return Box::new(paragraph);
+    }
+    let actions: Vec<_> = urls
+        .into_iter()
+        .map(|url| Box::new(crate::link::opener(url)) as Box<dyn Scene>)
+        .collect();
+    Box::new(bsn! {
+        @column()
+        Children [@paragraph--{actions}]
     })
 }
 
