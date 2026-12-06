@@ -1,19 +1,49 @@
-use crate::{body::ReplyBody, projection::ReplyLine};
+use crate::{
+    body::{HORIZONTAL_PADDING, ReplyBody},
+    projection::{EntryKey, ReplyLine},
+};
 use agentelier_bridge_connection::AssistantPhase;
 use bevy::{clipboard::Clipboard, prelude::*, ui_widgets::Activate};
-use bevy_widgetry::{button::WidgetryButton, text::WidgetryText};
+use bevy_widgetry::{
+    button::{WidgetryButton, WidgetryButtonColorOverrides, WidgetryButtonStateColorOverrides},
+    icon::WidgetryIcon,
+};
+
+const BUTTON_SIZE: f32 = 32.0;
+const BUTTON_INSET: f32 = 8.0;
+const ICON_SIZE: u32 = 20;
 
 #[derive(Component)]
 pub(super) struct CopyReply;
 
 pub(super) fn scene(address: String) -> impl Scene {
+    let state = |background| WidgetryButtonStateColorOverrides {
+        background: Some(background),
+        border: Some(Color::NONE),
+        foreground: Some(Color::WHITE),
+    };
+    let colors = WidgetryButtonColorOverrides {
+        normal: state(Color::srgb_u8(0x24, 0x57, 0x44)),
+        hovered: state(Color::srgb_u8(0x2F, 0x68, 0x51)),
+        pressed: state(Color::srgb_u8(0x1A, 0x47, 0x37)),
+        ..default()
+    };
     bsn! {
         Name("ChatCopyReply")
         @WidgetryButton {
-            @children: bsn_list! { Text("复制") WidgetryText }
+            @colors: colors,
+            @children: bsn_list! {
+                @WidgetryIcon {
+                    @path: {agentelier_ui_assets::copy_reply_icon()},
+                    @max_size: {Some(UVec2::splat(ICON_SIZE))}
+                }
+                Pickable::IGNORE
+            }
         }
         Node { display: Display::None, position_type: PositionType::Absolute,
-            top: px(6), right: px(0), min_height: px(28), padding: UiRect::axes(px(8), px(2)) }
+            top: px(BUTTON_INSET), right: px(BUTTON_INSET), width: px(BUTTON_SIZE),
+            height: px(BUTTON_SIZE), min_height: px(BUTTON_SIZE), padding: UiRect::ZERO }
+        template(|_| Ok(AccessibleLabel::new("复制整条回复")))
         template(|_| Ok(CopyReply))
         @button_address(address)
         on(copy)
@@ -21,15 +51,25 @@ pub(super) fn scene(address: String) -> impl Scene {
 }
 
 pub(super) fn visibility(
-    rows: Query<(&ReplyLine, &Children), Changed<ReplyLine>>,
-    mut buttons: Query<&mut Node, With<CopyReply>>,
+    rows: Query<(&EntryKey, &ReplyLine, &Children), Changed<ReplyLine>>,
+    mut bodies: Query<(&Children, &mut Node), (With<ReplyBody>, Without<CopyReply>)>,
+    mut buttons: Query<&mut Node, (With<CopyReply>, Without<ReplyBody>)>,
 ) {
-    for (reply, children) in &rows {
-        let display = if copyable(reply) {
-            Display::Flex
+    for (key, reply, children) in &rows {
+        let (children, mut body) = bodies
+            .get_mut(children[key.body_index()])
+            .unwrap_or_else(|error| panic!("Missing reply body: {error}"));
+        let (display, right_padding, min_height) = if copyable(reply) {
+            let reserved = px(BUTTON_SIZE + 2.0 * BUTTON_INSET);
+            (Display::Flex, reserved, reserved)
         } else {
-            Display::None
+            (Display::None, px(HORIZONTAL_PADDING), Val::Auto)
         };
+        body.reborrow()
+            .map_unchanged(|node| &mut node.padding.right)
+            .set_if_neq(right_padding);
+        body.map_unchanged(|node| &mut node.min_height)
+            .set_if_neq(min_height);
         for child in children.iter() {
             if let Ok(button) = buttons.get_mut(child) {
                 button
@@ -47,21 +87,18 @@ fn copyable(reply: &ReplyLine) -> bool {
 fn copy(
     event: On<Activate>,
     parents: Query<&ChildOf, With<CopyReply>>,
-    rows: Query<(&ReplyLine, &Children)>,
-    bodies: Query<&ReplyBody>,
+    rows: Query<&ReplyLine>,
+    bodies: Query<(&ReplyBody, &ChildOf)>,
     mut clipboard: ResMut<Clipboard>,
 ) {
-    let row = parents
+    let body_entity = parents
         .get(event.entity)
         .unwrap_or_else(|error| panic!("Missing copy button parent: {error}"))
         .parent();
-    if let Ok((reply, children)) = rows.get(row)
-        && copyable(reply)
-    {
-        let body = children
-            .iter()
-            .find_map(|entity| bodies.get(entity).ok())
-            .unwrap_or_else(|| panic!("Missing source for the final answer"));
+    let (body, parent) = bodies
+        .get(body_entity)
+        .unwrap_or_else(|error| panic!("Missing source for the final answer: {error}"));
+    if rows.get(parent.parent()).is_ok_and(copyable) {
         clipboard
             .set_text(&body.raw)
             .unwrap_or_else(|error| panic!("Could not copy the final answer: {error}"));

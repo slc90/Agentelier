@@ -2,6 +2,7 @@ use bevy::prelude::*;
 use bevy_widgetry::scene::WidgetrySceneCommandsExt;
 
 const BACKGROUND: Color = Color::srgb_u8(0xD8, 0xEB, 0xDF);
+pub(super) const HORIZONTAL_PADDING: f32 = 12.0;
 
 #[derive(Component, Clone)]
 pub(super) struct ReplyBody {
@@ -10,8 +11,14 @@ pub(super) struct ReplyBody {
 }
 
 impl ReplyBody {
-    pub fn scene(raw: &str, formatted: bool, font: &Handle<Font>) -> impl Scene + use<> {
+    pub fn scene(
+        raw: &str,
+        formatted: bool,
+        font: &Handle<Font>,
+        address: String,
+    ) -> impl Scene + use<> {
         let content = content(raw, formatted, font);
+        let copy = crate::copy::scene(address);
         let display = display(raw);
         let body = Self {
             raw: raw.to_owned(),
@@ -21,10 +28,10 @@ impl ReplyBody {
             Name("ChatReplyBody")
             template(move |_| Ok(body.clone()))
             Node { display, width: percent(100), max_width: percent(100), min_width: px(0),
-                flex_direction: FlexDirection::Column, padding: UiRect::axes(px(12), px(8)),
+                flex_direction: FlexDirection::Column, padding: UiRect::axes(px(HORIZONTAL_PADDING), px(8)),
                 border_radius: BorderRadius::all(px(8)) }
             BackgroundColor(BACKGROUND)
-            Children [@{content}]
+            Children [@{content}-- @copy]
         }
     }
 
@@ -45,7 +52,10 @@ impl ReplyBody {
         if self.formatted || formatted {
             let replacement = content(raw, formatted, font);
             commands.entity(children[0]).despawn();
-            commands.spawn_scene_with_error_handler(bsn! { ChildOf(entity) @{replacement} });
+            let content = commands
+                .spawn_scene_with_error_handler(bsn! { @{replacement} })
+                .id();
+            commands.entity(entity).insert_children(0, &[content]);
             self.raw = raw.to_owned();
         } else {
             self.update_raw(raw, children, texts);

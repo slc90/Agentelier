@@ -203,14 +203,17 @@ pub(super) fn render(
                         (
                             EntryKey::Assistant(session, source),
                             Some((MotionTarget::Reply(target), stage)),
-                        ) => commands.spawn_scene_with_error_handler(reply_bubble(
-                            ReplyBody::scene(&entry.text, formatted, &font),
-                            stage,
-                            target,
-                            assets.avatar(),
-                            top_margin,
-                            assistant_address(session, source),
-                        )),
+                        ) => {
+                            let address = assistant_address(session, source);
+                            commands.spawn_scene_with_error_handler(reply_bubble(
+                                ReplyBody::scene(&entry.text, formatted, &font, address.clone()),
+                                stage,
+                                target,
+                                assets.avatar(),
+                                top_margin,
+                                address,
+                            ))
+                        }
                         (
                             EntryKey::Compaction(target),
                             Some((MotionTarget::Compaction(_), stage)),
@@ -294,14 +297,12 @@ fn reply_bubble(
     top_margin: Val,
     address: String,
 ) -> impl Scene {
-    let copy = crate::copy::scene(address.clone());
     bsn! {
         @message_row(Speaker::Assistant, top_margin)
         Children [
             @assistant::avatar(avatar, MESSAGE_AVATAR_SIZE) @reply_avatar_address(address)--
             @body--
-            @assistant::motion(stage, MotionTarget::Reply(target))--
-            @copy
+            @assistant::motion(stage, MotionTarget::Reply(target))
         ]
     }
 }
