@@ -9,8 +9,8 @@ use bevy::text::{
 use latex_rust::MathStyle;
 use pulldown_cmark::Alignment;
 
-pub(super) const BODY_SIZE: f32 = 16.0;
-const HEADING_SIZES: [f32; 6] = [28.0, 24.0, 20.0, BODY_SIZE, BODY_SIZE, BODY_SIZE];
+pub(super) const BODY_SIZE: f32 = 20.0;
+const HEADING_SIZES: [f32; 6] = [32.0, 28.0, 24.0, 22.0, 22.0, 22.0];
 const PARAGRAPH_GAP: f32 = 10.0;
 const BLOCK_GAP: f32 = 14.0;
 const RULE_SPACE: f32 = 8.0;

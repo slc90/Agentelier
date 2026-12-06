@@ -30,10 +30,11 @@ Inline 是连续文字中的局部内容，包括普通文本、粗体、斜体�
 
 | 内容 | 字体与尺寸 |
 |---|---|
-| 正文 | 得意黑（Smiley Sans），16px Regular |
-| H1 | 28px SemiBold |
-| H2 | 24px SemiBold |
-| H3 | 20px SemiBold |
+| 正文 | 得意黑（Smiley Sans），20px Regular |
+| H1 | 32px SemiBold |
+| H2 | 28px SemiBold |
+| H3 | 24px SemiBold |
+| H4 至 H6 | 22px SemiBold |
 | 数学公式 | STIX Two Math |
 
 正文段落之间留 10px，块级内容之间留 14px。Emoji 沿用系统字体回退，不单独配置 Emoji 字体；不使用 Bilibili 图片表情。
