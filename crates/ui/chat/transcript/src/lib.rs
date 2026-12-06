@@ -5,6 +5,7 @@ mod assistant;
 mod body;
 #[cfg(feature = "brp")]
 mod brp;
+mod copy;
 mod projection;
 mod reading;
 mod transcript;
@@ -21,7 +22,11 @@ impl Plugin for TranscriptPlugin {
         agentelier_markdown::install(app);
         app.add_systems(
             Update,
-            (transcript::render, transcript::show_progress)
+            (
+                transcript::render,
+                transcript::show_progress,
+                copy::visibility,
+            )
                 .chain()
                 .after(SessionSystems),
         );

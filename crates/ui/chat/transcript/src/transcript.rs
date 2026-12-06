@@ -287,12 +287,14 @@ fn reply_bubble(
     top_margin: Val,
     address: String,
 ) -> impl Scene {
+    let copy = crate::copy::scene(address.clone());
     bsn! {
         @message_row(Speaker::Assistant, top_margin)
         Children [
             @assistant::avatar(avatar, MESSAGE_AVATAR_SIZE) @reply_avatar_address(address)--
             @body--
-            @assistant::motion(stage, MotionTarget::Reply(target))
+            @assistant::motion(stage, MotionTarget::Reply(target))--
+            @copy
         ]
     }
 }
