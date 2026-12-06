@@ -1,5 +1,5 @@
 use crate::composer::{composer_entity, send_draft, stop as stop_reply};
-use agentelier_bridge_connection::{ProjectId, ReplyStatus};
+use agentelier_bridge_connection::{AssistantMessage, ProjectId, ReplyStatus};
 use agentelier_ui_agent_host::{AgentHost, brp::SelectionView};
 use agentelier_ui_chat_activity::ChatActivity;
 use agentelier_ui_chat_session::{Chat, ChatState, prepare};
@@ -75,11 +75,43 @@ struct View {
     operation_id: Option<u64>,
     response_id: Option<String>,
     pending_message_ids: Vec<String>,
+    responses: Vec<ResponseView>,
     assistant: Option<String>,
     reply: Option<Result<String, String>>,
     selection: Option<SelectionView>,
     draft: String,
     feedback: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ResponseView {
+    id: String,
+    active: bool,
+    messages: Vec<MessageView>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct MessageView {
+    output_index: Option<usize>,
+    phase: Option<&'static str>,
+    text: String,
+}
+
+impl ResponseView {
+    fn new(id: impl ToString, active: bool, messages: &[AssistantMessage]) -> Self {
+        Self {
+            id: id.to_string(),
+            active,
+            messages: messages
+                .iter()
+                .map(|message| MessageView {
+                    output_index: message.output_index,
+                    phase: message.phase.map(|phase| phase.as_str()),
+                    text: message.text.clone(),
+                })
+                .collect(),
+        }
+    }
 }
 
 fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
@@ -108,6 +140,19 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         let turn = s.turns.last()?;
         Some(requests.displayed(s.id, turn))
     });
+    let mut responses = Vec::new();
+    if let Some(open) = session
+        && let Some(turn) = open.turns.last()
+    {
+        for entry in &turn.messages {
+            if let agentelier_bridge_connection::HistoryMessage::Assistant(reply) = entry {
+                responses.push(ResponseView::new(reply.id, false, &reply.messages()));
+            }
+        }
+        if let Some((id, messages)) = requests.response_messages(open.id, turn.id) {
+            responses.push(ResponseView::new(id, true, messages));
+        }
+    }
     Ok(View {
         session: session.map(|session| session.id.to_string()),
         project_id: project_id.map(|id| id.to_string()),
@@ -124,6 +169,7 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
             .flat_map(|s| requests.pending(s.id))
             .map(|user| user.id.to_string())
             .collect(),
+        responses,
         reply: last.and_then(|(status, assistant)| match status {
             ReplyStatus::Completed => Some(Ok(assistant.to_owned())),
             ReplyStatus::Failed(reason) => Some(Err(reason.clone())),

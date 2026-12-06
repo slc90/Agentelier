@@ -2,7 +2,7 @@ use agentelier_agent_codex_client::{CodexClient, ReplyOutput, RequestInput};
 use agentelier_agent_context::{
     CHAT_INSTRUCTIONS, CHAT_TOOLS, ContextUsage, EffectiveContext, rebuild_history,
 };
-use agentelier_agent_models::ModelCapacity;
+use agentelier_agent_models::{AssistantMessage, ModelCapacity};
 use agentelier_agent_session_store::{
     self as sessions, MessageId, Reply, ReplyStatus, ResponseResult, SendRestriction, Session,
     SessionId, SessionStore, TurnId, UserMessage,
@@ -58,6 +58,7 @@ pub enum ChatEvent {
         session: SessionId,
         response: MessageId,
         assistant: String,
+        messages: Vec<AssistantMessage>,
     },
     ResponseRecorded {
         session: Arc<Session>,
@@ -436,16 +437,23 @@ impl SessionManager {
                     tracing::debug!(operation_id, session = %id, turn = session.turns.len(), directory = ?session.directory,
                         model = selected.model, effort = selected.effort, fast = selected.fast, input_items = context.items().len(),
                         "发送会话模型请求");
-                    client.reply(selected, request_input(&context), &mut output, |assistant| {
-                        deliver(ChatEvent::Progress { session: id, response, assistant: assistant.to_owned() });
+                    client.reply(selected, request_input(&context), &mut output, |output| {
+                        deliver(ChatEvent::Progress {
+                            session: id, response,
+                            assistant: output.text(),
+                            messages: output.messages().cloned().collect(),
+                        });
                     }).await
                 } => Some(result),
             };
+            let text = output.text();
+            let messages = output.messages().cloned().collect();
             let (reply, status, end_turn) = match completion {
                 Some(Ok(completion)) => (
                     Reply::new(
                         response,
-                        output.text,
+                        text,
+                        messages,
                         ResponseResult::Completed(completion.items),
                         completion.usage,
                     ),
@@ -455,7 +463,8 @@ impl SessionManager {
                 Some(Err(reason)) => (
                     Reply::new(
                         response,
-                        output.text,
+                        text,
+                        messages,
                         ResponseResult::Failed(reason.clone()),
                         None,
                     ),
@@ -463,13 +472,16 @@ impl SessionManager {
                     None,
                 ),
                 None => {
-                    output.items.retain(|item| {
-                        item["status"]
-                            .as_str()
-                            .is_none_or(|status| status == "completed")
-                    });
+                    let items = output
+                        .into_items()
+                        .filter(|item| {
+                            item["status"]
+                                .as_str()
+                                .is_none_or(|status| status == "completed")
+                        })
+                        .collect();
                     (
-                        Reply::stopped(response, output.text, output.items),
+                        Reply::stopped(response, text, messages, items),
                         ReplyStatus::Stopped,
                         None,
                     )

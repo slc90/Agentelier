@@ -1,7 +1,8 @@
-use agentelier_agent_models::{ModelSelection, ResponseUsage};
+use agentelier_agent_models::{AssistantMessage, ModelSelection, ResponseUsage};
 use agentelier_agent_projects::{ProjectId, ProjectStore};
 use agentelier_agent_records::{now, read_record, temporary_record};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::{
     collections::hash_map::Entry as HashEntry,
     fs, io,
@@ -150,6 +151,8 @@ pub struct Reply {
     pub id: MessageId,
     pub text: String,
     pub result: ResponseResult,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    messages: Vec<AssistantMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     usage: Option<ResponseUsage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -160,12 +163,14 @@ impl Reply {
     pub fn new(
         id: MessageId,
         text: String,
+        messages: Vec<AssistantMessage>,
         result: ResponseResult,
         usage: Option<ResponseUsage>,
     ) -> Self {
         Self {
             id,
             text,
+            messages,
             result,
             usage,
             completed_before_stop: Vec::new(),
@@ -175,15 +180,50 @@ impl Reply {
     pub fn stopped(
         id: MessageId,
         text: String,
+        messages: Vec<AssistantMessage>,
         completed_before_stop: Vec<serde_json::Value>,
     ) -> Self {
         Self {
             id,
             text,
+            messages,
             result: ResponseResult::Stopped,
             usage: None,
             completed_before_stop,
         }
+    }
+
+    pub fn messages(&self) -> Cow<'_, [AssistantMessage]> {
+        if !self.messages.is_empty() || self.text.is_empty() {
+            return Cow::Borrowed(&self.messages);
+        }
+        let mut restored: Vec<_> = self
+            .context_items()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| AssistantMessage::from_output(index, item))
+            .filter(|message| !message.text.is_empty())
+            .collect();
+        if matches!(self.result, ResponseResult::Completed(_)) && !restored.is_empty() {
+            return Cow::Owned(restored);
+        }
+        let mut remaining = self.text.as_str();
+        for message in &restored {
+            let Some(tail) = remaining.strip_prefix(&message.text) else {
+                restored.clear();
+                remaining = &self.text;
+                break;
+            };
+            remaining = tail;
+        }
+        if !remaining.is_empty() {
+            restored.push(AssistantMessage {
+                output_index: None,
+                phase: None,
+                text: remaining.to_owned(),
+            });
+        }
+        Cow::Owned(restored)
     }
 
     pub fn context_items(&self) -> &[serde_json::Value] {

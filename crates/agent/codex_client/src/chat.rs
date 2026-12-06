@@ -3,16 +3,53 @@ use crate::{
     service::{self, protocol_error as protocol},
 };
 use agentelier_agent_account::{ModelSendError, OutputBoundary};
-use agentelier_agent_models::{ModelSelection, ResponseUsage};
+use agentelier_agent_models::{AssistantMessage, ModelSelection, ResponseUsage};
 use reqwest::Response;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 
 mod compaction;
 
 #[derive(Default)]
 pub struct ReplyOutput {
-    pub text: String,
-    pub items: Vec<Value>,
+    items: BTreeMap<usize, Value>,
+    messages: BTreeMap<usize, StreamedMessage>,
+}
+
+struct StreamedMessage {
+    message: AssistantMessage,
+    parts: BTreeMap<usize, String>,
+}
+
+impl ReplyOutput {
+    fn message(&mut self, index: usize) -> &mut StreamedMessage {
+        self.messages
+            .entry(index)
+            .or_insert_with(|| StreamedMessage {
+                message: AssistantMessage {
+                    output_index: Some(index),
+                    phase: None,
+                    text: String::new(),
+                },
+                parts: BTreeMap::new(),
+            })
+    }
+
+    pub fn messages(&self) -> impl Iterator<Item = &AssistantMessage> {
+        self.messages.values().map(|entry| &entry.message)
+    }
+
+    pub fn into_items(self) -> impl Iterator<Item = Value> {
+        self.items.into_values()
+    }
+
+    pub fn text(&self) -> String {
+        self.messages()
+            .map(|message| message.text.as_str())
+            .filter(|text| !text.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
 }
 
 pub struct Completion {
@@ -27,13 +64,15 @@ impl Completion {
         streamed: &mut ReplyOutput,
         includes_reasoning: bool,
     ) -> Result<Self, ModelSendError<String>> {
-        let output = event
+        let final_output = event
             .pointer("/response/output")
             .and_then(Value::as_array)
-            .filter(|items| !items.is_empty())
-            .cloned()
-            .unwrap_or_else(|| std::mem::take(&mut streamed.items));
-        let message = output.iter().rev().find(|item| item["type"] == "message");
+            .filter(|items| !items.is_empty());
+        let output: BTreeMap<_, _> = final_output.map_or_else(
+            || streamed.items.clone(),
+            |items| items.iter().cloned().enumerate().collect(),
+        );
+        let message = output.values().rev().find(|item| item["type"] == "message");
         let signal = event
             .pointer("/response/end_turn")
             .filter(|value| !value.is_null())
@@ -50,30 +89,6 @@ impl Completion {
                     .ok_or_else(|| protocol("完成事件中的 end_turn 无效"))
             })
             .transpose()?;
-        let parts: Vec<_> = output
-            .iter()
-            .filter(|item| item["type"] == "message")
-            .filter_map(|item| item["content"].as_array())
-            .flatten()
-            .filter_map(|part| part["text"].as_str().or_else(|| part["refusal"].as_str()))
-            .filter(|part| !part.is_empty())
-            .collect();
-        let text = &mut streamed.text;
-        if !parts.is_empty() {
-            *text = parts.join("\n");
-        }
-        if text.is_empty() && end_turn != Some(false) {
-            return Err(protocol("模型完成了请求，但未返回回复文本"));
-        }
-        let items = if output.is_empty() && !text.is_empty() {
-            vec![json!({
-                "type": "message",
-                "role": "assistant",
-                "content": [{"type": "output_text", "text": text, "annotations": []}],
-            })]
-        } else {
-            output
-        };
         let usage = event
             .pointer("/response/usage")
             .filter(|value| !value.is_null())
@@ -84,6 +99,49 @@ impl Completion {
                 Ok(usage)
             })
             .transpose()?;
+        let messages: BTreeMap<_, _> = output
+            .iter()
+            .filter_map(|(&index, item)| {
+                let mut message = AssistantMessage::from_output(index, item)?;
+                if let Some(previous) = streamed.messages.get(&index) {
+                    message.phase = message.phase.or(previous.message.phase);
+                }
+                Some((
+                    index,
+                    StreamedMessage {
+                        message,
+                        parts: BTreeMap::new(),
+                    },
+                ))
+            })
+            .collect();
+        let items = if output.is_empty() {
+            streamed.messages().filter(|message| !message.text.is_empty()).map(|message| {
+                let mut item = json!({
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": message.text, "annotations": []}],
+                });
+                if let Some(phase) = message.phase {
+                    item["phase"] = json!(phase);
+                }
+                item
+            }).collect()
+        } else {
+            output.into_values().collect()
+        };
+        let has_final_text = messages
+            .values()
+            .any(|entry| !entry.message.text.is_empty());
+        if !has_final_text
+            && streamed.messages().all(|message| message.text.is_empty())
+            && end_turn != Some(false)
+        {
+            return Err(protocol("模型完成了请求，但未返回回复文本"));
+        }
+        if has_final_text {
+            streamed.messages = messages;
+        }
         Ok(Self {
             items,
             end_turn,
@@ -113,7 +171,7 @@ impl CodexClient {
         selected: &ModelSelection,
         input: RequestInput<'_>,
         output: &mut ReplyOutput,
-        report: impl FnMut(&str),
+        report: impl FnMut(&ReplyOutput),
     ) -> Result<Completion, String> {
         let payload = request_payload(selected, input);
         self.stream_response(&payload, output, report).await
@@ -129,7 +187,8 @@ impl CodexClient {
         });
         let mut output = ReplyOutput::default();
         self.stream_response(&payload, &mut output, |_| {}).await?;
-        let name = output.text.trim();
+        let text = output.text();
+        let name = text.trim();
         if name.is_empty() || name.contains(['\r', '\n']) {
             return Err("模型未返回有效的单行会话名称".to_owned());
         }
@@ -140,12 +199,13 @@ impl CodexClient {
         &self,
         payload: &Value,
         output: &mut ReplyOutput,
-        mut report: impl FnMut(&str),
+        mut report: impl FnMut(&ReplyOutput),
     ) -> Result<Completion, String> {
         let client = service::client()?;
         self.account
             .send_model_request(payload, async |body, credential, boundary| {
                 let response = service::send_responses(&client, body, credential).await?;
+                *output = ReplyOutput::default();
                 read_reply(response, boundary, output, &mut report).await
             })
             .await
@@ -157,7 +217,7 @@ async fn read_reply(
     response: Response,
     boundary: &mut OutputBoundary,
     output: &mut ReplyOutput,
-    report: &mut impl FnMut(&str),
+    report: &mut impl FnMut(&ReplyOutput),
 ) -> Result<Completion, ModelSendError<String>> {
     let includes_reasoning = response.headers().contains_key("x-reasoning-included");
     service::read_events(response, |mut event| {
@@ -168,12 +228,25 @@ async fn read_reply(
                     .ok_or_else(|| protocol("回复增量缺少文本"))?;
                 if !delta.is_empty() {
                     boundary.mark_started();
-                    output.text.push_str(delta);
-                    report(&output.text);
+                    let index = event_index(&event, "output_index")?;
+                    let part = event_index(&event, "content_index")?;
+                    let entry = output.message(index);
+                    entry.parts.entry(part).or_default().push_str(delta);
+                    entry.message.text = entry.parts.values().map(String::as_str).collect();
+                    report(output);
                 }
             }
+            Some("response.output_item.added") if event["item"].is_object() => {
+                update_message(&event, output, report, false)?;
+            }
             Some("response.output_item.done") if event["item"].is_object() => {
-                output.items.push(event["item"].take());
+                update_message(&event, output, report, true)?;
+                if output.messages().any(|message| !message.text.is_empty()) {
+                    boundary.mark_started();
+                }
+                output
+                    .items
+                    .insert(event_index(&event, "output_index")?, event["item"].take());
             }
             Some("response.completed") => {
                 return Completion::from_event(&event, output, includes_reasoning).map(Some);
@@ -183,4 +256,34 @@ async fn read_reply(
         Ok(None)
     })
     .await
+}
+
+fn event_index(event: &Value, field: &str) -> Result<usize, ModelSendError<String>> {
+    event[field]
+        .as_u64()
+        .and_then(|index| usize::try_from(index).ok())
+        .ok_or_else(|| protocol(format!("回复事件缺少有效的 {field}")))
+}
+
+fn update_message(
+    event: &Value,
+    output: &mut ReplyOutput,
+    report: &mut impl FnMut(&ReplyOutput),
+    done: bool,
+) -> Result<(), ModelSendError<String>> {
+    let index = event_index(event, "output_index")?;
+    if let Some(message) = AssistantMessage::from_output(index, &event["item"]) {
+        let entry = output.message(index);
+        let previous_phase = entry.message.phase;
+        entry.message.phase = message.phase.or(previous_phase);
+        let replace_text = done && !message.text.is_empty() && entry.message.text != message.text;
+        if replace_text {
+            entry.message.text = message.text;
+        }
+        if replace_text || (entry.message.phase != previous_phase && !entry.message.text.is_empty())
+        {
+            report(output);
+        }
+    }
+    Ok(())
 }

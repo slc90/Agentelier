@@ -1,6 +1,7 @@
 use crate::{CompactionTarget, MotionTarget, ReplyTarget, Stage};
 use agentelier_bridge_connection::{
-    ChatEvent, MessageId, ReplyStatus, ResponseResult, SessionId, TurnId, UserMessage,
+    AssistantMessage, ChatEvent, MessageId, ReplyStatus, ResponseResult, SessionId, TurnId,
+    UserMessage,
 };
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -29,6 +30,7 @@ impl Unread {
 
 struct Active {
     assistant: String,
+    messages: Vec<AssistantMessage>,
     operation: u64,
     turn: TurnId,
     response: Option<MessageId>,
@@ -176,6 +178,15 @@ impl ChatActivity {
             .map(|active| active.assistant.as_str())
     }
 
+    pub fn response_messages(
+        &self,
+        id: SessionId,
+        turn: TurnId,
+    ) -> Option<(MessageId, &[AssistantMessage])> {
+        let active = self.active.get(&id)?;
+        (active.turn == turn).then_some((active.response?, &active.messages))
+    }
+
     #[cfg(feature = "brp")]
     pub fn displayed<'a>(
         &'a self,
@@ -219,6 +230,7 @@ impl ChatActivity {
                         boundary: None,
                         returning: false,
                         assistant: String::new(),
+                        messages: Vec::new(),
                     },
                 );
                 assert!(previous.is_none(), "Concurrent turns for {session}");
@@ -240,6 +252,7 @@ impl ChatActivity {
                 assert!(active.response.replace(*response).is_none());
                 active.returning = active.boundary.take().is_some();
                 active.assistant.clear();
+                active.messages.clear();
                 self.structure += 1;
             }
             ChatEvent::ResponseRecorded { session, response } => {
@@ -264,11 +277,13 @@ impl ChatActivity {
                 session,
                 response,
                 assistant,
+                messages,
             } => {
                 if let Some(active) = self.active.get_mut(session)
                     && active.response == Some(*response)
                 {
                     active.assistant.clone_from(assistant);
+                    active.messages.clone_from(messages);
                 }
             }
             ChatEvent::CompactionStarted {
