@@ -356,14 +356,13 @@ impl SessionManager {
                         break self.end(id, ReplyStatus::Failed(reason));
                     }
                 };
-                let replacement =
-                    EffectiveContext::from_items(rebuild_history(context.items(), summary));
+                let replacement = rebuild_history(&context, summary, &session);
                 let after = replacement.measure([]).current;
                 let restriction =
                     (after >= capacity.auto_compact).then_some(SendRestriction::ContextAtCapacity);
                 store.save_checkpoint(
                     Arc::make_mut(&mut session),
-                    replacement.items(),
+                    replacement.checkpoint_items(),
                     restriction,
                 );
                 context = replacement;

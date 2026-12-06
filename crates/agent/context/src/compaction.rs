@@ -1,13 +1,23 @@
+use crate::EffectiveContext;
 use crate::estimate::{BYTES_PER_TOKEN, text_tokens};
+use agentelier_agent_session_store::Session;
 use serde_json::Value;
 
 const RETAINED_USER_TOKENS: u64 = 64_000;
 
-pub fn rebuild_history(history: &[Value], summary: Value) -> Vec<Value> {
+pub fn rebuild_history(
+    context: &EffectiveContext,
+    summary: Value,
+    session: &Session,
+) -> EffectiveContext {
     let mut budget = RETAINED_USER_TOKENS;
     let mut retained = Vec::new();
-    // The current chat protocol submits user text and has no pinned messages or local tool outputs.
-    for item in history.iter().rev().filter(|item| item["role"] == "user") {
+    for item in context
+        .checkpoint_items()
+        .iter()
+        .rev()
+        .filter(|item| item["role"] == "user")
+    {
         if budget == 0 {
             break;
         }
@@ -33,7 +43,9 @@ pub fn rebuild_history(history: &[Value], summary: Value) -> Vec<Value> {
     }
     retained.reverse();
     retained.push(summary);
-    retained
+    let mut replacement = EffectiveContext::from_items(retained);
+    replacement.restore_project_instructions(session);
+    replacement
 }
 
 fn retain_text(text: &str, budget: &mut u64) -> String {

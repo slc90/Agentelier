@@ -15,6 +15,8 @@ const MAX_STATE_BYTES: u64 = 1_024;
 #[derive(Deserialize, Serialize)]
 struct CheckpointState {
     covered_log_bytes: u64,
+    #[serde(default)]
+    project_instructions_initialized: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     send_restriction: Option<SendRestriction>,
 }
@@ -27,7 +29,10 @@ struct Checkpoint {
 
 pub enum ContextSource<'a> {
     History(&'a Session),
-    Checkpoint(Vec<Value>),
+    Checkpoint {
+        items: Vec<Value>,
+        project_instructions_initialized: bool,
+    },
 }
 
 pub enum ContextEvent<'a> {
@@ -56,7 +61,12 @@ impl SessionStore {
                     result => result?,
                 };
                 let covered_log_bytes = checkpoint.state.covered_log_bytes;
-                let mut context = initialize(ContextSource::Checkpoint(checkpoint.items));
+                let mut context = initialize(ContextSource::Checkpoint {
+                    items: checkpoint.items,
+                    project_instructions_initialized: checkpoint
+                        .state
+                        .project_instructions_initialized,
+                });
                 self.replay_context_suffix(session, covered_log_bytes, |event| {
                     append(&mut context, event);
                 })?;
@@ -103,6 +113,7 @@ impl SessionStore {
         let _guard = self.lock();
         let state = CheckpointState {
             covered_log_bytes: session.log_bytes,
+            project_instructions_initialized: session.project_instructions().is_some(),
             send_restriction,
         };
         expect_execution(

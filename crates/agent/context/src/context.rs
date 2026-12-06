@@ -43,7 +43,16 @@ impl EffectiveContext {
             session,
             |source| match source {
                 ContextSource::History(session) => Self::restore(session),
-                ContextSource::Checkpoint(items) => Self::from_items(items),
+                ContextSource::Checkpoint {
+                    items,
+                    project_instructions_initialized,
+                } => {
+                    let mut context = Self::from_items(items);
+                    if project_instructions_initialized {
+                        context.restore_project_instructions(session);
+                    }
+                    context
+                }
             },
             |context, event| match event {
                 ContextEvent::ProjectInstructionsInitialized => {
@@ -57,6 +66,7 @@ impl EffectiveContext {
 
     fn restore(session: &Session) -> Self {
         let mut context = Self::default();
+        // Earlier reply usage predates project instructions in a legacy session.
         for (index, turn) in session.turns.iter().enumerate() {
             if index == session.project_instructions_after_turns() {
                 context.restore_project_instructions(session);
@@ -81,7 +91,7 @@ impl EffectiveContext {
         }
     }
 
-    fn restore_project_instructions(&mut self, session: &Session) {
+    pub(crate) fn restore_project_instructions(&mut self, session: &Session) {
         assert!(
             !self.first_item_is_project_instruction,
             "Project instructions are already present in the effective context"
@@ -102,7 +112,7 @@ impl EffectiveContext {
         self.items.push(user_item(text));
     }
 
-    pub fn from_items(items: Vec<Value>) -> Self {
+    pub(crate) fn from_items(items: Vec<Value>) -> Self {
         let mut context = Self::default();
         context.count_items(&items);
         context.items = items;
@@ -139,6 +149,10 @@ impl EffectiveContext {
 
     pub fn items(&self) -> &[Value] {
         &self.items
+    }
+
+    pub fn checkpoint_items(&self) -> &[Value] {
+        &self.items[usize::from(self.first_item_is_project_instruction)..]
     }
 
     pub fn measure<'a>(&self, pending: impl IntoIterator<Item = &'a UserMessage>) -> ContextUsage {
