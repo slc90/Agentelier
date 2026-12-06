@@ -18,6 +18,8 @@ const STOPPED_TURN_CONTEXT: &str =
 #[derive(Default)]
 pub struct EffectiveContext {
     items: Vec<Value>,
+    // The first item can be synthetic while its wire representation remains a user message.
+    first_item_is_project_instruction: bool,
     item_tokens: u64,
     reasoning_tokens: u64,
     reasoning_before_user: u64,
@@ -52,6 +54,7 @@ impl EffectiveContext {
 
     fn restore(session: &Session) -> Self {
         let mut context = Self::default();
+        context.restore_project_instructions(session);
         for turn in &session.turns {
             context.append(&turn.messages);
             if turn.status == ReplyStatus::Stopped {
@@ -70,14 +73,25 @@ impl EffectiveContext {
         }
     }
 
+    fn restore_project_instructions(&mut self, session: &Session) {
+        assert!(
+            !self.first_item_is_project_instruction,
+            "Project instructions are already present in the effective context"
+        );
+        if let Some(text) = session
+            .project_instructions()
+            .and_then(|snapshot| snapshot.model_text())
+        {
+            self.items.insert(0, user_item(text));
+            self.item_tokens += estimate::text_tokens(text);
+            self.first_item_is_project_instruction = true;
+        }
+    }
+
     fn record_user_text(&mut self, text: &str) {
         self.reasoning_before_user = self.reasoning_tokens;
         self.item_tokens += estimate::text_tokens(text);
-        self.items.push(json!({
-            "type": "message",
-            "role": "user",
-            "content": [{"type": "input_text", "text": text}],
-        }));
+        self.items.push(user_item(text));
     }
 
     pub fn from_items(items: Vec<Value>) -> Self {
@@ -146,4 +160,12 @@ impl EffectiveContext {
             + (self.item_tokens - baseline.covered_tokens)
             + unreported_reasoning
     }
+}
+
+fn user_item(text: &str) -> Value {
+    json!({
+        "type": "message",
+        "role": "user",
+        "content": [{"type": "input_text", "text": text}],
+    })
 }
