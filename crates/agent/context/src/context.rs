@@ -7,7 +7,10 @@ use serde_json::{Value, json};
 
 use crate::estimate;
 
-pub const CHAT_INSTRUCTIONS: &str = "";
+pub const CHAT_DEVELOPER_MESSAGE: &str = "1. 你的名字是 GPT。\n\
+2. 程序可执行文件所在目录下的 data/gpt_space/ 是你的空间，你可以任意修改这里面的内容。\n\
+3. 使用通俗易懂的话语与用户交流。\n\
+4. 持续推进任务，直到完成或报告失败。";
 pub const CHAT_TOOLS: &[Value] = &[];
 const STOPPED_TURN_CONTEXT: &str =
     "<turn_aborted>\nThe user interrupted the previous turn on purpose.\n</turn_aborted>";
@@ -131,7 +134,7 @@ impl EffectiveContext {
     fn current_tokens(&self) -> u64 {
         let Some(baseline) = &self.baseline else {
             return self.item_tokens
-                + estimate::text_tokens(CHAT_INSTRUCTIONS)
+                + estimate::text_tokens(CHAT_DEVELOPER_MESSAGE)
                 + estimate::tool_tokens(CHAT_TOOLS);
         };
         let unreported_reasoning = if baseline.usage.includes_reasoning {

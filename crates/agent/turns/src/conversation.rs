@@ -1,6 +1,6 @@
 use agentelier_agent_codex_client::{CodexClient, ReplyOutput, RequestInput};
 use agentelier_agent_context::{
-    CHAT_INSTRUCTIONS, CHAT_TOOLS, ContextUsage, EffectiveContext, rebuild_history,
+    CHAT_DEVELOPER_MESSAGE, CHAT_TOOLS, ContextUsage, EffectiveContext, rebuild_history,
 };
 use agentelier_agent_models::{AssistantMessage, ModelCapacity};
 use agentelier_agent_session_store::{
@@ -518,7 +518,7 @@ impl SessionManager {
 
 fn request_input(context: &EffectiveContext) -> RequestInput<'_> {
     RequestInput {
-        instructions: CHAT_INSTRUCTIONS,
+        developer_message: CHAT_DEVELOPER_MESSAGE,
         tools: CHAT_TOOLS,
         items: context.items(),
     }

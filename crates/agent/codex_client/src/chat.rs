@@ -151,16 +151,22 @@ impl Completion {
 }
 
 pub struct RequestInput<'a> {
-    pub instructions: &'a str,
+    pub developer_message: &'a str,
     pub tools: &'a [Value],
     pub items: &'a [Value],
 }
 
 fn request_payload(selected: &ModelSelection, input: RequestInput<'_>) -> Value {
+    let developer = json!({
+        "type": "message",
+        "role": "developer",
+        "content": [{"type": "input_text", "text": input.developer_message}],
+    });
+    let items: Vec<_> = std::iter::once(&developer).chain(input.items).collect();
     json!({
         "model":selected.model, "reasoning":{"effort":selected.effort},
         "service_tier": if selected.fast {"priority"} else {"default"},
-        "instructions":input.instructions, "tools":input.tools, "input":input.items, "stream":true, "store":false,
+        "tools":input.tools, "input":items, "stream":true, "store":false,
         "include":["reasoning.encrypted_content"],
     })
 }
