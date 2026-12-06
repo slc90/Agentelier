@@ -31,6 +31,7 @@ pub enum ContextSource<'a> {
 }
 
 pub enum ContextEvent<'a> {
+    ProjectInstructionsInitialized,
     Message(&'a HistoryMessage),
     TurnStopped,
 }

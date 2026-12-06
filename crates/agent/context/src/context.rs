@@ -46,6 +46,9 @@ impl EffectiveContext {
                 ContextSource::Checkpoint(items) => Self::from_items(items),
             },
             |context, event| match event {
+                ContextEvent::ProjectInstructionsInitialized => {
+                    context.restore_project_instructions(session);
+                }
                 ContextEvent::Message(message) => context.append([message]),
                 ContextEvent::TurnStopped => context.record_user_text(STOPPED_TURN_CONTEXT),
             },
@@ -54,12 +57,17 @@ impl EffectiveContext {
 
     fn restore(session: &Session) -> Self {
         let mut context = Self::default();
-        context.restore_project_instructions(session);
-        for turn in &session.turns {
+        for (index, turn) in session.turns.iter().enumerate() {
+            if index == session.project_instructions_after_turns() {
+                context.restore_project_instructions(session);
+            }
             context.append(&turn.messages);
             if turn.status == ReplyStatus::Stopped {
                 context.record_user_text(STOPPED_TURN_CONTEXT);
             }
+        }
+        if session.turns.len() == session.project_instructions_after_turns() {
+            context.restore_project_instructions(session);
         }
         context
     }

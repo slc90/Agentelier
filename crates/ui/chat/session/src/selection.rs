@@ -192,6 +192,24 @@ pub fn submit(
     if chat.selection().is_none() || chat.session().and_then(Session::send_restriction).is_some() {
         return false;
     }
+    if let Some(id) = chat
+        .session()
+        .filter(|session| session.project_instructions().is_none())
+        .map(|session| session.id)
+    {
+        match world
+            .resource::<Records>()
+            .sessions()
+            .initialize_project_instructions(id)
+        {
+            Ok(session) => refresh_cached(world.resource_mut::<Chat>(), Arc::new(session)),
+            Err(reason) => {
+                world.resource_mut::<Chat>().feedback = format!("无法接纳消息：{reason}");
+                return false;
+            }
+        }
+    }
+    let chat = world.resource::<Chat>();
     let prepared = match &chat.state {
         ChatState::Preparing {
             project_id,

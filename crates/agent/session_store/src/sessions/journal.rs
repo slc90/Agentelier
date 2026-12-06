@@ -2,6 +2,7 @@ use super::{
     ContextEvent, FILE_SHARE_READ, HistoryMessage, Reply, ReplyStatus, Session, SessionId,
     SessionName, SessionStore, Turn, TurnId, UserMessage, removal,
 };
+use agentelier_agent_projects::ProjectInstructions;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions},
@@ -14,6 +15,9 @@ use std::{
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Entry {
+    ProjectInstructionsInitialized {
+        instructions: Arc<ProjectInstructions>,
+    },
     TurnStarted {
         turn: TurnId,
     },
@@ -41,6 +45,7 @@ pub(super) enum Entry {
 impl Entry {
     pub(super) fn execution_name(&self) -> &'static str {
         match self {
+            Self::ProjectInstructionsInitialized { .. } => "project_instructions_initialized",
             Self::TurnStarted { .. } => "turn_started",
             Self::UserAccepted { .. } => "user_accepted",
             Self::ResponseRecorded { .. } => "response_recorded",
@@ -51,6 +56,9 @@ impl Entry {
 
     fn changes(&self, session: &Session) -> io::Result<bool> {
         match self {
+            Self::ProjectInstructionsInitialized { .. } => {
+                Ok(session.project_instructions.is_none())
+            }
             Self::TurnStarted { turn } => {
                 if session.turns.iter().any(|existing| existing.id == *turn)
                     || session
@@ -91,6 +99,10 @@ impl Entry {
 
     fn apply(self, session: &mut Session) {
         match self {
+            Self::ProjectInstructionsInitialized { instructions } => {
+                session.project_instructions = Some(instructions);
+                session.project_instructions_after_turns = session.turns.len();
+            }
             Self::TurnStarted { turn } => session.turns.push(Arc::new(Turn::start(turn))),
             Self::UserAccepted {
                 message,
@@ -209,6 +221,9 @@ impl SessionStore {
                     invalid(format!("会话 {} 的日志在 {offset} 提前结束", session.id))
                 })?;
             match entry {
+                Entry::ProjectInstructionsInitialized { .. } => {
+                    append(ContextEvent::ProjectInstructionsInitialized);
+                }
                 Entry::UserAccepted { message, .. } => {
                     append(ContextEvent::Message(&HistoryMessage::User(message)));
                 }

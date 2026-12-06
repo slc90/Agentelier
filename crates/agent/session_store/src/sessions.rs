@@ -1,5 +1,7 @@
 use agentelier_agent_models::{AssistantMessage, ModelSelection, ResponseUsage};
-use agentelier_agent_projects::{ProjectId, ProjectInstructions, ProjectStore};
+use agentelier_agent_projects::{
+    InstructionLoadError, ProjectId, ProjectInstructions, ProjectStore,
+};
 use agentelier_agent_records::{now, read_record, temporary_record};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -32,6 +34,8 @@ pub struct Session {
     pub directory: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     project_instructions: Option<Arc<ProjectInstructions>>,
+    #[serde(skip)]
+    project_instructions_after_turns: usize,
     pub name: Option<SessionName>,
     #[serde(default)]
     pub archived: bool,
@@ -71,6 +75,7 @@ impl Session {
             project_id,
             directory,
             project_instructions: Some(Arc::new(project_instructions)),
+            project_instructions_after_turns: 0,
             selection,
             name: Some(SessionName::temporary("新聊天")),
             archived: false,
@@ -84,6 +89,10 @@ impl Session {
 
     pub fn project_instructions(&self) -> Option<&ProjectInstructions> {
         self.project_instructions.as_deref()
+    }
+
+    pub fn project_instructions_after_turns(&self) -> usize {
+        self.project_instructions_after_turns
     }
 
     pub fn is_at_least_as_recent_as(&self, other: &Self) -> bool {
@@ -422,6 +431,24 @@ impl SessionStore {
     pub fn create_session(&self, session: &Session) {
         let _guard = self.lock();
         expect_execution(session.id, "session_created", self.create_unlocked(session));
+    }
+
+    pub fn initialize_project_instructions(
+        &self,
+        id: SessionId,
+    ) -> Result<Session, InstructionLoadError> {
+        let _guard = self.lock();
+        let mut session = expect_execution(id, "project_instructions", self.load_unlocked(id));
+        if session.project_instructions.is_none() {
+            let instructions = ProjectInstructions::load(session.directory.as_deref())?;
+            self.append_execution(
+                &mut session,
+                Entry::ProjectInstructionsInitialized {
+                    instructions: Arc::new(instructions),
+                },
+            );
+        }
+        Ok(session)
     }
 
     fn create_unlocked(&self, session: &Session) -> io::Result<()> {
