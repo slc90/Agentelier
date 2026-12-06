@@ -1,5 +1,5 @@
 use agentelier_ui_chat_session::{ReadingPosition, ReadingView};
-use bevy::{prelude::*, ui::ScrollPosition, window::RequestRedraw};
+use bevy::{prelude::*, ui::ScrollPosition, ui_widgets::Scrollbar, window::RequestRedraw};
 use bevy_widgetry::scroll_area::WidgetryScrollAreaViewport;
 
 #[derive(Component)]
@@ -71,6 +71,7 @@ pub(super) fn install(app: &mut App) {
 fn restore_after_layout(
     roots: Query<&Children, With<ScrollRoot>>,
     mut viewports: Query<(&ComputedNode, &mut ScrollPosition), With<WidgetryScrollAreaViewport>>,
+    mut scrollbars: Query<&mut Visibility, With<Scrollbar>>,
     mut reading: ResMut<Reading>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
@@ -78,7 +79,7 @@ fn restore_after_layout(
     let Some(entity) = children.iter().find(|child| viewports.contains(*child)) else {
         return;
     };
-    let (node, mut position) = viewports
+    let (node, position) = viewports
         .get_mut(entity)
         .unwrap_or_else(|reason| panic!("Missing transcript viewport: {reason}"));
     let maximum = limit(node);
@@ -89,8 +90,21 @@ fn restore_after_layout(
     };
     reading.target = target;
     reading.applied = Some((offset, maximum));
-    if position.y != offset {
-        position.y = offset;
+    let mut changed = position
+        .map_unchanged(|position| &mut position.y)
+        .set_if_neq(offset);
+    // Hide the track without releasing its reserved space during text reflow.
+    let visibility = if maximum > 0.0 {
+        Visibility::Inherited
+    } else {
+        Visibility::Hidden
+    };
+    for child in children.iter() {
+        if let Ok(mut scrollbar) = scrollbars.get_mut(child) {
+            changed |= scrollbar.set_if_neq(visibility);
+        }
+    }
+    if changed {
         redraw.write(RequestRedraw);
     }
 }

@@ -10,7 +10,7 @@ use agentelier_ui_chat_session::Chat;
 use bevy::prelude::*;
 use bevy_widgetry::{
     scene::WidgetrySceneCommandsExt,
-    scroll_area::WidgetryScrollArea,
+    scroll_area::{ScrollbarPolicy, ScrollbarVisibility, WidgetryScrollArea},
     text::{WidgetryText, WidgetryTextColorOverrides, WidgetryTextStateColorOverrides},
 };
 
@@ -82,12 +82,19 @@ pub(super) fn show_progress(
 }
 
 pub fn scene() -> impl Scene {
+    let scrollbar_visibility = ScrollbarVisibility {
+        vertical: ScrollbarPolicy::Always,
+        ..default()
+    };
     bsn! {
         Name("ChatTranscriptScroll") template(|_| Ok(crate::reading::ScrollRoot))
-        @WidgetryScrollArea { @children: bsn_list! {
-            Name("ChatTranscript") template(|_| Ok(Transcript::default()))
-            Node { width: percent(100), padding: UiRect::all(px(14)), flex_direction: FlexDirection::Column, row_gap: px(10) }
-        } }
+        @WidgetryScrollArea {
+            @scrollbar_visibility: scrollbar_visibility,
+            @children: bsn_list! {
+                Name("ChatTranscript") template(|_| Ok(Transcript::default()))
+                Node { width: percent(100), padding: UiRect::all(px(14)), flex_direction: FlexDirection::Column, row_gap: px(10) }
+            }
+        }
         Node { flex_grow: 1.0, min_height: px(0), width: percent(100) }
     }
 }
