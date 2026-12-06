@@ -20,7 +20,7 @@ use bevy::winit::WinitSettings;
 use bevy::{prelude::*, render::RenderPlugin, tasks::block_on};
 #[cfg(feature = "brp")]
 use bevy_brp_runtime::BrpRuntimePlugin;
-use bevy_widgetry::app_logging::{AppLogging, LoggingGuard, log_plugin};
+use bevy_widgetry::app_logging::{AppLogging, LoggingGuard};
 use bevy_widgetry::scene::WidgetrySceneCommandsExt;
 use bevy_widgetry::ui_scale::{WidgetryUiScale, WidgetryUiScalePlugin};
 use bevy_widgetry::window::{WidgetryWindowPlugin, transparent_render_creation};
@@ -60,7 +60,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
     let mut app = App::new();
     app.set_error_handler(diagnostics::handler);
     *guard = Some(logging.install(&mut app));
-    app.add_plugins(log_plugin());
+    app.add_plugins(crate::logging::plugin());
     *logging_ready = true;
 
     let loaded = load_config(executable.with_file_name("config").join("config.ron"));
