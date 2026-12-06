@@ -1,5 +1,5 @@
 use agentelier_agent_models::{AssistantMessage, ModelSelection, ResponseUsage};
-use agentelier_agent_projects::{ProjectId, ProjectStore};
+use agentelier_agent_projects::{ProjectId, ProjectInstructions, ProjectStore};
 use agentelier_agent_records::{now, read_record, temporary_record};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -30,6 +30,8 @@ pub struct Session {
     pub id: SessionId,
     pub project_id: Option<ProjectId>,
     pub directory: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    project_instructions: Option<Arc<ProjectInstructions>>,
     pub name: Option<SessionName>,
     #[serde(default)]
     pub archived: bool,
@@ -54,15 +56,21 @@ impl Session {
             ProjectStore::check_directory(path).map_err(|reason| {
                 io::Error::new(
                     reason.kind(),
-                    format!("工作目录不可用，请重新选择或清除：{reason}"),
+                    format!(
+                        "工作目录不可用，请重新选择或清除（{}）：{reason}",
+                        path.display()
+                    ),
                 )
             })?;
         }
+        let project_instructions =
+            ProjectInstructions::load(directory.as_deref()).map_err(io::Error::other)?;
         let created_at = now();
         Ok(Self {
             id: SessionId::new_v4(),
             project_id,
             directory,
+            project_instructions: Some(Arc::new(project_instructions)),
             selection,
             name: Some(SessionName::temporary("新聊天")),
             archived: false,
@@ -72,6 +80,10 @@ impl Session {
             log_bytes: 0,
             send_restriction: None,
         })
+    }
+
+    pub fn project_instructions(&self) -> Option<&ProjectInstructions> {
+        self.project_instructions.as_deref()
     }
 
     pub fn is_at_least_as_recent_as(&self, other: &Self) -> bool {
