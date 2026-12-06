@@ -1,6 +1,12 @@
-use pulldown_cmark::{Alignment, Event, Options, Parser, Tag};
+use pulldown_cmark::{Alignment, Event, Options, Parser, Tag, TagEnd};
+use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::Arc;
+
+const OPTIONS: Options = Options::ENABLE_STRIKETHROUGH
+    .union(Options::ENABLE_TASKLISTS)
+    .union(Options::ENABLE_TABLES)
+    .union(Options::ENABLE_MATH);
 
 pub(super) enum Block {
     Paragraph(Vec<Inline>),
@@ -8,6 +14,10 @@ pub(super) enum Block {
     Rule,
     Literal(String),
     Code(String),
+    Formula {
+        latex: String,
+        original: String,
+    },
     Table(Table),
     Quote(Vec<Block>),
     List {
@@ -38,6 +48,7 @@ pub(super) struct Inline {
     pub text: String,
     pub style: InlineStyle,
     pub link: Option<Arc<crate::link::Link>>,
+    pub latex: Option<String>,
 }
 
 struct Element<'a> {
@@ -47,11 +58,16 @@ struct Element<'a> {
 }
 
 pub(super) fn document(source: &str) -> Vec<Block> {
+    let input = bracket_math(source);
     let mut stack = Vec::<Element<'_>>::new();
     let mut roots = Vec::new();
-    let options =
-        Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
-    for (event, range) in Parser::new_ext(source, options).into_offset_iter() {
+    for (event, range) in Parser::new_ext(&input, OPTIONS).into_offset_iter() {
+        let event = match event {
+            Event::DisplayMath(latex) if source[range.clone()].starts_with("\\(") => {
+                Event::InlineMath(latex)
+            }
+            event => event,
+        };
         let element = match event {
             Event::Start(_) => {
                 stack.push(Element {
@@ -94,18 +110,41 @@ fn blocks(mut elements: &[Element<'_>], source: &str) -> Vec<Block> {
                 .take_while(|element| inline_event(&element.event))
                 .count();
             let (paragraph, rest) = elements.split_at(end);
-            let mut runs = Vec::new();
-            inlines(paragraph, source, InlineStyle::default(), None, &mut runs);
-            if !runs.is_empty() {
-                blocks.push(Block::Paragraph(runs));
-            }
+            push_paragraph(paragraph, source, &mut blocks);
             elements = rest;
         } else {
-            blocks.push(block(first, source));
+            if matches!(first.event, Event::Start(Tag::Paragraph)) {
+                push_paragraph(&first.children, source, &mut blocks);
+            } else {
+                blocks.push(block(first, source));
+            }
             elements = rest;
         }
     }
     blocks
+}
+
+fn push_paragraph(nodes: &[Element<'_>], source: &str, blocks: &mut Vec<Block>) {
+    let mut start = 0;
+    for (index, node) in nodes.iter().enumerate() {
+        if let Event::DisplayMath(latex) = &node.event {
+            push_prose(&nodes[start..index], source, blocks);
+            blocks.push(Block::Formula {
+                latex: latex.to_string(),
+                original: source[node.range.clone()].to_owned(),
+            });
+            start = index + 1;
+        }
+    }
+    push_prose(&nodes[start..], source, blocks);
+}
+
+fn push_prose(nodes: &[Element<'_>], source: &str, blocks: &mut Vec<Block>) {
+    let mut runs = Vec::new();
+    inlines(nodes, source, InlineStyle::default(), None, &mut runs);
+    if !runs.is_empty() {
+        blocks.push(Block::Paragraph(runs));
+    }
 }
 
 fn inline_event(event: &Event<'_>) -> bool {
@@ -113,6 +152,8 @@ fn inline_event(event: &Event<'_>) -> bool {
         event,
         Event::Text(_)
             | Event::Code(_)
+            | Event::InlineMath(_)
+            | Event::DisplayMath(_)
             | Event::InlineHtml(_)
             | Event::SoftBreak
             | Event::HardBreak
@@ -140,7 +181,6 @@ fn block(element: &Element<'_>, source: &str) -> Block {
         runs
     };
     match &element.event {
-        Event::Start(Tag::Paragraph) => Block::Paragraph(inline()),
         Event::Start(Tag::Heading { level, .. }) => Block::Heading(*level as u8, inline()),
         Event::Start(Tag::BlockQuote(_)) => Block::Quote(blocks(&element.children, source)),
         Event::Start(Tag::Table(alignments)) => Block::Table(Table {
@@ -263,6 +303,25 @@ fn inlines(
                 local.code = true;
                 text.as_ref()
             }
+            Event::InlineMath(latex) => {
+                let original = &source[element.range.clone()];
+                if original.starts_with('$')
+                    && source
+                        .as_bytes()
+                        .get(element.range.end)
+                        .is_some_and(u8::is_ascii_digit)
+                {
+                    original
+                } else {
+                    runs.push(Inline {
+                        text: original.to_owned(),
+                        style: local,
+                        link: link.cloned(),
+                        latex: Some(latex.to_string()),
+                    });
+                    continue;
+                }
+            }
             Event::SoftBreak => " ",
             Event::HardBreak => "\n",
             Event::TaskListMarker(_) => continue,
@@ -278,16 +337,107 @@ fn push_inline(
     style: InlineStyle,
     link: Option<&Arc<crate::link::Link>>,
 ) {
-    if let Some(previous) = runs
-        .last_mut()
-        .filter(|previous| previous.style == style && previous.link.as_ref() == link)
-    {
+    if let Some(previous) = runs.last_mut().filter(|previous| {
+        previous.style == style && previous.link.as_ref() == link && previous.latex.is_none()
+    }) {
         previous.text.push_str(text);
     } else if !text.is_empty() {
         runs.push(Inline {
             text: text.to_owned(),
             style,
             link: link.cloned(),
+            latex: None,
         });
     }
+}
+
+fn bracket_math(source: &str) -> Cow<'_, str> {
+    let mut result = Cow::Borrowed(source);
+    if !source.contains("\\[") && !source.contains("\\(") {
+        return result;
+    }
+    let bytes = source.as_bytes();
+    let mut opening = None;
+    let mut substitutions = Vec::new();
+    let mut literal = 0_usize;
+    for (event, range) in Parser::new_ext(source, OPTIONS).into_offset_iter() {
+        match event {
+            Event::Start(
+                Tag::CodeBlock(_) | Tag::HtmlBlock | Tag::Link { .. } | Tag::Image { .. },
+            ) => {
+                literal += 1;
+                opening = None;
+            }
+            Event::End(TagEnd::CodeBlock | TagEnd::HtmlBlock | TagEnd::Link | TagEnd::Image) => {
+                literal = literal.saturating_sub(1);
+            }
+            Event::End(
+                TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Item | TagEnd::TableCell,
+            )
+            | Event::Code(_)
+            | Event::InlineHtml(_)
+            | Event::InlineMath(_)
+            | Event::DisplayMath(_)
+            | Event::Rule => opening = None,
+            Event::Text(_) if literal == 0 => {
+                let Some(start) = range.start.checked_sub(1) else {
+                    continue;
+                };
+                if bytes.get(start) != Some(&b'\\') || escaped(bytes, start) {
+                    continue;
+                }
+                match bytes.get(range.start).copied() {
+                    Some(b'[') => opening = Some((start, b']')),
+                    Some(b'(') => opening = Some((start, b')')),
+                    Some(close @ (b']' | b')'))
+                        if let Some((open, expected)) = opening
+                            && close == expected =>
+                    {
+                        // Equal-length replacements keep the parser offsets aligned with the reply source.
+                        opening = None;
+                        let normalized = result.to_mut();
+                        normalized.replace_range(open..open + 2, "$$");
+                        normalized.replace_range(start..start + 2, "$$");
+                        substitutions.push(open..start + 2);
+                    }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Cow::Owned(normalized) = &mut result {
+        let mut confirmed = Parser::new_ext(normalized, OPTIONS)
+            .into_offset_iter()
+            .filter_map(|(event, range)| matches!(event, Event::DisplayMath(_)).then_some(range))
+            .peekable();
+        let mut rejected = Vec::new();
+        for range in substitutions {
+            while confirmed
+                .next_if(|candidate| candidate.start < range.start)
+                .is_some()
+            {}
+            if confirmed.next_if(|candidate| *candidate == range).is_none() {
+                rejected.push(range);
+            }
+        }
+        drop(confirmed);
+        for range in rejected {
+            let open = range.start..range.start + 2;
+            let close = range.end - 2..range.end;
+            normalized.replace_range(open.clone(), &source[open]);
+            normalized.replace_range(close.clone(), &source[close]);
+        }
+    }
+    result
+}
+
+fn escaped(bytes: &[u8], start: usize) -> bool {
+    bytes[..start]
+        .iter()
+        .rev()
+        .take_while(|byte| **byte == b'\\')
+        .count()
+        % 2
+        != 0
 }

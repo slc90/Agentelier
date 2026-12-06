@@ -1,6 +1,12 @@
-use crate::parse::{self, Block, Inline, InlineStyle, ListItem, Table};
+use crate::{
+    math,
+    parse::{self, Block, Inline, InlineStyle, ListItem, Table},
+};
 use bevy::prelude::*;
-use bevy::text::{FontSource, FontStyle, FontWeight, Justify, LineBreak, Strikethrough};
+use bevy::text::{
+    FontSource, FontStyle, FontWeight, Justify, LineBreak, LineHeight, Strikethrough,
+};
+use latex_rust::MathStyle;
 use pulldown_cmark::Alignment;
 
 const BODY_SIZE: f32 = 16.0;
@@ -23,6 +29,7 @@ const TASK_BOX_TOP: f32 = 3.0;
 const TASK_BORDER: f32 = 1.0;
 const CELL_INSET_X: f32 = 8.0;
 const CELL_INSET_Y: f32 = 4.0;
+const DISPLAY_FORMULA_SIZE: f32 = 24.0;
 
 pub fn scene(source: &str, font: &Handle<Font>) -> impl Scene + use<> {
     let blocks = block_scenes(parse::document(source), font);
@@ -66,16 +73,11 @@ fn block_scene(block: Block, font: &Handle<Font>) -> Box<dyn Scene> {
         Block::Heading(level, runs) => {
             paragraph(runs, font, HEADING_SIZES[usize::from(level - 1)], true)
         }
-        Block::Literal(text) => paragraph(
-            vec![Inline {
-                text,
-                style: InlineStyle::default(),
-                link: None,
-            }],
-            font,
-            BODY_SIZE,
-            false,
-        ),
+        Block::Literal(text) => literal(text, font),
+        Block::Formula { latex, original } => {
+            math::render(&latex, DISPLAY_FORMULA_SIZE, MathStyle::Display)
+                .map_or_else(|| literal(original, font), math::display)
+        }
         Block::Code(text) => Box::new(crate::code::scene(text)),
         Block::Table(table) => table_scene(table, font),
         Block::Rule => Box::new(bsn! {
@@ -103,6 +105,20 @@ fn block_scene(block: Block, font: &Handle<Font>) -> Box<dyn Scene> {
         }
         Block::List { start, items } => list(start, items, font),
     }
+}
+
+fn literal(text: String, font: &Handle<Font>) -> Box<dyn Scene> {
+    paragraph(
+        vec![Inline {
+            text,
+            style: InlineStyle::default(),
+            link: None,
+            latex: None,
+        }],
+        font,
+        BODY_SIZE,
+        false,
+    )
 }
 
 fn list(start: Option<u64>, items: Vec<ListItem>, font: &Handle<Font>) -> Box<dyn Scene> {
@@ -242,9 +258,40 @@ fn text_flow(
     };
     let root_font = text_font(font, size, heading, InlineStyle::default());
     let mut urls = Vec::<String>::new();
-    let spans: Vec<_> = runs
+    let mut pictures = Vec::<Box<dyn Scene>>::new();
+    let runs: Vec<_> = runs
         .into_iter()
         .map(|run| {
+            let formula = run
+                .latex
+                .as_ref()
+                .and_then(|source| math::render(source, size, MathStyle::Text));
+            (run, formula)
+        })
+        .collect();
+    let (height, descent) = runs
+        .iter()
+        .filter_map(|(_, formula)| formula.as_ref())
+        .fold((0.0_f32, 0.0_f32), |(height, descent), formula| {
+            (
+                height.max(formula.size.y),
+                descent.max(formula.size.y - formula.baseline),
+            )
+        });
+    let line_height = if height > 0.0 {
+        LineHeight::Px((height + size * 0.35).max(size * 1.2))
+    } else {
+        LineHeight::default()
+    };
+    let spans: Vec<_> = runs
+        .into_iter()
+        .enumerate()
+        .map(|(index, (run, formula))| {
+            if let Some(picture) = formula {
+                let slot = math::slot(index, &picture);
+                pictures.push(math::inline(index, picture));
+                return slot;
+            }
             let properties = text_font(font, size, heading, run.style);
             let text = run.text;
             let color = if run.style.code { INLINE_CODE } else { INK };
@@ -258,6 +305,7 @@ fn text_flow(
             Box::new(bsn! {
                 TextSpan(text)
                 TextColor(color)
+                template(move |_| Ok(line_height))
                 template(move |_| Ok(properties.clone()))
                 @strike
                 @link
@@ -265,18 +313,23 @@ fn text_flow(
         })
         .collect();
     let interaction = (!urls.is_empty()).then_some(crate::link::interaction());
+    let formulas = (!pictures.is_empty()).then_some(bsn! {
+        template(|_| Ok(math::FormulaParagraph))
+    });
     let paragraph = bsn! {
         Name(name)
         Text("")
         TextLayout { justify, linebreak: LineBreak::WordOrCharacter }
         template(move |_| Ok(root_font.clone()))
         TextColor(INK)
-        Node { width: percent(100), min_width: px(0), flex_shrink: 0.0 }
+        template(move |_| Ok(line_height))
+        Node { width: percent(100), min_width: px(0), flex_shrink: 0.0, padding: UiRect::bottom(px(descent)) }
         @interaction
+        @formulas
         @crate::selection::selectable()
         Children [{spans}]
     };
-    if urls.is_empty() {
+    if urls.is_empty() && pictures.is_empty() {
         return Box::new(paragraph);
     }
     let actions: Vec<_> = urls
@@ -285,7 +338,7 @@ fn text_flow(
         .collect();
     Box::new(bsn! {
         @column()
-        Children [@paragraph--{actions}]
+        Children [@paragraph--{actions}--{pictures}]
     })
 }
 

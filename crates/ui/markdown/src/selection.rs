@@ -1,4 +1,5 @@
 use crate::link::text_point;
+use crate::math::FormulaInk;
 use bevy::{
     clipboard::Clipboard,
     ecs::system::SystemParam,
@@ -15,11 +16,17 @@ use bevy::{
 };
 use parley::editing::{Cursor, Selection};
 
+#[derive(Clone, Copy)]
+enum Position {
+    Text(Cursor),
+    Formula(usize),
+}
+
 struct Selected {
     entity: Entity,
     pointer: PointerId,
-    anchor: Cursor,
-    end: Cursor,
+    anchor: Position,
+    end: Position,
     dragged: bool,
 }
 
@@ -39,9 +46,20 @@ impl Selected {
         &self,
         text: &Text,
         block: &ComputedTextBlock,
+        formula: Option<&FormulaInk>,
         span: impl Fn(Entity) -> Option<&'a str>,
     ) -> Option<String> {
-        let range = self.selection().text_range();
+        if let Some(formula) = formula
+            && let (Position::Formula(begin), Position::Formula(end)) = (self.anchor, self.end)
+        {
+            return (begin != end).then(|| {
+                formula.glyphs[begin.min(end)..begin.max(end)]
+                    .iter()
+                    .map(|glyph| glyph.character)
+                    .collect()
+            });
+        }
+        let range = self.text_selection()?.text_range();
         if range.is_empty() {
             return None;
         }
@@ -54,21 +72,60 @@ impl Selected {
         contents.get(range).map(str::to_owned)
     }
 
-    fn selection(&self) -> Selection {
-        Selection::new(self.anchor, self.end)
+    fn text_selection(&self) -> Option<Selection> {
+        match (self.anchor, self.end) {
+            (Position::Text(anchor), Position::Text(end)) => Some(Selection::new(anchor, end)),
+            _ => None,
+        }
+    }
+
+    fn geometry(
+        &self,
+        block: &ComputedTextBlock,
+        formula: Option<&FormulaInk>,
+        size: Vec2,
+    ) -> Vec<Rect> {
+        if let Some(formula) = formula
+            && let (Position::Formula(begin), Position::Formula(end)) = (self.anchor, self.end)
+        {
+            return formula.glyphs[begin.min(end)..begin.max(end)]
+                .iter()
+                .map(|glyph| Rect {
+                    min: glyph.bounds.min * size,
+                    max: glyph.bounds.max * size,
+                })
+                .collect();
+        }
+        self.text_selection()
+            .into_iter()
+            .flat_map(|selection| selection.geometry(block.buffer()))
+            .map(|(bounds, _)| {
+                Rect::new(
+                    bounds.x0 as f32,
+                    bounds.y0 as f32,
+                    bounds.x1 as f32,
+                    bounds.y1 as f32,
+                )
+            })
+            .collect()
     }
 }
 
 pub fn install(app: &mut App) {
     app.init_resource::<ReplySelection>()
         .add_systems(PostUpdate, paint.after(UiSystems::PostLayout));
+    crate::math::install(app);
 }
 
 pub(super) fn selectable() -> impl Scene {
+    let cursor = TextCursorStyle {
+        unfocused_selection_color: Color::srgba(0.22, 0.65, 0.9, 0.45),
+        ..default()
+    };
     bsn! {
         TextReadWriteMode::ReadOnly
         TabIndex(-1)
-        template(|_| Ok(TextCursorStyle::default()))
+        template(move |_| Ok(cursor))
         on(press)
         on(drag)
         on(cancel)
@@ -85,16 +142,39 @@ struct Layouts<'w, 's> {
             &'static ComputedNode,
             &'static UiGlobalTransform,
             &'static ComputedTextBlock,
+            Option<&'static FormulaInk>,
         ),
     >,
     windows: Query<'w, 's, &'static Window>,
 }
 
 impl Layouts<'_, '_> {
-    fn cursor(&self, entity: Entity, pointer: &Pointer) -> Option<Cursor> {
-        let (node, transform, text) = self.text.get(entity).ok()?;
+    fn cursor(&self, entity: Entity, pointer: &Pointer) -> Option<Position> {
+        let (node, transform, text, formula) = self.text.get(entity).ok()?;
         let position = text_point(pointer, node, transform, &self.windows)?;
-        Some(Cursor::from_point(text.buffer(), position.x, position.y))
+        if let Some(formula) = formula {
+            let size = node.content_box().size();
+            if size.min_element() <= 0.0 {
+                return None;
+            }
+            let point = position / size;
+            let distance = |bounds: Rect| {
+                (point.clamp(bounds.min, bounds.max) * size).distance_squared(point * size)
+            };
+            let (index, glyph) = formula
+                .glyphs
+                .iter()
+                .enumerate()
+                .min_by(|(_, a), (_, b)| distance(a.bounds).total_cmp(&distance(b.bounds)))?;
+            return Some(Position::Formula(
+                index + usize::from(point.x > glyph.bounds.center().x),
+            ));
+        }
+        Some(Position::Text(Cursor::from_point(
+            text.buffer(),
+            position.x,
+            position.y,
+        )))
     }
 }
 
@@ -143,7 +223,7 @@ fn copy(
     mut event: On<FocusedInput<KeyboardInput>>,
     buttons: Res<ButtonInput<KeyCode>>,
     selection: Res<ReplySelection>,
-    roots: Query<(&Text, &ComputedTextBlock)>,
+    roots: Query<(&Text, &ComputedTextBlock, Option<&FormulaInk>)>,
     spans: Query<&TextSpan>,
     mut clipboard: ResMut<Clipboard>,
 ) {
@@ -164,8 +244,8 @@ fn copy(
         .0
         .as_ref()
         .filter(|selected| selected.entity == event.focused_entity)
-        && let Ok((text, block)) = roots.get(selected.entity)
-        && let Some(value) = selected.value(text, block, |entity| {
+        && let Ok((text, block, formula)) = roots.get(selected.entity)
+        && let Some(value) = selected.value(text, block, formula, |entity| {
             spans.get(entity).ok().map(|span| span.0.as_str())
         })
     {
@@ -179,7 +259,12 @@ fn copy(
 fn paint(
     mut selection: ResMut<ReplySelection>,
     focus: Res<InputFocus>,
-    mut layout: Query<(&ComputedTextBlock, &mut TextLayoutInfo)>,
+    mut layout: Query<(
+        &ComputedNode,
+        &ComputedTextBlock,
+        &mut TextLayoutInfo,
+        Option<&FormulaInk>,
+    )>,
     mut previous: Local<Option<Entity>>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
@@ -191,7 +276,7 @@ fn paint(
     let entity = selection.0.as_ref().map(|selected| selected.entity);
     if let Some(old) = *previous
         && Some(old) != entity
-        && let Ok((_, mut info)) = layout.get_mut(old)
+        && let Ok((_, _, mut info, _)) = layout.get_mut(old)
         && !info.selection_rects.is_empty()
     {
         info.selection_rects.clear();
@@ -199,21 +284,9 @@ fn paint(
     }
     *previous = entity;
     if let Some(selected) = &selection.0
-        && let Ok((block, info)) = layout.get_mut(selected.entity)
+        && let Ok((node, block, info, formula)) = layout.get_mut(selected.entity)
     {
-        let rects = selected
-            .selection()
-            .geometry(block.buffer())
-            .into_iter()
-            .map(|(bounds, _)| {
-                Rect::new(
-                    bounds.x0 as f32,
-                    bounds.y0 as f32,
-                    bounds.x1 as f32,
-                    bounds.y1 as f32,
-                )
-            })
-            .collect();
+        let rects = selected.geometry(block, formula, node.content_box().size());
         if info
             .map_unchanged(|info| &mut info.selection_rects)
             .set_if_neq(rects)
@@ -231,7 +304,8 @@ pub fn selected_text(world: &World) -> Option<String> {
     }
     let text = world.get::<Text>(selection.entity)?;
     let block = world.get::<ComputedTextBlock>(selection.entity)?;
-    selection.value(text, block, |entity| {
+    let formula = world.get::<FormulaInk>(selection.entity);
+    selection.value(text, block, formula, |entity| {
         world.get::<TextSpan>(entity).map(|span| span.0.as_str())
     })
 }
