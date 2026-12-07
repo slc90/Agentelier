@@ -1,4 +1,4 @@
-use crate::{completion::SkillCompletion, directory};
+use crate::{completion::ReferenceCompletion, directory};
 use agentelier_ui_agent_host::{AgentHost, ModelDirectory};
 use agentelier_ui_chat_session::{Chat, ReadingPosition, ReadingView, Records, submit};
 use bevy::{
@@ -38,7 +38,7 @@ fn capture_shortcuts(
     fields: Query<&WidgetryTextFieldHeadless, With<Composer>>,
     editors: Query<&EditableText>,
     mut send: MessageWriter<Send>,
-    mut skills: ResMut<SkillCompletion>,
+    mut completion: ResMut<ReferenceCompletion>,
     mut commands: Commands,
     chat: Res<Chat>,
     host: Res<AgentHost>,
@@ -77,7 +77,7 @@ fn capture_shortcuts(
             }
             continue;
         }
-        if event.window == window && !shift && skills.shortcut(event, &mut commands) {
+        if event.window == window && !shift && completion.shortcut(event, &mut commands) {
             continue;
         }
         if event.window != window

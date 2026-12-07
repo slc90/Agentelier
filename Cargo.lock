@@ -420,6 +420,7 @@ dependencies = [
  "schemars",
  "serde",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

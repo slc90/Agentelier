@@ -1,5 +1,5 @@
 use crate::{
-    completion::SkillCompletion,
+    completion::{ReferenceCompletion, ReferenceKind},
     composer::{composer_entity, send_draft, stop as stop_reply},
 };
 use agentelier_bridge_connection::{AssistantMessage, ProjectId, ReplyStatus};
@@ -23,7 +23,6 @@ pub(crate) fn install(app: &mut App) {
             ("ChatFixedDirectory", "session.directory"),
             ("ChatSessionTitle", "session.title"),
             ("ChatFeedback", "feedback"),
-            ("ChatSkillCompletion", "skill_completion"),
         ],
     );
     register_method(
@@ -86,6 +85,7 @@ struct View {
     draft: String,
     caret_byte: Option<usize>,
     skill_completion: Option<CompletionView>,
+    mcp_completion: Option<CompletionView>,
     feedback: String,
 }
 
@@ -140,15 +140,25 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         }
         None => (String::new(), None),
     };
-    let skill_completion =
+    let completion =
         world
-            .resource::<SkillCompletion>()
+            .resource::<ReferenceCompletion>()
             .choices()
-            .map(|(query, names, selected)| CompletionView {
-                query: query.to_owned(),
-                names: names.to_vec(),
-                selected: selected.to_owned(),
+            .map(|(kind, query, names, selected)| {
+                (
+                    kind,
+                    CompletionView {
+                        query: query.to_owned(),
+                        names,
+                        selected: selected.to_owned(),
+                    },
+                )
             });
+    let (skill_completion, mcp_completion) = match completion {
+        Some((ReferenceKind::Skill, view)) => (Some(view), None),
+        Some((ReferenceKind::Mcp, view)) => (None, Some(view)),
+        None => (None, None),
+    };
     let chat = world.resource::<Chat>();
     let session = chat.session();
     let (project_id, draft_directory) = match chat.state() {
@@ -216,6 +226,7 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         draft,
         caret_byte,
         skill_completion,
+        mcp_completion,
         feedback: chat.feedback().to_owned(),
     })
 }

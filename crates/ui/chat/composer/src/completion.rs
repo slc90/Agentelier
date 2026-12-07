@@ -1,5 +1,7 @@
 use crate::composer::{Composer, composer_entity};
-use agentelier_bridge_connection::is_skill_name_character;
+use agentelier_bridge_connection::{
+    McpCatalog, is_mcp_name_character, is_mcp_reference_start, is_skill_name_character,
+};
 use agentelier_ui_agent_host::AgentHost;
 use agentelier_ui_theme::{DIVIDER, SIDEBAR, WORKSPACE};
 use bevy::{
@@ -18,7 +20,8 @@ use bevy_widgetry::{
     text::WidgetryText,
     text_field::WidgetryTextFieldHeadless,
 };
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
+use uuid::Uuid;
 
 const ROW_HEIGHT: f32 = 30.0;
 const ROW_GAP: f32 = 2.0;
@@ -27,42 +30,73 @@ const POPUP_PADDING: f32 = 4.0;
 const POPUP_BORDER: f32 = 1.0;
 const HIGHLIGHT: Color = Color::srgb_u8(0x4C, 0x65, 0x57);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ReferenceKind {
+    Skill,
+    Mcp,
+}
+
+impl ReferenceKind {
+    fn marker(self) -> char {
+        match self {
+            Self::Skill => '$',
+            Self::Mcp => '#',
+        }
+    }
+
+    fn name_character(self, ch: char) -> bool {
+        match self {
+            Self::Skill => is_skill_name_character(ch),
+            Self::Mcp => is_mcp_name_character(ch),
+        }
+    }
+}
+
 #[derive(Resource, Default)]
-pub(crate) struct SkillCompletion {
-    query: Option<SkillQuery>,
-    names: Vec<String>,
+pub(crate) struct ReferenceCompletion {
+    query: Option<ReferenceQuery>,
+    choices: Vec<Choice>,
     selected: usize,
+    dismissed: bool,
+    catalog: Option<Arc<McpCatalog>>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
-struct SkillQuery {
+struct ReferenceQuery {
+    kind: ReferenceKind,
     range: Range<usize>,
     prefix: String,
 }
 
+#[derive(Clone, PartialEq, Eq)]
+struct Choice {
+    name: String,
+    server_id: Option<Uuid>,
+}
+
 #[derive(Component, Default)]
 struct Popup {
-    names: Vec<String>,
+    choices: Vec<Choice>,
 }
 
 #[derive(Component)]
 struct Rows;
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 struct Candidate {
     index: usize,
-    name: String,
+    choice: Choice,
 }
 
 pub(super) fn install(app: &mut App) {
-    app.init_resource::<SkillCompletion>()
+    app.init_resource::<ReferenceCompletion>()
         .add_systems(Update, (update_query, sync_popup, highlight).chain());
 }
 
-impl SkillCompletion {
+impl ReferenceCompletion {
     pub(crate) fn shortcut(&mut self, event: &mut KeyboardInput, commands: &mut Commands) -> bool {
         let key = event.key_code;
-        if self.names.is_empty()
+        if self.choices.is_empty()
             || !matches!(
                 key,
                 KeyCode::ArrowUp
@@ -82,11 +116,16 @@ impl SkillCompletion {
         if event.state == ButtonState::Pressed {
             match key {
                 KeyCode::ArrowUp => self.selected = self.selected.saturating_sub(1),
-                KeyCode::ArrowDown => self.selected = (self.selected + 1).min(self.names.len() - 1),
-                KeyCode::Escape => self.names.clear(),
+                KeyCode::ArrowDown => {
+                    self.selected = (self.selected + 1).min(self.choices.len() - 1)
+                }
+                KeyCode::Escape => {
+                    self.dismissed = true;
+                    self.choices.clear();
+                }
                 KeyCode::Tab | KeyCode::Enter | KeyCode::NumpadEnter if !event.repeat => {
-                    let name = self.names[self.selected].clone();
-                    commands.queue(move |world: &mut World| confirm(world, &name));
+                    let choice = self.choices[self.selected].clone();
+                    commands.queue(move |world: &mut World| confirm(world, &choice));
                 }
                 _ => {}
             }
@@ -95,48 +134,61 @@ impl SkillCompletion {
     }
 
     #[cfg(feature = "brp")]
-    pub(super) fn choices(&self) -> Option<(&str, &[String], &str)> {
+    pub(super) fn choices(&self) -> Option<(ReferenceKind, &str, Vec<String>, &str)> {
+        let query = self.query.as_ref()?;
         Some((
-            &self.query.as_ref()?.prefix,
-            &self.names,
-            self.names.get(self.selected)?,
+            query.kind,
+            &query.prefix,
+            self.choices
+                .iter()
+                .map(|choice| choice.name.clone())
+                .collect(),
+            &self.choices.get(self.selected)?.name,
         ))
     }
 }
 
-fn query_at(text: &str, caret: usize) -> Option<SkillQuery> {
+fn query_at(text: &str, caret: usize, kind: ReferenceKind) -> Option<ReferenceQuery> {
     let (offset, marker) = text[..caret]
         .char_indices()
         .rev()
-        .find(|&(_, ch)| !is_skill_name_character(ch))?;
-    if marker != '$'
-        || text.as_bytes()[..offset]
+        .find(|&(_, ch)| !kind.name_character(ch))?;
+    if marker != kind.marker() {
+        return None;
+    }
+    let valid = match kind {
+        ReferenceKind::Mcp => is_mcp_reference_start(text, offset),
+        ReferenceKind::Skill => text.as_bytes()[..offset]
             .iter()
             .rev()
             .take_while(|&&byte| byte == b'\\')
             .count()
-            % 2
-            != 0
-    {
+            .is_multiple_of(2),
+    };
+    if !valid {
         return None;
     }
     let suffix = &text[caret..];
     let end = caret
         + suffix
-            .find(|ch| !is_skill_name_character(ch))
+            .find(|ch| !kind.name_character(ch))
             .unwrap_or(suffix.len());
-    Some(SkillQuery {
+    Some(ReferenceQuery {
+        kind,
         range: offset..end,
         prefix: text[offset + 1..caret].to_owned(),
     })
 }
 
-fn editor_query(editor: &EditableText) -> Option<SkillQuery> {
+fn editor_query(editor: &EditableText) -> Option<ReferenceQuery> {
     let selection = editor.editor().raw_selection();
     if editor.is_composing() || !selection.text_range().is_empty() {
         return None;
     }
-    query_at(&editor.value().to_string(), selection.focus().index())
+    let text = editor.value().to_string();
+    let caret = selection.focus().index();
+    query_at(&text, caret, ReferenceKind::Skill)
+        .or_else(|| query_at(&text, caret, ReferenceKind::Mcp))
 }
 
 fn update_query(
@@ -144,7 +196,7 @@ fn update_query(
     editors: Query<&EditableText>,
     focus: Res<InputFocus>,
     host: Res<AgentHost>,
-    mut completion: ResMut<SkillCompletion>,
+    mut completion: ResMut<ReferenceCompletion>,
 ) {
     let query = fields
         .single()
@@ -156,23 +208,73 @@ fn update_query(
                 .unwrap_or_else(|error| panic!("Missing composer editor: {error}"));
             editor_query(editor)
         });
-    if query == completion.query {
+    let changed = query != completion.query;
+    if changed {
+        completion.query = query;
+        completion.choices.clear();
+        completion.selected = 0;
+        completion.dismissed = false;
+        completion.catalog = None;
+    }
+    let Some(query) = completion.query.as_ref() else {
+        return;
+    };
+    if completion.dismissed {
         return;
     }
-    completion.names.clear();
-    completion.selected = 0;
-    if let Some(query) = &query {
-        match host.skill_catalog() {
-            Ok(catalog) => completion.names = catalog.complete(&query.prefix),
+    match query.kind {
+        ReferenceKind::Skill if changed => match host.skill_catalog() {
+            Ok(catalog) => {
+                completion.choices = catalog
+                    .complete(&query.prefix)
+                    .into_iter()
+                    .map(|name| Choice {
+                        name,
+                        server_id: None,
+                    })
+                    .collect();
+            }
             Err(error) => tracing::error!(%error, "无法读取 Skill 候选"),
+        },
+        ReferenceKind::Skill => {}
+        ReferenceKind::Mcp => {
+            let catalog = host.mcp_catalog().ok();
+            let unchanged = match (&catalog, &completion.catalog) {
+                (Some(current), Some(previous)) => Arc::ptr_eq(current, previous),
+                (None, None) => true,
+                _ => false,
+            };
+            if unchanged {
+                return;
+            }
+            let selected = completion.choices.get(completion.selected).cloned();
+            let fragment = query.prefix.to_lowercase();
+            completion.choices = catalog
+                .as_ref()
+                .into_iter()
+                .flat_map(|catalog| &catalog.servers)
+                .filter(|server| server.name.to_lowercase().contains(&fragment))
+                .map(|server| Choice {
+                    name: server.name.clone(),
+                    server_id: Some(server.id),
+                })
+                .collect();
+            completion.selected = selected
+                .and_then(|selected| {
+                    completion
+                        .choices
+                        .iter()
+                        .position(|choice| *choice == selected)
+                })
+                .unwrap_or(0);
+            completion.catalog = catalog;
         }
     }
-    completion.query = query;
 }
 
 pub(super) fn popup() -> impl Scene {
     bsn! {
-        Name("ChatSkillCompletion") template(|_| Ok(Popup::default()))
+        Name("ChatReferenceCompletion") template(|_| Ok(Popup::default()))
         on(keep_editor_focus)
         ZIndex(1)
         Node {
@@ -201,55 +303,81 @@ fn keep_editor_focus(mut event: On<AcquireFocus>) {
 }
 
 fn sync_popup(
-    completion: Res<SkillCompletion>,
-    mut popups: Query<(&mut Popup, &mut Node)>,
+    completion: Res<ReferenceCompletion>,
+    mut popups: Query<(Entity, &mut Popup, &mut Node)>,
     rows: Query<Entity, With<Rows>>,
     mut commands: Commands,
 ) {
-    let (Ok((mut popup, mut node)), Ok(rows)) = (popups.single_mut(), rows.single()) else {
+    let (Ok((popup_entity, mut popup, mut node)), Ok(rows)) = (popups.single_mut(), rows.single())
+    else {
         return;
     };
-    if popup.names == completion.names {
+    if popup.choices == completion.choices {
         return;
     }
-    popup.names.clone_from(&completion.names);
-    node.display = if popup.names.is_empty() {
+    popup.choices.clone_from(&completion.choices);
+    node.display = if popup.choices.is_empty() {
         Display::None
     } else {
         Display::Flex
     };
-    let visible_rows = popup.names.len().min(VISIBLE_ROWS);
+    #[cfg(feature = "brp")]
+    {
+        use agentelier_ui_runtime::brp::BrpEntity;
+        if let Some(choice) = popup.choices.first() {
+            let key = if choice.server_id.is_some() {
+                "mcp_completion"
+            } else {
+                "skill_completion"
+            };
+            commands
+                .entity(popup_entity)
+                .insert(BrpEntity::new("chat", key));
+        } else {
+            commands.entity(popup_entity).remove::<BrpEntity>();
+        }
+    }
+    #[cfg(not(feature = "brp"))]
+    let _ = popup_entity;
+    let visible_rows = popup.choices.len().min(VISIBLE_ROWS);
     node.height = Val::Px(
         ROW_HEIGHT * visible_rows as f32
             + ROW_GAP * visible_rows.saturating_sub(1) as f32
             + 2.0 * (POPUP_PADDING + POPUP_BORDER),
     );
     commands.entity(rows).despawn_children();
-    for (index, name) in popup.names.iter().cloned().enumerate() {
-        let candidate = Candidate {
-            index,
-            name: name.clone(),
+    for (index, choice) in popup.choices.iter().cloned().enumerate() {
+        let name = choice.name.clone();
+        let candidate = Candidate { index, choice };
+        #[cfg(feature = "brp")]
+        let address = match candidate.choice.server_id {
+            Some(id) => format!("mcp_completion/{id}"),
+            None => format!("skill_completion/{}", candidate.choice.name),
+        };
+        let row = bsn! {
+            Text({name.clone()}) WidgetryText
+            template(move |_| Ok(candidate.clone()))
+            Node {
+                width: percent(100), height: px(ROW_HEIGHT), flex_shrink: 0.0,
+                padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center,
+                border_radius: BorderRadius::all(px(4)),
+            }
+            TextLayout { linebreak: LineBreak::NoWrap }
+            BackgroundColor(WORKSPACE) on(click)
+        };
+        #[cfg(feature = "brp")]
+        let row = {
+            let address = agentelier_ui_runtime::brp::BrpEntity::new("chat", address);
+            bsn! { @{row} template(move |_| Ok(address.clone())) }
         };
         commands
-            .spawn_scene_with_error_handler(bsn! {
-                Text({name.clone()}) WidgetryText
-                Name("ChatSkillCandidate") template(move |_| Ok(Candidate {
-                    index: candidate.index, name: candidate.name.clone(),
-                }))
-                Node {
-                    width: percent(100), height: px(ROW_HEIGHT), flex_shrink: 0.0,
-                    padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center,
-                    border_radius: BorderRadius::all(px(4)),
-                }
-                TextLayout { linebreak: LineBreak::NoWrap }
-                BackgroundColor(WORKSPACE) on(click)
-            })
+            .spawn_scene_with_error_handler(row)
             .insert(ChildOf(rows));
     }
 }
 
 fn highlight(
-    completion: Res<SkillCompletion>,
+    completion: Res<ReferenceCompletion>,
     mut rows: Query<(Entity, &Candidate, &mut BackgroundColor)>,
     mut commands: Commands,
 ) {
@@ -267,16 +395,16 @@ fn highlight(
 
 fn click(event: On<PointerClick>, rows: Query<&Candidate>, mut commands: Commands) {
     if event.button == PointerButton::Primary {
-        let name = rows
+        let choice = rows
             .get(event.entity)
-            .unwrap_or_else(|error| panic!("Missing Skill candidate: {error}"))
-            .name
+            .unwrap_or_else(|error| panic!("Missing reference candidate: {error}"))
+            .choice
             .clone();
-        commands.queue(move |world: &mut World| confirm(world, &name));
+        commands.queue(move |world: &mut World| confirm(world, &choice));
     }
 }
 
-fn confirm(world: &mut World, name: &str) {
+fn confirm(world: &mut World, choice: &Choice) {
     let Some(field) = composer_entity(world) else {
         return;
     };
@@ -285,14 +413,25 @@ fn confirm(world: &mut World, name: &str) {
     let Some(query) = editor_query(editor) else {
         return;
     };
-    let completion = world.resource::<SkillCompletion>();
-    if completion.query.as_ref() != Some(&query)
-        || !completion.names.iter().any(|entry| entry == name)
-    {
+    let completion = world.resource::<ReferenceCompletion>();
+    if completion.query.as_ref() != Some(&query) || !completion.choices.contains(choice) {
         return;
     }
     let mut text = editor.value().to_string();
-    let replacement = format!("${name}");
+    if let Some(id) = choice.server_id
+        && !world
+            .resource::<AgentHost>()
+            .mcp_catalog()
+            .is_ok_and(|catalog| {
+                catalog
+                    .servers
+                    .iter()
+                    .any(|server| server.id == id && server.name == choice.name)
+            })
+    {
+        return;
+    }
+    let replacement = format!("{}{}", query.kind.marker(), choice.name);
     let name_end = query.range.start + replacement.len();
     text.replace_range(query.range, &replacement);
     let separator = ' ';
@@ -303,7 +442,7 @@ fn confirm(world: &mut World, name: &str) {
     let entity = WidgetryTextFieldHeadless::editor_entity(world, field)
         .unwrap_or_else(|error| panic!("Missing composer editor: {error}"));
     WidgetryTextFieldHeadless::set_text_in_world(world, field, &text)
-        .unwrap_or_else(|error| panic!("Cannot insert Skill reference: {error}"));
+        .unwrap_or_else(|error| panic!("Cannot insert reference: {error}"));
     world.resource_scope(|world, mut font: Mut<FontCx>| {
         world.resource_scope(|world, mut layout: Mut<LayoutCx>| {
             let mut editor = world
@@ -317,7 +456,7 @@ fn confirm(world: &mut World, name: &str) {
     });
     WidgetryTextFieldHeadless::focus_in_world(world, field)
         .unwrap_or_else(|error| panic!("Cannot focus composer: {error}"));
-    let mut completion = world.resource_mut::<SkillCompletion>();
+    let mut completion = world.resource_mut::<ReferenceCompletion>();
     completion.query = None;
-    completion.names.clear();
+    completion.choices.clear();
 }

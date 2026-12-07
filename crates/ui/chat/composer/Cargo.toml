@@ -37,6 +37,7 @@ getrandom.workspace = true
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 tracing.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true
