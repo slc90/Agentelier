@@ -1,6 +1,6 @@
 use super::{ToolDefinition, ToolResult, resolve_path};
 use crate::skills::library::{SkillChangeError, SkillLibrary};
-use agentelier_agent_session_store::{TaskExecution, TaskResources};
+use agentelier_agent_session_store::{HistoryMessage, TaskExecution, TaskResources};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
@@ -44,6 +44,59 @@ pub(super) fn import_definition(library: &Arc<SkillLibrary>) -> ToolDefinition {
                         directory = %installed.directory.display(), "已导入 Skill");
                     Ok(json!({"name": installed.name, "description": installed.description, "directory": installed.directory}))
                 }).await
+            })
+        }),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Delete {
+    name: String,
+}
+
+pub(super) fn delete_definition(library: &Arc<SkillLibrary>) -> ToolDefinition {
+    let library = Arc::clone(library);
+    ToolDefinition {
+        declaration: json!({
+            "type": "function", "name": "skill_delete", "strict": true,
+            "description": "Remove a Skill and its resources from the app's shared library. Call when the latest user message is exactly '确认删除 <name>' or 'Confirm delete <name>', using the exact name. That message is sufficient confirmation. For a deletion request without it, ask the user to send this confirmation. For an inquiry, explain the effect. Built-in Skills are read-only.",
+            "parameters": {
+                "type": "object", "required": ["name"], "additionalProperties": false,
+                "properties": {"name": {"type": "string", "description": "The exact declared Skill name the user confirmed."}}
+            }
+        }),
+        run: Arc::new(move |invocation, cancel, destination| {
+            let library = Arc::clone(&library);
+            Box::pin(async move {
+                let arguments: Delete = match serde_json::from_str(&invocation.arguments) {
+                    Ok(arguments) => arguments,
+                    Err(error) => {
+                        return result(Err(SkillChangeError::Rejected(error.to_string())));
+                    }
+                };
+                let session = destination.snapshot();
+                let turn_id = invocation.task.origin.turn;
+                let confirmation = session
+                    .turns
+                    .iter()
+                    .find(|turn| turn.id == turn_id)
+                    .and_then(|turn| {
+                        turn.messages
+                            .iter()
+                            .rev()
+                            .find_map(|message| match message {
+                                HistoryMessage::User(user) => Some(user.text.clone()),
+                                HistoryMessage::Assistant(_) => None,
+                            })
+                    })
+                    .unwrap_or_else(|| panic!("Skill deletion turn {turn_id} has no user message"));
+                change(move || {
+                    library.delete(&arguments.name, &confirmation, &cancel)?;
+                    tracing::info!(name = %arguments.name, "已删除 Skill");
+                    Ok(json!({"deleted": arguments.name}))
+                })
+                .await
             })
         }),
     }

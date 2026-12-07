@@ -174,6 +174,7 @@ impl ToolRuntime {
                 control::wait_definition(),
                 control::cancel_definition(&active, &processes),
                 skills::import_definition(skills),
+                skills::delete_definition(skills),
             ],
             processes,
             jobs: Mutex::default(),

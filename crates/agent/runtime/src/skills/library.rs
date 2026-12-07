@@ -100,6 +100,74 @@ impl SkillLibrary {
         self.install(&package, cancel)
     }
 
+    pub(crate) fn delete(
+        &self,
+        name: &str,
+        confirmation: &str,
+        cancel: &CancellationToken,
+    ) -> Result<(), SkillChangeError> {
+        ensure_active(cancel)?;
+        if name == BUILTIN_CREATOR_NAME {
+            return Err(SkillChangeError::Rejected(format!(
+                "{name} 是只读的内置 Skill"
+            )));
+        }
+        let confirmed = ["确认删除 ", "Confirm delete ", "confirm delete "]
+            .into_iter()
+            .any(|prefix| {
+                confirmation
+                    .trim()
+                    .strip_prefix(prefix)
+                    .is_some_and(|target| target.trim() == name)
+            });
+        if !confirmed {
+            return Err(SkillChangeError::Rejected(format!(
+                "请先在聊天中发送「确认删除 {name}」"
+            )));
+        }
+
+        let guard = self.lock();
+        let catalog = self
+            .scan()
+            .map_err(|error| SkillChangeError::Rejected(error.to_string()))?;
+        let mut entries = catalog
+            .entries()
+            .iter()
+            .filter(|entry| entry.name.as_deref() == Some(name));
+        let Some(entry) = entries.next() else {
+            return Err(SkillChangeError::Rejected(format!(
+                "找不到已安装的 Skill {name}"
+            )));
+        };
+        if entries.next().is_some() {
+            return Err(SkillChangeError::Rejected(format!(
+                "有多个本地 Skill 使用名称 {name}，无法确定删除对象"
+            )));
+        }
+        let source = &entry.directory;
+        let metadata = fs::symlink_metadata(source)
+            .map_err(|error| file_error("读取安装目录", source, error))?;
+        if metadata.file_attributes() & REPARSE_POINT != 0 {
+            return Err(SkillChangeError::Rejected(format!(
+                "安装目录是链接或重解析点 {}",
+                source.display()
+            )));
+        }
+        let stage = self.stage()?;
+        let removed = stage.path().join("removed");
+        ensure_active(cancel)?;
+        fs::rename(source, &removed).map_err(|error| file_error("移除安装目录", source, error))?;
+        self.mark_changed();
+        drop(guard);
+        stage.close().map_err(|error| {
+            SkillChangeError::Rejected(format!(
+                "已移除 Skill {name}，无法清理配套文件 {}：{error}",
+                removed.display()
+            ))
+        })?;
+        Ok(())
+    }
+
     fn stage(&self) -> Result<TempDir, SkillChangeError> {
         let parent = self.directory.parent().unwrap_or_else(|| {
             panic!(
