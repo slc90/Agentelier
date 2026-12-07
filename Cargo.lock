@@ -185,6 +185,7 @@ dependencies = [
  "agentelier_agent_models",
  "agentelier_agent_session_store",
  "agentelier_agent_turns",
+ "image",
  "process-wrap",
  "serde",
  "serde_json",

@@ -1,9 +1,11 @@
 use agentelier_agent_models::ResponseUsage;
 use agentelier_agent_session_store::{
     ContextEvent, ContextSource, HistoryMessage, Reply, ReplyStatus, ResponseResult, Session,
-    SessionStore, ToolHistoryPosition, ToolOutput, UserMessage,
+    SessionStore, ToolHistoryPosition, ToolOutput, UserMessage, expect_execution,
 };
+use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
+use std::io::{self, Read};
 
 use crate::estimate;
 
@@ -42,7 +44,7 @@ impl EffectiveContext {
         store.restore_context(
             session,
             |source| match source {
-                ContextSource::History(session) => Self::restore(session),
+                ContextSource::History(session) => Self::restore(store, session),
                 ContextSource::Checkpoint {
                     items,
                     project_instructions_initialized,
@@ -59,18 +61,18 @@ impl EffectiveContext {
                     context.restore_project_instructions(session);
                 }
                 ContextEvent::Message(message) => context.append([message]),
-                ContextEvent::ToolOutput(output) => context.record_tool_output(output),
+                ContextEvent::ToolOutput(output) => context.record_tool_output(store, output),
                 ContextEvent::TurnStopped => context.record_user_text(STOPPED_TURN_CONTEXT),
             },
         )
     }
 
-    fn restore(session: &Session) -> Self {
+    fn restore(store: &SessionStore, session: &Session) -> Self {
         let mut context = Self::default();
         let mut outputs = session.tool_outputs().iter().peekable();
         let mut append_outputs = |context: &mut Self, position| {
             while let Some(output) = outputs.next_if(|output| output.after == position) {
-                context.record_tool_output(output);
+                context.record_tool_output(store, output);
             }
         };
         // Earlier reply usage predates project instructions in a legacy session.
@@ -168,12 +170,40 @@ impl EffectiveContext {
         }
     }
 
-    fn record_tool_output(&mut self, output: &ToolOutput) {
+    fn record_tool_output(&mut self, store: &SessionStore, output: &ToolOutput) {
+        let body = if output.result.attachments.is_empty() {
+            json!(output.result.text)
+        } else {
+            let session = output.origin.session;
+            let mut parts = vec![json!({"type": "input_text", "text": output.result.text})];
+            for attachment in &output.result.attachments {
+                let data = expect_execution(
+                    session,
+                    "tool_output_attachment",
+                    (|| {
+                        let mut file = store
+                            .open_attachment(session, &attachment.source)?
+                            .ok_or_else(|| {
+                                io::Error::new(io::ErrorKind::NotFound, "已提交的工具附件不存在")
+                            })?;
+                        let mut bytes = Vec::new();
+                        file.read_to_end(&mut bytes)?;
+                        Ok(STANDARD.encode(bytes))
+                    })(),
+                );
+                parts.push(json!({
+                    "type": "input_image",
+                    "image_url": format!("data:{};base64,{data}", attachment.mime),
+                    "detail": "auto",
+                }));
+            }
+            Value::Array(parts)
+        };
         let item = json!({
             "type": "function_call_output",
             "id": output.wire_id(),
             "call_id": output.origin.call_id,
-            "output": output.result.text,
+            "output": body,
         });
         self.item_tokens += estimate::item_tokens(&item);
         self.items.push(item);

@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 
 mod patch;
 mod process;
+mod view_image;
 
 type ToolFuture = Pin<Box<dyn Future<Output = ToolResult>>>;
 type Handler =
@@ -78,6 +79,7 @@ impl Default for ToolRuntime {
                 process::exec_definition(&processes),
                 process::stdin_definition(&processes),
                 patch::definition(),
+                view_image::definition(),
             ],
             processes,
             jobs: Mutex::default(),

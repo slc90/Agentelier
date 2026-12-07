@@ -51,12 +51,15 @@ impl SessionStore {
         initialize: impl FnOnce(ContextSource<'_>) -> T,
         mut append: impl FnMut(&mut T, ContextEvent<'_>),
     ) -> T {
-        let _guard = self.lock();
+        let checkpoint = {
+            let _guard = self.lock();
+            read_record(&self.checkpoint_path(session.id))
+        };
         expect_execution(
             session.id,
             "context_restore",
             (|| {
-                let checkpoint: Checkpoint = match read_record(&self.checkpoint_path(session.id)) {
+                let checkpoint: Checkpoint = match checkpoint {
                     Err(reason) if reason.kind() == io::ErrorKind::NotFound => {
                         tracing::debug!(session = %session.id, "从完整会话记录恢复有效上下文");
                         return Ok(initialize(ContextSource::History(session)));
