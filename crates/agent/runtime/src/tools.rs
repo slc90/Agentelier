@@ -149,6 +149,7 @@ impl Admission {
 
 pub(crate) struct ToolRuntime {
     definitions: Vec<ToolDefinition>,
+    servers: Arc<McpServers>,
     processes: Arc<process::Processes>,
     jobs: Mutex<JoinSet<()>>,
     completed: Arc<Notify>,
@@ -180,6 +181,7 @@ impl ToolRuntime {
         definitions.extend(mcp::definitions(servers));
         Self {
             definitions,
+            servers: Arc::clone(servers),
             processes,
             jobs: Mutex::default(),
             completed,
@@ -196,6 +198,7 @@ impl ToolRuntime {
             tool.cancel.cancel();
         }
         self.processes.stop_all();
+        self.servers.stop_all();
     }
 
     pub(crate) fn forget_session(&self, id: SessionId) {
@@ -308,6 +311,7 @@ impl ToolRuntime {
         while let Some(result) = jobs.join_next().await {
             result.unwrap_or_else(|error| panic!("Tool execution failed during shutdown: {error}"));
         }
+        self.servers.drain().await;
         self.processes.drain().await
     }
 }

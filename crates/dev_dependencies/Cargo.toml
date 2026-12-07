@@ -16,6 +16,7 @@ hyper.workspace = true
 reqwest.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+tinyvec.workspace = true
 tokio.workspace = true
 typenum.workspace = true
 url.workspace = true

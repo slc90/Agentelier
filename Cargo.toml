@@ -69,6 +69,7 @@ base64 = "0.23"
 futures-channel = "0.3"
 http-body-util = "0.1"
 hyper = "1"
+tinyvec = "1"
 typenum = "1"
 getrandom = "0.4"
 httparse = "1.10"
@@ -78,7 +79,7 @@ image = { version = "0.25", default-features = false, features = [
 ] }
 pulldown-cmark = { version = "0.13.6", default-features = false }
 parley = { version = "0.11", default-features = false, features = ["std"] }
-process-wrap = { version = "10.0.1", default-features = false, features = [
+process-wrap = { version = "11.0", default-features = false, features = [
   "tokio1",
   "job-object",
   "kill-on-drop",
@@ -87,6 +88,7 @@ process-wrap = { version = "10.0.1", default-features = false, features = [
 latex-rust = "=3.0.3"
 merman = { version = "0.12.1", features = ["png", "system-fonts"] }
 resvg = { version = "0.48.1", default-features = false }
+rmcp = { version = "3.12.1", default-features = false }
 reqwest = { version = "0.13.5", default-features = false, features = [
   "form",
   "json",

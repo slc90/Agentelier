@@ -1,11 +1,15 @@
+mod connection;
+
 use agentelier_agent_records::{read_record, temporary_record};
+use connection::{Attempt, ConnectionState, Connections};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard},
 };
+use tokio_util::sync::CancellationToken;
 use url::Url;
 use uuid::Uuid;
 
@@ -55,14 +59,20 @@ pub fn is_mcp_name_character(character: char) -> bool {
 }
 
 impl ServerConfig {
-    fn summary(&self) -> Value {
-        json!({"id": self.id, "name": self.name, "transport": self.transport.kind(), "enabled": false})
+    fn summary(&self, attempt: Option<&Attempt>) -> Value {
+        let connection = attempt.map_or_else(
+            || json!({"status": "disabled"}),
+            |attempt| attempt.state.summary(),
+        );
+        json!({"id": self.id, "name": self.name, "transport": self.transport.kind(),
+            "enabled": attempt.is_some(), "connection": connection})
     }
 }
 
 pub(super) struct McpServers {
     file: PathBuf,
     configs: Mutex<Result<Vec<ServerConfig>, String>>,
+    connections: Mutex<Connections>,
 }
 
 impl McpServers {
@@ -79,6 +89,7 @@ impl McpServers {
         Self {
             file,
             configs: Mutex::new(configs),
+            connections: Mutex::default(),
         }
     }
 
@@ -88,10 +99,20 @@ impl McpServers {
             .unwrap_or_else(|_| panic!("MCP configuration lock was poisoned"))
     }
 
+    fn connections(&self) -> MutexGuard<'_, Connections> {
+        self.connections
+            .lock()
+            .unwrap_or_else(|_| panic!("MCP connection lock was poisoned"))
+    }
+
     pub(super) fn list(&self) -> Result<Value, String> {
         let configs = self.configs();
         let configs = configs.as_ref().map_err(Clone::clone)?;
-        let servers: Vec<_> = configs.iter().map(ServerConfig::summary).collect();
+        let runtime = self.connections();
+        let servers: Vec<_> = configs
+            .iter()
+            .map(|config| config.summary(runtime.attempts.get(&config.id)))
+            .collect();
         Ok(json!({"servers": servers}))
     }
 
@@ -120,19 +141,74 @@ impl McpServers {
         })
         .map(|config| {
             tracing::info!(server_id = %config.id, name = %config.name, "已登记 MCP 服务器");
-            config.summary()
+            config.summary(None)
         })
     }
 
-    pub(super) fn delete(&self, server: &str) -> Result<Value, String> {
-        self.update(|configs| {
-            let index = find_server(configs, server)?;
-            Ok(configs.remove(index))
+    pub(super) async fn delete(self: Arc<Self>, server: String) -> Result<Value, String> {
+        let (config, attempt) = tokio::task::spawn_blocking(move || {
+            let mut configs = self.configs();
+            let mut updated = configs.as_ref().map_err(Clone::clone)?.clone();
+            let index = find_server(&updated, &server)?;
+            let config = updated.remove(index);
+            self.save(&updated)
+                .map_err(|error| format!("保存 MCP 配置失败：{error}"))?;
+            let attempt = self.connections().stop(config.id);
+            *configs = Ok(updated);
+            Ok::<_, String>((config, attempt))
         })
-        .map(|config| {
-            tracing::info!(server_id = %config.id, name = %config.name, "已删除 MCP 服务器配置");
-            json!({"deleted": config.summary()})
-        })
+        .await
+        .unwrap_or_else(|error| panic!("MCP deletion did not run: {error}"))?;
+        if let Some(attempt) = attempt {
+            attempt.done.cancelled().await;
+        }
+        tracing::info!(server_id = %config.id, name = %config.name, "已删除 MCP 服务器配置");
+        Ok(json!({"deleted": config.summary(None)}))
+    }
+
+    pub(super) async fn enable(
+        self: &Arc<Self>,
+        server: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Value, String> {
+        let ready = {
+            let configs = self.configs();
+            let configs = configs.as_ref().map_err(Clone::clone)?;
+            let config = &configs[find_server(configs, server)?];
+            self.connections().start(Arc::clone(self), config.clone())?
+        };
+        connection::wait_ready(ready, cancel).await
+    }
+
+    pub(super) async fn disable(&self, server: &str) -> Result<Value, String> {
+        let (config, attempt) = {
+            let configs = self.configs();
+            let configs = configs.as_ref().map_err(Clone::clone)?;
+            let config = configs[find_server(configs, server)?].clone();
+            let attempt = self.connections().stop(config.id);
+            (config, attempt)
+        };
+        let changed = attempt.is_some();
+        if let Some(attempt) = attempt {
+            attempt.done.cancelled().await;
+        }
+        tracing::info!(server_id = %config.id, name = %config.name, changed, "MCP 停用操作已完成");
+        Ok(config.summary(None))
+    }
+
+    fn update_connection(&self, id: Uuid, generation: Uuid, state: ConnectionState) -> bool {
+        self.connections().update(id, generation, state)
+    }
+
+    pub(super) fn stop_all(&self) {
+        self.connections().stop_all();
+    }
+
+    pub(super) async fn drain(&self) {
+        let mut jobs = self.connections().take_jobs();
+        while let Some(result) = jobs.join_next().await {
+            result.unwrap_or_else(|error| panic!("MCP connection task failed: {error}"));
+        }
     }
 
     fn update(

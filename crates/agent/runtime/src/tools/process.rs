@@ -752,7 +752,7 @@ fn start_command(
     // JobObject suspends the shell before assigning it to both jobs.
     command
         .wrap(KillOnDrop)
-        .wrap(CreationFlags(CREATE_NO_WINDOW))
+        .wrap(CreationFlags(CREATE_NO_WINDOW.0))
         .wrap(JobMonitor(Arc::clone(&job)))
         .wrap(JobObject);
     command.spawn().map(|child| (child, job))

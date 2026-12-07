@@ -10,6 +10,7 @@ use hyper as _;
 use reqwest as _;
 use serde_json as _;
 use tempfile as _;
+use tinyvec as _;
 use tokio as _;
 use typenum as _;
 use url as _;

@@ -18,7 +18,7 @@ struct Target {
     server: String,
 }
 
-pub(super) fn definitions(servers: &Arc<McpServers>) -> [ToolDefinition; 3] {
+pub(super) fn definitions(servers: &Arc<McpServers>) -> [ToolDefinition; 5] {
     let target = json!({
         "type": "object", "additionalProperties": false, "required": ["server"],
         "properties": {"server": {"type": "string", "description": "Exact configured server name or stable ID."}}
@@ -52,12 +52,26 @@ pub(super) fn definitions(servers: &Arc<McpServers>) -> [ToolDefinition; 3] {
             }),
             |servers, args: Add| servers.add(args.name, args.transport),
         ),
-        definition(
+        target_definition(
             servers,
             "mcp_delete",
             "Delete a configured MCP server when the user requests removal and the target is clear. Ask which server if the target is ambiguous.",
+            target.clone(),
+            TargetOperation::Delete,
+        ),
+        target_definition(
+            servers,
+            "mcp_enable",
+            "Connect a configured MCP server when the user requests enabling it. Waits for tool discovery. Use mcp_list if the target is unclear and ask the user to resolve ambiguity. Enable only the requested server.",
+            target.clone(),
+            TargetOperation::Enable,
+        ),
+        target_definition(
+            servers,
+            "mcp_disable",
+            "Disconnect a configured MCP server when the user requests disabling it, keeping its configuration. Ask which server if the target is ambiguous.",
             target,
-            |servers, args: Target| servers.delete(&args.server),
+            TargetOperation::Disable,
         ),
     ]
 }
@@ -94,6 +108,55 @@ fn definition<T: DeserializeOwned + Send + 'static>(
                     .unwrap_or_else(|error| {
                         panic!("MCP configuration operation failed to run: {error}")
                     }),
+                    Err(error) => output(Err(format!("MCP 工具参数无效：{error}"))),
+                };
+                ToolResult {
+                    execution: value.0,
+                    text: value.1.to_string(),
+                    resources: TaskResources::None,
+                    attachments: Vec::new(),
+                }
+            })
+        }),
+    }
+}
+
+#[derive(Clone, Copy)]
+enum TargetOperation {
+    Enable,
+    Disable,
+    Delete,
+}
+
+fn target_definition(
+    servers: &Arc<McpServers>,
+    name: &str,
+    description: &str,
+    parameters: Value,
+    operation: TargetOperation,
+) -> ToolDefinition {
+    let servers = Arc::clone(servers);
+    ToolDefinition {
+        declaration: json!({"type": "function", "name": name, "description": description, "parameters": parameters, "strict": true}),
+        run: Arc::new(move |invocation, cancel, _| {
+            let servers = Arc::clone(&servers);
+            Box::pin(async move {
+                let value = match serde_json::from_str::<Target>(&invocation.arguments) {
+                    Ok(args) => {
+                        let value = match operation {
+                            TargetOperation::Enable => servers.enable(&args.server, &cancel).await,
+                            TargetOperation::Disable => servers.disable(&args.server).await,
+                            TargetOperation::Delete => servers.delete(args.server).await,
+                        };
+                        if matches!(operation, TargetOperation::Enable) && cancel.is_cancelled() {
+                            (
+                                TaskExecution::Cancelled,
+                                json!({"error":"已停止等待 MCP 服务器启用结果。"}),
+                            )
+                        } else {
+                            output(value)
+                        }
+                    }
                     Err(error) => output(Err(format!("MCP 工具参数无效：{error}"))),
                 };
                 ToolResult {
