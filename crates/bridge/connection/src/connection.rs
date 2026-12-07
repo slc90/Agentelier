@@ -61,6 +61,10 @@ impl Connection {
         self.worker().skill_catalog()
     }
 
+    pub fn skills_revision(&self) -> u64 {
+        self.worker().skills_revision()
+    }
+
     pub fn resolve_skill_references(
         &self,
         text: &str,

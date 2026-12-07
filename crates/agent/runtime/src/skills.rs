@@ -7,6 +7,7 @@ use std::{
 };
 use yaml_rust2::{Yaml, YamlLoader};
 
+pub(crate) mod library;
 pub(crate) mod references;
 
 const INSTRUCTIONS_FILE: &str = "SKILL.md";

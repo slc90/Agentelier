@@ -115,6 +115,12 @@ impl AgentHost {
         self.running_connection()?.skill_catalog()
     }
 
+    pub fn skills_revision(&self) -> Option<u64> {
+        self.running_connection()
+            .ok()
+            .map(Connection::skills_revision)
+    }
+
     pub(crate) fn running_connection(&self) -> io::Result<&Connection> {
         matches!(self.lifecycle, Lifecycle::Running)
             .then(|| self.connection())

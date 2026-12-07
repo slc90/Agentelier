@@ -1,3 +1,4 @@
+use crate::skills::library::SkillLibrary;
 use agentelier_agent_session_store::{
     SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment, ToolCompletion,
 };
@@ -20,6 +21,7 @@ mod clock;
 mod control;
 mod patch;
 mod process;
+mod skills;
 mod view_image;
 
 fn resolve_path(base: Option<&Path>, path: &Path) -> Option<PathBuf> {
@@ -155,8 +157,8 @@ pub(crate) struct ToolRuntime {
     closing: CancellationToken,
 }
 
-impl Default for ToolRuntime {
-    fn default() -> Self {
+impl ToolRuntime {
+    pub(crate) fn new(skills: &Arc<SkillLibrary>) -> Self {
         let completed = Arc::new(Notify::new());
         let processes = Arc::new(process::Processes::new(Arc::clone(&completed)));
         let active = Arc::new(ActiveTools::default());
@@ -171,6 +173,7 @@ impl Default for ToolRuntime {
                 control::list_definition(&processes),
                 control::wait_definition(),
                 control::cancel_definition(&active, &processes),
+                skills::import_definition(skills),
             ],
             processes,
             jobs: Mutex::default(),
@@ -181,9 +184,7 @@ impl Default for ToolRuntime {
             closing: CancellationToken::new(),
         }
     }
-}
 
-impl ToolRuntime {
     pub(crate) fn stop_all(&self) {
         self.closing.cancel();
         for tool in self.active.entries().values() {

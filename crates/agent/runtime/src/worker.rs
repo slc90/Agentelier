@@ -1,5 +1,7 @@
 use crate::{
-    SelectedSkill, SkillCatalog, SkillReferenceError, skills::references, tools::ToolRuntime,
+    SelectedSkill, SkillCatalog, SkillReferenceError,
+    skills::{library::SkillLibrary, references},
+    tools::ToolRuntime,
 };
 use agentelier_agent_account::{
     AccessCredential, AccessError, AccountHandle, AccountState, LoginError,
@@ -117,7 +119,7 @@ struct Shared {
     client: CodexClient,
     logins: Mutex<HashMap<u64, LoginSignal>>,
     sessions: SessionManager,
-    skills_directory: PathBuf,
+    skills: Arc<SkillLibrary>,
     tools: ToolRuntime,
     shutdown: CancellationToken,
 }
@@ -125,13 +127,14 @@ struct Shared {
 impl Shared {
     fn new(gpt_space: &Path) -> Self {
         let account = AccountHandle::default();
+        let skills = Arc::new(SkillLibrary::new(gpt_space));
         Self {
             client: CodexClient::new(account.clone()),
             account,
             logins: Mutex::default(),
             sessions: SessionManager::default(),
-            skills_directory: gpt_space.join("skills"),
-            tools: ToolRuntime::default(),
+            tools: ToolRuntime::new(&skills),
+            skills,
             shutdown: CancellationToken::new(),
         }
     }
@@ -142,18 +145,8 @@ impl Shared {
             .unwrap_or_else(|_| panic!("Agent command lock was poisoned"))
     }
 
-    fn skill_catalog(&self) -> io::Result<SkillCatalog> {
-        let directory = &self.skills_directory;
-        SkillCatalog::scan(directory).map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!("无法读取共享 Skills 目录 {}：{error}", directory.display()),
-            )
-        })
-    }
-
     fn skill_suggestions(&self) -> Vec<SkillSuggestion> {
-        match self.skill_catalog() {
+        match self.skills.catalog() {
             Ok(catalog) => catalog
                 .available_for_matching()
                 .map(|skill| SkillSuggestion {
@@ -213,7 +206,11 @@ impl Worker {
     }
 
     pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {
-        self.shared.skill_catalog()
+        self.shared.skills.catalog()
+    }
+
+    pub fn skills_revision(&self) -> u64 {
+        self.shared.skills.revision()
     }
 
     pub fn resolve_skill_references(

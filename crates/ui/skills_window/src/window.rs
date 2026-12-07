@@ -12,7 +12,7 @@ use bevy::{
     winit::WINIT_WINDOWS,
 };
 use bevy_widgetry::{
-    scene::spawn_scene,
+    scene::{WidgetrySceneCommandsExt, spawn_scene},
     scroll_area::WidgetryScrollArea,
     text::WidgetryText,
     window::{
@@ -34,13 +34,18 @@ const NAME_SIZE: f32 = 19.0;
 #[derive(Component)]
 struct SkillsWindow;
 
+#[derive(Component)]
+struct ContentRevision(Option<u64>);
+
 pub(super) fn install(app: &mut App) {
-    app.add_observer(open_window).add_systems(
-        Last,
-        on_native_close
-            .after(CursorSystems::Update)
-            .before(FinishWindowClosing),
-    );
+    app.add_observer(open_window)
+        .add_systems(Update, refresh_open_window)
+        .add_systems(
+            Last,
+            on_native_close
+                .after(CursorSystems::Update)
+                .before(FinishWindowClosing),
+        );
     #[cfg(feature = "brp")]
     brp::install(app);
 }
@@ -74,17 +79,44 @@ fn open(world: &mut World) -> bool {
         }
         return false;
     }
-    let catalog = world.resource::<AgentHost>().skill_catalog();
-    if let Err(error) = &catalog {
-        tracing::error!(%error, "读取 Skills 窗口目录失败");
-    }
-    spawn_scene(world, window(catalog))
+    let host = world.resource::<AgentHost>();
+    let revision = host.skills_revision();
+    let catalog = read_catalog(host);
+    spawn_scene(world, window(catalog, revision))
         .unwrap_or_else(|error| panic!("Cannot open the Skills window: {error}"));
     tracing::info!("已打开 Skills 窗口");
     true
 }
 
-fn window(catalog: io::Result<SkillCatalog>) -> impl Scene {
+fn read_catalog(host: &AgentHost) -> io::Result<SkillCatalog> {
+    let catalog = host.skill_catalog();
+    if let Err(error) = &catalog {
+        tracing::error!(%error, "读取 Skills 窗口目录失败");
+    }
+    catalog
+}
+
+fn refresh_open_window(
+    host: Res<AgentHost>,
+    mut windows: Query<(Entity, &mut ContentRevision)>,
+    mut commands: Commands,
+) {
+    let (Some(revision), Ok((content, mut shown))) = (host.skills_revision(), windows.single_mut())
+    else {
+        return;
+    };
+    if shown.0 == Some(revision) {
+        return;
+    }
+    shown.0 = Some(revision);
+    let catalog = read_catalog(&host);
+    commands.entity(content).despawn_children();
+    commands
+        .spawn_scene_with_error_handler(contents(catalog))
+        .insert(ChildOf(content));
+}
+
+fn window(catalog: io::Result<SkillCatalog>, revision: Option<u64>) -> impl Scene {
     bsn! {
         Name("SkillsWindow")
         template(|_| Ok(SkillsWindow))
@@ -103,7 +135,11 @@ fn window(catalog: io::Result<SkillCatalog>) -> impl Scene {
                 Node { margin: UiRect::left(px(PADDING)) }
                 Pickable::IGNORE
             },
-            bsn_list! { @contents(catalog) }
+            bsn_list! {
+                template(move |_| Ok(ContentRevision(revision)))
+                Node { width: percent(100), height: percent(100) }
+                Children [@contents(catalog)]
+            }
         )
     }
 }
