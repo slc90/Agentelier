@@ -1,4 +1,4 @@
-use super::{JobCompleted, ToolDefinition, ToolResult};
+use super::{JobCompleted, ToolDefinition, ToolResult, working_directory};
 use agentelier_agent_session_store::{
     ProcessExit, SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources,
 };
@@ -52,7 +52,7 @@ pub(super) fn exec_definition(processes: &Arc<Processes>) -> ToolDefinition {
                 "type": "object",
                 "properties": {
                     "cmd": {"type": "string", "description": "Command to execute"},
-                    "workdir": {"type": "string", "description": "Working directory for this command"},
+                    "workdir": {"type": "string", "description": "Optional absolute working directory, or a path relative to the session directory. If omitted, use the session directory when set; otherwise inherit the process working directory."},
                     "shell": {"type": "string", "description": "Shell executable. Defaults to PowerShell 7 (pwsh.exe)"},
                     "yield_time_ms": {"type": "integer", "minimum": 0, "maximum": MAX_YIELD_MS}
                 },
@@ -320,11 +320,7 @@ impl Processes {
             Ok(arguments) => arguments,
             Err(error) => return failure(format!("命令参数无效：{error}")),
         };
-        let base = invocation
-            .task
-            .directory
-            .as_deref()
-            .unwrap_or_else(|| panic!("Admitted command has no working directory"));
+        let base = invocation.task.directory.as_deref();
         let wait = Duration::from_millis(
             arguments
                 .yield_time_ms
@@ -723,7 +719,7 @@ async fn terminate_job(child: &mut dyn ChildWrapper, job: &Job) -> io::Result<()
 }
 
 fn start_command(
-    base: &Path,
+    base: Option<&Path>,
     arguments: ExecArguments,
 ) -> io::Result<(Box<dyn ChildWrapper>, Arc<Job>)> {
     let shell = arguments.shell.unwrap_or_else(|| PathBuf::from("pwsh.exe"));
@@ -731,9 +727,8 @@ fn start_command(
         .file_stem()
         .and_then(|name| name.to_str())
         .unwrap_or_default();
-    let directory = arguments
-        .workdir
-        .map_or_else(|| base.to_path_buf(), |path| base.join(path));
+    let directory = working_directory(base, arguments.workdir.as_deref())
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     let mut command = CommandWrap::with_new(&shell, |command| {
         if shell_name.eq_ignore_ascii_case("pwsh") {
             command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]);
@@ -742,9 +737,11 @@ fn start_command(
         } else {
             command.arg("-c");
         }
+        if let Some(directory) = directory {
+            command.current_dir(directory);
+        }
         command
             .arg(arguments.cmd)
-            .current_dir(directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());

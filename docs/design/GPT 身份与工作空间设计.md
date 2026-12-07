@@ -72,12 +72,10 @@ config/
 
 ### GPT 自主空间
 
-`data/gpt_space/` 是 GPT 的固定工作空间。GPT
+`data/gpt_space/` 是 GPT 的自主文件空间。GPT
 可以在其中自由读取、创建、修改、移动和删除文件及目录，不设置程序保留子目录。
 
-本地文件工具以 `data/gpt_space/` 为操作根目录。GPT
-对该目录的操作不会因此扩展到 `data/sessions/`、`data/projects/`
-或其他程序目录。
+GPT 可以通过显式路径访问这份空间。本地工具的默认路径基准由会话工作目录提供。
 
 ## 初始化与旧数据处理
 

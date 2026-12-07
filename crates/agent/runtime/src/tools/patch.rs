@@ -1,4 +1,4 @@
-use super::{ToolDefinition, ToolResult};
+use super::{ToolDefinition, ToolResult, working_directory};
 use agentelier_agent_session_store::{TaskExecution, TaskResources};
 use agentelier_agent_turns::ToolInvocation;
 use serde::{Deserialize, Serialize};
@@ -28,7 +28,10 @@ pub(super) fn definition() -> ToolDefinition {
             "description": "Apply a *** Begin Patch / *** End Patch patch. Use *** Add File, *** Update File with @@ context and optional *** Move to, or *** Delete File.",
             "parameters": {
                 "type": "object", "required": ["patch"], "additionalProperties": false,
-                "properties": {"patch": {"type": "string"}, "workdir": {"type": "string"}}
+                "properties": {
+                    "patch": {"type": "string", "description": "Use absolute file paths when no working directory is set."},
+                    "workdir": {"type": "string", "description": "Optional absolute directory, or a path relative to the session directory. Defaults to the session directory when set."}
+                }
             }
         }),
         run: Arc::new(|invocation, cancel, _| {
@@ -65,18 +68,21 @@ fn run(invocation: ToolInvocation, cancel: &CancellationToken) -> ToolResult {
         if arguments.patch.len() > MAX_PATCH_INPUT_BYTES {
             return Err(invalid("补丁大于 1 MiB"));
         }
-        let base = invocation
-            .task
-            .directory
-            .as_deref()
-            .unwrap_or_else(|| panic!("Patch has no working directory"));
-        let directory = arguments
-            .workdir
-            .map_or_else(|| base.to_owned(), |path| base.join(path));
-        if !directory.is_dir() {
+        let directory = working_directory(
+            invocation.task.directory.as_deref(),
+            arguments.workdir.as_deref(),
+        )
+        .map_err(invalid)?;
+        if let Some(directory) = directory.as_deref()
+            && !directory.is_dir()
+        {
             return Err(invalid(format!("工作目录不可用：{}", directory.display())));
         }
-        prepare::prepare(parse::parse(&arguments.patch)?, &directory, cancel)
+        prepare::prepare(
+            parse::parse(&arguments.patch)?,
+            directory.as_deref(),
+            cancel,
+        )
     })();
     let (execution, text) = match prepared {
         Ok(actions) => {

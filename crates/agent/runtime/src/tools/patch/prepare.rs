@@ -2,6 +2,7 @@ use super::{
     MAX_FILE_BYTES, MAX_PREPARED_BYTES, invalid,
     parse::{Action, Chunk},
 };
+use crate::tools::resolve_path;
 use std::{
     collections::HashSet,
     fs,
@@ -63,12 +64,13 @@ fn read_limited(path: &Path, available: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn path(base: &Path, value: &str) -> Result<PathBuf, String> {
+fn path(base: Option<&Path>, value: &str) -> Result<PathBuf, String> {
     if value.trim().is_empty() {
         return Err(invalid("文件路径不能为空"));
     }
-    let absolute =
-        std::path::absolute(base.join(value)).map_err(|error| invalid(error.to_string()))?;
+    let resolved = resolve_path(base, Path::new(value))
+        .ok_or_else(|| invalid("补丁文件路径必须是绝对路径，或相对于工作目录的路径"))?;
+    let absolute = std::path::absolute(resolved).map_err(|error| invalid(error.to_string()))?;
     let mut ancestor = absolute.as_path();
     let mut missing = Vec::new();
     while !ancestor
@@ -197,7 +199,7 @@ fn update(
 
 pub(super) fn prepare(
     actions: Vec<Action>,
-    base: &Path,
+    base: Option<&Path>,
     control: &CancellationToken,
 ) -> Result<Vec<Prepared>, String> {
     let mut prepared = Vec::new();

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
+    path::{Path, PathBuf},
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard, Weak},
 };
@@ -20,6 +21,23 @@ mod control;
 mod patch;
 mod process;
 mod view_image;
+
+fn resolve_path(base: Option<&Path>, path: &Path) -> Option<PathBuf> {
+    let resolved = base.map_or_else(|| path.to_owned(), |base| base.join(path));
+    resolved.is_absolute().then_some(resolved)
+}
+
+fn working_directory(
+    session: Option<&Path>,
+    workdir: Option<&Path>,
+) -> Result<Option<PathBuf>, &'static str> {
+    match workdir {
+        Some(path) => resolve_path(session, path)
+            .map(Some)
+            .ok_or("workdir 必须是绝对路径，或相对于会话工作目录的路径"),
+        None => Ok(session.map(Path::to_owned)),
+    }
+}
 
 type ToolFuture = Pin<Box<dyn Future<Output = ToolResult>>>;
 type Handler =

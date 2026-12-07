@@ -138,12 +138,6 @@ pub(crate) fn admit(
             {
                 return Err(format!("重复的工具调用 {call_id}"));
             }
-            let directory = session.directory.clone().unwrap_or_else(|| {
-                std::env::current_exe()
-                    .unwrap_or_else(|error| panic!("Cannot resolve GPT workspace: {error}"))
-                    .with_file_name("data")
-                    .join("gpt_space")
-            });
             let mut task = ToolTask::register(
                 TaskOrigin {
                     session: session.id,
@@ -152,7 +146,7 @@ pub(crate) fn admit(
                     execution: ExecutionId::new_v4(),
                     call_id: call_id.to_owned(),
                 },
-                Some(directory),
+                session.directory.clone(),
             );
             task.name = namespace.map_or_else(
                 || name.to_owned(),

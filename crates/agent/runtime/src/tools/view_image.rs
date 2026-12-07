@@ -1,4 +1,4 @@
-use super::{ToolDefinition, ToolResult};
+use super::{ToolDefinition, ToolResult, resolve_path};
 use agentelier_agent_session_store::{TaskExecution, TaskResources, ToolAttachment};
 use agentelier_agent_turns::ToolInvocation;
 use image::{ImageFormat, ImageReader, Limits};
@@ -23,7 +23,7 @@ pub(super) fn definition() -> ToolDefinition {
             "description": "Read a local PNG or JPEG image into the model context.",
             "parameters": {
                 "type": "object", "required": ["path"], "additionalProperties": false,
-                "properties": {"path": {"type": "string"}}
+                "properties": {"path": {"type": "string", "description": "Absolute image path, or a path relative to the session directory when set."}}
             }
         }),
         run: Arc::new(|invocation, cancel, _| {
@@ -46,12 +46,8 @@ fn read(invocation: ToolInvocation, cancel: &CancellationToken) -> ToolResult {
     let result = (|| {
         let arguments: Arguments =
             serde_json::from_str(&invocation.arguments).map_err(|error| error.to_string())?;
-        let base = invocation
-            .task
-            .directory
-            .as_deref()
-            .unwrap_or_else(|| panic!("Image read has no working directory"));
-        let path = base.join(arguments.path);
+        let path = resolve_path(invocation.task.directory.as_deref(), &arguments.path)
+            .ok_or_else(|| "图像路径必须是绝对路径，或相对于会话工作目录的路径".to_owned())?;
         if cancel.is_cancelled() {
             return Err("图像读取已取消。".to_owned());
         }
