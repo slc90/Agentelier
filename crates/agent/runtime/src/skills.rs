@@ -10,6 +10,7 @@ use yaml_rust2::{Yaml, YamlLoader};
 pub(crate) mod references;
 
 const INSTRUCTIONS_FILE: &str = "SKILL.md";
+const INVOCATION_POLICY: &str = "agents/openai.yaml";
 const BUILTIN_CREATOR_NAME: &str = "skill-creator";
 
 pub fn is_skill_name_character(ch: char) -> bool {
@@ -22,6 +23,14 @@ pub struct SkillEntry {
     pub name: Option<String>,
     pub description: Option<String>,
     pub diagnostics: Vec<SkillDiagnostic>,
+    invocation: Invocation,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Invocation {
+    #[default]
+    Automatic,
+    ExplicitOnly,
 }
 
 impl SkillEntry {
@@ -46,6 +55,7 @@ impl SkillEntry {
             name,
             description,
             directory: &self.directory,
+            invocation: self.invocation,
         })
     }
 }
@@ -55,6 +65,7 @@ pub struct Skill<'a> {
     pub name: &'a str,
     pub description: &'a str,
     pub directory: &'a Path,
+    invocation: Invocation,
 }
 
 impl Skill<'_> {
@@ -80,6 +91,7 @@ pub enum SkillDiagnostic {
     InvalidNameCharacters,
     MissingDescription,
     InvalidDescription,
+    InvalidInvocationPolicy(String),
     DuplicateName,
     ReservedName,
 }
@@ -101,6 +113,9 @@ impl fmt::Display for SkillDiagnostic {
             Self::MissingDescription => f.write_str("SKILL.md 缺少用途说明（description）"),
             Self::InvalidDescription => {
                 f.write_str("SKILL.md 的用途说明（description）必须是非空文本")
+            }
+            Self::InvalidInvocationPolicy(reason) => {
+                write!(f, "无法读取调用策略 {INVOCATION_POLICY}：{reason}")
             }
             Self::DuplicateName => f.write_str("其他本地 Skill 声明了相同名称"),
             Self::ReservedName => write!(f, "{BUILTIN_CREATOR_NAME} 是应用保留的内置名称"),
@@ -164,12 +179,16 @@ impl SkillCatalog {
         self.entries.iter().filter_map(SkillEntry::skill)
     }
 
+    pub fn available_for_matching(&self) -> impl Iterator<Item = Skill<'_>> {
+        self.available()
+            .filter(|skill| skill.invocation == Invocation::Automatic)
+    }
+
     pub fn complete(&self, query: &str) -> Vec<String> {
         let query = query.to_lowercase();
         let mut names: Vec<_> = self
             .available()
             .filter(|skill| skill.name.to_lowercase().contains(&query))
-            .filter(|skill| skill.read_instructions().is_ok())
             .map(|skill| skill.name.to_owned())
             .collect();
         names.sort_unstable();
@@ -201,15 +220,16 @@ impl SkillCatalog {
 }
 
 fn read_entry(directory: PathBuf) -> SkillEntry {
-    let metadata = read_front_matter(&directory.join(INSTRUCTIONS_FILE));
+    let metadata = read_metadata(&directory.join(INSTRUCTIONS_FILE));
     let mut entry = SkillEntry {
         directory,
         name: None,
         description: None,
         diagnostics: Vec::new(),
+        invocation: Invocation::default(),
     };
     match metadata {
-        Ok(metadata) => {
+        Ok((metadata, body_error)) => {
             entry.name = text_field(
                 &metadata["name"],
                 SkillDiagnostic::MissingName,
@@ -231,18 +251,59 @@ fn read_entry(directory: PathBuf) -> SkillEntry {
                 SkillDiagnostic::InvalidDescription,
                 &mut entry.diagnostics,
             );
+            if let Some(error) = body_error {
+                entry
+                    .diagnostics
+                    .push(SkillDiagnostic::UnreadableInstructions(error));
+            }
         }
         Err(issue) => entry.diagnostics.push(issue),
+    }
+    match read_invocation(&entry.directory) {
+        Ok(policy) => entry.invocation = policy,
+        Err(issue) => entry
+            .diagnostics
+            .push(SkillDiagnostic::InvalidInvocationPolicy(issue)),
     }
     entry
 }
 
-fn read_front_matter(path: &Path) -> Result<Yaml, SkillDiagnostic> {
+fn read_invocation(directory: &Path) -> Result<Invocation, String> {
+    let text = match fs::read_to_string(directory.join(INVOCATION_POLICY)) {
+        Ok(text) => text,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Invocation::default()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let documents = YamlLoader::load_from_str(&text).map_err(|error| error.to_string())?;
+    let policy = match documents.as_slice() {
+        [] => return Ok(Invocation::default()),
+        [document @ Yaml::Hash(_)] => &document["policy"],
+        _ => return Err("文件必须是一组 YAML 键值对".to_owned()),
+    };
+    match policy {
+        Yaml::BadValue | Yaml::Null => Ok(Invocation::default()),
+        Yaml::Hash(_) => match policy["allow_implicit_invocation"] {
+            Yaml::Boolean(false) => Ok(Invocation::ExplicitOnly),
+            Yaml::BadValue | Yaml::Boolean(true) => Ok(Invocation::default()),
+            _ => Err("policy.allow_implicit_invocation 必须为 true 或 false".to_owned()),
+        },
+        _ => Err("policy 必须是一组 YAML 键值对".to_owned()),
+    }
+}
+
+fn read_metadata(path: &Path) -> Result<(Yaml, Option<io::Error>), SkillDiagnostic> {
     let file = fs::File::open(path).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => SkillDiagnostic::MissingInstructions,
         _ => SkillDiagnostic::UnreadableInstructions(error),
     })?;
     let mut lines = BufReader::new(file).lines();
+    let metadata = read_front_matter(&mut lines)?;
+    Ok((metadata, lines.find_map(Result::err)))
+}
+
+fn read_front_matter(
+    mut lines: impl Iterator<Item = io::Result<String>>,
+) -> Result<Yaml, SkillDiagnostic> {
     let opening = lines
         .next()
         .transpose()

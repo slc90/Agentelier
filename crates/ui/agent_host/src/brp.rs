@@ -54,6 +54,7 @@ struct SkillCatalogParams {
 struct SkillCatalogView {
     entries: Vec<SkillEntryView>,
     available_names: Vec<String>,
+    automatic_names: Vec<String>,
     lookup: Option<SkillLookupView>,
 }
 
@@ -115,6 +116,10 @@ fn skill_catalog(
             })
             .collect(),
         available_names: catalog.complete(""),
+        automatic_names: catalog
+            .available_for_matching()
+            .map(|skill| skill.name.to_owned())
+            .collect(),
         lookup,
     })
 }

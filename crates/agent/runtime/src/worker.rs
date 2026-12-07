@@ -6,7 +6,7 @@ use agentelier_agent_account::{
 };
 use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_session_store::{SendRestriction, SessionId, SessionStore, UserMessage};
-use agentelier_agent_turns::{EnqueueError, QueuedUser, SessionManager};
+use agentelier_agent_turns::{EnqueueError, QueuedUser, SessionManager, SkillSuggestion};
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
     fmt, io,
@@ -141,6 +141,33 @@ impl Shared {
             .lock()
             .unwrap_or_else(|_| panic!("Agent command lock was poisoned"))
     }
+
+    fn skill_catalog(&self) -> io::Result<SkillCatalog> {
+        let directory = &self.skills_directory;
+        SkillCatalog::scan(directory).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("无法读取共享 Skills 目录 {}：{error}", directory.display()),
+            )
+        })
+    }
+
+    fn skill_suggestions(&self) -> Vec<SkillSuggestion> {
+        match self.skill_catalog() {
+            Ok(catalog) => catalog
+                .available_for_matching()
+                .map(|skill| SkillSuggestion {
+                    name: skill.name.to_owned(),
+                    description: skill.description.to_owned(),
+                    instructions_path: skill.instructions_path(),
+                })
+                .collect(),
+            Err(error) => {
+                tracing::error!(%error, "无法读取任务的 Skill 候选");
+                Vec::new()
+            }
+        }
+    }
 }
 
 pub struct Worker {
@@ -186,13 +213,7 @@ impl Worker {
     }
 
     pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {
-        let directory = &self.shared.skills_directory;
-        SkillCatalog::scan(directory).map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!("无法读取共享 Skills 目录 {}：{error}", directory.display()),
-            )
-        })
+        self.shared.skill_catalog()
     }
 
     pub fn resolve_skill_references(
@@ -445,6 +466,7 @@ fn dispatch(
             let shared = Arc::clone(shared);
             tasks.spawn_local(async move {
                 let before = shared.account.account_state();
+                let suggestions = shared.skill_suggestions();
                 shared
                     .sessions
                     .run(
@@ -453,6 +475,7 @@ fn dispatch(
                         target,
                         &shared.shutdown,
                         &shared.tools,
+                        suggestions,
                         {
                             let deliver = Arc::clone(&deliver);
                             Arc::new(move |event| deliver(WorkerEvent::Chat(event)))

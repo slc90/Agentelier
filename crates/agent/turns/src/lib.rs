@@ -9,5 +9,5 @@ pub use conversation::{
     ChatEvent, ContextPhase, ContextStatus, Conversation, EnqueueError, SessionManager,
     SessionTarget,
 };
-pub use skills::{QueuedUser, SelectedSkill};
+pub use skills::{QueuedUser, SelectedSkill, SkillSuggestion};
 pub use tools::{ToolDestination, ToolDispatcher, ToolInvocation};

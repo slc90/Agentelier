@@ -1,4 +1,6 @@
-use crate::{QueuedUser, ToolDestination, ToolDispatcher, skills::TaskSkills, tools};
+use crate::{
+    QueuedUser, SkillSuggestion, ToolDestination, ToolDispatcher, skills::TaskSkills, tools,
+};
 use agentelier_agent_codex_client::{CodexClient, ReplyOutput, RequestInput};
 use agentelier_agent_context::{
     CHAT_DEVELOPER_MESSAGE, ContextUsage, EffectiveContext, rebuild_history,
@@ -500,6 +502,7 @@ impl SessionManager {
         target: SessionTarget,
         shutdown: &CancellationToken,
         tools: &impl ToolDispatcher,
+        suggestions: Vec<SkillSuggestion>,
         deliver: Arc<dyn Fn(ChatEvent) + Send + Sync>,
     ) {
         let id = target.id();
@@ -522,7 +525,7 @@ impl SessionManager {
         tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
         let mut context = EffectiveContext::load(store, &session);
         context.set_tools(&declarations);
-        let mut skills = TaskSkills::default();
+        let mut skills = TaskSkills::new(suggestions);
         let mut visible_outputs = session.tool_outputs().len();
         let (turn, _) = conversation.commit(|session| store.start_turn(session));
         let active = ActiveTurn {
