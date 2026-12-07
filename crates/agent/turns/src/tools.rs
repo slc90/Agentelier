@@ -24,6 +24,10 @@ impl ToolDestination {
         self.conversation.snapshot()
     }
 
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<()> {
+        self.conversation.subscribe()
+    }
+
     pub fn process_exit(
         &self,
         origin: &TaskOrigin,

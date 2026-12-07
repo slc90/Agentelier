@@ -85,6 +85,7 @@ impl Default for ToolRuntime {
                 clock::current_definition(),
                 clock::sleep_definition(),
                 control::list_definition(&processes),
+                control::wait_definition(),
             ],
             processes,
             jobs: Mutex::default(),

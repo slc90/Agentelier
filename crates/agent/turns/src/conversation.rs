@@ -14,6 +14,7 @@ use std::{
     io,
     sync::{Arc, Mutex, MutexGuard, Weak},
 };
+use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 pub enum SessionTarget {
@@ -111,6 +112,7 @@ pub enum EnqueueError {
 
 pub struct Conversation {
     state: Mutex<ConversationState>,
+    updates: watch::Sender<()>,
 }
 
 struct ConversationState {
@@ -136,6 +138,7 @@ impl Conversation {
                 session,
                 request_in_flight: false,
             }),
+            updates: watch::channel(()).0,
         }
     }
 
@@ -149,9 +152,14 @@ impl Conversation {
         Arc::clone(&self.state().session)
     }
 
+    pub(crate) fn subscribe(&self) -> watch::Receiver<()> {
+        self.updates.subscribe()
+    }
+
     pub(crate) fn commit<R>(&self, update: impl FnOnce(&mut Session) -> R) -> (R, Arc<Session>) {
         let mut state = self.state();
         let result = update(Arc::make_mut(&mut state.session));
+        self.updates.send_replace(());
         (result, Arc::clone(&state.session))
     }
 
@@ -186,11 +194,17 @@ impl Conversation {
         let mut state = self.state();
         let append = !state.request_in_flight;
         let session = Arc::make_mut(&mut state.session);
-        store.save_tool_completion(session, completion)?;
-        if append {
-            store.flush_tool_outputs(session)?;
-        }
-        Ok(())
+        let result = store
+            .save_tool_completion(session, completion)
+            .and_then(|()| {
+                if append {
+                    store.flush_tool_outputs(session)
+                } else {
+                    Ok(())
+                }
+            });
+        self.updates.send_replace(());
+        result
     }
 
     fn refresh_before_request(&self, store: &SessionStore) -> io::Result<Arc<Session>> {
