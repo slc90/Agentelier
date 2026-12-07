@@ -15,6 +15,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod patch;
 mod process;
 
 type ToolFuture = Pin<Box<dyn Future<Output = ToolResult>>>;
@@ -76,6 +77,7 @@ impl Default for ToolRuntime {
             definitions: vec![
                 process::exec_definition(&processes),
                 process::stdin_definition(&processes),
+                patch::definition(),
             ],
             processes,
             jobs: Mutex::default(),
