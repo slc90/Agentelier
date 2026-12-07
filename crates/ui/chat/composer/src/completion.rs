@@ -5,7 +5,7 @@ use agentelier_ui_theme::{DIVIDER, SIDEBAR, WORKSPACE};
 use bevy::{
     input::{
         ButtonState,
-        keyboard::{Key, KeyboardInput, NativeKey},
+        keyboard::{Key, KeyboardInput, NativeKey, NativeKeyCode},
     },
     input_focus::{AcquireFocus, InputFocus},
     picking::pointer::PointerButton,
@@ -61,26 +61,30 @@ pub(super) fn install(app: &mut App) {
 
 impl SkillCompletion {
     pub(crate) fn shortcut(&mut self, event: &mut KeyboardInput, commands: &mut Commands) -> bool {
+        let key = event.key_code;
         if self.names.is_empty()
             || !matches!(
-                event.key_code,
+                key,
                 KeyCode::ArrowUp
                     | KeyCode::ArrowDown
                     | KeyCode::Escape
+                    | KeyCode::Tab
                     | KeyCode::Enter
                     | KeyCode::NumpadEnter
             )
         {
             return false;
         }
+        // Tab navigation reads the physical key even when the logical key is cleared.
+        event.key_code = KeyCode::Unidentified(NativeKeyCode::Unidentified);
         event.logical_key = Key::Unidentified(NativeKey::Unidentified);
         event.text = None;
         if event.state == ButtonState::Pressed {
-            match event.key_code {
+            match key {
                 KeyCode::ArrowUp => self.selected = self.selected.saturating_sub(1),
                 KeyCode::ArrowDown => self.selected = (self.selected + 1).min(self.names.len() - 1),
                 KeyCode::Escape => self.names.clear(),
-                KeyCode::Enter | KeyCode::NumpadEnter if !event.repeat => {
+                KeyCode::Tab | KeyCode::Enter | KeyCode::NumpadEnter if !event.repeat => {
                     let name = self.names[self.selected].clone();
                     commands.queue(move |world: &mut World| confirm(world, &name));
                 }
