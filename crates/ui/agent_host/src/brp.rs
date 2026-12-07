@@ -1,5 +1,5 @@
 use crate::{AgentHost, AppShutdownRequested};
-use agentelier_bridge_connection::SkillLookupError;
+use agentelier_bridge_connection::{SkillCatalog, SkillLookupError};
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method};
 use bevy::prelude::*;
 use schemars::JsonSchema;
@@ -70,6 +70,7 @@ struct SkillEntryView {
 #[derive(Serialize, JsonSchema)]
 #[serde(tag = "status", rename_all = "snake_case")]
 enum SkillLookupView {
+    BuiltIn,
     Available {
         directory: PathBuf,
         instructions: PathBuf,
@@ -88,21 +89,24 @@ fn skill_catalog(
 ) -> Result<SkillCatalogView, BrpError> {
     let params = params?;
     let catalog = host.skill_catalog().map_err(BrpError::internal)?;
-    let lookup = params
-        .name
-        .as_deref()
-        .map(|name| match catalog.resolve(name) {
-            Ok(skill) => SkillLookupView::Available {
-                directory: skill.directory.to_owned(),
-                instructions: skill.instructions_path(),
-            },
-            Err(SkillLookupError::NotFound) => SkillLookupView::NotFound,
-            Err(SkillLookupError::Conflict) => SkillLookupView::Conflict,
-            Err(SkillLookupError::ReservedName) => SkillLookupView::ReservedName,
-            Err(SkillLookupError::Invalid(diagnostics)) => SkillLookupView::Invalid {
-                diagnostics: diagnostics.iter().map(ToString::to_string).collect(),
-            },
-        });
+    let lookup = params.name.as_deref().map(|name| {
+        if SkillCatalog::is_builtin(name) {
+            SkillLookupView::BuiltIn
+        } else {
+            match catalog.resolve(name) {
+                Ok(skill) => SkillLookupView::Available {
+                    directory: skill.directory.to_owned(),
+                    instructions: skill.instructions_path(),
+                },
+                Err(SkillLookupError::NotFound) => SkillLookupView::NotFound,
+                Err(SkillLookupError::Conflict) => SkillLookupView::Conflict,
+                Err(SkillLookupError::ReservedName) => SkillLookupView::ReservedName,
+                Err(SkillLookupError::Invalid(diagnostics)) => SkillLookupView::Invalid {
+                    diagnostics: diagnostics.iter().map(ToString::to_string).collect(),
+                },
+            }
+        }
+    });
     Ok(SkillCatalogView {
         entries: catalog
             .entries()
@@ -133,7 +137,7 @@ struct SkillReferencesParams {
 struct SelectedSkillView {
     name: String,
     instructions: String,
-    source: PathBuf,
+    source: Option<PathBuf>,
 }
 
 fn resolve_skill_references(

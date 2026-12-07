@@ -1,8 +1,11 @@
-use super::{BUILTIN_CREATOR_NAME, SkillCatalog, read_entry};
+use super::{BUILTIN_CREATOR_NAME, INSTRUCTIONS_FILE, SkillCatalog, read_entry};
+use serde::Deserialize;
+use serde_json::json;
 use std::{
-    fmt, fs, io,
+    fmt, fs,
+    io::{self, Write},
     os::windows::fs::MetadataExt,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{
         Mutex, MutexGuard,
         atomic::{AtomicU64, Ordering},
@@ -23,6 +26,22 @@ pub(crate) struct InstalledSkill {
     pub name: String,
     pub description: String,
     pub directory: PathBuf,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct SkillDraft {
+    name: String,
+    description: String,
+    instructions: String,
+    resources: Vec<SkillResource>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SkillResource {
+    path: PathBuf,
+    text: String,
 }
 
 #[derive(Debug)]
@@ -97,6 +116,43 @@ impl SkillLibrary {
         }
         let package = staged_directory.join("package");
         copy_directory(&source, &package, cancel)?;
+        self.install(&package, cancel)
+    }
+
+    pub(crate) fn create(
+        &self,
+        draft: SkillDraft,
+        cancel: &CancellationToken,
+    ) -> Result<InstalledSkill, SkillChangeError> {
+        ensure_active(cancel)?;
+        if draft.instructions.trim().is_empty() {
+            return Err(SkillChangeError::Rejected(
+                "Skill 说明正文不能为空".to_owned(),
+            ));
+        }
+        let stage = self.stage()?;
+        let package_root = stage
+            .path()
+            .canonicalize()
+            .map_err(|error| file_error("定位临时目录", stage.path(), error))?;
+        let package = package_root.join("package");
+        let instructions = format!(
+            "---\nname: {}\ndescription: {}\n---\n\n{}\n",
+            json!(draft.name),
+            json!(draft.description),
+            draft.instructions.trim_end(),
+        );
+        write_file(&package.join(INSTRUCTIONS_FILE), &instructions)?;
+        for resource in draft.resources {
+            ensure_active(cancel)?;
+            if !valid_resource_path(&resource.path) {
+                return Err(SkillChangeError::Rejected(format!(
+                    "配套文件需使用 Skill 目录内的有效相对路径：{}",
+                    resource.path.display()
+                )));
+            }
+            write_file(&package.join(resource.path), &resource.text)?;
+        }
         self.install(&package, cancel)
     }
 
@@ -293,6 +349,34 @@ fn ensure_active(cancel: &CancellationToken) -> Result<(), SkillChangeError> {
     } else {
         Ok(())
     }
+}
+
+fn valid_resource_path(path: &Path) -> bool {
+    !path.as_os_str().is_empty()
+        && path.components().all(|component| {
+            let Component::Normal(name) = component else {
+                return false;
+            };
+            name.to_str().is_some_and(|name| {
+                !name.ends_with([' ', '.'])
+                    && !name.contains(['<', '>', ':', '"', '|', '?', '*'])
+                    && !name.chars().any(char::is_control)
+            })
+        })
+}
+
+fn write_file(path: &Path, content: &str) -> Result<(), SkillChangeError> {
+    let parent = path
+        .parent()
+        .unwrap_or_else(|| panic!("Staged file {} has no parent", path.display()));
+    fs::create_dir_all(parent).map_err(|error| file_error("创建配套文件的目录", parent, error))?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| file_error("创建文件", path, error))?;
+    file.write_all(content.as_bytes())
+        .map_err(|error| file_error("写入文件", path, error))
 }
 
 fn file_error(action: &str, path: &Path, error: io::Error) -> SkillChangeError {

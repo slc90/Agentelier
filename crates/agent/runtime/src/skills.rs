@@ -13,6 +13,7 @@ pub(crate) mod references;
 const INSTRUCTIONS_FILE: &str = "SKILL.md";
 const INVOCATION_POLICY: &str = "agents/openai.yaml";
 const BUILTIN_CREATOR_NAME: &str = "skill-creator";
+const BUILTIN_CREATOR_INSTRUCTIONS: &str = include_str!("skills/skill-creator.md");
 
 pub fn is_skill_name_character(ch: char) -> bool {
     ch.is_alphanumeric() || matches!(ch, '-' | '_')
@@ -138,6 +139,10 @@ pub struct SkillCatalog {
 }
 
 impl SkillCatalog {
+    pub fn is_builtin(name: &str) -> bool {
+        name == BUILTIN_CREATOR_NAME
+    }
+
     pub(crate) fn scan(directory: &Path) -> io::Result<Self> {
         let children = match fs::read_dir(directory) {
             Ok(children) => children,
@@ -192,6 +197,9 @@ impl SkillCatalog {
             .filter(|skill| skill.name.to_lowercase().contains(&query))
             .map(|skill| skill.name.to_owned())
             .collect();
+        if BUILTIN_CREATOR_NAME.contains(&query) {
+            names.push(BUILTIN_CREATOR_NAME.to_owned());
+        }
         names.sort_unstable();
         names
     }

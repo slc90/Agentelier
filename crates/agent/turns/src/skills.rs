@@ -10,7 +10,7 @@ const MATCHING_HEADER: &str = "\n\n按任务用途判断是否使用以下 Skill
 pub struct SelectedSkill {
     pub name: String,
     pub instructions: String,
-    pub source: PathBuf,
+    pub source: Option<PathBuf>,
 }
 
 pub struct SkillSuggestion {

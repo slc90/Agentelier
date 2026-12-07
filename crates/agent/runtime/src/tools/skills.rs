@@ -1,5 +1,5 @@
 use super::{ToolDefinition, ToolResult, resolve_path};
-use crate::skills::library::{SkillChangeError, SkillLibrary};
+use crate::skills::library::{SkillChangeError, SkillDraft, SkillLibrary};
 use agentelier_agent_session_store::{HistoryMessage, TaskExecution, TaskResources};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -97,6 +97,47 @@ pub(super) fn delete_definition(library: &Arc<SkillLibrary>) -> ToolDefinition {
                     Ok(json!({"deleted": arguments.name}))
                 })
                 .await
+            })
+        }),
+    }
+}
+
+pub(super) fn create_definition(library: &Arc<SkillLibrary>) -> ToolDefinition {
+    let library = Arc::clone(library);
+    ToolDefinition {
+        declaration: json!({
+            "type": "function", "name": "skill_create", "strict": true,
+            "description": "Create a new Skill in the app's shared library when the user asks. Supply its declared name, purpose, full instructions, and any supporting text files.",
+            "parameters": {
+                "type": "object", "required": ["name", "description", "instructions", "resources"], "additionalProperties": false,
+                "properties": {
+                    "name": {"type": "string", "description": "Unique Skill name."},
+                    "description": {"type": "string", "description": "Which tasks should match this Skill."},
+                    "instructions": {"type": "string", "description": "Full Markdown instructions, without YAML front matter."},
+                    "resources": {"type": "array", "items": {
+                        "type": "object", "required": ["path", "text"], "additionalProperties": false,
+                        "properties": {
+                            "path": {"type": "string", "description": "Path relative to the Skill directory."},
+                            "text": {"type": "string", "description": "File contents written as UTF-8."}
+                        }
+                    }}
+                }
+            }
+        }),
+        run: Arc::new(move |invocation, cancel, _| {
+            let library = Arc::clone(&library);
+            Box::pin(async move {
+                let draft: SkillDraft = match serde_json::from_str(&invocation.arguments) {
+                    Ok(draft) => draft,
+                    Err(error) => {
+                        return result(Err(SkillChangeError::Rejected(error.to_string())));
+                    }
+                };
+                change(move || {
+                    let installed = library.create(draft, &cancel)?;
+                    tracing::info!(name = %installed.name, directory = %installed.directory.display(), "已创建 Skill");
+                    Ok(json!({"name": installed.name, "description": installed.description, "directory": installed.directory}))
+                }).await
             })
         }),
     }

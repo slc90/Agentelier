@@ -36,7 +36,9 @@
 ## 创建 Skill
 
 - 用户可以在聊天中请助手使用内置 `skill-creator` 创建 Skill。
+- 即使尚未安装本地 Skill，仍可从输入框候选或手输 `$skill-creator` 选用它。
 - 创建成功后，新 Skill 出现在 Skills 窗口中，可供后续聊天任务使用。
+- 创建时可按相对路径保存 UTF-8 文本资源，供后续任务按说明读取。
 
 # 在聊天中使用 Skills
 

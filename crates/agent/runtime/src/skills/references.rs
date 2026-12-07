@@ -1,4 +1,7 @@
-use super::{SkillCatalog, SkillDiagnostic, SkillLookupError, is_skill_name_character};
+use super::{
+    BUILTIN_CREATOR_INSTRUCTIONS, SkillCatalog, SkillDiagnostic, SkillLookupError,
+    is_skill_name_character,
+};
 use agentelier_agent_turns::SelectedSkill;
 use pulldown_cmark::{Event, Options, Parser, TagEnd};
 use std::{collections::HashSet, fmt, io, ops::Range};
@@ -32,11 +35,29 @@ pub(crate) fn resolve(
         .filter_map(|(offset, _)| name_prefix(&text[offset + 1..]))
         .filter(|name| seen.insert(*name))
         .collect();
-    let Some(first) = names.first() else {
-        return Ok(Vec::new());
-    };
-    let catalog = catalog().map_err(|error| reference_error(first, error.to_string()))?;
-    names.into_iter().map(|name| load(&catalog, name)).collect()
+    let catalog =
+        if let Some(first_local) = names.iter().find(|name| !SkillCatalog::is_builtin(name)) {
+            Some(catalog().map_err(|error| reference_error(first_local, error.to_string()))?)
+        } else {
+            None
+        };
+    names
+        .into_iter()
+        .map(|name| {
+            if SkillCatalog::is_builtin(name) {
+                Ok(SelectedSkill {
+                    name: name.to_owned(),
+                    instructions: BUILTIN_CREATOR_INSTRUCTIONS.to_owned(),
+                    source: None,
+                })
+            } else {
+                let catalog = catalog
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("Local Skill {name} has no catalog"));
+                load(catalog, name)
+            }
+        })
+        .collect()
 }
 
 fn load(catalog: &SkillCatalog, name: &str) -> Result<SelectedSkill, SkillReferenceError> {
@@ -50,7 +71,7 @@ fn load(catalog: &SkillCatalog, name: &str) -> Result<SelectedSkill, SkillRefere
     Ok(SelectedSkill {
         name: name.to_owned(),
         instructions,
-        source,
+        source: Some(source),
     })
 }
 
