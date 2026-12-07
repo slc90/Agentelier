@@ -11,7 +11,10 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::{ExitStatus, Stdio},
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 use tokio::{
@@ -33,6 +36,8 @@ const MAX_YIELD_MS: u64 = 10_000;
 const READ_CHUNK: usize = 8192;
 const REAP_DEADLINE: Duration = Duration::from_secs(10);
 const PROCESS_POLL: Duration = Duration::from_millis(40);
+const REGISTRATION_LIMIT: usize = 64;
+const RECENT_REGISTRATIONS: usize = 8;
 
 pub(super) fn exec_definition(processes: &Arc<Processes>) -> ToolDefinition {
     let processes = Arc::clone(processes);
@@ -102,9 +107,36 @@ struct StdinArguments {
 }
 
 pub(super) struct Processes {
-    entries: Mutex<HashMap<Uuid, Arc<Process>>>,
+    entries: Mutex<Registry>,
     monitors: Mutex<JoinSet<()>>,
     completed: Arc<Notify>,
+}
+
+#[derive(Default)]
+struct Registry {
+    entries: HashMap<Uuid, Registration>,
+    uses: u64,
+}
+
+struct Registration {
+    process: Arc<Process>,
+    last_used: u64,
+    evicting: bool,
+}
+
+struct ProcessUse(Arc<Process>);
+
+impl ProcessUse {
+    fn new(process: Arc<Process>) -> Self {
+        process.users.fetch_add(1, Ordering::Relaxed);
+        Self(process)
+    }
+}
+
+impl Drop for ProcessUse {
+    fn drop(&mut self) {
+        self.0.users.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 impl Processes {
@@ -127,12 +159,60 @@ impl Processes {
         while let Some(result) = monitors.try_join_next() {
             result.unwrap_or_else(|error| panic!("Process monitor failed: {error}"));
         }
+        drop(monitors);
+        self.prune();
     }
 
-    fn entries(&self) -> MutexGuard<'_, HashMap<Uuid, Arc<Process>>> {
+    fn registry(&self) -> MutexGuard<'_, Registry> {
         self.entries
             .lock()
             .unwrap_or_else(|_| panic!("Process registry lock was poisoned"))
+    }
+
+    fn prune(&self) {
+        let mut registry = self.registry();
+        registry.entries.retain(|_, entry| {
+            let state = entry.process.state();
+            !entry.evicting || state.exit.is_none() || state.release_error.is_some()
+        });
+        let remaining = registry
+            .entries
+            .values()
+            .filter(|entry| !entry.evicting)
+            .count();
+        if remaining <= REGISTRATION_LIMIT {
+            return;
+        }
+        let mut ordered: Vec<_> = registry.entries.iter().collect();
+        ordered.sort_unstable_by_key(|(_, entry)| std::cmp::Reverse(entry.last_used));
+        let mut candidates: Vec<_> = ordered
+            .into_iter()
+            .skip(RECENT_REGISTRATIONS)
+            .filter_map(|(&id, entry)| {
+                if entry.evicting || entry.process.users.load(Ordering::Relaxed) != 0 {
+                    return None;
+                }
+                let state = entry.process.state();
+                if state.publishing_exit || state.release_error.is_some() {
+                    return None;
+                }
+                Some((state.exit.is_none(), entry.last_used, id))
+            })
+            .collect();
+        candidates.sort_unstable();
+        for (active, _, id) in candidates.into_iter().take(remaining - REGISTRATION_LIMIT) {
+            if active {
+                let entry = registry
+                    .entries
+                    .get_mut(&id)
+                    .unwrap_or_else(|| panic!("Eviction candidate {id} disappeared"));
+                entry.evicting = true;
+                entry.process.terminate.cancel();
+            } else {
+                registry.entries.remove(&id);
+            }
+            tracing::debug!(process_id = %id, active, "已选定需要回收的进程登记");
+        }
     }
 
     async fn exec(
@@ -166,10 +246,24 @@ impl Processes {
             state: Mutex::default(),
             stdin: AsyncMutex::new(child.stdin().take()),
             interaction: AsyncMutex::new(()),
+            users: AtomicUsize::new(0),
             changed: Notify::new(),
             terminate: CancellationToken::new(),
         });
-        self.entries().insert(id, Arc::clone(&process));
+        let _reservation = ProcessUse::new(Arc::clone(&process));
+        {
+            let mut registry = self.registry();
+            registry.uses += 1;
+            let last_used = registry.uses;
+            registry.entries.insert(
+                id,
+                Registration {
+                    process: Arc::clone(&process),
+                    last_used,
+                    evicting: false,
+                },
+            );
+        }
         tracing::debug!(session = %process.origin.session, turn = %process.origin.turn,
             task_id = %process.origin.task, process_id = %id, pid = ?child.id(), "已启动本地命令");
         let owner = Arc::clone(&process);
@@ -178,6 +272,7 @@ impl Processes {
             let _notify = JobCompleted(completed);
             owner.monitor(id, child, job, destination).await;
         });
+        self.prune();
         let cancelled = tokio::select! {
             biased;
             () = process.wait_for_exit() => false,
@@ -190,7 +285,7 @@ impl Processes {
         }
         let result = process.consume(id, cancelled);
         if result.resources == TaskResources::None {
-            self.entries().remove(&id);
+            self.registry().entries.remove(&id);
         }
         result
     }
@@ -204,14 +299,22 @@ impl Processes {
             Ok(arguments) => arguments,
             Err(error) => return failure(format!("交互参数无效：{error}")),
         };
-        let process = self
-            .entries()
-            .get(&arguments.session_id)
-            .filter(|process| process.origin.session == invocation.task.origin.session)
-            .cloned();
-        let Some(process) = process else {
-            return failure("进程标识在当前会话中已失效。".to_owned());
+        let reservation = {
+            let mut registry = self.registry();
+            registry.uses += 1;
+            let last_used = registry.uses;
+            match registry.entries.get_mut(&arguments.session_id) {
+                Some(entry) if entry.process.origin.session == invocation.task.origin.session => {
+                    if entry.evicting {
+                        return failure("此进程正在回收。".to_owned());
+                    }
+                    entry.last_used = last_used;
+                    ProcessUse::new(Arc::clone(&entry.process))
+                }
+                _ => return failure("进程标识在当前会话中已失效。".to_owned()),
+            }
         };
+        let process = &reservation.0;
         let id = arguments.session_id;
         let wait = Duration::from_millis(
             arguments
@@ -254,7 +357,12 @@ impl Processes {
     }
 
     pub(super) async fn drain(&self) {
-        let processes: Vec<_> = self.entries().drain().map(|(_, process)| process).collect();
+        let processes: Vec<_> = self
+            .registry()
+            .entries
+            .drain()
+            .map(|(_, entry)| entry.process)
+            .collect();
         for process in &processes {
             process.terminate.cancel();
         }
@@ -276,6 +384,7 @@ struct ProcessState {
     exit: Option<Result<ExitStatus, String>>,
     capture_error: Option<String>,
     release_error: Option<String>,
+    publishing_exit: bool,
     final_output_consumed: bool,
 }
 
@@ -284,6 +393,7 @@ struct Process {
     state: Mutex<ProcessState>,
     stdin: AsyncMutex<Option<ChildStdin>>,
     interaction: AsyncMutex<()>,
+    users: AtomicUsize,
     changed: Notify,
     terminate: CancellationToken,
 }
@@ -357,6 +467,7 @@ impl Process {
             result = wait_empty(&job) => result,
             () = self.terminate.cancelled() => terminate_job(child.as_mut(), &job).await,
         };
+        self.state().publishing_exit = true;
         let exit = match empty {
             Ok(()) => child.wait().await,
             Err(error) => Err(error),
@@ -398,6 +509,7 @@ impl Process {
             state.exit = Some(exit);
             state.capture_error = capture_error;
             state.release_error = release_error;
+            state.publishing_exit = false;
         }
         self.changed.notify_waiters();
     }
