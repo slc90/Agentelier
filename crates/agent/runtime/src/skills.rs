@@ -12,6 +12,10 @@ pub(crate) mod references;
 const INSTRUCTIONS_FILE: &str = "SKILL.md";
 const BUILTIN_CREATOR_NAME: &str = "skill-creator";
 
+pub fn is_skill_name_character(ch: char) -> bool {
+    ch.is_alphanumeric() || matches!(ch, '-' | '_')
+}
+
 #[derive(Debug)]
 pub struct SkillEntry {
     pub directory: PathBuf,
@@ -57,6 +61,10 @@ impl Skill<'_> {
     pub fn instructions_path(&self) -> PathBuf {
         self.directory.join(INSTRUCTIONS_FILE)
     }
+
+    pub(crate) fn read_instructions(&self) -> io::Result<String> {
+        fs::read_to_string(self.instructions_path())
+    }
 }
 
 #[derive(Debug)]
@@ -69,6 +77,7 @@ pub enum SkillDiagnostic {
     InvalidMapping,
     MissingName,
     InvalidName,
+    InvalidNameCharacters,
     MissingDescription,
     InvalidDescription,
     DuplicateName,
@@ -86,6 +95,9 @@ impl fmt::Display for SkillDiagnostic {
             Self::InvalidMapping => f.write_str("SKILL.md 的 YAML 元数据必须是一组键值对"),
             Self::MissingName => f.write_str("SKILL.md 缺少名称（name）"),
             Self::InvalidName => f.write_str("SKILL.md 的名称（name）必须是非空文本"),
+            Self::InvalidNameCharacters => {
+                f.write_str("Skill 名称只能使用字母、数字、连字符或下划线")
+            }
             Self::MissingDescription => f.write_str("SKILL.md 缺少用途说明（description）"),
             Self::InvalidDescription => {
                 f.write_str("SKILL.md 的用途说明（description）必须是非空文本")
@@ -152,6 +164,18 @@ impl SkillCatalog {
         self.entries.iter().filter_map(SkillEntry::skill)
     }
 
+    pub fn complete(&self, query: &str) -> Vec<String> {
+        let query = query.to_lowercase();
+        let mut names: Vec<_> = self
+            .available()
+            .filter(|skill| skill.name.to_lowercase().contains(&query))
+            .filter(|skill| skill.read_instructions().is_ok())
+            .map(|skill| skill.name.to_owned())
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
     pub fn resolve(&self, name: &str) -> Result<Skill<'_>, SkillLookupError<'_>> {
         let Some(entry) = self
             .entries
@@ -192,6 +216,15 @@ fn read_entry(directory: PathBuf) -> SkillEntry {
                 SkillDiagnostic::InvalidName,
                 &mut entry.diagnostics,
             );
+            if entry
+                .name
+                .as_ref()
+                .is_some_and(|name| !name.chars().all(is_skill_name_character))
+            {
+                entry
+                    .diagnostics
+                    .push(SkillDiagnostic::InvalidNameCharacters);
+            }
             entry.description = text_field(
                 &metadata["description"],
                 SkillDiagnostic::MissingDescription,

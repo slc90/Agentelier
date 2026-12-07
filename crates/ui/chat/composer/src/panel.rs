@@ -26,6 +26,7 @@ pub fn scene() -> impl Scene {
         row_gap: px(8), border: UiRect::top(px(1)),
     } template(|_| Ok(BorderColor::all(Color::srgb_u8(65, 65, 65))))
     Children [
+        @crate::completion::popup()--
         Name("ChatFeedback") template(|_| Ok(Feedback { skill_error: false }))
         Text("") WidgetryText TextLayout { linebreak: LineBreak::WordOrCharacter }
         Node { display: Display::None, min_width: px(0) }--

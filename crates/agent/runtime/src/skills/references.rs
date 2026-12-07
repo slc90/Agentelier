@@ -1,7 +1,7 @@
-use super::{SkillCatalog, SkillDiagnostic, SkillLookupError};
+use super::{SkillCatalog, SkillDiagnostic, SkillLookupError, is_skill_name_character};
 use agentelier_agent_turns::SelectedSkill;
 use pulldown_cmark::{Event, Options, Parser, TagEnd};
-use std::{collections::HashSet, fmt, fs, io, ops::Range};
+use std::{collections::HashSet, fmt, io, ops::Range};
 
 #[derive(Debug)]
 pub struct SkillReferenceError {
@@ -44,7 +44,7 @@ fn load(catalog: &SkillCatalog, name: &str) -> Result<SelectedSkill, SkillRefere
         .resolve(name)
         .map_err(|error| reference_error(name, lookup_reason(catalog, name, error)))?;
     let source = skill.instructions_path();
-    let instructions = fs::read_to_string(&source).map_err(|error| {
+    let instructions = skill.read_instructions().map_err(|error| {
         reference_error(name, format!("无法读取 {}：{error}", source.display()))
     })?;
     Ok(SelectedSkill {
@@ -91,7 +91,7 @@ fn reference_error(name: &str, reason: String) -> SkillReferenceError {
 
 fn name_prefix(text: &str) -> Option<&str> {
     let end = text
-        .find(|ch: char| !(ch.is_alphanumeric() || matches!(ch, '-' | '_')))
+        .find(|ch| !is_skill_name_character(ch))
         .unwrap_or(text.len());
     (end != 0).then_some(&text[..end])
 }

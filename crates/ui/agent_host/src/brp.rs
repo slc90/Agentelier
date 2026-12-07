@@ -114,10 +114,7 @@ fn skill_catalog(
                 diagnostics: entry.diagnostics.iter().map(ToString::to_string).collect(),
             })
             .collect(),
-        available_names: catalog
-            .available()
-            .map(|skill| skill.name.to_owned())
-            .collect(),
+        available_names: catalog.complete(""),
         lookup,
     })
 }

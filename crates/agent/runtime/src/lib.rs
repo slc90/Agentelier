@@ -7,4 +7,6 @@ pub mod worker;
 
 pub use agentelier_agent_turns::SelectedSkill;
 pub use skills::references::SkillReferenceError;
-pub use skills::{Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError};
+pub use skills::{
+    Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError, is_skill_name_character,
+};

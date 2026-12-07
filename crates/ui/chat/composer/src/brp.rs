@@ -1,4 +1,7 @@
-use crate::composer::{composer_entity, send_draft, stop as stop_reply};
+use crate::{
+    completion::SkillCompletion,
+    composer::{composer_entity, send_draft, stop as stop_reply},
+};
 use agentelier_bridge_connection::{AssistantMessage, ProjectId, ReplyStatus};
 use agentelier_ui_agent_host::{AgentHost, brp::SelectionView};
 use agentelier_ui_chat_activity::ChatActivity;
@@ -20,6 +23,7 @@ pub(crate) fn install(app: &mut App) {
             ("ChatFixedDirectory", "session.directory"),
             ("ChatSessionTitle", "session.title"),
             ("ChatFeedback", "feedback"),
+            ("ChatSkillCompletion", "skill_completion"),
         ],
     );
     register_method(
@@ -80,7 +84,16 @@ struct View {
     reply: Option<Result<String, String>>,
     selection: Option<SelectionView>,
     draft: String,
+    caret_byte: Option<usize>,
+    skill_completion: Option<CompletionView>,
     feedback: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct CompletionView {
+    query: String,
+    names: Vec<String>,
+    selected: String,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -116,10 +129,26 @@ impl ResponseView {
 
 fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
     params?;
-    let draft = match composer_entity(world) {
-        Some(field) => WidgetryTextFieldHeadless::text(world, field).map_err(BrpError::internal)?,
-        None => String::new(),
+    let (draft, caret_byte) = match composer_entity(world) {
+        Some(field) => {
+            let editor =
+                WidgetryTextFieldHeadless::editor(world, field).map_err(BrpError::internal)?;
+            (
+                editor.value().to_string(),
+                Some(editor.editor().raw_selection().focus().index()),
+            )
+        }
+        None => (String::new(), None),
     };
+    let skill_completion =
+        world
+            .resource::<SkillCompletion>()
+            .choices()
+            .map(|(query, names, selected)| CompletionView {
+                query: query.to_owned(),
+                names: names.to_vec(),
+                selected: selected.to_owned(),
+            });
     let chat = world.resource::<Chat>();
     let session = chat.session();
     let (project_id, draft_directory) = match chat.state() {
@@ -185,6 +214,8 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         turns: session.map_or(0, |session| session.turns.len()),
         selection: chat.selection().map(SelectionView::from),
         draft,
+        caret_byte,
+        skill_completion,
         feedback: chat.feedback().to_owned(),
     })
 }

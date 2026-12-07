@@ -3,6 +3,7 @@ compile_error!("This application supports Windows x64 only");
 
 #[cfg(feature = "brp")]
 mod brp;
+mod completion;
 mod composer;
 mod directory;
 mod panel;
@@ -34,6 +35,7 @@ impl Plugin for ComposerPlugin {
             },
         });
         composer::install(app);
+        completion::install(app);
         directory::install(app);
         panel::install(app);
         #[cfg(feature = "brp")]

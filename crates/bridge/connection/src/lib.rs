@@ -24,7 +24,7 @@ pub use agentelier_agent_runtime::worker::{
 };
 pub use agentelier_agent_runtime::{
     SelectedSkill, Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError,
-    SkillReferenceError,
+    SkillReferenceError, is_skill_name_character,
 };
 pub use agentelier_bridge_delivery::{DeliveryError, WakeFailed};
 
