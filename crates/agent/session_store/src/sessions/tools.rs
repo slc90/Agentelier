@@ -1,6 +1,11 @@
-use super::{Entry, Session, SessionId, SessionStore, TurnId};
+use super::{AttachmentCopy, Entry, Session, SessionId, SessionStore, TurnId};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io, path::PathBuf, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    io::{self, Read},
+    path::PathBuf,
+    sync::Arc,
+};
 use uuid::Uuid;
 
 pub type TaskId = Uuid;
@@ -65,6 +70,10 @@ pub struct ToolTask {
     pub persistence: ResultPersistence,
     pub output_id: Option<Uuid>,
     pub delivery: RequestDelivery,
+    #[serde(default)]
+    pub result: Option<Arc<ToolResult>>,
+    #[serde(default)]
+    pub conflict: Option<Arc<ToolResult>>,
 }
 
 impl ToolTask {
@@ -77,8 +86,44 @@ impl ToolTask {
             persistence: ResultPersistence::Pending,
             output_id: None,
             delivery: RequestDelivery::Pending,
+            result: None,
+            conflict: None,
         }
     }
+}
+
+pub struct ToolAttachment {
+    pub mime: String,
+    pub bytes: Vec<u8>,
+}
+
+pub struct ToolCompletion {
+    pub origin: TaskOrigin,
+    pub execution: TaskExecution,
+    pub resources: TaskResources,
+    pub text: String,
+    pub attachments: Vec<ToolAttachment>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct StoredToolAttachment {
+    pub mime: String,
+    pub source: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ToolResult {
+    pub execution: TaskExecution,
+    pub resources: TaskResources,
+    pub text: String,
+    pub attachments: Vec<StoredToolAttachment>,
+}
+
+#[derive(Clone, Debug)]
+pub struct ToolOutput {
+    pub id: Uuid,
+    pub origin: TaskOrigin,
+    pub result: Arc<ToolResult>,
 }
 
 impl Session {
@@ -91,7 +136,22 @@ impl Session {
         if self.tool_tasks.get(&origin.task) == Some(task) {
             return Ok(false);
         }
-        let has_call = self.turns.iter().any(|turn| {
+        if origin.session != self.id
+            || origin.call_id.is_empty()
+            || !self.has_tool_call(origin)
+            || self.tool_tasks.contains_key(&origin.task)
+            || self.tool_tasks.values().any(|existing| {
+                existing.origin.call_id == origin.call_id
+                    || existing.origin.execution == origin.execution
+            })
+        {
+            return Err(invalid(origin, "工具调用登记无效"));
+        }
+        Ok(true)
+    }
+
+    fn has_tool_call(&self, origin: &TaskOrigin) -> bool {
+        self.turns.iter().any(|turn| {
             turn.id == origin.turn
                 && turn.messages.iter().any(|message| match message {
                     super::HistoryMessage::Assistant(reply) => {
@@ -103,26 +163,107 @@ impl Session {
                     }
                     super::HistoryMessage::User(_) => false,
                 })
-        });
-        if origin.session != self.id
-            || origin.call_id.is_empty()
-            || !has_call
-            || self.tool_tasks.contains_key(&origin.task)
-            || self.tool_tasks.values().any(|existing| {
-                existing.origin.call_id == origin.call_id
-                    || existing.origin.execution == origin.execution
-            })
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                format!("会话 {} 的工具调用 {} 登记无效", self.id, origin.call_id),
-            ));
-        }
-        Ok(true)
+        })
     }
 
     pub(super) fn apply_tool_registration(&mut self, task: ToolTask) {
         Arc::make_mut(&mut self.tool_tasks).insert(task.origin.task, task);
+    }
+
+    pub fn tool_outputs(&self) -> &[ToolOutput] {
+        &self.tool_outputs
+    }
+
+    pub fn tool_delivery_error(&self) -> Option<&'static str> {
+        if self.tool_tasks.values().any(|task| task.conflict.is_some()) {
+            return Some("会话的工具结果存在冲突，无法继续发送。");
+        }
+        self.tool_tasks
+            .values()
+            .any(|task| task.persistence == ResultPersistence::Failed)
+            .then_some("会话的工具结果未能可靠保存，无法继续发送。")
+    }
+
+    pub(super) fn find_task(&self, origin: &TaskOrigin) -> io::Result<&ToolTask> {
+        self.tool_tasks
+            .get(&origin.task)
+            .filter(|task| &task.origin == origin)
+            .ok_or_else(|| invalid(origin, "工具结果与登记来源不符"))
+    }
+
+    pub(super) fn check_result(
+        &self,
+        origin: &TaskOrigin,
+        result: &ToolResult,
+    ) -> io::Result<bool> {
+        if matches!(
+            result.execution,
+            TaskExecution::Registered
+                | TaskExecution::WaitingForPermit
+                | TaskExecution::Running
+                | TaskExecution::Cancelling
+        ) {
+            return Err(invalid(origin, "尚无执行终态"));
+        }
+        let task = self.find_task(origin)?;
+        match task.result.as_deref() {
+            Some(previous) if previous == result => Ok(false),
+            Some(_) => Err(invalid(origin, "该任务已有不同的已保存结果")),
+            None => Ok(true),
+        }
+    }
+
+    pub(super) fn check_result_conflict(
+        &self,
+        origin: &TaskOrigin,
+        result: &ToolResult,
+    ) -> io::Result<bool> {
+        let task = self.find_task(origin)?;
+        if task
+            .result
+            .as_deref()
+            .is_none_or(|existing| existing == result)
+        {
+            return Err(invalid(origin, "结果冲突记录无效"));
+        }
+        Ok(task.conflict.is_none())
+    }
+
+    pub(super) fn check_output(&self, origin: &TaskOrigin, id: Uuid) -> io::Result<bool> {
+        let task = self.find_task(origin)?;
+        if task.output_id == Some(id) {
+            return Ok(false);
+        }
+        if task.output_id.is_some()
+            || task.result.is_none()
+            || task.conflict.is_some()
+            || !self.has_tool_call(origin)
+            || self.tool_outputs.iter().any(|item| item.id == id)
+        {
+            return Err(invalid(origin, "工具协议输出无效或已追加"));
+        }
+        Ok(true)
+    }
+
+    pub(super) fn update_tool_task(
+        &mut self,
+        origin: &TaskOrigin,
+        update: impl FnOnce(&mut ToolTask),
+    ) {
+        let task = Arc::make_mut(&mut self.tool_tasks)
+            .get_mut(&origin.task)
+            .unwrap_or_else(|| panic!("Tool task {} disappeared during replay", origin.task));
+        update(task);
+    }
+
+    pub(super) fn apply_tool_output(&mut self, origin: TaskOrigin, id: Uuid) {
+        let result = self
+            .find_task(&origin)
+            .ok()
+            .and_then(|task| task.result.clone())
+            .unwrap_or_else(|| panic!("Committed result for {} disappeared", origin.task));
+        self.update_tool_task(&origin, |task| task.output_id = Some(id));
+        Arc::make_mut(&mut self.tool_outputs).push(ToolOutput { id, origin, result });
     }
 }
 
@@ -131,4 +272,172 @@ impl SessionStore {
         let _guard = self.lock();
         self.commit_entry(session, Entry::ToolTaskRegistered { task })
     }
+
+    pub fn save_tool_completion(
+        &self,
+        session: &mut Session,
+        completion: ToolCompletion,
+    ) -> io::Result<()> {
+        let ToolCompletion {
+            origin,
+            execution,
+            resources,
+            text,
+            attachments,
+        } = completion;
+        let task = session.find_task(&origin)?;
+        let mut result = ToolResult {
+            execution,
+            resources,
+            text,
+            attachments: attachment_references(&origin, "tool", &attachments),
+        };
+        let conflict = if let Some(previous) = &task.result {
+            previous.as_ref() != &result
+                || !self.attachments_match(&origin, &result, &attachments)?
+        } else {
+            session.check_result(&origin, &result)?;
+            false
+        };
+        if conflict {
+            if task.conflict.is_some() {
+                return Err(result_conflict());
+            }
+            result.attachments = attachment_references(&origin, "tool-conflict", &attachments);
+        }
+        let saved =
+            self.save_tool_result(session, &origin, Arc::new(result), attachments, conflict);
+        if let Err(error) = &saved
+            && error.kind() != io::ErrorKind::AlreadyExists
+            && session.find_task(&origin)?.result.is_none()
+        {
+            let _guard = self.lock();
+            let recorded = self.commit_entry(
+                session,
+                Entry::ToolResultSaveFailed {
+                    origin: origin.clone(),
+                    execution,
+                    resources,
+                    reason: error.to_string(),
+                },
+            );
+            if let Err(reason) = recorded {
+                tracing::error!(session = %origin.session, task_id = %origin.task, %reason,
+                    "无法写入工具结果保存失败的记录");
+                session.update_tool_task(&origin, |task| {
+                    task.execution = execution;
+                    task.resources = resources;
+                    task.persistence = ResultPersistence::Failed;
+                });
+            }
+        }
+        saved
+    }
+
+    fn save_tool_result(
+        &self,
+        session: &mut Session,
+        origin: &TaskOrigin,
+        result: Arc<ToolResult>,
+        attachments: Vec<ToolAttachment>,
+        conflict: bool,
+    ) -> io::Result<()> {
+        for (reference, attachment) in result.attachments.iter().zip(attachments) {
+            if let AttachmentCopy::Existing(mut file) =
+                self.save_attachment(origin.session, &reference.source, &attachment.bytes)?
+            {
+                let mut existing = Vec::new();
+                file.read_to_end(&mut existing)?;
+                if existing != attachment.bytes {
+                    return Err(invalid(origin, "同一附件标识的已保存内容不同"));
+                }
+            }
+        }
+        let _guard = self.lock();
+        if conflict {
+            self.commit_entry(
+                session,
+                Entry::ToolResultConflicted {
+                    origin: origin.clone(),
+                    result,
+                },
+            )?;
+            return Err(result_conflict());
+        }
+        self.commit_entry(
+            session,
+            Entry::ToolResultSaved {
+                origin: origin.clone(),
+                result,
+            },
+        )
+    }
+
+    fn attachments_match(
+        &self,
+        origin: &TaskOrigin,
+        result: &ToolResult,
+        attachments: &[ToolAttachment],
+    ) -> io::Result<bool> {
+        for (reference, attachment) in result.attachments.iter().zip(attachments) {
+            let mut file = self
+                .open_attachment(origin.session, &reference.source)?
+                .ok_or_else(|| invalid(origin, "已提交工具结果缺少附件"))?;
+            let mut bytes = Vec::new();
+            file.read_to_end(&mut bytes)?;
+            if bytes != attachment.bytes {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    pub fn append_tool_output(
+        &self,
+        session: &mut Session,
+        origin: &TaskOrigin,
+    ) -> io::Result<Uuid> {
+        let _guard = self.lock();
+        let id = session
+            .find_task(origin)?
+            .output_id
+            .unwrap_or_else(Uuid::new_v4);
+        self.commit_entry(
+            session,
+            Entry::ToolOutputAppended {
+                origin: origin.clone(),
+                id,
+            },
+        )?;
+        Ok(id)
+    }
+}
+
+fn attachment_references(
+    origin: &TaskOrigin,
+    prefix: &str,
+    attachments: &[ToolAttachment],
+) -> Vec<StoredToolAttachment> {
+    attachments
+        .iter()
+        .enumerate()
+        .map(|(index, attachment)| StoredToolAttachment {
+            mime: attachment.mime.clone(),
+            source: format!("{prefix}:{}:{index}", origin.task),
+        })
+        .collect()
+}
+
+fn result_conflict() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "同一执行实例报告了不同的工具结果",
+    )
+}
+
+fn invalid(origin: &TaskOrigin, reason: &str) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("{} ({} / {})", reason, origin.session, origin.task),
+    )
 }

@@ -26,7 +26,7 @@ use journal::Entry;
 pub use summary::SessionSummary;
 pub use tools::{
     ExecutionId, RequestDelivery, ResultPersistence, TaskExecution, TaskId, TaskOrigin,
-    TaskResources, ToolTask,
+    TaskResources, ToolAttachment, ToolCompletion, ToolOutput, ToolResult, ToolTask,
 };
 
 const BASE_FILE: &str = "session.json";
@@ -55,6 +55,8 @@ pub struct Session {
     send_restriction: Option<SendRestriction>,
     #[serde(skip)]
     tool_tasks: Arc<std::collections::BTreeMap<TaskId, ToolTask>>,
+    #[serde(skip)]
+    tool_outputs: Arc<Vec<ToolOutput>>,
 }
 
 impl Session {
@@ -92,6 +94,7 @@ impl Session {
             log_bytes: 0,
             send_restriction: None,
             tool_tasks: Arc::default(),
+            tool_outputs: Arc::default(),
         })
     }
 

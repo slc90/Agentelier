@@ -5,7 +5,7 @@ use agentelier_agent_context::{
 use agentelier_agent_models::{AssistantMessage, ModelCapacity};
 use agentelier_agent_session_store::{
     self as sessions, MessageId, Reply, ReplyStatus, ResponseResult, SendRestriction, Session,
-    SessionId, SessionStore, ToolTask, TurnId, UserMessage,
+    SessionId, SessionStore, ToolCompletion, ToolTask, TurnId, UserMessage,
 };
 use std::{
     collections::{HashMap, VecDeque, hash_map::Entry},
@@ -148,6 +148,20 @@ impl Conversation {
     pub fn record_tool_task(&self, store: &SessionStore, task: ToolTask) -> io::Result<()> {
         self.commit(|session| store.record_tool_task(session, task))
             .0
+    }
+
+    pub fn receive_tool_completion(
+        &self,
+        store: &SessionStore,
+        completion: ToolCompletion,
+    ) -> io::Result<()> {
+        let origin = completion.origin.clone();
+        self.commit(|session| {
+            store.save_tool_completion(session, completion)?;
+            store.append_tool_output(session, &origin)?;
+            Ok(())
+        })
+        .0
     }
 }
 
@@ -355,6 +369,9 @@ impl SessionManager {
             operation_id,
         });
         let ending = loop {
+            if let Some(reason) = conversation.snapshot().tool_delivery_error() {
+                break self.end(&active, ReplyStatus::Failed(reason.to_owned()));
+            }
             if stop.is_cancelled() {
                 break self.end(&active, ReplyStatus::Stopped);
             }

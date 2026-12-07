@@ -1,6 +1,7 @@
 use super::{
-    ContextEvent, FILE_SHARE_READ, HistoryMessage, Reply, ReplyStatus, Session, SessionId,
-    SessionName, SessionStore, ToolTask, Turn, TurnId, UserMessage, removal,
+    ContextEvent, FILE_SHARE_READ, HistoryMessage, Reply, ReplyStatus, ResultPersistence, Session,
+    SessionId, SessionName, SessionStore, TaskExecution, TaskOrigin, TaskResources, ToolResult,
+    ToolTask, Turn, TurnId, UserMessage, removal,
 };
 use agentelier_agent_projects::ProjectInstructions;
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,24 @@ pub(super) enum Entry {
     },
     ToolTaskRegistered {
         task: ToolTask,
+    },
+    ToolResultSaved {
+        origin: TaskOrigin,
+        result: Arc<ToolResult>,
+    },
+    ToolResultSaveFailed {
+        origin: TaskOrigin,
+        execution: TaskExecution,
+        resources: TaskResources,
+        reason: String,
+    },
+    ToolResultConflicted {
+        origin: TaskOrigin,
+        result: Arc<ToolResult>,
+    },
+    ToolOutputAppended {
+        origin: TaskOrigin,
+        id: uuid::Uuid,
     },
     TurnEnded {
         turn: TurnId,
@@ -96,6 +115,14 @@ impl Entry {
                 Ok(true)
             }
             Self::ToolTaskRegistered { task } => session.check_tool_registration(task),
+            Self::ToolResultSaved { origin, result } => session.check_result(origin, result),
+            Self::ToolResultSaveFailed { origin, .. } => {
+                Ok(session.find_task(origin)?.result.is_none())
+            }
+            Self::ToolResultConflicted { origin, result } => {
+                session.check_result_conflict(origin, result)
+            }
+            Self::ToolOutputAppended { origin, id } => session.check_output(origin, *id),
             Self::Name { name } => Ok(session.name.as_ref() != Some(name)),
             Self::Archive { archived } => Ok(session.archived != *archived),
         }
@@ -132,6 +159,28 @@ impl Entry {
                     .push(HistoryMessage::Assistant(reply));
             }
             Self::ToolTaskRegistered { task } => session.apply_tool_registration(task),
+            Self::ToolResultSaved { origin, result } => session.update_tool_task(&origin, |task| {
+                task.execution = result.execution;
+                task.resources = result.resources;
+                task.persistence = ResultPersistence::Committed;
+                task.result = Some(result);
+            }),
+            Self::ToolResultSaveFailed {
+                origin,
+                execution,
+                resources,
+                ..
+            } => session.update_tool_task(&origin, |task| {
+                task.execution = execution;
+                task.resources = resources;
+                task.persistence = ResultPersistence::Failed;
+            }),
+            Self::ToolResultConflicted { origin, result } => {
+                session.update_tool_task(&origin, |task| {
+                    task.conflict = Some(result);
+                })
+            }
+            Self::ToolOutputAppended { origin, id } => session.apply_tool_output(origin, id),
             Self::TurnEnded { turn, status } => {
                 let target = session
                     .turns

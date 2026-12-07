@@ -8,5 +8,6 @@ pub use sessions::{
     ContextEvent, ContextSource, ExecutionId, HistoryMessage, MessageId, NameSource, Reply,
     ReplyStatus, RequestDelivery, ResponseResult, ResultPersistence, SendRestriction, Session,
     SessionId, SessionStore, SessionSummary, TaskExecution, TaskId, TaskOrigin, TaskResources,
-    ToolTask, Turn, TurnId, UserMessage, expect_execution,
+    ToolAttachment, ToolCompletion, ToolOutput, ToolResult, ToolTask, Turn, TurnId, UserMessage,
+    expect_execution,
 };
