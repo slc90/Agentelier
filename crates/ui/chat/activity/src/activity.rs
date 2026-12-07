@@ -220,6 +220,7 @@ impl ChatActivity {
 
     pub fn apply(&mut self, event: &ChatEvent, selected: Option<SessionId>, unread: &mut Unread) {
         match event {
+            ChatEvent::SessionUpdated { .. } => {}
             ChatEvent::TurnStarted {
                 session,
                 turn,

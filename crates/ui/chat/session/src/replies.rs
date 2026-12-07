@@ -20,9 +20,9 @@ pub(super) fn receive(
         activity.apply(event, selected, &mut unread);
         let (session, name) = match event {
             ChatEvent::Accepted { session, first, .. } => (session, *first),
-            ChatEvent::ResponseRecorded { session, .. } | ChatEvent::Finished { session, .. } => {
-                (session, false)
-            }
+            ChatEvent::SessionUpdated { session }
+            | ChatEvent::ResponseRecorded { session, .. }
+            | ChatEvent::Finished { session, .. } => (session, false),
             _ => continue,
         };
         let session = Arc::clone(session);

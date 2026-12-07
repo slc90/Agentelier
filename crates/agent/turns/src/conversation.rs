@@ -32,6 +32,9 @@ impl SessionTarget {
 }
 
 pub enum ChatEvent {
+    SessionUpdated {
+        session: Arc<Session>,
+    },
     TurnStarted {
         session: SessionId,
         turn: TurnId,
@@ -472,7 +475,7 @@ impl SessionManager {
         target: SessionTarget,
         shutdown: &CancellationToken,
         tools: &impl ToolDispatcher,
-        deliver: impl Fn(ChatEvent),
+        deliver: Arc<dyn Fn(ChatEvent) + Send + Sync>,
     ) {
         let id = target.id();
         let (operation_id, stop) = {
@@ -801,6 +804,7 @@ impl SessionManager {
                     ToolDestination {
                         conversation: Arc::clone(&conversation),
                         store: Arc::clone(store),
+                        deliver: Arc::clone(&deliver),
                     },
                     cancel,
                 );

@@ -336,7 +336,10 @@ fn dispatch(
                         target,
                         &shared.shutdown,
                         &shared.tools,
-                        |event| deliver(WorkerEvent::Chat(event)),
+                        {
+                            let deliver = Arc::clone(&deliver);
+                            Arc::new(move |event| deliver(WorkerEvent::Chat(event)))
+                        },
                     )
                     .await;
                 let after = shared.account.account_state();

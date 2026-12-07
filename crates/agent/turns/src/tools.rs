@@ -1,4 +1,4 @@
-use crate::Conversation;
+use crate::{ChatEvent, Conversation};
 use agentelier_agent_session_store::{
     ExecutionId, Reply, ResponseResult, Session, SessionStore, TaskId, TaskOrigin, ToolCompletion,
     ToolTask, TurnId,
@@ -17,6 +17,7 @@ pub struct ToolInvocation {
 pub struct ToolDestination {
     pub(crate) conversation: Arc<Conversation>,
     pub(crate) store: Arc<SessionStore>,
+    pub(crate) deliver: Arc<dyn Fn(ChatEvent) + Send + Sync>,
 }
 
 impl ToolDestination {
@@ -39,9 +40,11 @@ impl ToolDestination {
         origin: &TaskOrigin,
         exit: agentelier_agent_session_store::ProcessExit,
     ) -> io::Result<()> {
-        self.conversation
-            .commit(|session| self.store.record_process_exit(session, origin, exit))
-            .0
+        let (result, session) = self
+            .conversation
+            .commit(|session| self.store.record_process_exit(session, origin, exit));
+        (self.deliver)(ChatEvent::SessionUpdated { session });
+        result
     }
 
     pub fn queue(&self, origin: &TaskOrigin) -> io::Result<()> {
@@ -53,8 +56,13 @@ impl ToolDestination {
     }
 
     pub fn finish(&self, completion: ToolCompletion) -> io::Result<()> {
-        self.conversation
-            .receive_tool_completion(&self.store, completion)
+        let result = self
+            .conversation
+            .receive_tool_completion(&self.store, completion);
+        (self.deliver)(ChatEvent::SessionUpdated {
+            session: self.snapshot(),
+        });
+        result
     }
 }
 
