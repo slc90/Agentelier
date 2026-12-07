@@ -9,5 +9,5 @@ pub use conversation::{
     ChatEvent, ContextPhase, ContextStatus, Conversation, EnqueueError, SessionManager,
     SessionTarget,
 };
-pub use skills::{QueuedUser, SelectedSkill, SkillSuggestion};
+pub use skills::{QueuedUser, SelectedMcpServer, SelectedSkill, SkillSuggestion};
 pub use tools::{McpToolTarget, ToolDeclarations, ToolDestination, ToolDispatcher, ToolInvocation};

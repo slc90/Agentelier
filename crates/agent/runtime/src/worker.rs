@@ -272,13 +272,14 @@ impl Worker {
         let skills = self
             .resolve_skill_references(&user.text)
             .map_err(SubmitChatError::SkillReference)?;
+        let mcp_references = self.shared.mcp.resolve_references(&user.text);
         self.shared
             .sessions
             .enqueue(
                 &store,
                 target,
                 operation_id,
-                QueuedUser::new(user, skills),
+                QueuedUser::new(user, skills, mcp_references),
                 |target| {
                     self.sender
                         .send(WorkerCommand::SubmitChat {

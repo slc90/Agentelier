@@ -2,8 +2,9 @@ use agentelier_agent_context::CHAT_DEVELOPER_MESSAGE;
 use agentelier_agent_session_store::UserMessage;
 use serde_json::json;
 use std::{borrow::Cow, path::PathBuf};
+use uuid::Uuid;
 
-const EXPLICIT_HEADER: &str = "\n\n以下资料由用户为本轮的各条消息显式选用，按消息接纳顺序列出。按对应消息使用 Skill 说明及说明所在位置，沿用本任务的权限。\n";
+const EXPLICIT_HEADER: &str = "\n\n以下是用户为本轮各条消息显式选用的 Skill 和 MCP 服务器，按消息接纳顺序列出。按对应消息使用 Skill 说明及说明所在位置。按 MCP 服务器标识选择该服务器的可用能力。服务器启用需要用户明确提出。沿用本任务的权限。\n";
 const MATCHING_HEADER: &str = "\n\n按任务用途判断是否使用以下 Skill。选中后，通过当前任务已有工具读取其说明文件和需要的配套资源。已有显式说明时直接使用该说明。\n";
 
 #[derive(Debug)]
@@ -19,34 +20,50 @@ pub struct SkillSuggestion {
     pub instructions_path: PathBuf,
 }
 
+pub struct SelectedMcpServer {
+    pub id: Uuid,
+    pub name: String,
+}
+
 pub struct QueuedUser {
     pub(crate) user: UserMessage,
     instructions: Option<String>,
 }
 
 impl QueuedUser {
-    pub fn new(user: UserMessage, skills: Vec<SelectedSkill>) -> Self {
-        let instructions = (!skills.is_empty()).then(|| {
-            tracing::debug!(message_id = %user.id, skills = ?skills.iter().map(|skill| &skill.name).collect::<Vec<_>>(),
-                "已读取消息显式选择的 Skill");
+    pub fn new(
+        user: UserMessage,
+        skills: Vec<SelectedSkill>,
+        mcp_servers: Vec<SelectedMcpServer>,
+    ) -> Self {
+        let instructions = (!skills.is_empty() || !mcp_servers.is_empty()).then(|| {
+            tracing::debug!(
+                message_id = %user.id,
+                skills = ?skills.iter().map(|skill| &skill.name).collect::<Vec<_>>(),
+                mcp_servers = ?mcp_servers.iter().map(|server| (&server.name, server.id)).collect::<Vec<_>>(),
+                "已解析消息中的 Skill 与 MCP 引用"
+            );
             let skills: Vec<_> = skills
                 .into_iter()
                 .map(|skill| json!({
                     "name": skill.name, "source": skill.source, "instructions": skill.instructions
                 }))
                 .collect();
-            json!({"message_id": user.id, "skills": skills}).to_string()
+            let mcp_servers: Vec<_> = mcp_servers.into_iter()
+                .map(|server| json!({"id": server.id, "name": server.name}))
+                .collect();
+            json!({"message_id": user.id, "skills": skills, "mcp_servers": mcp_servers}).to_string()
         });
         Self { user, instructions }
     }
 }
 
-pub(crate) struct TaskSkills {
+pub(crate) struct TaskInstructions {
     matching: String,
     explicit: String,
 }
 
-impl TaskSkills {
+impl TaskInstructions {
     pub(crate) fn new(suggestions: Vec<SkillSuggestion>) -> Self {
         let matching = if suggestions.is_empty() {
             String::new()

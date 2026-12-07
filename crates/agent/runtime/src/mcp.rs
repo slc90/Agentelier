@@ -1,6 +1,9 @@
 mod catalog;
 mod connection;
 mod execution;
+mod references;
+
+pub use references::is_mcp_reference_start;
 
 pub(super) use execution::RequestError;
 

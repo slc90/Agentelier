@@ -1,5 +1,5 @@
 use crate::{
-    QueuedUser, SkillSuggestion, ToolDestination, ToolDispatcher, skills::TaskSkills, tools,
+    QueuedUser, SkillSuggestion, ToolDestination, ToolDispatcher, skills::TaskInstructions, tools,
 };
 use agentelier_agent_codex_client::{CodexClient, ReplyOutput, RequestInput};
 use agentelier_agent_context::{
@@ -436,7 +436,7 @@ impl SessionManager {
         &self,
         id: SessionId,
         context: &EffectiveContext,
-        skills: &TaskSkills,
+        instructions: &TaskInstructions,
     ) -> PreparedRequest {
         let mut sessions = self.sessions();
         let runtime = sessions
@@ -446,8 +446,8 @@ impl SessionManager {
         let queue = &runtime.queue;
         let usage = context.measure_with_task_instructions(
             queue.iter().map(|entry| &entry.user),
-            skills.active_bytes(),
-            skills.queued_bytes(queue),
+            instructions.active_bytes(),
+            instructions.queued_bytes(queue),
         );
         runtime.current_tokens = Some(usage.current);
         PreparedRequest {
@@ -523,7 +523,7 @@ impl SessionManager {
         let capacity = client.model_capacity(&session.selection.model);
         tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
         let mut context = EffectiveContext::load(store, &session);
-        let mut skills = TaskSkills::new(suggestions);
+        let mut instructions = TaskInstructions::new(suggestions);
         let mut visible_outputs = session.tool_outputs().len();
         let (turn, _) = conversation.commit(|session| store.start_turn(session));
         let active = ActiveTurn {
@@ -559,7 +559,7 @@ impl SessionManager {
             }
             let mut declarations = tools.declarations(&session.selection.model);
             context.set_tools(&declarations.items);
-            let mut prepared = self.prepare(id, &context, &skills);
+            let mut prepared = self.prepare(id, &context, &instructions);
             tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
                 projected_tokens = prepared.usage.projected, "已估算普通请求上下文");
             if prepared.usage.projected >= capacity.auto_compact
@@ -653,7 +653,7 @@ impl SessionManager {
                 if let Some(reason) = restriction {
                     break self.end(&active, ReplyStatus::Failed(reason.message().to_owned()));
                 }
-                prepared = self.prepare(id, &context, &skills);
+                prepared = self.prepare(id, &context, &instructions);
             }
             if stop.is_cancelled() {
                 break self.end(&active, ReplyStatus::Stopped);
@@ -674,7 +674,7 @@ impl SessionManager {
                 let users = self
                     .take_prepared(id, &prepared)
                     .into_iter()
-                    .map(|entry| skills.append(entry))
+                    .map(|entry| instructions.append(entry))
                     .collect();
                 session = conversation
                     .commit(|session| store.accept_users(session, turn, users))
@@ -688,7 +688,7 @@ impl SessionManager {
                 self.update_usage(
                     id,
                     context
-                        .measure_with_task_instructions([], skills.active_bytes(), 0)
+                        .measure_with_task_instructions([], instructions.active_bytes(), 0)
                         .current,
                 );
                 deliver(ChatEvent::Accepted {
@@ -710,7 +710,7 @@ impl SessionManager {
             });
             let mut output = ReplyOutput::default();
             let selected = &session.selection;
-            let developer_message = skills.developer_message();
+            let developer_message = instructions.developer_message();
             let included_outputs = conversation.start_request(store, &context, response);
             let completion = tokio::select! {
                 biased;
@@ -778,7 +778,7 @@ impl SessionManager {
             };
             if reply.usage().is_some() {
                 reply.set_task_instruction_tokens(EffectiveContext::task_instruction_tokens(
-                    skills.active_bytes(),
+                    instructions.active_bytes(),
                 ));
             }
             let calls = match tools::admit(&session, turn, &reply, &declarations) {
@@ -825,7 +825,7 @@ impl SessionManager {
             self.update_usage(
                 id,
                 context
-                    .measure_with_task_instructions([], skills.active_bytes(), 0)
+                    .measure_with_task_instructions([], instructions.active_bytes(), 0)
                     .current,
             );
             deliver(ChatEvent::ResponseRecorded {
