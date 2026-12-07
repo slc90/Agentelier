@@ -293,8 +293,13 @@ fn confirm(world: &mut World, name: &str) {
     }
     let mut text = editor.value().to_string();
     let replacement = format!("${name}");
-    let caret = query.range.start + replacement.len();
+    let name_end = query.range.start + replacement.len();
     text.replace_range(query.range, &replacement);
+    let separator = ' ';
+    if !text[name_end..].starts_with(separator) {
+        text.insert(name_end, separator);
+    }
+    let caret = name_end + separator.len_utf8();
     let entity = WidgetryTextFieldHeadless::editor_entity(world, field)
         .unwrap_or_else(|error| panic!("Missing composer editor: {error}"));
     WidgetryTextFieldHeadless::set_text_in_world(world, field, &text)
@@ -313,6 +318,6 @@ fn confirm(world: &mut World, name: &str) {
     WidgetryTextFieldHeadless::focus_in_world(world, field)
         .unwrap_or_else(|error| panic!("Cannot focus composer: {error}"));
     let mut completion = world.resource_mut::<SkillCompletion>();
-    completion.query = query_at(&text, caret);
+    completion.query = None;
     completion.names.clear();
 }
