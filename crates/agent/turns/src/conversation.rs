@@ -149,7 +149,7 @@ impl Conversation {
         Arc::clone(&self.state().session)
     }
 
-    fn commit<R>(&self, update: impl FnOnce(&mut Session) -> R) -> (R, Arc<Session>) {
+    pub(crate) fn commit<R>(&self, update: impl FnOnce(&mut Session) -> R) -> (R, Arc<Session>) {
         let mut state = self.state();
         let result = update(Arc::make_mut(&mut state.session));
         (result, Arc::clone(&state.session))

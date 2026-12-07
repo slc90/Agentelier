@@ -79,6 +79,8 @@ pub struct ToolTask {
     pub asynchronous: bool,
     #[serde(default)]
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process_exit: Option<ProcessExit>,
     #[serde(skip)]
     pub(super) last_delivery_request: Option<MessageId>,
     #[serde(default)]
@@ -102,6 +104,7 @@ impl ToolTask {
             started: false,
             asynchronous: false,
             name: String::new(),
+            process_exit: None,
             last_delivery_request: None,
             result: None,
             conflict: None,
@@ -113,6 +116,23 @@ impl ToolTask {
 pub struct ToolAttachment {
     pub mime: String,
     pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ProcessExit {
+    pub process: Uuid,
+    pub exit_code: Option<i32>,
+    pub release_error: Option<String>,
+}
+
+impl ProcessExit {
+    pub(super) fn resources(&self) -> TaskResources {
+        if self.release_error.is_some() {
+            TaskResources::ReleaseUnconfirmed
+        } else {
+            TaskResources::None
+        }
+    }
 }
 
 pub struct ToolCompletion {
@@ -352,6 +372,22 @@ impl Session {
 }
 
 impl SessionStore {
+    pub fn record_process_exit(
+        &self,
+        session: &mut Session,
+        origin: &TaskOrigin,
+        exit: ProcessExit,
+    ) -> io::Result<()> {
+        let _guard = self.lock();
+        self.commit_entry(
+            session,
+            Entry::ProcessExited {
+                origin: origin.clone(),
+                exit,
+            },
+        )
+    }
+
     pub fn record_tool_task(&self, session: &mut Session, task: ToolTask) -> io::Result<()> {
         let _guard = self.lock();
         self.commit_entry(session, Entry::ToolTaskRegistered { task })

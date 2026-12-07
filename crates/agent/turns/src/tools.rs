@@ -20,6 +20,16 @@ pub struct ToolDestination {
 }
 
 impl ToolDestination {
+    pub fn process_exit(
+        &self,
+        origin: &TaskOrigin,
+        exit: agentelier_agent_session_store::ProcessExit,
+    ) -> io::Result<()> {
+        self.conversation
+            .commit(|session| self.store.record_process_exit(session, origin, exit))
+            .0
+    }
+
     pub fn queue(&self, origin: &TaskOrigin) -> io::Result<()> {
         self.conversation.queue_tool_execution(&self.store, origin)
     }

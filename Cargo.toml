@@ -77,6 +77,12 @@ image = { version = "0.25", default-features = false, features = [
 ] }
 pulldown-cmark = { version = "0.13.6", default-features = false }
 parley = { version = "0.11", default-features = false, features = ["std"] }
+process-wrap = { version = "10.0.1", default-features = false, features = [
+  "tokio1",
+  "job-object",
+  "kill-on-drop",
+  "creation-flags",
+] }
 latex-rust = "=3.0.3"
 merman = { version = "0.12.1", features = ["png", "system-fonts"] }
 resvg = { version = "0.48.1", default-features = false }
@@ -105,7 +111,9 @@ url = "2.5"
 uuid = { version = "1", features = ["serde", "v4"] }
 ron = "0.12.2"
 tracing = "0.1.44"
+windows = "0.62.2"
 winit = { version = "0.30", default-features = false }
+win32job = "2.1.0"
 
 [workspace.dependencies.bevy]
 version = "0.20.1"

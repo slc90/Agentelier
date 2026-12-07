@@ -5,9 +5,9 @@ mod sessions;
 
 pub use sessions::AttachmentCopy;
 pub use sessions::{
-    ContextEvent, ContextSource, ExecutionId, HistoryMessage, MessageId, NameSource, Reply,
-    ReplyStatus, RequestDelivery, ResponseResult, ResultPersistence, SendRestriction, Session,
-    SessionId, SessionStore, SessionSummary, TaskExecution, TaskId, TaskOrigin, TaskResources,
-    ToolAttachment, ToolCompletion, ToolHistoryPosition, ToolOutput, ToolResult, ToolTask, Turn,
-    TurnId, UserMessage, expect_execution,
+    ContextEvent, ContextSource, ExecutionId, HistoryMessage, MessageId, NameSource, ProcessExit,
+    Reply, ReplyStatus, RequestDelivery, ResponseResult, ResultPersistence, SendRestriction,
+    Session, SessionId, SessionStore, SessionSummary, TaskExecution, TaskId, TaskOrigin,
+    TaskResources, ToolAttachment, ToolCompletion, ToolHistoryPosition, ToolOutput, ToolResult,
+    ToolTask, Turn, TurnId, UserMessage, expect_execution,
 };

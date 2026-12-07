@@ -25,9 +25,9 @@ pub use checkpoint::{ContextEvent, ContextSource};
 use journal::Entry;
 pub use summary::SessionSummary;
 pub use tools::{
-    ExecutionId, RequestDelivery, ResultPersistence, TaskExecution, TaskId, TaskOrigin,
-    TaskResources, ToolAttachment, ToolCompletion, ToolHistoryPosition, ToolOutput, ToolResult,
-    ToolTask,
+    ExecutionId, ProcessExit, RequestDelivery, ResultPersistence, TaskExecution, TaskId,
+    TaskOrigin, TaskResources, ToolAttachment, ToolCompletion, ToolHistoryPosition, ToolOutput,
+    ToolResult, ToolTask,
 };
 
 const BASE_FILE: &str = "session.json";

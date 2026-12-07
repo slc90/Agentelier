@@ -42,6 +42,10 @@ pub(super) enum Entry {
     ToolExecutionQueued {
         origin: TaskOrigin,
     },
+    ProcessExited {
+        origin: TaskOrigin,
+        exit: super::ProcessExit,
+    },
     ToolResultSaved {
         origin: TaskOrigin,
         result: Arc<ToolResult>,
@@ -131,6 +135,21 @@ impl Entry {
                 Ok(true)
             }
             Self::ToolTaskRegistered { task } => session.check_tool_registration(task),
+            Self::ProcessExited { origin, exit } => {
+                let task = session.find_task(origin)?;
+                if !task.started
+                    || task
+                        .process_exit
+                        .as_ref()
+                        .is_some_and(|previous| previous != exit)
+                {
+                    return Err(invalid(format!(
+                        "工具 {} 关联的进程退出记录无效",
+                        origin.task
+                    )));
+                }
+                Ok(task.process_exit.is_none())
+            }
             Self::ToolExecutionQueued { origin } => {
                 if session.find_task(origin)?.execution != TaskExecution::Registered {
                     return Err(invalid(format!(
@@ -212,6 +231,10 @@ impl Entry {
                 }
             }
             Self::ToolTaskRegistered { task } => session.apply_tool_registration(task),
+            Self::ProcessExited { origin, exit } => session.update_tool_task(&origin, |task| {
+                task.resources = exit.resources();
+                task.process_exit = Some(exit);
+            }),
             Self::ToolExecutionQueued { origin } => session.update_tool_task(&origin, |task| {
                 task.execution = TaskExecution::WaitingForPermit;
             }),
@@ -223,7 +246,10 @@ impl Entry {
                 let offset = session.log_bytes;
                 session.update_tool_task(&origin, |task| {
                     task.execution = result.execution;
-                    task.resources = result.resources;
+                    task.resources = task
+                        .process_exit
+                        .as_ref()
+                        .map_or(result.resources, super::ProcessExit::resources);
                     task.persistence = ResultPersistence::Committed;
                     task.result = Some(result);
                     task.result_offset = offset;

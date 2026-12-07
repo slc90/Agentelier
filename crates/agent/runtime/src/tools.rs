@@ -18,7 +18,8 @@ use tokio_util::sync::CancellationToken;
 mod process;
 
 type ToolFuture = Pin<Box<dyn Future<Output = ToolResult>>>;
-type Handler = dyn Fn(ToolInvocation, CancellationToken) -> ToolFuture + Send + Sync;
+type Handler =
+    dyn Fn(ToolInvocation, CancellationToken, ToolDestination) -> ToolFuture + Send + Sync;
 
 struct ToolDefinition {
     declaration: Value,
@@ -69,7 +70,8 @@ pub(crate) struct ToolRuntime {
 
 impl Default for ToolRuntime {
     fn default() -> Self {
-        let processes = Arc::new(process::Processes::default());
+        let completed = Arc::new(Notify::new());
+        let processes = Arc::new(process::Processes::new(Arc::clone(&completed)));
         Self {
             definitions: vec![
                 process::exec_definition(&processes),
@@ -77,7 +79,7 @@ impl Default for ToolRuntime {
             ],
             processes,
             jobs: Mutex::default(),
-            completed: Arc::default(),
+            completed,
             permits: Mutex::default(),
         }
     }
@@ -121,6 +123,7 @@ impl ToolRuntime {
 
     pub(crate) async fn reap_ready(&self) {
         self.completed.notified().await;
+        self.processes.reap_ready();
         let mut jobs = self.jobs();
         while let Some(result) = jobs.try_join_next() {
             result.unwrap_or_else(|error| panic!("Tool execution failed: {error}"));
@@ -182,7 +185,7 @@ impl ToolDispatcher for ToolRuntime {
                 };
                 let output = if let Some(_permit) = permit {
                     destination.start(&origin).map_err(|error| format!("无法保存工具启动记录：{error}"))?;
-                    run(invocation, cancel).await
+                    run(invocation, cancel, destination.clone()).await
                 } else {
                     ToolResult {
                         execution: TaskExecution::Cancelled, resources: TaskResources::None,
