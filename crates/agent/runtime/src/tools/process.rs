@@ -186,21 +186,26 @@ impl Processes {
         stopped
     }
 
-    pub(super) fn stop_task(&self, origin: &TaskOrigin) -> Option<Arc<Process>> {
+    pub(super) fn stop_task(&self, origin: &TaskOrigin) -> Option<(Arc<Process>, bool)> {
         let process = self
             .registry()
             .entries
             .values()
             .find(|entry| entry.process.origin == *origin)
             .map(|entry| Arc::clone(&entry.process))?;
-        {
+        let signalled = {
             let state = process.state();
             if state.exit.is_some() && state.release_error.is_none() {
                 return None;
             }
-        }
-        process.terminate.cancel();
-        Some(process)
+            if state.exit.is_none() {
+                process.terminate.cancel();
+                true
+            } else {
+                false
+            }
+        };
+        Some((process, signalled))
     }
 
     pub(super) fn task_processes(

@@ -176,7 +176,7 @@ pub(super) fn cancel_definition(
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": "cancel_async_tasks", "strict": true,
-            "description": "Cancel specified asynchronous task_ids in this chat and wait for execution and process cleanup.",
+            "description": "Stop selected asynchronous tasks and their live processes in this chat. Reports the stop signals, the original call result, and confirmed process exit separately.",
             "parameters": {
                 "type": "object", "required": ["task_ids"], "additionalProperties": false,
                 "properties": {"task_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1}}
@@ -242,11 +242,11 @@ async fn cancel_tasks(
         stopping.push((origin, tool, process));
     }
     let cleanup = async {
-        for (origin, tool, process) in stopping {
+        for (origin, tool, process) in &stopping {
             if let Some(tool) = tool {
                 tool.done.cancelled().await;
             }
-            if let Some(process) = process
+            if let Some((process, _)) = process
                 && let Err(error) = process.wait_for_cleanup().await
             {
                 errors.push(json!({"task_id": origin.task, "error": error}));
@@ -259,13 +259,25 @@ async fn cancel_tasks(
         () = cleanup => {}
     }
     let session = destination.snapshot();
-    let tasks: Vec<_> = arguments.task_ids.iter().map(|id| {
-        let task = &session.tool_tasks()[id];
-        if task.result.is_none() {
-            errors.push(json!({"task_id": id, "error": "任务终态尚未可靠保存。"}));
-        }
-        json!({"task_id": id, "execution": task.execution, "resources": task.resources, "persistence": task.persistence})
-    }).collect();
+    let tasks: Vec<_> = stopping
+        .into_iter()
+        .map(|(origin, tool, process)| {
+            let id = origin.task;
+            let task = &session.tool_tasks()[&id];
+            if task.result.is_none() {
+                errors.push(json!({"task_id": id, "error": "任务终态尚未可靠保存。"}));
+            }
+            json!({
+                "task_id": id,
+                "execution_cancel_signalled": tool.is_some(),
+                "process_stop_signalled": process.is_some_and(|(_, signalled)| signalled),
+                "process_exit": task.process_exit,
+                "execution": task.execution,
+                "resources": task.resources,
+                "persistence": task.persistence,
+            })
+        })
+        .collect();
     let execution = if errors.is_empty() {
         TaskExecution::Succeeded
     } else {
