@@ -28,6 +28,7 @@ tracing.workspace = true
 uuid.workspace = true
 windows = { workspace = true, features = ["Win32_System_Threading"] }
 win32job.workspace = true
+yaml-rust2.workspace = true
 
 [lints]
 workspace = true

@@ -114,6 +114,7 @@ tracing = "0.1.44"
 windows = "0.62.2"
 winit = { version = "0.30", default-features = false }
 win32job = "2.1.0"
+yaml-rust2 = { version = "0.13", default-features = false }
 
 [workspace.dependencies.bevy]
 version = "0.20.1"

@@ -1,0 +1,254 @@
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    fmt, fs,
+    io::{self, BufRead, BufReader},
+    path::{Path, PathBuf},
+};
+use yaml_rust2::{Yaml, YamlLoader};
+
+const INSTRUCTIONS_FILE: &str = "SKILL.md";
+const BUILTIN_CREATOR_NAME: &str = "skill-creator";
+
+#[derive(Debug)]
+pub struct SkillEntry {
+    pub directory: PathBuf,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub diagnostics: Vec<SkillDiagnostic>,
+}
+
+impl SkillEntry {
+    pub fn display_name(&self) -> Cow<'_, str> {
+        if let Some(name) = &self.name {
+            return Cow::Borrowed(name);
+        }
+        self.directory
+            .file_name()
+            .unwrap_or_else(|| panic!("Skill directory has no name: {}", self.directory.display()))
+            .to_string_lossy()
+    }
+
+    fn skill(&self) -> Option<Skill<'_>> {
+        if !self.diagnostics.is_empty() {
+            return None;
+        }
+        let (Some(name), Some(description)) = (&self.name, &self.description) else {
+            panic!("Skill metadata is incomplete: {}", self.directory.display());
+        };
+        Some(Skill {
+            name,
+            description,
+            directory: &self.directory,
+        })
+    }
+}
+
+#[derive(Debug)]
+pub struct Skill<'a> {
+    pub name: &'a str,
+    pub description: &'a str,
+    pub directory: &'a Path,
+}
+
+impl Skill<'_> {
+    pub fn instructions_path(&self) -> PathBuf {
+        self.directory.join(INSTRUCTIONS_FILE)
+    }
+}
+
+#[derive(Debug)]
+pub enum SkillDiagnostic {
+    MissingInstructions,
+    UnreadableInstructions(io::Error),
+    MissingFrontMatter,
+    UnclosedFrontMatter,
+    InvalidYaml(String),
+    InvalidMapping,
+    MissingName,
+    InvalidName,
+    MissingDescription,
+    InvalidDescription,
+    DuplicateName,
+    ReservedName,
+}
+
+impl fmt::Display for SkillDiagnostic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::MissingInstructions => f.write_str("目录缺少 SKILL.md"),
+            Self::UnreadableInstructions(error) => write!(f, "无法读取 SKILL.md：{error}"),
+            Self::MissingFrontMatter => f.write_str("SKILL.md 开头缺少 YAML 元数据"),
+            Self::UnclosedFrontMatter => f.write_str("SKILL.md 的 YAML 元数据缺少结束分隔符"),
+            Self::InvalidYaml(error) => write!(f, "SKILL.md 的 YAML 元数据格式错误：{error}"),
+            Self::InvalidMapping => f.write_str("SKILL.md 的 YAML 元数据必须是一组键值对"),
+            Self::MissingName => f.write_str("SKILL.md 缺少名称（name）"),
+            Self::InvalidName => f.write_str("SKILL.md 的名称（name）必须是非空文本"),
+            Self::MissingDescription => f.write_str("SKILL.md 缺少用途说明（description）"),
+            Self::InvalidDescription => {
+                f.write_str("SKILL.md 的用途说明（description）必须是非空文本")
+            }
+            Self::DuplicateName => f.write_str("其他本地 Skill 声明了相同名称"),
+            Self::ReservedName => write!(f, "{BUILTIN_CREATOR_NAME} 是应用保留的内置名称"),
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum SkillLookupError<'a> {
+    NotFound,
+    Conflict,
+    ReservedName,
+    Invalid(&'a [SkillDiagnostic]),
+}
+
+#[derive(Debug)]
+pub struct SkillCatalog {
+    entries: Vec<SkillEntry>,
+}
+
+impl SkillCatalog {
+    pub(crate) fn scan(directory: &Path) -> io::Result<Self> {
+        let children = match fs::read_dir(directory) {
+            Ok(children) => children,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Ok(Self { entries: vec![] });
+            }
+            Err(error) => return Err(error),
+        };
+        let mut entries = Vec::new();
+        let mut names = HashMap::new();
+        for child in children {
+            let child = child?;
+            if child.file_type()?.is_dir() {
+                let entry = read_entry(child.path());
+                if let Some(name) = &entry.name {
+                    *names.entry(name.clone()).or_insert(0usize) += 1;
+                }
+                entries.push(entry);
+            }
+        }
+        for entry in &mut entries {
+            if let Some(name) = &entry.name {
+                if name == BUILTIN_CREATOR_NAME {
+                    entry.diagnostics.push(SkillDiagnostic::ReservedName);
+                }
+                if names[name] > 1 {
+                    entry.diagnostics.push(SkillDiagnostic::DuplicateName);
+                }
+            }
+        }
+        entries.sort_unstable_by(|left, right| left.directory.cmp(&right.directory));
+        Ok(Self { entries })
+    }
+
+    pub fn entries(&self) -> &[SkillEntry] {
+        &self.entries
+    }
+
+    pub fn available(&self) -> impl Iterator<Item = Skill<'_>> {
+        self.entries.iter().filter_map(SkillEntry::skill)
+    }
+
+    pub fn resolve(&self, name: &str) -> Result<Skill<'_>, SkillLookupError<'_>> {
+        let Some(entry) = self
+            .entries
+            .iter()
+            .find(|entry| entry.name.as_deref() == Some(name))
+        else {
+            return Err(SkillLookupError::NotFound);
+        };
+        if name == BUILTIN_CREATOR_NAME {
+            return Err(SkillLookupError::ReservedName);
+        }
+        if entry
+            .diagnostics
+            .iter()
+            .any(|issue| matches!(issue, SkillDiagnostic::DuplicateName))
+        {
+            return Err(SkillLookupError::Conflict);
+        }
+        entry
+            .skill()
+            .ok_or(SkillLookupError::Invalid(&entry.diagnostics))
+    }
+}
+
+fn read_entry(directory: PathBuf) -> SkillEntry {
+    let metadata = read_front_matter(&directory.join(INSTRUCTIONS_FILE));
+    let mut entry = SkillEntry {
+        directory,
+        name: None,
+        description: None,
+        diagnostics: Vec::new(),
+    };
+    match metadata {
+        Ok(metadata) => {
+            entry.name = text_field(
+                &metadata["name"],
+                SkillDiagnostic::MissingName,
+                SkillDiagnostic::InvalidName,
+                &mut entry.diagnostics,
+            );
+            entry.description = text_field(
+                &metadata["description"],
+                SkillDiagnostic::MissingDescription,
+                SkillDiagnostic::InvalidDescription,
+                &mut entry.diagnostics,
+            );
+        }
+        Err(issue) => entry.diagnostics.push(issue),
+    }
+    entry
+}
+
+fn read_front_matter(path: &Path) -> Result<Yaml, SkillDiagnostic> {
+    let file = fs::File::open(path).map_err(|error| match error.kind() {
+        io::ErrorKind::NotFound => SkillDiagnostic::MissingInstructions,
+        _ => SkillDiagnostic::UnreadableInstructions(error),
+    })?;
+    let mut lines = BufReader::new(file).lines();
+    let opening = lines
+        .next()
+        .transpose()
+        .map_err(SkillDiagnostic::UnreadableInstructions)?;
+    if !opening.is_some_and(|line| line.trim_start_matches('\u{feff}').trim_end() == "---") {
+        return Err(SkillDiagnostic::MissingFrontMatter);
+    }
+
+    let mut header = String::new();
+    for line in lines {
+        let line = line.map_err(SkillDiagnostic::UnreadableInstructions)?;
+        if line.trim_end() == "---" {
+            let mut documents = YamlLoader::load_from_str(&header)
+                .map_err(|error| SkillDiagnostic::InvalidYaml(error.to_string()))?;
+            return match documents.pop() {
+                Some(mapping @ Yaml::Hash(_)) if documents.is_empty() => Ok(mapping),
+                _ => Err(SkillDiagnostic::InvalidMapping),
+            };
+        }
+        header.push_str(&line);
+        header.push('\n');
+    }
+    Err(SkillDiagnostic::UnclosedFrontMatter)
+}
+
+fn text_field(
+    value: &Yaml,
+    missing: SkillDiagnostic,
+    invalid: SkillDiagnostic,
+    diagnostics: &mut Vec<SkillDiagnostic>,
+) -> Option<String> {
+    if let Some(text) = value
+        .as_str()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        return Some(text.to_owned());
+    }
+    diagnostics.push(match value {
+        Yaml::BadValue | Yaml::Null => missing,
+        _ => invalid,
+    });
+    None
+}

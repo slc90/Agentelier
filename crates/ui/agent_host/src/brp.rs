@@ -1,8 +1,10 @@
 use crate::{AgentHost, AppShutdownRequested};
+use agentelier_bridge_connection::SkillLookupError;
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method};
 use bevy::prelude::*;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 pub(crate) fn install(app: &mut App) {
     register_method(
@@ -19,6 +21,12 @@ pub(crate) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "skill_catalog",
+        "Read the shared local Skill entries and diagnostics, with optional lookup by name.",
+        skill_catalog,
+    );
+    register_method(
+        app,
         "agent_state",
         "Read the background Agent's lifecycle state.",
         agent_state,
@@ -29,6 +37,83 @@ pub(crate) fn install(app: &mut App) {
         "Request normal application shutdown, including background cleanup.",
         close_app,
     );
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SkillCatalogParams {
+    name: Option<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct SkillCatalogView {
+    entries: Vec<SkillEntryView>,
+    available_names: Vec<String>,
+    lookup: Option<SkillLookupView>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct SkillEntryView {
+    directory: PathBuf,
+    name: Option<String>,
+    display_name: String,
+    description: Option<String>,
+    diagnostics: Vec<String>,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum SkillLookupView {
+    Available {
+        directory: PathBuf,
+        instructions: PathBuf,
+    },
+    NotFound,
+    Conflict,
+    ReservedName,
+    Invalid {
+        diagnostics: Vec<String>,
+    },
+}
+
+fn skill_catalog(
+    In(params): Request<SkillCatalogParams>,
+    host: Res<AgentHost>,
+) -> Result<SkillCatalogView, BrpError> {
+    let params = params?;
+    let catalog = host.skill_catalog().map_err(BrpError::internal)?;
+    let lookup = params
+        .name
+        .as_deref()
+        .map(|name| match catalog.resolve(name) {
+            Ok(skill) => SkillLookupView::Available {
+                directory: skill.directory.to_owned(),
+                instructions: skill.instructions_path(),
+            },
+            Err(SkillLookupError::NotFound) => SkillLookupView::NotFound,
+            Err(SkillLookupError::Conflict) => SkillLookupView::Conflict,
+            Err(SkillLookupError::ReservedName) => SkillLookupView::ReservedName,
+            Err(SkillLookupError::Invalid(diagnostics)) => SkillLookupView::Invalid {
+                diagnostics: diagnostics.iter().map(ToString::to_string).collect(),
+            },
+        });
+    Ok(SkillCatalogView {
+        entries: catalog
+            .entries()
+            .iter()
+            .map(|entry| SkillEntryView {
+                directory: entry.directory.clone(),
+                name: entry.name.clone(),
+                display_name: entry.display_name().into_owned(),
+                description: entry.description.clone(),
+                diagnostics: entry.diagnostics.iter().map(ToString::to_string).collect(),
+            })
+            .collect(),
+        available_names: catalog
+            .available()
+            .map(|skill| skill.name.to_owned())
+            .collect(),
+        lookup,
+    })
 }
 
 fn agent_state(In(params): Request, host: Res<AgentHost>) -> Result<&'static str, BrpError> {

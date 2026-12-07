@@ -151,7 +151,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             CircleButtonPlugin,
             agentelier_ui_sprite_animation::SpriteAnimationPlugin,
             WidgetryWindowPlugin,
-            AgentHostPlugin,
+            AgentHostPlugin::new(gpt_space),
             LoginUiPlugin,
             AvatarPlugin::new(&data_root, assets::user_avatar()),
             ModelControlsPlugin::new(assets::fast_icon(false), assets::fast_icon(true)),

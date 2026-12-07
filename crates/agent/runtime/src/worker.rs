@@ -1,4 +1,4 @@
-use crate::tools::ToolRuntime;
+use crate::{SkillCatalog, tools::ToolRuntime};
 use agentelier_agent_account::{
     AccessCredential, AccessError, AccountHandle, AccountState, LoginError,
 };
@@ -8,7 +8,7 @@ use agentelier_agent_turns::{EnqueueError, SessionManager};
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
     fmt, io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
     thread::{self, JoinHandle},
 };
@@ -98,25 +98,25 @@ struct Shared {
     client: CodexClient,
     logins: Mutex<HashMap<u64, LoginSignal>>,
     sessions: SessionManager,
+    skills_directory: PathBuf,
     tools: ToolRuntime,
     shutdown: CancellationToken,
 }
 
-impl Default for Shared {
-    fn default() -> Self {
+impl Shared {
+    fn new(gpt_space: &Path) -> Self {
         let account = AccountHandle::default();
         Self {
             client: CodexClient::new(account.clone()),
             account,
             logins: Mutex::default(),
             sessions: SessionManager::default(),
+            skills_directory: gpt_space.join("skills"),
             tools: ToolRuntime::default(),
             shutdown: CancellationToken::new(),
         }
     }
-}
 
-impl Shared {
     fn logins(&self) -> MutexGuard<'_, HashMap<u64, LoginSignal>> {
         self.logins
             .lock()
@@ -133,8 +133,11 @@ pub struct Worker {
 type Deliver = Arc<dyn Fn(WorkerEvent) + Send + Sync>;
 
 impl Worker {
-    pub fn spawn(deliver: impl Fn(WorkerEvent) + Send + Sync + 'static) -> io::Result<Self> {
-        let shared = Arc::new(Shared::default());
+    pub fn spawn(
+        gpt_space: &Path,
+        deliver: impl Fn(WorkerEvent) + Send + Sync + 'static,
+    ) -> io::Result<Self> {
+        let shared = Arc::new(Shared::new(gpt_space));
         let (sender, receiver) = mpsc::unbounded_channel();
         let thread_shared = Arc::clone(&shared);
         let thread = thread::Builder::new()
@@ -160,6 +163,16 @@ impl Worker {
             shared,
             sender,
             thread: Some(thread),
+        })
+    }
+
+    pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {
+        let directory = &self.shared.skills_directory;
+        SkillCatalog::scan(directory).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("无法读取共享 Skills 目录 {}：{error}", directory.display()),
+            )
         })
     }
 

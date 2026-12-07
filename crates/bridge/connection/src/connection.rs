@@ -1,13 +1,13 @@
 use crate::{
     ChatEvent, ConnectionEvent, ContextStatus, DeliveryError, MessageId, SessionId, SessionStore,
-    SessionTarget, SubmitError, UserMessage, WakeFailed,
+    SessionTarget, SkillCatalog, SubmitError, UserMessage, WakeFailed,
 };
 use agentelier_agent_runtime::worker::{Worker, WorkerCommand};
 use agentelier_bridge_delivery::ResultQueue;
 use std::{
     collections::HashMap,
     io,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
         atomic::{AtomicU64, Ordering},
@@ -28,12 +28,13 @@ pub struct Connection {
 
 impl Connection {
     pub fn start(
+        gpt_space: &Path,
         wake: impl Fn() -> Result<(), WakeFailed> + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let (results, deliver) = ResultQueue::channel(wake);
         let progress = Arc::new(Mutex::new(HashMap::new()));
         let pending = Arc::clone(&progress);
-        let worker = Worker::spawn(move |event| {
+        let worker = Worker::spawn(gpt_space, move |event| {
             if let ConnectionEvent::Chat(ChatEvent::Progress { response, .. }) = &event {
                 let id = *response;
                 let previous = pending
@@ -53,6 +54,10 @@ impl Connection {
             progress,
             next_operation: AtomicU64::new(1),
         })
+    }
+
+    pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {
+        self.worker().skill_catalog()
     }
 
     pub fn restore(&self, directory: Option<PathBuf>) -> Result<(), SubmitError> {

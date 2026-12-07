@@ -1,6 +1,6 @@
 use agentelier_bridge_connection::{
     AccountState, Connection, ConnectionEvent, DeliveryError, Model, SessionId, SessionStore,
-    SessionTarget, SubmitError, UserMessage, WakeFailed,
+    SessionTarget, SkillCatalog, SubmitError, UserMessage, WakeFailed,
 };
 use agentelier_ui_config::{AppConfig, ConfirmedLoginDirectory};
 use agentelier_ui_runtime::diagnostics;
@@ -12,13 +12,19 @@ use bevy::{
 use bevy_widgetry::job::{
     JobManager, JobManagerPlugin, ShutdownHandle, ShutdownMessage, ShutdownPhase,
 };
-use std::{sync::Arc, time::Duration};
+use std::{io, path::PathBuf, sync::Arc, time::Duration};
 use tracing::{debug, error, info, warn};
 
 const RESULTS_PER_UPDATE: usize = 32;
 const JOB_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub struct AgentHostPlugin;
+pub struct AgentHostPlugin(PathBuf);
+
+impl AgentHostPlugin {
+    pub fn new(gpt_space: PathBuf) -> Self {
+        Self(gpt_space)
+    }
+}
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AgentHostSystems;
@@ -42,20 +48,17 @@ pub enum AppShutdownRequested {
     Brp,
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 pub struct AgentHost {
+    gpt_space: PathBuf,
     connection: Option<Connection>,
     lifecycle: Lifecycle,
 }
 
-#[derive(Default)]
 enum Lifecycle {
-    #[default]
     WaitingForWindow,
     Running,
-    Closing {
-        jobs: Option<ShutdownHandle>,
-    },
+    Closing { jobs: Option<ShutdownHandle> },
     Finished,
 }
 
@@ -66,23 +69,27 @@ impl Plugin for AgentHostPlugin {
         }
         #[cfg(feature = "brp")]
         crate::brp::install(app);
-        app.init_resource::<AgentHost>()
-            .init_resource::<ModelDirectory>()
-            .init_resource::<crate::ModelDefaults>()
-            .add_message::<AgentMessage>()
-            .add_message::<AppShutdownRequested>()
-            .add_systems(
-                Update,
-                (
-                    begin_shutdown,
-                    start_after_window,
-                    receive,
-                    crate::model_defaults::initialize,
-                )
-                    .chain()
-                    .in_set(AgentHostSystems),
+        app.insert_resource(AgentHost {
+            gpt_space: self.0.clone(),
+            connection: None,
+            lifecycle: Lifecycle::WaitingForWindow,
+        })
+        .init_resource::<ModelDirectory>()
+        .init_resource::<crate::ModelDefaults>()
+        .add_message::<AgentMessage>()
+        .add_message::<AppShutdownRequested>()
+        .add_systems(
+            Update,
+            (
+                begin_shutdown,
+                start_after_window,
+                receive,
+                crate::model_defaults::initialize,
             )
-            .add_systems(PostUpdate, finish_shutdown);
+                .chain()
+                .in_set(AgentHostSystems),
+        )
+        .add_systems(PostUpdate, finish_shutdown);
     }
 }
 
@@ -102,6 +109,16 @@ impl AgentHost {
             self.lifecycle,
             Lifecycle::Closing { .. } | Lifecycle::Finished
         )
+    }
+
+    pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {
+        if !matches!(self.lifecycle, Lifecycle::Running) {
+            return Err(io::Error::new(
+                io::ErrorKind::NotConnected,
+                "Agent 后台当前不可用",
+            ));
+        }
+        self.connection().skill_catalog()
     }
 
     pub fn login(&self, directory: ConfirmedLoginDirectory) -> Result<u64, SubmitError> {
@@ -220,7 +237,7 @@ fn start_after_window(
         return Ok(());
     }
     let proxy = (**proxy).clone();
-    let connection = Connection::start(move || {
+    let connection = Connection::start(&host.gpt_space, move || {
         proxy
             .send_event(WinitUserEvent::WakeUp)
             .map_err(|_| WakeFailed)

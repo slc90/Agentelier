@@ -22,6 +22,9 @@ pub use agentelier_agent_runtime::worker::{
     ChatEvent, ContextPhase, ContextStatus, SessionTarget, SubmitError,
     WorkerEvent as ConnectionEvent,
 };
+pub use agentelier_agent_runtime::{
+    Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError,
+};
 pub use agentelier_bridge_delivery::{DeliveryError, WakeFailed};
 
 pub fn check_login_directory(directory: &Path) -> Result<(), CredentialDirectoryError> {
