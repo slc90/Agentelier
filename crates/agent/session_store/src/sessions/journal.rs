@@ -1,6 +1,6 @@
 use super::{
     ContextEvent, FILE_SHARE_READ, HistoryMessage, Reply, ReplyStatus, Session, SessionId,
-    SessionName, SessionStore, Turn, TurnId, UserMessage, removal,
+    SessionName, SessionStore, ToolTask, Turn, TurnId, UserMessage, removal,
 };
 use agentelier_agent_projects::ProjectInstructions;
 use serde::{Deserialize, Serialize};
@@ -29,6 +29,9 @@ pub(super) enum Entry {
     ResponseRecorded {
         turn: TurnId,
         reply: Reply,
+    },
+    ToolTaskRegistered {
+        task: ToolTask,
     },
     TurnEnded {
         turn: TurnId,
@@ -92,6 +95,7 @@ impl Entry {
                 }
                 Ok(true)
             }
+            Self::ToolTaskRegistered { task } => session.check_tool_registration(task),
             Self::Name { name } => Ok(session.name.as_ref() != Some(name)),
             Self::Archive { archived } => Ok(session.archived != *archived),
         }
@@ -127,6 +131,7 @@ impl Entry {
                     .messages
                     .push(HistoryMessage::Assistant(reply));
             }
+            Self::ToolTaskRegistered { task } => session.apply_tool_registration(task),
             Self::TurnEnded { turn, status } => {
                 let target = session
                     .turns

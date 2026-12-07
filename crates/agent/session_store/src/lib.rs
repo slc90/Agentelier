@@ -5,7 +5,8 @@ mod sessions;
 
 pub use sessions::AttachmentCopy;
 pub use sessions::{
-    ContextEvent, ContextSource, HistoryMessage, MessageId, NameSource, Reply, ReplyStatus,
-    ResponseResult, SendRestriction, Session, SessionId, SessionStore, SessionSummary, Turn,
-    TurnId, UserMessage, expect_execution,
+    ContextEvent, ContextSource, ExecutionId, HistoryMessage, MessageId, NameSource, Reply,
+    ReplyStatus, RequestDelivery, ResponseResult, ResultPersistence, SendRestriction, Session,
+    SessionId, SessionStore, SessionSummary, TaskExecution, TaskId, TaskOrigin, TaskResources,
+    ToolTask, Turn, TurnId, UserMessage, expect_execution,
 };

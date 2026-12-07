@@ -5,10 +5,11 @@ use agentelier_agent_context::{
 use agentelier_agent_models::{AssistantMessage, ModelCapacity};
 use agentelier_agent_session_store::{
     self as sessions, MessageId, Reply, ReplyStatus, ResponseResult, SendRestriction, Session,
-    SessionId, SessionStore, TurnId, UserMessage,
+    SessionId, SessionStore, ToolTask, TurnId, UserMessage,
 };
 use std::{
     collections::{HashMap, VecDeque, hash_map::Entry},
+    io,
     sync::{Arc, Mutex, MutexGuard},
 };
 use tokio_util::sync::CancellationToken;
@@ -96,13 +97,6 @@ pub struct ContextStatus {
     pub send_restriction: Option<SendRestriction>,
 }
 
-impl SessionRuntime {
-    fn conclude(self, status: ReplyStatus) -> (ReplyStatus, Vec<MessageId>) {
-        let discarded = self.queue.into_iter().map(|user| user.id).collect();
-        (status, discarded)
-    }
-}
-
 struct PreparedRequest {
     usage: ContextUsage,
     messages: Vec<MessageId>,
@@ -111,6 +105,50 @@ struct PreparedRequest {
 pub enum EnqueueError {
     WorkerUnavailable,
     Restricted(SendRestriction),
+}
+
+pub struct Conversation {
+    session: Mutex<Arc<Session>>,
+}
+
+impl Conversation {
+    pub fn open(store: &SessionStore, target: SessionTarget) -> Self {
+        let session = match target {
+            SessionTarget::New(session) => {
+                store.create_session(&session);
+                session
+            }
+            SessionTarget::Existing(id) => Arc::new(sessions::expect_execution(
+                id,
+                "conversation_open",
+                store.load(id),
+            )),
+        };
+        Self {
+            session: Mutex::new(session),
+        }
+    }
+
+    fn session(&self) -> MutexGuard<'_, Arc<Session>> {
+        self.session
+            .lock()
+            .unwrap_or_else(|_| panic!("Conversation lock was poisoned"))
+    }
+
+    pub fn snapshot(&self) -> Arc<Session> {
+        Arc::clone(&self.session())
+    }
+
+    fn commit<R>(&self, update: impl FnOnce(&mut Session) -> R) -> (R, Arc<Session>) {
+        let mut session = self.session();
+        let result = update(Arc::make_mut(&mut session));
+        (result, Arc::clone(&session))
+    }
+
+    pub fn record_tool_task(&self, store: &SessionStore, task: ToolTask) -> io::Result<()> {
+        self.commit(|session| store.record_tool_task(session, task))
+            .0
+    }
 }
 
 #[derive(Default)]
@@ -165,10 +203,11 @@ impl SessionManager {
 
     fn boundary(
         &self,
-        id: SessionId,
+        turn: &ActiveTurn<'_>,
         status: ReplyStatus,
         model_continues: bool,
-    ) -> Option<(ReplyStatus, Vec<MessageId>)> {
+    ) -> Option<TurnEnd> {
+        let id = turn.session;
         let mut sessions = self.sessions();
         let Entry::Occupied(mut slot) = sessions.entry(id) else {
             panic!("Active session {id} disappeared");
@@ -185,14 +224,20 @@ impl SessionManager {
         } else {
             status
         };
-        Some(slot.remove().conclude(status))
+        let ending = turn.finish(slot.get_mut(), status);
+        slot.remove();
+        Some(ending)
     }
 
-    fn end(&self, id: SessionId, status: ReplyStatus) -> (ReplyStatus, Vec<MessageId>) {
-        self.sessions()
-            .remove(&id)
-            .unwrap_or_else(|| panic!("Active session {id} disappeared"))
-            .conclude(status)
+    fn end(&self, turn: &ActiveTurn<'_>, status: ReplyStatus) -> TurnEnd {
+        let mut sessions = self.sessions();
+        let id = turn.session;
+        let Entry::Occupied(mut slot) = sessions.entry(id) else {
+            panic!("Active session {id} disappeared");
+        };
+        let ending = turn.finish(slot.get_mut(), status);
+        slot.remove();
+        ending
     }
 
     fn begin_compaction(&self, id: SessionId) -> bool {
@@ -290,37 +335,35 @@ impl SessionManager {
                 .unwrap_or_else(|| panic!("Queued session {id} has no runtime"));
             (runtime.operation_id, runtime.stop.clone())
         };
-        let mut session = match target {
-            SessionTarget::New(session) => {
-                store.create_session(&session);
-                session
-            }
-            SessionTarget::Existing(id) => Arc::new(sessions::expect_execution(
-                id,
-                "turn_started",
-                store.load(id),
-            )),
-        };
+        let conversation = Conversation::open(store, target);
+        let mut session = conversation.snapshot();
         let mut first = session.turns.iter().all(|turn| turn.first_user().is_none());
         let capacity = client.model_capacity(&session.selection.model);
         tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
         let mut context = EffectiveContext::load(store, &session);
-        let turn = store.start_turn(Arc::make_mut(&mut session));
+        let (turn, snapshot) = conversation.commit(|session| store.start_turn(session));
+        session = snapshot;
+        let active = ActiveTurn {
+            session: id,
+            turn,
+            conversation: &conversation,
+            store,
+        };
         deliver(ChatEvent::TurnStarted {
             session: id,
             turn,
             operation_id,
         });
-        let (status, discarded) = loop {
+        let ending = loop {
             if stop.is_cancelled() {
-                break self.end(id, ReplyStatus::Stopped);
+                break self.end(&active, ReplyStatus::Stopped);
             }
             let mut prepared = self.prepare(id, &context);
             tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
                 projected_tokens = prepared.usage.projected, "已估算普通请求上下文");
             if prepared.usage.projected >= capacity.auto_compact {
                 if !self.begin_compaction(id) {
-                    break self.end(id, ReplyStatus::Stopped);
+                    break self.end(&active, ReplyStatus::Stopped);
                 }
                 let compaction = MessageId::new_v4();
                 let before = prepared.usage.current;
@@ -353,18 +396,18 @@ impl SessionManager {
                             compaction,
                             result: Err(reason.clone()),
                         });
-                        break self.end(id, ReplyStatus::Failed(reason));
+                        break self.end(&active, ReplyStatus::Failed(reason));
                     }
                 };
                 let replacement = rebuild_history(&context, summary, &session);
                 let after = replacement.measure([]).current;
                 let restriction =
                     (after >= capacity.auto_compact).then_some(SendRestriction::ContextAtCapacity);
-                store.save_checkpoint(
-                    Arc::make_mut(&mut session),
-                    replacement.checkpoint_items(),
-                    restriction,
-                );
+                session = conversation
+                    .commit(|session| {
+                        store.save_checkpoint(session, replacement.checkpoint_items(), restriction);
+                    })
+                    .1;
                 context = replacement;
                 self.update_usage(id, after);
                 tracing::info!(session = %id, %turn, %compaction, before_tokens = before,
@@ -377,19 +420,19 @@ impl SessionManager {
                     result: Ok(()),
                 });
                 if let Some(reason) = restriction {
-                    break self.end(id, ReplyStatus::Failed(reason.message().to_owned()));
+                    break self.end(&active, ReplyStatus::Failed(reason.message().to_owned()));
                 }
                 prepared = self.prepare(id, &context);
             }
             if stop.is_cancelled() {
-                break self.end(id, ReplyStatus::Stopped);
+                break self.end(&active, ReplyStatus::Stopped);
             }
             if prepared.usage.projected > capacity.effective {
                 tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
                     projected_tokens = prepared.usage.projected, effective_capacity = capacity.effective,
                     "本批待接纳消息超过会话模型的有效容量");
                 break self.end(
-                    id,
+                    &active,
                     ReplyStatus::Failed(
                         "本次输入与上下文合计超过模型容量，请减少输入内容。".to_owned(),
                     ),
@@ -398,7 +441,9 @@ impl SessionManager {
             if !prepared.messages.is_empty() {
                 let count = prepared.messages.len();
                 let users = self.take_prepared(id, &prepared);
-                store.accept_users(Arc::make_mut(&mut session), turn, users);
+                session = conversation
+                    .commit(|session| store.accept_users(session, turn, users))
+                    .1;
                 let accepted = &session
                     .turns
                     .last()
@@ -414,7 +459,7 @@ impl SessionManager {
                 first = false;
             }
             if stop.is_cancelled() {
-                break self.end(id, ReplyStatus::Stopped);
+                break self.end(&active, ReplyStatus::Stopped);
             }
             let response = MessageId::new_v4();
             self.set_phase(id, ContextPhase::Responding);
@@ -488,7 +533,9 @@ impl SessionManager {
             };
             let usage = reply.usage();
             tracing::debug!(session = %id, %turn, %response, ?end_turn, ?usage, "模型请求已结束");
-            store.record_response(Arc::make_mut(&mut session), turn, reply);
+            session = conversation
+                .commit(|session| store.record_response(session, turn, reply))
+                .1;
             let reply = session
                 .turns
                 .last()
@@ -501,17 +548,42 @@ impl SessionManager {
                 response,
             });
             tokio::task::yield_now().await;
-            if let Some(ending) = self.boundary(id, status, end_turn == Some(false)) {
+            if let Some(ending) = self.boundary(&active, status, end_turn == Some(false)) {
                 break ending;
             }
         };
-        store.end_turn(Arc::make_mut(&mut session), turn, status.clone());
         deliver(ChatEvent::Finished {
             operation_id,
+            session: ending.session,
+            status: ending.status,
+            discarded: ending.discarded,
+        });
+    }
+}
+
+struct ActiveTurn<'a> {
+    session: SessionId,
+    turn: TurnId,
+    conversation: &'a Conversation,
+    store: &'a SessionStore,
+}
+
+struct TurnEnd {
+    session: Arc<Session>,
+    status: ReplyStatus,
+    discarded: Vec<MessageId>,
+}
+
+impl ActiveTurn<'_> {
+    fn finish(&self, runtime: &mut SessionRuntime, status: ReplyStatus) -> TurnEnd {
+        let (_, session) = self.conversation.commit(|session| {
+            self.store.end_turn(session, self.turn, status.clone());
+        });
+        TurnEnd {
             session,
             status,
-            discarded,
-        });
+            discarded: runtime.queue.drain(..).map(|user| user.id).collect(),
+        }
     }
 }
 

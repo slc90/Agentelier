@@ -19,10 +19,15 @@ mod checkpoint;
 mod journal;
 mod removal;
 mod summary;
+mod tools;
 pub use attachments::AttachmentCopy;
 pub use checkpoint::{ContextEvent, ContextSource};
 use journal::Entry;
 pub use summary::SessionSummary;
+pub use tools::{
+    ExecutionId, RequestDelivery, ResultPersistence, TaskExecution, TaskId, TaskOrigin,
+    TaskResources, ToolTask,
+};
 
 const BASE_FILE: &str = "session.json";
 const FILE_SHARE_READ: u32 = 1;
@@ -48,6 +53,8 @@ pub struct Session {
     log_bytes: u64,
     #[serde(skip)]
     send_restriction: Option<SendRestriction>,
+    #[serde(skip)]
+    tool_tasks: Arc<std::collections::BTreeMap<TaskId, ToolTask>>,
 }
 
 impl Session {
@@ -84,6 +91,7 @@ impl Session {
             updated_at: created_at,
             log_bytes: 0,
             send_restriction: None,
+            tool_tasks: Arc::default(),
         })
     }
 
