@@ -1,29 +1,52 @@
 use super::{ServerCard, line};
 use agentelier_bridge_connection::{McpConnection, McpDirectory, McpEntry, McpServer};
-use agentelier_ui_theme::secondary_button_color_overrides;
-use bevy::{prelude::*, ui_widgets::Activate};
+use agentelier_ui_theme::{DIVIDER, WORKSPACE, secondary_button_color_overrides};
+use bevy::{
+    picking::pointer::PointerButton,
+    prelude::*,
+    text::{FontWeight, LineBreak},
+};
 use bevy_widgetry::{
-    button::WidgetryButton,
+    button::{WidgetryButton, WidgetryButtonColorOverrides},
+    collapsible::{WidgetryCollapsible, WidgetryCollapsibleColorOverrides},
     scene::spawn_scene,
-    tabs::{WidgetryTab, WidgetryTabs},
+    tabs::{
+        WidgetryTab, WidgetryTabColorOverrides, WidgetryTabInteractionColorOverrides,
+        WidgetryTabStateColorOverrides, WidgetryTabs, WidgetryTabsColorOverrides,
+    },
     text::WidgetryText,
 };
 use uuid::Uuid;
 
-const BODY_PADDING: f32 = 10.0;
+const STATUS_SIZE: f32 = 9.0;
+const HEADER_GAP: f32 = 8.0;
+const NAME_SIZE: f32 = 19.0;
+const BODY_PADDING: f32 = 8.0;
 const ROW_GAP: f32 = 8.0;
+const TAB_RADIUS: f32 = 6.0;
+const TAB_GAP: f32 = 6.0;
+
+const ENABLED_DOT: Color = Color::srgb_u8(0x82, 0xBC, 0x90);
+const DISABLED_DOT: Color = Color::srgb_u8(0x85, 0x85, 0x85);
+const FAILED_DOT: Color = Color::srgb_u8(0xD4, 0x6E, 0x75);
+const SAGE_SELECTION: Color = Color::srgb_u8(0x4C, 0x65, 0x57);
 
 #[derive(Component, Default)]
-struct Details {
-    expanded: bool,
-    tabs: Option<Entity>,
+struct RestoreExpanded(bool);
+
+#[derive(Component)]
+struct CardHeader(Uuid);
+
+#[derive(Component, FromTemplate)]
+struct HeaderParts {
+    dot: Entity,
+    hint: Entity,
+    error: Entity,
 }
 
+#[cfg(feature = "brp")]
 #[derive(Component)]
-struct Toggle;
-
-#[derive(Component)]
-struct ToggleLabel(Uuid);
+struct TabsFor(Uuid);
 
 #[derive(Component)]
 struct Directory {
@@ -75,149 +98,259 @@ impl Category {
     }
 }
 
-pub(super) fn toggle(id: Uuid, connected: bool) -> impl Scene {
-    let button = bsn! {
-        @WidgetryButton {
-            @colors: secondary_button_color_overrides(),
-            @children: {Some(Box::new(bsn_list! { Text("展开能力") WidgetryText
-                template(move |_| Ok(ToggleLabel(id))) Pickable::IGNORE }) as Box<dyn SceneList>)},
-        }
-        template(|_| Ok(Toggle))
-        Node { align_self: AlignSelf::FlexStart, margin: UiRect::top(px(4)), display: {
-            if connected { Display::Flex } else { Display::None }
-        } }
-        on(|event: On<Activate>, parents: Query<&ChildOf, With<Toggle>>, mut commands: Commands| {
-            let card = parents.get(event.entity).unwrap_or_else(|error| panic!("Missing MCP card for toggle: {error}")).parent();
-            commands.queue(move |world: &mut World| { toggle_details(world, card); });
-        })
-    };
-    #[cfg(feature = "brp")]
-    let button = {
-        let address = address(id, "expand");
-        bsn! { @{button} template(move |_| Ok(address.clone())) }
-    };
-    button
+struct StatusView {
+    color: Color,
+    label: &'static str,
+    hint: String,
+    error: String,
 }
 
-fn toggle_details(world: &mut World, card: Entity) {
-    let Some(server) = world.get::<ServerCard>(card).map(|card| card.0.clone()) else {
-        return;
+impl StatusView {
+    fn new(connection: &McpConnection) -> Self {
+        let (color, label, hint) = match connection {
+            McpConnection::Disabled => (DISABLED_DOT, "已停用", String::new()),
+            McpConnection::Connecting => (ENABLED_DOT, "连接中", "连接中".to_owned()),
+            McpConnection::Failed { .. } => (FAILED_DOT, "连接失败", String::new()),
+            McpConnection::Connected { tools, .. } => {
+                let count = match tools {
+                    McpDirectory::Ready { entries } => entries.len(),
+                    _ => 0,
+                };
+                (ENABLED_DOT, "已连接", format!("{count} 个工具"))
+            }
+        };
+        let error = match connection {
+            McpConnection::Failed { reason } => reason.clone(),
+            _ => String::new(),
+        };
+        Self {
+            color,
+            label,
+            hint,
+            error,
+        }
+    }
+}
+
+fn text_display(text: &str) -> Display {
+    if text.is_empty() {
+        Display::None
+    } else {
+        Display::Flex
+    }
+}
+
+fn connected(connection: &McpConnection) -> bool {
+    matches!(connection, McpConnection::Connected { .. })
+}
+
+pub(super) fn collapsible(server: &McpServer) -> impl Scene + use<> {
+    let collapsed_only = !connected(&server.connection);
+    let header = Box::new(header(server)) as Box<dyn Scene>;
+    let tabs = tabs_scene(server);
+    let colors = WidgetryCollapsibleColorOverrides {
+        background: Some(Color::NONE),
+        header_background: Some(Color::NONE),
+        content_background: Some(Color::NONE),
+        border: Some(DIVIDER),
+        separator: Some(DIVIDER),
     };
-    if !matches!(&server.connection, McpConnection::Connected { .. }) {
+    bsn! {
+        @WidgetryCollapsible {
+            @expanded: false,
+            @header_disabled: collapsed_only,
+            @colors: colors,
+            @header: {Some(header)},
+            @children: bsn_list! { @{tabs} },
+        }
+        template(|_| Ok(RestoreExpanded::default()))
+        Node { width: percent(100) }
+    }
+}
+
+pub(super) fn style_chevron(world: &mut World, card: Entity) {
+    let button = world
+        .query::<&Children>()
+        .query(world)
+        .iter_descendants(card)
+        .find(|&entity| world.get::<WidgetryButton>(entity).is_some())
+        .unwrap_or_else(|| panic!("MCP card lost its collapsible chevron"));
+    let mut colors = secondary_button_color_overrides();
+    colors.normal.background = Some(Color::NONE);
+    colors.normal.border = Some(Color::NONE);
+    colors.disabled.background = Some(Color::NONE);
+    colors.disabled.border = Some(Color::NONE);
+    colors.hovered.border = Some(Color::NONE);
+    colors.pressed.border = Some(Color::NONE);
+    WidgetryButtonColorOverrides::set_in_world(world, button, colors)
+        .unwrap_or_else(|error| panic!("Cannot style MCP card chevron: {error}"));
+}
+
+fn header(server: &McpServer) -> impl Scene + use<> {
+    let id = server.id;
+    let name = server.name.clone();
+    let StatusView {
+        color,
+        label,
+        hint,
+        error,
+    } = StatusView::new(&server.connection);
+    let hint_display = text_display(&hint);
+    let error_display = text_display(&error);
+    #[cfg(feature = "brp")]
+    let dot_address = address(id, "status");
+    let dot = bsn! {
+        BackgroundColor(color)
+        template(move |_| Ok(AccessibleLabel::new(label)))
+        Node { width: px(STATUS_SIZE), height: px(STATUS_SIZE), flex_shrink: 0.0,
+            border_radius: BorderRadius::all(percent(50)) }
+        Pickable::IGNORE
+    };
+    #[cfg(feature = "brp")]
+    let dot = bsn! { @{dot} template(move |_| Ok(dot_address.clone())) };
+    let header = bsn! {
+        template(move |_| Ok(CardHeader(id)))
+        HeaderParts { dot: #Status, hint: #Hint, error: #Error }
+        Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column }
+        on(toggle_header)
+        Children [
+            Node { width: percent(100), min_width: px(0), align_items: AlignItems::Center,
+                column_gap: px(HEADER_GAP) }
+            Pickable::IGNORE
+            Children [
+                Text({name.clone()}) WidgetryText
+                TextFont { font_size: NAME_SIZE, weight: FontWeight::SEMIBOLD }
+                TextLayout { linebreak: LineBreak::NoWrap }
+                Node { min_width: px(0), overflow: Overflow::clip() } Pickable::IGNORE
+                --
+                #Status @{dot}
+                --
+                #Hint Text({hint.clone()}) WidgetryText
+                TextLayout { linebreak: LineBreak::NoWrap }
+                Node { display: hint_display, flex_shrink: 0.0, margin: UiRect::left(Val::Auto) }
+                Pickable::IGNORE
+            ]
+            --
+            #Error @line(error) Node { display: error_display } Pickable::IGNORE
+        ]
+    };
+    #[cfg(feature = "brp")]
+    let header = {
+        let address = address(id, "expand");
+        bsn! { @{header} template(move |_| Ok(address.clone())) }
+    };
+    header
+}
+
+fn toggle_header(
+    event: On<PointerClick>,
+    headers: Query<&CardHeader>,
+    cards: Query<(Entity, &ServerCard)>,
+    mut commands: Commands,
+) {
+    if event.button != PointerButton::Primary {
         return;
     }
-    let (expanded, tabs) = world
-        .get::<Details>(card)
-        .map_or((true, None), |details| (!details.expanded, details.tabs));
-    let tabs = match tabs {
-        Some(tabs) => tabs,
-        None => {
-            let tabs = spawn_scene(world, tabs_scene(&server))
-                .unwrap_or_else(|error| panic!("Cannot build MCP capability tabs: {error}"));
-            world.entity_mut(tabs).insert(ChildOf(card));
-            tabs
-        }
-    };
-    world.entity_mut(card).insert(Details {
-        expanded,
-        tabs: Some(tabs),
-    });
-    sync_visibility(world, card, true, expanded, Some(tabs));
+    let id = headers
+        .get(event.entity)
+        .unwrap_or_else(|error| panic!("Missing MCP header: {error}"))
+        .0;
+    if let Some((card, _)) = cards
+        .iter()
+        .find(|(_, card)| card.0.id == id && connected(&card.0.connection))
+    {
+        commands.queue(move |world: &mut World| {
+            let Some(server) = world.get::<ServerCard>(card) else {
+                return;
+            };
+            if connected(&server.0.connection) {
+                let open = expanded(world, card);
+                set_expanded(world, card, !open);
+            }
+        });
+    }
+}
+
+fn expanded(world: &World, card: Entity) -> bool {
+    WidgetryCollapsible::expanded(world, card)
+        .unwrap_or_else(|error| panic!("Cannot read MCP card expansion: {error}"))
+}
+
+fn set_expanded(world: &mut World, card: Entity, expanded: bool) {
+    WidgetryCollapsible::set_expanded_in_world(world, card, expanded)
+        .unwrap_or_else(|error| panic!("Cannot change MCP card expansion: {error}"));
 }
 
 pub(super) fn refresh(world: &mut World, card: Entity, before: &McpServer, after: &McpServer) {
-    let (expanded, tabs) = world
-        .get::<Details>(card)
-        .map_or((false, None), |details| (details.expanded, details.tabs));
-    let connected = matches!(&after.connection, McpConnection::Connected { .. });
-    sync_visibility(world, card, connected, expanded, tabs);
-    if tabs.is_some() {
-        for category in Category::ALL {
-            let new = category.entries(&after.connection);
-            if category.entries(&before.connection) == new {
-                continue;
-            }
-            let directory = world
-                .query::<(Entity, &Directory)>()
-                .iter(world)
-                .find(|(_, directory)| {
-                    directory.server == after.id && directory.category == category
-                })
-                .map(|(entity, _)| entity)
-                .unwrap_or_else(|| panic!("MCP card lost a capability directory"));
-            world.entity_mut(directory).despawn_children();
-            for row in directory_rows(category, new) {
-                let row = spawn_scene(world, row).unwrap_or_else(|error| {
-                    panic!("Cannot update MCP capability directory: {error}")
-                });
-                world.entity_mut(row).insert(ChildOf(directory));
-            }
+    let parts = world
+        .query::<(&CardHeader, &HeaderParts)>()
+        .iter(world)
+        .find(|(header, _)| header.0 == after.id)
+        .map(|(_, parts)| (parts.dot, parts.hint, parts.error))
+        .unwrap_or_else(|| panic!("MCP card lost its header"));
+    let status = StatusView::new(&after.connection);
+    world.entity_mut(parts.0).insert((
+        BackgroundColor(status.color),
+        AccessibleLabel::new(status.label),
+    ));
+    for (entity, text) in [(parts.1, status.hint), (parts.2, status.error)] {
+        let display = text_display(&text);
+        world.entity_mut(entity).insert(Text(text));
+        world
+            .get_mut::<Node>(entity)
+            .unwrap_or_else(|| panic!("MCP card lost its status text layout"))
+            .display = display;
+    }
+
+    for category in Category::ALL {
+        let new = category.entries(&after.connection);
+        if category.entries(&before.connection) == new {
+            continue;
+        }
+        let directory = world
+            .query::<(Entity, &Directory)>()
+            .iter(world)
+            .find(|(_, directory)| directory.server == after.id && directory.category == category)
+            .map(|(entity, _)| entity)
+            .unwrap_or_else(|| panic!("MCP card lost a capability directory"));
+        world.entity_mut(directory).despawn_children();
+        for row in directory_rows(category, new) {
+            let row = spawn_scene(world, row)
+                .unwrap_or_else(|error| panic!("Cannot update MCP capability directory: {error}"));
+            world.entity_mut(row).insert(ChildOf(directory));
         }
     }
-}
 
-fn sync_visibility(
-    world: &mut World,
-    card: Entity,
-    connected: bool,
-    expanded: bool,
-    tabs: Option<Entity>,
-) {
-    let button = world
-        .get::<Children>(card)
-        .into_iter()
-        .flatten()
-        .copied()
-        .find(|child| world.get::<Toggle>(*child).is_some())
-        .unwrap_or_else(|| panic!("MCP card lost its expand button"));
-    set_display(world, button, connected);
-    if let Some(tabs) = tabs {
-        set_display(world, tabs, connected && expanded);
-    }
-    let id = world
-        .get::<ServerCard>(card)
-        .unwrap_or_else(|| panic!("Missing MCP server card"))
-        .0
-        .id;
-    let label = world
-        .query::<(Entity, &ToggleLabel)>()
-        .iter(world)
-        .find(|(_, label)| label.0 == id)
-        .map(|(entity, _)| entity)
-        .unwrap_or_else(|| panic!("MCP card lost its button label"));
-    let mut text = world
-        .get_mut::<Text>(label)
-        .unwrap_or_else(|| panic!("MCP button label has no text"));
-    let next = if expanded {
-        "收起能力"
-    } else {
-        "展开能力"
-    };
-    if text.0 != next {
-        text.0 = next.to_owned();
-    }
-}
-
-fn set_display(world: &mut World, entity: Entity, visible: bool) {
-    let mut node = world
-        .get_mut::<Node>(entity)
-        .unwrap_or_else(|| panic!("MCP details have no layout node"));
-    let display = if visible {
-        Display::Flex
-    } else {
-        Display::None
-    };
-    if node.display != display {
-        node.display = display;
+    let is_connected = connected(&after.connection);
+    if connected(&before.connection) != is_connected {
+        WidgetryCollapsible::set_header_disabled_in_world(world, card, !is_connected)
+            .unwrap_or_else(|error| panic!("Cannot update MCP header availability: {error}"));
+        if is_connected {
+            let restore = world
+                .get::<RestoreExpanded>(card)
+                .unwrap_or_else(|| panic!("MCP card lost its expansion preference"))
+                .0;
+            set_expanded(world, card, restore);
+        } else {
+            let restore = expanded(world, card);
+            world.entity_mut(card).insert(RestoreExpanded(restore));
+            set_expanded(world, card, false);
+        }
     }
 }
 
 fn tabs_scene(server: &McpServer) -> impl Scene + use<> {
+    #[cfg(feature = "brp")]
+    let server_id = server.id;
     let children: Vec<Box<dyn Scene>> = Category::ALL
         .into_iter()
         .map(|category| {
             let caption = category.label();
-            let header = bsn! { Text(caption) WidgetryText };
+            let header = bsn! {
+                Text(caption) WidgetryText
+                Node { border_radius: BorderRadius::all(px(TAB_RADIUS)),
+                    margin: UiRect::right(px(TAB_GAP)) }
+            };
             #[cfg(feature = "brp")]
             let header = {
                 let address = address(server.id, format!("tab/{}", category.key()));
@@ -234,9 +367,46 @@ fn tabs_scene(server: &McpServer) -> impl Scene + use<> {
         })
         .collect();
     let children = Box::new(children) as Box<dyn SceneList>;
-    bsn! {
-        @WidgetryTabs { @children: { Some(children) } }
+    let colors = tabs_colors();
+    let tabs = bsn! {
+        @WidgetryTabs { @children: { Some(children) }, @colors: colors }
         Node { width: percent(100), flex_shrink: 0.0 }
+    };
+    #[cfg(feature = "brp")]
+    let tabs = bsn! { @{tabs} template(move |_| Ok(TabsFor(server_id))) };
+    tabs
+}
+
+fn tabs_colors() -> WidgetryTabsColorOverrides {
+    let plain = |background| WidgetryTabStateColorOverrides {
+        background: Some(background),
+        border: Some(DIVIDER),
+        ..default()
+    };
+    let selected = WidgetryTabStateColorOverrides {
+        background: Some(SAGE_SELECTION),
+        border: Some(SAGE_SELECTION),
+        foreground: Some(Color::WHITE),
+    };
+    WidgetryTabsColorOverrides {
+        bar_background: Some(Color::NONE),
+        panel_background: Some(Color::NONE),
+        separator: Some(Color::NONE),
+        header: WidgetryTabColorOverrides {
+            unselected: WidgetryTabInteractionColorOverrides {
+                normal: plain(Color::NONE),
+                hovered: plain(WORKSPACE),
+                pressed: plain(WORKSPACE),
+                disabled: plain(Color::NONE),
+            },
+            selected: WidgetryTabInteractionColorOverrides {
+                normal: selected.clone(),
+                hovered: selected.clone(),
+                pressed: selected.clone(),
+                disabled: selected,
+            },
+            focus_border: Some(SAGE_SELECTION),
+        },
     }
 }
 
@@ -295,11 +465,12 @@ fn address(id: Uuid, suffix: impl std::fmt::Display) -> agentelier_ui_runtime::b
 }
 
 #[cfg(feature = "brp")]
-pub(super) fn inspect(world: &World, card: Entity) -> (bool, Option<usize>) {
-    world.get::<Details>(card).map_or((false, None), |details| {
-        let selected = details
-            .tabs
-            .and_then(|tabs| WidgetryTabs::selected_index(world, tabs).ok());
-        (details.expanded, selected)
-    })
+pub(super) fn inspect(world: &mut World, card: Entity, id: Uuid) -> (bool, Option<usize>) {
+    let tabs = world
+        .query::<(Entity, &TabsFor)>()
+        .iter(world)
+        .find(|(_, owner)| owner.0 == id)
+        .map(|(entity, _)| entity);
+    let selected = tabs.and_then(|tabs| WidgetryTabs::selected_index(world, tabs).ok());
+    (expanded(world, card), selected)
 }

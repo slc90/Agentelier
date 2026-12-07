@@ -75,7 +75,7 @@ fn card_details(
         .find(|(_, card)| card.0.id == id)
         .map(|(entity, _)| entity);
     Ok(entity.map(|entity| {
-        let (expanded, selected_tab) = details::inspect(world, entity);
+        let (expanded, selected_tab) = details::inspect(world, entity, id);
         CardDetailsView {
             expanded,
             selected_tab,

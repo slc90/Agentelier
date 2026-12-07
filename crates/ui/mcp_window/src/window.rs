@@ -1,13 +1,12 @@
 use crate::OpenMcp;
-use agentelier_bridge_connection::{McpCatalog, McpConnection, McpDirectory, McpServer};
+use agentelier_bridge_connection::{McpCatalog, McpServer};
 use agentelier_ui_agent_host::{AgentHost, AgentHostSystems};
 use agentelier_ui_runtime::window::{
     FIXED_WINDOW_CONTROLS, FinishWindowClosing, WindowClosePhase, fixed_window,
 };
-use agentelier_ui_theme::DIVIDER;
 use bevy::{
     prelude::*,
-    text::{FontWeight, LineBreak},
+    text::LineBreak,
     window::{CursorSystems, MonitorSelection, WindowCloseRequested, WindowPosition},
     winit::WINIT_WINDOWS,
 };
@@ -30,9 +29,7 @@ mod details;
 const WINDOW_SIZE: (u32, u32) = (760, 520);
 const PADDING: f32 = 20.0;
 const CARD_GAP: f32 = 16.0;
-const CARD_PADDING: f32 = 12.0;
-const TITLE_GAP: f32 = 4.0;
-const NAME_SIZE: f32 = 19.0;
+const SCROLLBAR_GAP: f32 = 8.0;
 
 #[derive(Component)]
 struct McpWindow;
@@ -46,9 +43,6 @@ struct ServerList {
 
 #[derive(Component)]
 struct ServerCard(McpServer);
-
-#[derive(Component)]
-struct ConnectionLabel;
 
 pub(super) fn install(app: &mut App) {
     app.add_observer(open_window)
@@ -123,12 +117,15 @@ fn window() -> impl Scene {
                     flex_direction: FlexDirection::Column }
                 Children [
                     Name("McpScroll")
-                    @WidgetryScrollArea { @children: bsn_list! {
-                        Name("McpServerList")
-                        template(|_| Ok(ServerList::default()))
-                        Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column,
-                            row_gap: px(CARD_GAP), flex_shrink: 0.0 }
-                    } }
+                    @WidgetryScrollArea {
+                        @content: bsn! { Node { padding: UiRect::right(px(SCROLLBAR_GAP)) } },
+                        @children: bsn_list! {
+                            Name("McpServerList")
+                            template(|_| Ok(ServerList::default()))
+                            Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column,
+                                row_gap: px(CARD_GAP), flex_shrink: 0.0 }
+                        }
+                    }
                     Node { flex_grow: 1.0, min_height: px(0) }
                 ]
             }
@@ -179,6 +176,7 @@ fn refresh(world: &mut World) {
         } else {
             let entity = spawn_scene(world, card(server.clone()))
                 .unwrap_or_else(|error| panic!("Cannot create MCP card: {error}"));
+            details::style_chevron(world, entity);
             world.entity_mut(entity).insert(ChildOf(list));
             cards.insert(server.id, entity);
         }
@@ -205,26 +203,12 @@ fn refresh(world: &mut World) {
 }
 
 fn card(server: McpServer) -> impl Scene {
-    let name = server.name.clone();
-    let status = connection_label(&server);
-    let toggle = details::toggle(
-        server.id,
-        matches!(server.connection, McpConnection::Connected { .. }),
-    );
+    let card = details::collapsible(&server);
     #[cfg(feature = "brp")]
     let address = brp::card_address(server.id);
     let card = bsn! {
+        @{card}
         template(move |_| Ok(ServerCard(server.clone())))
-        Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column,
-            row_gap: px(TITLE_GAP), flex_shrink: 0.0,
-            padding: UiRect::all(px(CARD_PADDING)), border: UiRect::all(px(1)),
-            border_radius: BorderRadius::all(px(6)) }
-        template(|_| Ok(BorderColor::all(DIVIDER)))
-        Children [
-            @line(name) TextFont { font_size: NAME_SIZE, weight: FontWeight::SEMIBOLD }--
-            @line(status) template(|_| Ok(ConnectionLabel))--
-            @{toggle}
-        ]
     };
     #[cfg(feature = "brp")]
     let card = bsn! { @{card} template(move |_| Ok(address.clone())) };
@@ -239,32 +223,8 @@ fn update_card(world: &mut World, entity: Entity, server: &McpServer) {
         return;
     }
     let old_server = previous.0.clone();
-    let status = connection_label(server);
-    let label = world
-        .get::<Children>(entity)
-        .into_iter()
-        .flatten()
-        .copied()
-        .find(|child| world.get::<ConnectionLabel>(*child).is_some())
-        .unwrap_or_else(|| panic!("MCP card lost its connection label"));
-    world.entity_mut(label).insert(Text(status));
     details::refresh(world, entity, &old_server, server);
     world.entity_mut(entity).insert(ServerCard(server.clone()));
-}
-
-fn connection_label(server: &McpServer) -> String {
-    match &server.connection {
-        McpConnection::Disabled => "已停用".to_owned(),
-        McpConnection::Connecting => "已启用 · 连接中".to_owned(),
-        McpConnection::Failed { reason } => format!("已启用 · 连接失败：{reason}"),
-        McpConnection::Connected { tools, .. } => {
-            let count = match tools {
-                McpDirectory::Ready { entries } => entries.len(),
-                _ => 0,
-            };
-            format!("已启用 · 已连接 · {count} 个工具")
-        }
-    }
 }
 
 fn line(text: String) -> impl Scene {

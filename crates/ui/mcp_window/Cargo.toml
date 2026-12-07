@@ -18,6 +18,7 @@ agentelier_ui_theme = { path = "../theme" }
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = [
   "button",
+  "collapsible",
   "scroll_area",
   "tabs",
 ] }

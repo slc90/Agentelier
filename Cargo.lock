@@ -2444,6 +2444,7 @@ source = "git+https://github.com/slc90/bevy_widgetry#e17181c71d2d97a2a1362191a81
 dependencies = [
  "bevy_widgetry_app_logging",
  "bevy_widgetry_button",
+ "bevy_widgetry_collapsible",
  "bevy_widgetry_combo_box",
  "bevy_widgetry_core",
  "bevy_widgetry_cursor",
@@ -2510,6 +2511,20 @@ dependencies = [
  "percent-encoding",
  "url",
  "winsafe",
+]
+
+[[package]]
+name = "bevy_widgetry_collapsible"
+version = "0.1.0"
+source = "git+https://github.com/slc90/bevy_widgetry#e17181c71d2d97a2a1362191a81152bef7e1d0a3"
+dependencies = [
+ "bevy",
+ "bevy_widgetry_asset",
+ "bevy_widgetry_button",
+ "bevy_widgetry_core",
+ "bevy_widgetry_diagnostics",
+ "bevy_widgetry_internal_log",
+ "bevy_widgetry_theme",
 ]
 
 [[package]]
