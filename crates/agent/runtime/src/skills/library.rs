@@ -159,7 +159,6 @@ impl SkillLibrary {
     pub(crate) fn delete(
         &self,
         name: &str,
-        confirmation: &str,
         cancel: &CancellationToken,
     ) -> Result<(), SkillChangeError> {
         ensure_active(cancel)?;
@@ -168,20 +167,6 @@ impl SkillLibrary {
                 "{name} 是只读的内置 Skill"
             )));
         }
-        let confirmed = ["确认删除 ", "Confirm delete ", "confirm delete "]
-            .into_iter()
-            .any(|prefix| {
-                confirmation
-                    .trim()
-                    .strip_prefix(prefix)
-                    .is_some_and(|target| target.trim() == name)
-            });
-        if !confirmed {
-            return Err(SkillChangeError::Rejected(format!(
-                "请先在聊天中发送「确认删除 {name}」"
-            )));
-        }
-
         let guard = self.lock();
         let catalog = self
             .scan()

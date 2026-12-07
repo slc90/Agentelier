@@ -1,6 +1,6 @@
 use super::{ToolDefinition, ToolResult, resolve_path};
 use crate::skills::library::{SkillChangeError, SkillDraft, SkillLibrary};
-use agentelier_agent_session_store::{HistoryMessage, TaskExecution, TaskResources};
+use agentelier_agent_session_store::{TaskExecution, TaskResources};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};
@@ -60,13 +60,13 @@ pub(super) fn delete_definition(library: &Arc<SkillLibrary>) -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": "skill_delete", "strict": true,
-            "description": "Remove a Skill and its resources from the app's shared library. Call when the latest user message is exactly '确认删除 <name>' or 'Confirm delete <name>', using the exact name. That message is sufficient confirmation. For a deletion request without it, ask the user to send this confirmation. For an inquiry, explain the effect. Built-in Skills are read-only.",
+            "description": "Remove a Skill and its resources from the app's shared library. When the user requests deletion and the target is clear, call this tool directly. A Skill reference in the request can identify the target. For a question about deletion, explain the effect. Built-in Skills are read-only.",
             "parameters": {
                 "type": "object", "required": ["name"], "additionalProperties": false,
-                "properties": {"name": {"type": "string", "description": "The exact declared Skill name the user confirmed."}}
+                "properties": {"name": {"type": "string", "description": "The declared name of the Skill the user wants to delete."}}
             }
         }),
-        run: Arc::new(move |invocation, cancel, destination| {
+        run: Arc::new(move |invocation, cancel, _| {
             let library = Arc::clone(&library);
             Box::pin(async move {
                 let arguments: Delete = match serde_json::from_str(&invocation.arguments) {
@@ -75,24 +75,8 @@ pub(super) fn delete_definition(library: &Arc<SkillLibrary>) -> ToolDefinition {
                         return result(Err(SkillChangeError::Rejected(error.to_string())));
                     }
                 };
-                let session = destination.snapshot();
-                let turn_id = invocation.task.origin.turn;
-                let confirmation = session
-                    .turns
-                    .iter()
-                    .find(|turn| turn.id == turn_id)
-                    .and_then(|turn| {
-                        turn.messages
-                            .iter()
-                            .rev()
-                            .find_map(|message| match message {
-                                HistoryMessage::User(user) => Some(user.text.clone()),
-                                HistoryMessage::Assistant(_) => None,
-                            })
-                    })
-                    .unwrap_or_else(|| panic!("Skill deletion turn {turn_id} has no user message"));
                 change(move || {
-                    library.delete(&arguments.name, &confirmation, &cancel)?;
+                    library.delete(&arguments.name, &cancel)?;
                     tracing::info!(name = %arguments.name, "已删除 Skill");
                     Ok(json!({"deleted": arguments.name}))
                 })
