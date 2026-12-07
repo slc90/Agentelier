@@ -72,6 +72,25 @@ impl Completion {
             || streamed.items.clone(),
             |items| items.iter().cloned().enumerate().collect(),
         );
+        for (&index, item) in &streamed.items {
+            if item["type"] == "function_call"
+                && !output.get(&index).is_some_and(|final_item| {
+                    [
+                        "type",
+                        "id",
+                        "call_id",
+                        "name",
+                        "arguments",
+                        "async",
+                        "namespace",
+                    ]
+                    .iter()
+                    .all(|field| final_item.get(field) == item.get(field))
+                })
+            {
+                return Err(protocol("完整模型响应中的工具调用与已收到的调用不一致"));
+            }
+        }
         let message = output.values().rev().find(|item| item["type"] == "message");
         let signal = event
             .pointer("/response/end_turn")
@@ -115,7 +134,7 @@ impl Completion {
                 ))
             })
             .collect();
-        let items = if output.is_empty() {
+        let items: Vec<_> = if output.is_empty() {
             streamed.messages().filter(|message| !message.text.is_empty()).map(|message| {
                 let mut item = json!({
                     "type": "message",
@@ -133,7 +152,9 @@ impl Completion {
         let has_final_text = messages
             .values()
             .any(|entry| !entry.message.text.is_empty());
+        let has_calls = items.iter().any(|item| item["type"] == "function_call");
         if !has_final_text
+            && !has_calls
             && streamed.messages().all(|message| message.text.is_empty())
             && end_turn != Some(false)
         {

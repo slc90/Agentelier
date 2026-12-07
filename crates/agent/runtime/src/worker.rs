@@ -1,3 +1,4 @@
+use crate::tools::ToolRuntime;
 use agentelier_agent_account::{
     AccessCredential, AccessError, AccountHandle, AccountState, LoginError,
 };
@@ -95,6 +96,7 @@ struct Shared {
     client: CodexClient,
     logins: Mutex<HashMap<u64, LoginSignal>>,
     sessions: SessionManager,
+    tools: ToolRuntime,
     shutdown: CancellationToken,
 }
 
@@ -106,6 +108,7 @@ impl Default for Shared {
             account,
             logins: Mutex::default(),
             sessions: SessionManager::default(),
+            tools: ToolRuntime::default(),
             shutdown: CancellationToken::new(),
         }
     }
@@ -282,6 +285,7 @@ async fn run_worker(
             Some(joined) = tasks.join_next(), if !tasks.is_empty() => {
                 joined.unwrap_or_else(|reason| panic!("Agent worker task failed: {reason}"));
             }
+            () = shared.tools.reap_ready() => {}
             command = receiver.recv() => {
                 let Some(command) = command else { break };
                 dispatch(command, &shared, &deliver, &mut tasks);
@@ -299,6 +303,7 @@ async fn run_worker(
         joined
             .unwrap_or_else(|reason| panic!("Agent worker task failed during shutdown: {reason}"));
     }
+    shared.tools.drain().await;
     shared.logins().clear();
 }
 
@@ -316,9 +321,14 @@ fn dispatch(
                 let before = shared.account.account_state();
                 shared
                     .sessions
-                    .run(&shared.client, &store, target, &shared.shutdown, |event| {
-                        deliver(WorkerEvent::Chat(event))
-                    })
+                    .run(
+                        &shared.client,
+                        &store,
+                        target,
+                        &shared.shutdown,
+                        &shared.tools,
+                        |event| deliver(WorkerEvent::Chat(event)),
+                    )
                     .await;
                 let after = shared.account.account_state();
                 if before != after {

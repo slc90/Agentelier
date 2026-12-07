@@ -1,0 +1,115 @@
+use crate::Conversation;
+use agentelier_agent_session_store::{
+    ExecutionId, Reply, ResponseResult, Session, SessionStore, TaskId, TaskOrigin, ToolCompletion,
+    ToolTask, TurnId,
+};
+use serde_json::Value;
+use std::{collections::HashSet, io, sync::Arc};
+use tokio::sync::oneshot;
+use tokio_util::sync::CancellationToken;
+
+pub struct ToolInvocation {
+    pub task: ToolTask,
+    pub arguments: String,
+}
+
+#[derive(Clone)]
+pub struct ToolDestination {
+    pub(crate) conversation: Arc<Conversation>,
+    pub(crate) store: Arc<SessionStore>,
+}
+
+impl ToolDestination {
+    pub fn start(&self, origin: &TaskOrigin) -> io::Result<()> {
+        self.conversation.start_tool_execution(&self.store, origin)
+    }
+
+    pub fn finish(&self, completion: ToolCompletion) -> io::Result<()> {
+        self.conversation
+            .receive_tool_completion(&self.store, completion)
+    }
+}
+
+pub trait ToolDispatcher {
+    fn declarations(&self, model: &str) -> Vec<Value>;
+
+    fn dispatch(
+        &self,
+        invocation: ToolInvocation,
+        destination: ToolDestination,
+        cancel: CancellationToken,
+    ) -> oneshot::Receiver<Result<(), String>>;
+}
+
+pub(crate) fn admit(
+    session: &Session,
+    turn: TurnId,
+    reply: &Reply,
+    declarations: &[Value],
+) -> Result<Vec<ToolInvocation>, String> {
+    let ResponseResult::Completed(items) = &reply.result else {
+        return Ok(Vec::new());
+    };
+    let mut seen = HashSet::new();
+    items
+        .iter()
+        .filter(|item| item["type"] == "function_call")
+        .map(|item| {
+            let field = |key: &str| {
+                item[key]
+                    .as_str()
+                    .filter(|text| !text.is_empty())
+                    .ok_or_else(|| format!("工具调用缺少有效的 {key}"))
+            };
+            let call_id = field("call_id")?;
+            let name = field("name")?;
+            let arguments = field("arguments")?;
+            if item["status"]
+                .as_str()
+                .is_some_and(|status| status != "completed")
+                || item["namespace"]
+                    .as_str()
+                    .is_some_and(|namespace| namespace != "functions")
+            {
+                return Err(format!("工具调用 {call_id} 的状态或命名空间无效"));
+            }
+            let declaration = declarations
+                .iter()
+                .find(|tool| tool["type"] == "function" && tool["name"] == name)
+                .ok_or_else(|| format!("模型调用了本次请求未声明的工具 {name}"))?;
+            let asynchronous = match item.get("async") {
+                None => false,
+                Some(value) => value
+                    .as_bool()
+                    .ok_or_else(|| format!("工具 {name} 的 async 标记无效"))?,
+            };
+            if asynchronous && declaration["async"] != true {
+                return Err(format!("同步工具 {name} 返回了异步调用"));
+            }
+            if !seen.insert(call_id)
+                || session
+                    .tool_tasks()
+                    .values()
+                    .any(|task| task.origin.call_id == call_id)
+            {
+                return Err(format!("重复的工具调用 {call_id}"));
+            }
+            let mut task = ToolTask::register(
+                TaskOrigin {
+                    session: session.id,
+                    turn,
+                    task: TaskId::new_v4(),
+                    execution: ExecutionId::new_v4(),
+                    call_id: call_id.to_owned(),
+                },
+                session.directory.clone(),
+            );
+            task.name = name.to_owned();
+            task.asynchronous = asynchronous;
+            Ok(ToolInvocation {
+                task,
+                arguments: arguments.to_owned(),
+            })
+        })
+        .collect()
+}

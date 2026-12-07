@@ -12,6 +12,7 @@ agentelier_agent_codex_client = { path = "../codex_client" }
 agentelier_agent_context = { path = "../context" }
 agentelier_agent_models = { path = "../models" }
 agentelier_agent_session_store = { path = "../session_store" }
+serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true

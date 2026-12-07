@@ -30,6 +30,8 @@ pub(super) enum Entry {
     ResponseRecorded {
         turn: TurnId,
         reply: Reply,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        tasks: Vec<ToolTask>,
     },
     ToolTaskRegistered {
         task: ToolTask,
@@ -106,6 +108,9 @@ impl Entry {
                     .last()
                     .is_some_and(|last| last.id == *turn && last.status == ReplyStatus::Pending)
                 {
+                    if let Self::ResponseRecorded { reply, tasks, .. } = self {
+                        session.check_response_tools(*turn, reply, tasks)?;
+                    }
                     Ok(true)
                 } else {
                     Err(invalid(format!("找不到活动轮次 {turn}")))
@@ -186,10 +191,13 @@ impl Entry {
                     .push(HistoryMessage::User(message));
                 session.updated_at = updated_at;
             }
-            Self::ResponseRecorded { reply, .. } => {
+            Self::ResponseRecorded { reply, tasks, .. } => {
                 last_turn(session)
                     .messages
                     .push(HistoryMessage::Assistant(reply));
+                for task in tasks {
+                    session.apply_tool_registration(task);
+                }
             }
             Self::ToolTaskRegistered { task } => session.apply_tool_registration(task),
             Self::ToolExecutionStarted { origin } => session.update_tool_task(&origin, |task| {

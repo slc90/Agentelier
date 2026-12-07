@@ -1,8 +1,9 @@
+use crate::{ToolDestination, ToolDispatcher, tools};
 use agentelier_agent_codex_client::{CodexClient, ReplyOutput, RequestInput};
 use agentelier_agent_context::{
-    CHAT_DEVELOPER_MESSAGE, CHAT_TOOLS, ContextUsage, EffectiveContext, rebuild_history,
+    CHAT_DEVELOPER_MESSAGE, ContextUsage, EffectiveContext, rebuild_history,
 };
-use agentelier_agent_models::{AssistantMessage, ModelCapacity};
+use agentelier_agent_models::{AssistantMessage, AssistantPhase, ModelCapacity};
 use agentelier_agent_session_store::{
     self as sessions, MessageId, Reply, ReplyStatus, RequestDelivery, ResponseResult,
     SendRestriction, Session, SessionId, SessionStore, TaskId, TaskOrigin, ToolCompletion,
@@ -11,7 +12,7 @@ use agentelier_agent_session_store::{
 use std::{
     collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
     io,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, Weak},
 };
 use tokio_util::sync::CancellationToken;
 
@@ -257,13 +258,31 @@ impl Conversation {
 }
 
 #[derive(Default)]
-pub struct SessionManager(Mutex<HashMap<SessionId, SessionRuntime>>);
+pub struct SessionManager {
+    sessions: Mutex<HashMap<SessionId, SessionRuntime>>,
+    conversations: Mutex<HashMap<SessionId, Weak<Conversation>>>,
+}
 
 impl SessionManager {
     fn sessions(&self) -> MutexGuard<'_, HashMap<SessionId, SessionRuntime>> {
-        self.0
+        self.sessions
             .lock()
             .unwrap_or_else(|_| panic!("Session manager lock was poisoned"))
+    }
+
+    fn conversation(&self, store: &SessionStore, target: SessionTarget) -> Arc<Conversation> {
+        let mut conversations = self
+            .conversations
+            .lock()
+            .unwrap_or_else(|_| panic!("Conversation registry lock was poisoned"));
+        conversations.retain(|_, owner| owner.strong_count() != 0);
+        let id = target.id();
+        if let Some(owner) = conversations.get(&id).and_then(Weak::upgrade) {
+            return owner;
+        }
+        let owner = Arc::new(Conversation::open(store, target));
+        conversations.insert(id, Arc::downgrade(&owner));
+        owner
     }
 
     pub fn enqueue(
@@ -427,9 +446,10 @@ impl SessionManager {
     pub async fn run(
         &self,
         client: &CodexClient,
-        store: &SessionStore,
+        store: &Arc<SessionStore>,
         target: SessionTarget,
         shutdown: &CancellationToken,
+        tools: &impl ToolDispatcher,
         deliver: impl Fn(ChatEvent),
     ) {
         let id = target.id();
@@ -440,10 +460,11 @@ impl SessionManager {
                 .unwrap_or_else(|| panic!("Queued session {id} has no runtime"));
             (runtime.operation_id, runtime.stop.clone())
         };
-        let conversation = Conversation::open(store, target);
+        let conversation = self.conversation(store, target);
         let session = conversation.snapshot();
         let mut first = session.turns.iter().all(|turn| turn.first_user().is_none());
         let capacity = client.model_capacity(&session.selection.model);
+        let declarations = tools.declarations(&session.selection.model);
         tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
         let mut context = EffectiveContext::load(store, &session);
         let mut visible_outputs = session.tool_outputs().len();
@@ -510,7 +531,7 @@ impl SessionManager {
                         self.sessions().remove(&id);
                         return;
                     }
-                    result = client.compact(&session.selection, request_input(&context)) => result,
+                    result = client.compact(&session.selection, request_input(&context, &declarations)) => result,
                 };
                 let summary = match result {
                     Ok(summary) => summary,
@@ -632,7 +653,7 @@ impl SessionManager {
                     tracing::debug!(operation_id, session = %id, turn = session.turns.len(), directory = ?session.directory,
                         model = selected.model, effort = selected.effort, fast = selected.fast, input_items = context.items().len(),
                         "发送会话模型请求");
-                    client.reply(selected, request_input(&context), &mut output, |output| {
+                    client.reply(selected, request_input(&context, &declarations), &mut output, |output| {
                         deliver(ChatEvent::Progress {
                             session: id, response,
                             assistant: output.text(),
@@ -643,7 +664,7 @@ impl SessionManager {
             };
             let text = output.text();
             let messages = output.messages().cloned().collect();
-            let (reply, status, end_turn) = match completion {
+            let (mut reply, mut status, end_turn) = match completion {
                 Some(Ok(completion)) => (
                     Reply::new(
                         response,
@@ -670,9 +691,10 @@ impl SessionManager {
                     let items = output
                         .into_items()
                         .filter(|item| {
-                            item["status"]
-                                .as_str()
-                                .is_none_or(|status| status == "completed")
+                            item["type"] != "function_call"
+                                && item["status"]
+                                    .as_str()
+                                    .is_none_or(|status| status == "completed")
                         })
                         .collect();
                     (
@@ -682,10 +704,34 @@ impl SessionManager {
                     )
                 }
             };
+            let calls = match tools::admit(&session, turn, &reply, &declarations) {
+                Ok(calls) => calls,
+                Err(reason) => {
+                    reply = Reply::new(
+                        response,
+                        reply.text.clone(),
+                        reply.messages().into_owned(),
+                        ResponseResult::Failed(reason.clone()),
+                        None,
+                    );
+                    status = ReplyStatus::Failed(reason);
+                    Vec::new()
+                }
+            };
+            let model_continues = !end_turn.unwrap_or_else(|| {
+                calls.is_empty()
+                    || reply.messages().iter().any(|message| {
+                        message.phase == Some(AssistantPhase::FinalAnswer)
+                            && !message.text.is_empty()
+                    })
+            });
             let usage = reply.usage();
             tracing::debug!(session = %id, %turn, %response, ?end_turn, ?usage, "模型请求已结束");
             session = conversation
-                .commit(|session| store.record_response(session, turn, reply))
+                .commit(|session| {
+                    let tasks = calls.iter().map(|call| call.task.clone()).collect();
+                    store.record_response_with_tools(session, turn, reply, tasks);
+                })
                 .1;
             let output_delivery = conversation.finish_request(
                 store,
@@ -710,8 +756,36 @@ impl SessionManager {
                     ReplyStatus::Failed(format!("工具结果交付失败：{reason}")),
                 );
             }
+            let mut synchronous = Vec::new();
+            for call in calls {
+                let asynchronous = call.task.asynchronous;
+                let cancel = if asynchronous {
+                    shutdown.child_token()
+                } else {
+                    stop.child_token()
+                };
+                let result = tools.dispatch(
+                    call,
+                    ToolDestination {
+                        conversation: Arc::clone(&conversation),
+                        store: Arc::clone(store),
+                    },
+                    cancel,
+                );
+                if !asynchronous {
+                    synchronous.push(result);
+                }
+            }
+            for result in synchronous {
+                if let Err(reason) = result
+                    .await
+                    .unwrap_or_else(|_| panic!("Tool execution dropped its result"))
+                {
+                    status = ReplyStatus::Failed(reason);
+                }
+            }
             tokio::task::yield_now().await;
-            if let Some(ending) = self.boundary(&active, status, end_turn == Some(false)) {
+            if let Some(ending) = self.boundary(&active, status, model_continues) {
                 break ending;
             }
         };
@@ -750,10 +824,13 @@ impl ActiveTurn<'_> {
     }
 }
 
-fn request_input(context: &EffectiveContext) -> RequestInput<'_> {
+fn request_input<'a>(
+    context: &'a EffectiveContext,
+    declarations: &'a [serde_json::Value],
+) -> RequestInput<'a> {
     RequestInput {
         developer_message: CHAT_DEVELOPER_MESSAGE,
-        tools: CHAT_TOOLS,
+        tools: declarations,
         items: context.items(),
     }
 }

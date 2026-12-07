@@ -75,6 +75,10 @@ pub struct ToolTask {
     pub delivery: RequestDelivery,
     #[serde(default)]
     pub started: bool,
+    #[serde(default)]
+    pub asynchronous: bool,
+    #[serde(default)]
+    pub name: String,
     #[serde(skip)]
     pub(super) last_delivery_request: Option<MessageId>,
     #[serde(default)]
@@ -96,6 +100,8 @@ impl ToolTask {
             output_id: None,
             delivery: RequestDelivery::Pending,
             started: false,
+            asynchronous: false,
+            name: String::new(),
             last_delivery_request: None,
             result: None,
             conflict: None,
@@ -153,6 +159,40 @@ impl ToolOutput {
 }
 
 impl Session {
+    pub(super) fn check_response_tools(
+        &self,
+        turn: TurnId,
+        reply: &super::Reply,
+        tasks: &[ToolTask],
+    ) -> io::Result<()> {
+        use std::collections::HashSet;
+        let mut call_ids = HashSet::new();
+        let mut task_ids = HashSet::new();
+        let mut executions = HashSet::new();
+        for task in tasks {
+            let origin = &task.origin;
+            let existing = self.tool_tasks.values().any(|item| {
+                item.origin.call_id == origin.call_id || item.origin.execution == origin.execution
+            });
+            if origin.session != self.id
+                || origin.turn != turn
+                || existing
+                || self.tool_tasks.contains_key(&origin.task)
+                || !call_ids.insert(&origin.call_id)
+                || !task_ids.insert(origin.task)
+                || !executions.insert(origin.execution)
+                || !matches!(reply.result, super::ResponseResult::Completed(_))
+                || !reply.context_items().iter().any(|item| {
+                    item["type"] == "function_call"
+                        && item["call_id"].as_str() == Some(&origin.call_id)
+                })
+            {
+                return Err(invalid(origin, "模型响应的工具调用登记无效"));
+            }
+        }
+        Ok(())
+    }
+
     pub fn tool_tasks(&self) -> &BTreeMap<TaskId, ToolTask> {
         &self.tool_tasks
     }

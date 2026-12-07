@@ -503,8 +503,18 @@ impl SessionStore {
     }
 
     pub fn record_response(&self, session: &mut Session, turn: TurnId, reply: Reply) {
+        self.record_response_with_tools(session, turn, reply, Vec::new());
+    }
+
+    pub fn record_response_with_tools(
+        &self,
+        session: &mut Session,
+        turn: TurnId,
+        reply: Reply,
+        tasks: Vec<ToolTask>,
+    ) {
         let _guard = self.lock();
-        self.append_execution(session, Entry::ResponseRecorded { turn, reply });
+        self.append_execution(session, Entry::ResponseRecorded { turn, reply, tasks });
     }
 
     pub fn end_turn(&self, session: &mut Session, turn: TurnId, status: ReplyStatus) {
