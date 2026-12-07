@@ -183,6 +183,7 @@ dependencies = [
  "agentelier_agent_account",
  "agentelier_agent_codex_client",
  "agentelier_agent_models",
+ "agentelier_agent_records",
  "agentelier_agent_session_store",
  "agentelier_agent_turns",
  "image",
@@ -195,6 +196,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "url",
  "uuid",
  "win32job",
  "windows",
@@ -8247,6 +8249,7 @@ dependencies = [
  "idna",
  "percent-encoding",
  "serde",
+ "serde_derive",
 ]
 
 [[package]]

@@ -1,5 +1,6 @@
 use crate::{
     SelectedSkill, SkillCatalog, SkillReferenceError,
+    mcp::McpServers,
     skills::{library::SkillLibrary, references},
     tools::ToolRuntime,
 };
@@ -133,7 +134,7 @@ impl Shared {
             account,
             logins: Mutex::default(),
             sessions: SessionManager::default(),
-            tools: ToolRuntime::new(&skills),
+            tools: ToolRuntime::new(&skills, &Arc::new(McpServers::new(gpt_space))),
             skills,
             shutdown: CancellationToken::new(),
         }

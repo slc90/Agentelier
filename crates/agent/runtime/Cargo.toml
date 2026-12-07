@@ -16,6 +16,7 @@ agentelier_agent_codex_client = { path = "../codex_client" }
 agentelier_agent_account = { path = "../account" }
 agentelier_agent_session_store = { path = "../session_store" }
 agentelier_agent_models = { path = "../models" }
+agentelier_agent_records = { path = "../records" }
 image.workspace = true
 process-wrap.workspace = true
 pulldown-cmark.workspace = true
@@ -26,6 +27,7 @@ serde.workspace = true
 tokio = { workspace = true, features = ["process"] }
 tokio-util.workspace = true
 tracing.workspace = true
+url = { workspace = true, features = ["serde"] }
 uuid.workspace = true
 windows = { workspace = true, features = ["Win32_System_Threading"] }
 win32job.workspace = true

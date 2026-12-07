@@ -1,4 +1,4 @@
-use crate::skills::library::SkillLibrary;
+use crate::{mcp::McpServers, skills::library::SkillLibrary};
 use agentelier_agent_session_store::{
     SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment, ToolCompletion,
 };
@@ -19,6 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 mod clock;
 mod control;
+mod mcp;
 mod patch;
 mod process;
 mod skills;
@@ -158,25 +159,27 @@ pub(crate) struct ToolRuntime {
 }
 
 impl ToolRuntime {
-    pub(crate) fn new(skills: &Arc<SkillLibrary>) -> Self {
+    pub(crate) fn new(skills: &Arc<SkillLibrary>, servers: &Arc<McpServers>) -> Self {
         let completed = Arc::new(Notify::new());
         let processes = Arc::new(process::Processes::new(Arc::clone(&completed)));
         let active = Arc::new(ActiveTools::default());
+        let mut definitions = vec![
+            process::exec_definition(&processes),
+            process::stdin_definition(&processes),
+            patch::definition(),
+            view_image::definition(),
+            clock::current_definition(),
+            clock::sleep_definition(),
+            control::list_definition(&processes),
+            control::wait_definition(),
+            control::cancel_definition(&active, &processes),
+            skills::import_definition(skills),
+            skills::delete_definition(skills),
+            skills::create_definition(skills),
+        ];
+        definitions.extend(mcp::definitions(servers));
         Self {
-            definitions: vec![
-                process::exec_definition(&processes),
-                process::stdin_definition(&processes),
-                patch::definition(),
-                view_image::definition(),
-                clock::current_definition(),
-                clock::sleep_definition(),
-                control::list_definition(&processes),
-                control::wait_definition(),
-                control::cancel_definition(&active, &processes),
-                skills::import_definition(skills),
-                skills::delete_definition(skills),
-                skills::create_definition(skills),
-            ],
+            definitions,
             processes,
             jobs: Mutex::default(),
             completed,
