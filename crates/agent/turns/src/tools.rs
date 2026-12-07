@@ -20,6 +20,10 @@ pub struct ToolDestination {
 }
 
 impl ToolDestination {
+    pub fn queue(&self, origin: &TaskOrigin) -> io::Result<()> {
+        self.conversation.queue_tool_execution(&self.store, origin)
+    }
+
     pub fn start(&self, origin: &TaskOrigin) -> io::Result<()> {
         self.conversation.start_tool_execution(&self.store, origin)
     }

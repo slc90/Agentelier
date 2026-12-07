@@ -371,6 +371,20 @@ impl SessionStore {
         )
     }
 
+    pub fn queue_tool_execution(
+        &self,
+        session: &mut Session,
+        origin: &TaskOrigin,
+    ) -> io::Result<()> {
+        let _guard = self.lock();
+        self.commit_entry(
+            session,
+            Entry::ToolExecutionQueued {
+                origin: origin.clone(),
+            },
+        )
+    }
+
     pub fn save_tool_completion(
         &self,
         session: &mut Session,

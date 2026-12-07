@@ -1,15 +1,16 @@
 use agentelier_agent_session_store::{
-    TaskExecution, TaskResources, ToolAttachment, ToolCompletion,
+    SessionId, TaskExecution, TaskResources, ToolAttachment, ToolCompletion,
 };
 use agentelier_agent_turns::{ToolDestination, ToolDispatcher, ToolInvocation};
 use serde_json::Value;
 use std::{
+    collections::HashMap,
     future::Future,
     pin::Pin,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, Weak},
 };
 use tokio::{
-    sync::{Notify, oneshot},
+    sync::{Notify, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock, oneshot},
     task::JoinSet,
 };
 use tokio_util::sync::CancellationToken;
@@ -28,14 +29,71 @@ struct ToolResult {
     attachments: Vec<ToolAttachment>,
 }
 
+enum Admission {
+    Independent,
+    Control,
+    Shared(Arc<RwLock<()>>),
+    Exclusive(Arc<RwLock<()>>),
+}
+
+enum Permit {
+    Independent,
+    Shared { _guard: OwnedRwLockReadGuard<()> },
+    Exclusive { _guard: OwnedRwLockWriteGuard<()> },
+}
+
+impl Admission {
+    async fn wait(self) -> Permit {
+        match self {
+            Self::Independent | Self::Control => Permit::Independent,
+            Self::Shared(lock) => Permit::Shared {
+                _guard: lock.read_owned().await,
+            },
+            Self::Exclusive(lock) => Permit::Exclusive {
+                _guard: lock.write_owned().await,
+            },
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ToolRuntime {
     definitions: Vec<ToolDefinition>,
     jobs: Mutex<JoinSet<()>>,
     completed: Arc<Notify>,
+    permits: Mutex<HashMap<SessionId, Weak<RwLock<()>>>>,
 }
 
 impl ToolRuntime {
+    fn admission(&self, session: SessionId, name: &str) -> Admission {
+        match name {
+            "exec_command" | "write_stdin" | "clock.curr_time" | "clock.sleep" => {
+                Admission::Independent
+            }
+            "list_async_tasks" | "wait_for_tasks" | "cancel_async_tasks" => Admission::Control,
+            _ => {
+                let mut permits = self
+                    .permits
+                    .lock()
+                    .unwrap_or_else(|_| panic!("Tool permit registry lock was poisoned"));
+                permits.retain(|_, lock| lock.strong_count() != 0);
+                let lock = match permits.get(&session).and_then(Weak::upgrade) {
+                    Some(lock) => lock,
+                    None => {
+                        let lock = Arc::new(RwLock::new(()));
+                        permits.insert(session, Arc::downgrade(&lock));
+                        lock
+                    }
+                };
+                if name == "view_image" {
+                    Admission::Shared(lock)
+                } else {
+                    Admission::Exclusive(lock)
+                }
+            }
+        }
+    }
+
     fn jobs(&self) -> MutexGuard<'_, JoinSet<()>> {
         self.jobs
             .lock()
@@ -87,20 +145,29 @@ impl ToolDispatcher for ToolRuntime {
             .find(|definition| definition.declaration["name"] == *name)
             .unwrap_or_else(|| panic!("Admitted tool {name} has no executor"));
         let origin = invocation.task.origin.clone();
+        let admission = self.admission(origin.session, name);
         let run = definition.run;
         let completed = Arc::clone(&self.completed);
         let (reply, receiver) = oneshot::channel();
         self.jobs().spawn_local(async move {
             let _notify = JobCompleted(completed);
             let result = async {
-                let output = if cancel.is_cancelled() {
+                if matches!(admission, Admission::Shared(_) | Admission::Exclusive(_)) {
+                    destination.queue(&origin).map_err(|error| format!("无法保存工具排队记录：{error}"))?;
+                }
+                let permit = tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => None,
+                    permit = admission.wait() => Some(permit),
+                };
+                let output = if let Some(_permit) = permit {
+                    destination.start(&origin).map_err(|error| format!("无法保存工具启动记录：{error}"))?;
+                    run(invocation, cancel).await
+                } else {
                     ToolResult {
                         execution: TaskExecution::Cancelled, resources: TaskResources::None,
                         text: "工具已在启动前取消。".to_owned(), attachments: Vec::new(),
                     }
-                } else {
-                    destination.start(&origin).map_err(|error| format!("无法保存工具启动记录：{error}"))?;
-                    run(invocation, cancel).await
                 };
                 tracing::debug!(session = %origin.session, task_id = %origin.task, ?output.execution, "工具任务已结束");
                 destination.finish(ToolCompletion {

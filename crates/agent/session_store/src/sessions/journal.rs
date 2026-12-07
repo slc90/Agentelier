@@ -39,6 +39,9 @@ pub(super) enum Entry {
     ToolExecutionStarted {
         origin: TaskOrigin,
     },
+    ToolExecutionQueued {
+        origin: TaskOrigin,
+    },
     ToolResultSaved {
         origin: TaskOrigin,
         result: Arc<ToolResult>,
@@ -128,6 +131,15 @@ impl Entry {
                 Ok(true)
             }
             Self::ToolTaskRegistered { task } => session.check_tool_registration(task),
+            Self::ToolExecutionQueued { origin } => {
+                if session.find_task(origin)?.execution != TaskExecution::Registered {
+                    return Err(invalid(format!(
+                        "工具任务 {} 无法进入许可队列",
+                        origin.task
+                    )));
+                }
+                Ok(true)
+            }
             Self::ToolExecutionStarted { origin } => {
                 let task = session.find_task(origin)?;
                 if task.started || task.result.is_some() {
@@ -200,6 +212,9 @@ impl Entry {
                 }
             }
             Self::ToolTaskRegistered { task } => session.apply_tool_registration(task),
+            Self::ToolExecutionQueued { origin } => session.update_tool_task(&origin, |task| {
+                task.execution = TaskExecution::WaitingForPermit;
+            }),
             Self::ToolExecutionStarted { origin } => session.update_tool_task(&origin, |task| {
                 task.started = true;
                 task.execution = TaskExecution::Running;

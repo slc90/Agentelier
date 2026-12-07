@@ -169,6 +169,15 @@ impl Conversation {
             .0
     }
 
+    pub(crate) fn queue_tool_execution(
+        &self,
+        store: &SessionStore,
+        origin: &TaskOrigin,
+    ) -> io::Result<()> {
+        self.commit(|session| store.queue_tool_execution(session, origin))
+            .0
+    }
+
     pub fn receive_tool_completion(
         &self,
         store: &SessionStore,
