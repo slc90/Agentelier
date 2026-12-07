@@ -18,8 +18,14 @@ pub(super) struct SourceMessage {
 pub(super) enum EntryKey {
     User(SessionId, MessageId),
     Assistant(SessionId, SourceMessage),
-    Notice(SessionId, TurnId),
+    Notice(SessionId, TurnId, NoticeStyle),
     Compaction(CompactionTarget),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum NoticeStyle {
+    Status,
+    Assistant,
 }
 
 #[derive(Clone, Component, PartialEq, Eq)]
@@ -73,10 +79,12 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
             .filter(|message| matches!(message, HistoryMessage::User(_)))
             .count();
     for turn in &session.turns {
+        let mut reply_start = entries.len();
         for entry in &turn.messages {
             match entry {
                 HistoryMessage::User(user) => {
                     entries.push(Entry::user(session.id, Some(turn.id), user));
+                    reply_start = entries.len();
                     later_users -= 1;
                 }
                 HistoryMessage::Assistant(reply) => {
@@ -137,8 +145,17 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
             _ => None,
         };
         if let Some(text) = notice {
+            let style = if turn.status == ReplyStatus::Stopped
+                && !entries[reply_start..]
+                    .iter()
+                    .any(|entry| entry.line.is_some())
+            {
+                NoticeStyle::Assistant
+            } else {
+                NoticeStyle::Status
+            };
             entries.push(Entry::simple(
-                EntryKey::Notice(session.id, turn.id),
+                EntryKey::Notice(session.id, turn.id, style),
                 Some(turn.id),
                 text,
             ));

@@ -1,7 +1,7 @@
 use crate::assistant::{self, ReplyMotion};
 use crate::body::ReplyBody;
-use crate::projection::{EntryKey, LiveReply, ReplyLine, project};
-use agentelier_bridge_connection::{MessageId, SessionId};
+use crate::projection::{EntryKey, LiveReply, NoticeStyle, ReplyLine, project};
+use agentelier_bridge_connection::{MessageId, SessionId, TurnId};
 use agentelier_ui_assistant_animation::AssistantAssets;
 use agentelier_ui_avatar::DefaultUserAvatar;
 use agentelier_ui_chat_activity::ChatActivity;
@@ -29,15 +29,19 @@ impl EntryKey {
     fn speaker(self) -> Option<Speaker> {
         match self {
             Self::User(..) => Some(Speaker::User),
-            Self::Assistant(..) => Some(Speaker::Assistant),
+            Self::Assistant(..) | Self::Notice(_, _, NoticeStyle::Assistant) => {
+                Some(Speaker::Assistant)
+            }
             _ => None,
         }
     }
 
     pub(super) fn body_index(self) -> usize {
         match self {
-            Self::User(..) | Self::Assistant(..) => MESSAGE_BODY,
-            Self::Notice(..) | Self::Compaction(..) => 0,
+            Self::User(..) | Self::Assistant(..) | Self::Notice(_, _, NoticeStyle::Assistant) => {
+                MESSAGE_BODY
+            }
+            Self::Notice(_, _, NoticeStyle::Status) | Self::Compaction(..) => 0,
         }
     }
 }
@@ -230,7 +234,14 @@ pub(super) fn render(
                                 &user_avatar,
                                 top_margin,
                             )),
-                        (EntryKey::Notice(..), None) => {
+                        (EntryKey::Notice(session, turn, NoticeStyle::Assistant), None) => commands
+                            .spawn_scene_with_error_handler(assistant_notice(
+                                &entry.text,
+                                assets.avatar(),
+                                top_margin,
+                                notice_address(session, turn),
+                            )),
+                        (EntryKey::Notice(_, _, NoticeStyle::Status), None) => {
                             commands.spawn_scene_with_error_handler(notice_bubble(&entry.text))
                         }
                         _ => unreachable!("Unexpected transcript motion target"),
@@ -245,9 +256,7 @@ pub(super) fn render(
                             EntryKey::Assistant(session, source) => {
                                 assistant_address(session, source)
                             }
-                            EntryKey::Notice(session, turn) => {
-                                format!("session/{session}/turn/{turn}/notice")
-                            }
+                            EntryKey::Notice(session, turn, _) => notice_address(session, turn),
                             EntryKey::Compaction(target) => {
                                 format!("session/{}/compaction/{}", target.session, target.id)
                             }
@@ -300,7 +309,7 @@ fn reply_bubble(
     bsn! {
         @message_row(Speaker::Assistant, top_margin)
         Children [
-            @assistant::avatar(avatar, MESSAGE_AVATAR_SIZE) @reply_avatar_address(address)--
+            @assistant::avatar(avatar, MESSAGE_AVATAR_SIZE) @assistant_avatar_address(address)--
             @body--
             @assistant::motion(stage, MotionTarget::Reply(target))
         ]
@@ -317,7 +326,7 @@ fn assistant_address(session: SessionId, source: crate::projection::SourceMessag
     }
 }
 
-fn reply_avatar_address(_address: String) -> impl Scene {
+fn assistant_avatar_address(_address: String) -> impl Scene {
     #[cfg(feature = "brp")]
     return bsn! {
         template(move |_| Ok(agentelier_ui_runtime::brp::BrpEntity::new(
@@ -394,12 +403,43 @@ pub(super) fn message_ink() -> impl Scene {
     bsn! { @WidgetryText { @colors: colors } }
 }
 
-fn notice_bubble(message: &str) -> impl Scene {
+fn notice_address(session: SessionId, turn: TurnId) -> String {
+    format!("session/{session}/turn/{turn}/notice")
+}
+
+fn assistant_notice(
+    message: &str,
+    avatar: Handle<Image>,
+    top_margin: Val,
+    address: String,
+) -> impl Scene + use<> {
+    bsn! {
+        @message_row(Speaker::Assistant, top_margin)
+        Children [
+            @assistant::avatar(avatar, MESSAGE_AVATAR_SIZE) @assistant_avatar_address(address)--
+            @notice_text(message) @notice_surface(percent(100))
+        ]
+    }
+}
+
+fn notice_bubble(message: &str) -> impl Scene + use<> {
+    bsn! {
+        @notice_surface(percent(85))
+        Children [ @notice_text(message) ]
+    }
+}
+
+fn notice_text(message: &str) -> impl Scene + use<> {
     let message = message.to_owned();
     bsn! {
-        Node { max_width: percent(85), align_self: AlignSelf::Start, padding: UiRect::axes(px(12),px(8)), border_radius: BorderRadius::all(px(8)) }
+        Text({message.clone()}) WidgetryText TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
+    }
+}
+
+fn notice_surface(max_width: Val) -> impl Scene {
+    bsn! {
+        Node { max_width, align_self: AlignSelf::Start, padding: UiRect::axes(px(12), px(8)), border_radius: BorderRadius::all(px(8)) }
         BackgroundColor(Color::srgb_u8(43, 43, 43))
-        Children [ Text({message.clone()}) WidgetryText TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter } ]
     }
 }
 
