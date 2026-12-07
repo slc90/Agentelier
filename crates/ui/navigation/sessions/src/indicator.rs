@@ -9,9 +9,17 @@ struct UnreadMarker(SessionId);
 #[derive(Clone, Copy, Component)]
 struct ActivityBubble(SessionId);
 
-#[cfg_attr(not(feature = "brp"), allow(dead_code))]
-#[derive(Clone, Copy, Component)]
-struct FailureMarker(SessionId);
+#[derive(Clone, Default, SceneComponent)]
+#[scene(SessionFailureIndicatorProps)]
+struct SessionFailureIndicator {
+    #[cfg_attr(not(feature = "brp"), allow(dead_code))]
+    session: SessionId,
+}
+
+#[derive(Default)]
+struct SessionFailureIndicatorProps {
+    visible: bool,
+}
 
 #[derive(Clone, Copy, Component)]
 struct ActivityDot {
@@ -20,7 +28,7 @@ struct ActivityDot {
 }
 
 const BUBBLE: Color = Color::srgb_u8(69, 95, 105);
-const FAILURE: Color = Color::srgb_u8(183, 66, 68);
+const FAILURE: Color = Color::srgb_u8(238, 103, 108);
 const DOT_SPACING_SECONDS: f32 = 0.20;
 const DOT_CYCLE_SECONDS: f32 = 3.0 * DOT_SPACING_SECONDS;
 
@@ -28,24 +36,32 @@ pub(super) fn session(id: SessionId, failed: bool) -> impl SceneList {
     bsn_list! {
         @agentelier_ui_navigation_sidebar::unread_dot() template(move |_| Ok(UnreadMarker(id)))--
         @activity_bubble(id)--
-        @failure_marker(id, failed)
+        @SessionFailureIndicator { @visible: failed, session: id }
     }
 }
 
-fn failure_marker(id: SessionId, failed: bool) -> impl Scene {
-    bsn! {
-        template(move |_| Ok(FailureMarker(id))) Pickable::IGNORE
-        template(|_| Ok(AccessibleLabel::new("会话回复失败")))
-        Node {
-            display: {if failed { Display::Flex } else { Display::None }},
-            width: px(14), height: px(14), flex_shrink: 0.0,
-            align_items: AlignItems::Center, justify_content: JustifyContent::Center,
-            border_radius: BorderRadius::MAX
+impl SessionFailureIndicator {
+    fn scene(props: SessionFailureIndicatorProps) -> impl Scene {
+        bsn! {
+            Pickable::IGNORE
+            template(|_| Ok(AccessibleLabel::new("会话回复失败")))
+            Node {
+                display: {if props.visible { Display::Flex } else { Display::None }},
+                width: px(14), height: px(14), flex_shrink: 0.0,
+                border: UiRect::all(px(1)), border_radius: BorderRadius::MAX,
+                flex_direction: FlexDirection::Column, row_gap: px(1.25),
+                align_items: AlignItems::Center, justify_content: JustifyContent::Center
+            }
+            BorderColor::all(FAILURE)
+            Children [
+                Pickable::IGNORE
+                Node { width: px(2), height: px(4.5), border_radius: BorderRadius::MAX }
+                BackgroundColor(FAILURE)--
+                Pickable::IGNORE
+                Node { width: px(2), height: px(2), border_radius: BorderRadius::MAX }
+                BackgroundColor(FAILURE)
+            ]
         }
-        BackgroundColor(FAILURE)
-        Children [
-            Pickable::IGNORE Text::new("!") TextFont { font_size: px(11) } TextColor(Color::WHITE)
-        ]
     }
 }
 
@@ -113,15 +129,15 @@ pub(super) fn install(app: &mut App) {
             },
         );
         app.add_observer(
-            |event: On<Insert<FailureMarker>>,
-             markers: Query<&FailureMarker>,
+            |event: On<Insert<SessionFailureIndicator>>,
+             indicators: Query<&SessionFailureIndicator>,
              mut commands: Commands| {
-                let marker = markers
+                let indicator = indicators
                     .get(event.entity)
-                    .unwrap_or_else(|reason| panic!("Missing session failure marker: {reason}"));
+                    .unwrap_or_else(|reason| panic!("Missing session failure indicator: {reason}"));
                 commands.entity(event.entity).insert(BrpEntity::new(
                     "chat",
-                    format!("session/{}/failure", marker.0),
+                    format!("session/{}/failure", indicator.session),
                 ));
             },
         );
