@@ -476,6 +476,7 @@ impl SessionManager {
         let declarations = tools.declarations(&session.selection.model);
         tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
         let mut context = EffectiveContext::load(store, &session);
+        context.set_tools(&declarations);
         let mut visible_outputs = session.tool_outputs().len();
         let (turn, _) = conversation.commit(|session| store.start_turn(session));
         let active = ActiveTurn {
@@ -504,6 +505,7 @@ impl SessionManager {
             }
             if visible_outputs != session.tool_outputs().len() {
                 context = EffectiveContext::load(store, &session);
+                context.set_tools(&declarations);
                 visible_outputs = session.tool_outputs().len();
             }
             if stop.is_cancelled() {
@@ -565,7 +567,8 @@ impl SessionManager {
                         break self.end(&active, ReplyStatus::Failed(reason));
                     }
                 };
-                let replacement = rebuild_history(&context, summary, &session);
+                let mut replacement = rebuild_history(&context, summary, &session);
+                replacement.set_tools(&declarations);
                 let after = replacement.measure([]).current;
                 let restriction =
                     (after >= capacity.auto_compact).then_some(SendRestriction::ContextAtCapacity);
@@ -587,6 +590,7 @@ impl SessionManager {
                     visible_outputs = session.tool_outputs().len();
                     EffectiveContext::load(store, &session)
                 };
+                context.set_tools(&declarations);
                 self.update_usage(id, after);
                 tracing::info!(session = %id, %turn, %compaction, before_tokens = before,
                     after_tokens = after, ?restriction, "会话上下文压缩完成");

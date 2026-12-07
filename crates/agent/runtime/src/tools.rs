@@ -15,11 +15,14 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod process;
+
 type ToolFuture = Pin<Box<dyn Future<Output = ToolResult>>>;
+type Handler = dyn Fn(ToolInvocation, CancellationToken) -> ToolFuture + Send + Sync;
 
 struct ToolDefinition {
     declaration: Value,
-    run: fn(ToolInvocation, CancellationToken) -> ToolFuture,
+    run: Arc<Handler>,
 }
 
 struct ToolResult {
@@ -56,12 +59,25 @@ impl Admission {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct ToolRuntime {
     definitions: Vec<ToolDefinition>,
+    processes: Arc<process::Processes>,
     jobs: Mutex<JoinSet<()>>,
     completed: Arc<Notify>,
     permits: Mutex<HashMap<SessionId, Weak<RwLock<()>>>>,
+}
+
+impl Default for ToolRuntime {
+    fn default() -> Self {
+        let processes = Arc::new(process::Processes::default());
+        Self {
+            definitions: vec![process::exec_definition(&processes)],
+            processes,
+            jobs: Mutex::default(),
+            completed: Arc::default(),
+            permits: Mutex::default(),
+        }
+    }
 }
 
 impl ToolRuntime {
@@ -113,6 +129,7 @@ impl ToolRuntime {
         while let Some(result) = jobs.join_next().await {
             result.unwrap_or_else(|error| panic!("Tool execution failed during shutdown: {error}"));
         }
+        self.processes.drain().await;
     }
 }
 
@@ -146,7 +163,7 @@ impl ToolDispatcher for ToolRuntime {
             .unwrap_or_else(|| panic!("Admitted tool {name} has no executor"));
         let origin = invocation.task.origin.clone();
         let admission = self.admission(origin.session, name);
-        let run = definition.run;
+        let run = Arc::clone(&definition.run);
         let completed = Arc::clone(&self.completed);
         let (reply, receiver) = oneshot::channel();
         self.jobs().spawn_local(async move {
