@@ -72,6 +72,7 @@ pub enum SubmitError {
     Closed,
     DuplicateOperation,
     SessionRestricted(SendRestriction),
+    SessionStopping,
 }
 
 impl fmt::Display for SubmitError {
@@ -80,6 +81,7 @@ impl fmt::Display for SubmitError {
             Self::Closed => "Agent 后台已开始关闭",
             Self::DuplicateOperation => "Agent 已接收相同编号的操作",
             Self::SessionRestricted(reason) => reason.message(),
+            Self::SessionStopping => "会话正在停止后台工作。",
         })
     }
 }
@@ -191,6 +193,11 @@ impl Worker {
         if self.shared.shutdown.is_cancelled() {
             return Err(SubmitError::Closed);
         }
+        let id = target.id();
+        let foreground = self.shared.sessions.context_state(id).0 != ContextPhase::Idle;
+        if !self.shared.tools.allow_new_turn(id, foreground) {
+            return Err(SubmitError::SessionStopping);
+        }
         self.shared
             .sessions
             .enqueue(&store, target, operation_id, user, |target| {
@@ -208,7 +215,9 @@ impl Worker {
     }
 
     pub fn stop_reply(&self, id: SessionId) -> bool {
-        self.shared.sessions.stop(id)
+        let _submissions = self.shared.logins();
+        let stopped_turn = self.shared.sessions.stop(id);
+        self.shared.tools.stop_session(id, stopped_turn)
     }
 
     pub fn session_context(

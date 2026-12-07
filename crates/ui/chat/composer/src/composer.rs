@@ -1,6 +1,5 @@
 use crate::directory;
 use agentelier_ui_agent_host::{AgentHost, ModelDirectory};
-use agentelier_ui_chat_activity::ChatActivity;
 use agentelier_ui_chat_session::{Chat, ReadingPosition, ReadingView, Records, submit};
 use bevy::{
     input::{
@@ -40,7 +39,6 @@ fn capture_shortcuts(
     editors: Query<&EditableText>,
     mut send: MessageWriter<Send>,
     chat: Res<Chat>,
-    requests: Res<ChatActivity>,
     host: Res<AgentHost>,
 ) {
     let (Ok(window), Ok(field)) = (primary.single(), fields.single()) else {
@@ -73,7 +71,7 @@ fn capture_shortcuts(
                 && !event.repeat
                 && editor.editor().raw_selection().text_range().is_empty()
             {
-                stop(&chat, &requests, &host);
+                stop(&chat, &host);
             }
             continue;
         }
@@ -103,9 +101,9 @@ fn dispatch_send(mut send: MessageReader<Send>, mut commands: Commands) {
     }
 }
 
-pub(super) fn stop(chat: &Chat, requests: &ChatActivity, host: &AgentHost) -> bool {
+pub(super) fn stop(chat: &Chat, host: &AgentHost) -> bool {
     chat.session()
-        .is_some_and(|session| requests.contains(session.id) && host.stop_reply(session.id))
+        .is_some_and(|session| host.stop_reply(session.id))
 }
 
 pub(crate) fn composer_entity(world: &mut World) -> Option<Entity> {

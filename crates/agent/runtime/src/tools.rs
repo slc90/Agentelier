@@ -4,7 +4,7 @@ use agentelier_agent_session_store::{
 use agentelier_agent_turns::{ToolDestination, ToolDispatcher, ToolInvocation};
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     future::Future,
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard, Weak},
@@ -133,6 +133,7 @@ pub(crate) struct ToolRuntime {
     completed: Arc<Notify>,
     permits: Mutex<HashMap<SessionId, Weak<RwLock<()>>>>,
     active: Arc<ActiveTools>,
+    stopping: Mutex<HashSet<SessionId>>,
 }
 
 impl Default for ToolRuntime {
@@ -157,11 +158,57 @@ impl Default for ToolRuntime {
             completed,
             permits: Mutex::default(),
             active,
+            stopping: Mutex::default(),
         }
     }
 }
 
 impl ToolRuntime {
+    fn stopping(&self) -> MutexGuard<'_, HashSet<SessionId>> {
+        self.stopping
+            .lock()
+            .unwrap_or_else(|_| panic!("Session stopping lock was poisoned"))
+    }
+
+    pub(crate) fn has_work(&self, id: SessionId) -> bool {
+        self.active
+            .entries()
+            .values()
+            .any(|tool| tool.origin.session == id)
+            || self.processes.has_work(id)
+    }
+
+    pub(crate) fn allow_new_turn(&self, id: SessionId, foreground_active: bool) -> bool {
+        let mut stopping = self.stopping();
+        if stopping.contains(&id) {
+            if foreground_active || self.has_work(id) {
+                return false;
+            }
+            stopping.remove(&id);
+        }
+        true
+    }
+
+    pub(crate) fn stop_session(&self, id: SessionId, stopped_turn: bool) -> bool {
+        let mut stopping = self.stopping();
+        let mut stopped_tool = false;
+        for tool in self
+            .active
+            .entries()
+            .values()
+            .filter(|tool| tool.origin.session == id)
+        {
+            stopped_tool |= !tool.cancel.is_cancelled();
+            tool.cancel.cancel();
+        }
+        let stopped_process = self.processes.stop_session(id);
+        let stopped = stopped_turn || stopped_tool || stopped_process;
+        if stopped {
+            stopping.insert(id);
+        }
+        stopped
+    }
+
     fn admission(&self, session: SessionId, name: &str) -> Admission {
         match name {
             "exec_command" | "write_stdin" | "clock.curr_time" | "clock.sleep" => {
@@ -264,7 +311,13 @@ impl ToolDispatcher for ToolRuntime {
         let origin = invocation.task.origin.clone();
         let admission = self.admission(origin.session, name);
         let run = Arc::clone(&definition.run);
-        let tracking = self.active.track(&origin, &cancel);
+        let tracking = {
+            let stopping = self.stopping();
+            if stopping.contains(&origin.session) {
+                cancel.cancel();
+            }
+            self.active.track(&origin, &cancel)
+        };
         let completed = Arc::clone(&self.completed);
         let (reply, receiver) = oneshot::channel();
         self.jobs().spawn_local(async move {

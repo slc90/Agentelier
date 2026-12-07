@@ -142,6 +142,30 @@ impl Drop for ProcessUse {
 }
 
 impl Processes {
+    pub(super) fn has_work(&self, session: SessionId) -> bool {
+        self.registry().entries.values().any(|entry| {
+            let process = &entry.process;
+            if process.origin.session != session {
+                return false;
+            }
+            let state = process.state();
+            state.exit.is_none() || state.release_error.is_some()
+        })
+    }
+
+    pub(super) fn stop_session(&self, session: SessionId) -> bool {
+        let registry = self.registry();
+        let mut stopped = false;
+        for entry in registry.entries.values() {
+            let process = &entry.process;
+            if process.origin.session == session && process.state().exit.is_none() {
+                stopped |= !process.terminate.is_cancelled();
+                process.terminate.cancel();
+            }
+        }
+        stopped
+    }
+
     pub(super) fn stop_task(&self, origin: &TaskOrigin) -> Option<Arc<Process>> {
         let process = self
             .registry()

@@ -37,7 +37,7 @@ pub(crate) fn install(app: &mut App) {
     register_method(
         app,
         "chat_stop",
-        "Stop the active reply in the open session.",
+        "Stop the foreground reply and background work in the open session.",
         stop,
     );
     register_method(
@@ -189,12 +189,7 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
     })
 }
 
-fn stop(
-    In(params): Request,
-    chat: Res<Chat>,
-    requests: Res<ChatActivity>,
-    host: Res<AgentHost>,
-) -> Result<bool, BrpError> {
+fn stop(In(params): Request, chat: Res<Chat>, host: Res<AgentHost>) -> Result<bool, BrpError> {
     params?;
-    Ok(stop_reply(&chat, &requests, &host))
+    Ok(stop_reply(&chat, &host))
 }

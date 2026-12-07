@@ -23,7 +23,7 @@ pub enum SessionTarget {
 }
 
 impl SessionTarget {
-    fn id(&self) -> SessionId {
+    pub fn id(&self) -> SessionId {
         match self {
             Self::New(session) => session.id,
             Self::Existing(id) => *id,
@@ -456,7 +456,6 @@ impl SessionManager {
     pub fn stop(&self, id: SessionId) -> bool {
         let sessions = self.sessions();
         if let Some(runtime) = sessions.get(&id)
-            && runtime.phase != ContextPhase::Compacting
             && !runtime.stop.is_cancelled()
         {
             runtime.stop.cancel();
@@ -555,6 +554,12 @@ impl SessionManager {
                             .unwrap_or_else(|error| panic!("Unable to close request {compaction}: {error}"));
                         self.sessions().remove(&id);
                         return;
+                    }
+                    () = stop.cancelled() => {
+                        if let Err(error) = conversation.finish_request(store, compaction, outputs, false) {
+                            tracing::error!(session = %id, %error, "停止压缩时工具结果交付失败");
+                        }
+                        break self.end(&active, ReplyStatus::Stopped);
                     }
                     result = client.compact(&session.selection, request_input(&context, &declarations)) => result,
                 };
