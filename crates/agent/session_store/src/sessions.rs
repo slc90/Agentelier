@@ -6,7 +6,7 @@ use agentelier_agent_records::{now, read_record, temporary_record};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::{
-    collections::hash_map::Entry as HashEntry,
+    collections::{HashSet, hash_map::Entry as HashEntry},
     fs, io,
     os::windows::fs::OpenOptionsExt,
     path::PathBuf,
@@ -316,7 +316,7 @@ impl Turn {
 
 pub struct SessionStore {
     directory: PathBuf,
-    operations: Mutex<()>,
+    operations: Mutex<HashSet<SessionId>>,
 }
 
 pub struct SessionListing {
@@ -333,8 +333,13 @@ impl SessionStore {
     }
 
     pub fn load(&self, id: SessionId) -> io::Result<Session> {
-        let _guard = self.lock();
-        self.load_unlocked(id)
+        let mut opened = self.lock();
+        let mut session = self.load_unlocked(id)?;
+        if !opened.contains(&id) {
+            self.recover_tool_calls(&mut session)?;
+            opened.insert(id);
+        }
+        Ok(session)
     }
 
     pub fn context_metadata(
@@ -352,7 +357,7 @@ impl SessionStore {
         )))
     }
 
-    fn lock(&self) -> MutexGuard<'_, ()> {
+    fn lock(&self) -> MutexGuard<'_, HashSet<SessionId>> {
         self.operations
             .lock()
             .unwrap_or_else(|_| panic!("Session store lock was poisoned"))
@@ -431,8 +436,10 @@ impl SessionStore {
     }
 
     pub fn delete(&self, id: SessionId) -> io::Result<()> {
-        let _guard = self.lock();
-        removal::delete(self, id)
+        let mut opened = self.lock();
+        removal::delete(self, id)?;
+        opened.remove(&id);
+        Ok(())
     }
 
     pub fn contains(&self, id: SessionId) -> io::Result<bool> {
@@ -441,8 +448,9 @@ impl SessionStore {
     }
 
     pub fn create_session(&self, session: &Session) {
-        let _guard = self.lock();
+        let mut opened = self.lock();
         expect_execution(session.id, "session_created", self.create_unlocked(session));
+        opened.insert(session.id);
     }
 
     pub fn initialize_project_instructions(

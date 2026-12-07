@@ -88,6 +88,8 @@ Runner 不用一份旧的完整 Session 状态覆盖 Conversation 的最新状�
 
 恢复占位必须持久化并且幂等。重复打开 Session 不会重复生成占位，也不会重跑工具。
 
+每次应用运行中，Session Store 在首次打开会话时处理待闭合的调用。新建会话直接登记为已打开。执行前独立提交开始记录。重启时，已经标记为携带结果且尚无请求终态的交付改记为未知。
+
 ## 7. 与 main 当前 Session 结构的关系
 
 main 已经保存 Reply 中的原始模型响应项，并通过 Session Store journal 持久化。原生异步协议历史和结果追加沿用 prototype 的 Conversation 统一历史与任务账本设计，与现有 Session / Turn / Reply 结构衔接，不另建独立任务数据库，也不建立面向 UI 的工具日志系统。

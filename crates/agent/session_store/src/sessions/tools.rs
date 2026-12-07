@@ -74,6 +74,10 @@ pub struct ToolTask {
     pub output_id: Option<Uuid>,
     pub delivery: RequestDelivery,
     #[serde(default)]
+    pub started: bool,
+    #[serde(skip)]
+    pub(super) last_delivery_request: Option<MessageId>,
+    #[serde(default)]
     pub result: Option<Arc<ToolResult>>,
     #[serde(default)]
     pub conflict: Option<Arc<ToolResult>>,
@@ -91,6 +95,8 @@ impl ToolTask {
             persistence: ResultPersistence::Pending,
             output_id: None,
             delivery: RequestDelivery::Pending,
+            started: false,
+            last_delivery_request: None,
             result: None,
             conflict: None,
             result_offset: 0,
@@ -311,6 +317,20 @@ impl SessionStore {
         self.commit_entry(session, Entry::ToolTaskRegistered { task })
     }
 
+    pub fn start_tool_execution(
+        &self,
+        session: &mut Session,
+        origin: &TaskOrigin,
+    ) -> io::Result<()> {
+        let _guard = self.lock();
+        self.commit_entry(
+            session,
+            Entry::ToolExecutionStarted {
+                origin: origin.clone(),
+            },
+        )
+    }
+
     pub fn save_tool_completion(
         &self,
         session: &mut Session,
@@ -436,6 +456,14 @@ impl SessionStore {
         origin: &TaskOrigin,
     ) -> io::Result<Uuid> {
         let _guard = self.lock();
+        self.append_tool_output_unlocked(session, origin)
+    }
+
+    fn append_tool_output_unlocked(
+        &self,
+        session: &mut Session,
+        origin: &TaskOrigin,
+    ) -> io::Result<Uuid> {
         let id = session
             .find_task(origin)?
             .output_id
@@ -451,6 +479,11 @@ impl SessionStore {
     }
 
     pub fn flush_tool_outputs(&self, session: &mut Session) -> io::Result<()> {
+        let _guard = self.lock();
+        self.flush_tool_outputs_unlocked(session)
+    }
+
+    fn flush_tool_outputs_unlocked(&self, session: &mut Session) -> io::Result<()> {
         let mut pending: Vec<_> = session
             .tool_tasks()
             .values()
@@ -461,7 +494,7 @@ impl SessionStore {
             .collect();
         pending.sort_unstable_by_key(|(offset, _)| *offset);
         for (_, origin) in pending {
-            self.append_tool_output(session, &origin)?;
+            self.append_tool_output_unlocked(session, &origin)?;
         }
         Ok(())
     }
@@ -485,6 +518,64 @@ impl SessionStore {
                 state,
             },
         )
+    }
+
+    pub(super) fn recover_tool_calls(&self, session: &mut Session) -> io::Result<()> {
+        let unfinished: Vec<_> = session
+            .tool_tasks()
+            .values()
+            .filter(|task| task.result.is_none() && task.output_id.is_none())
+            .map(|task| (task.origin.clone(), task.started))
+            .collect();
+        for (origin, started) in unfinished {
+            let (execution, text) = if started {
+                (
+                    TaskExecution::Unconfirmed,
+                    "应用在可靠保存工具结果前中断。执行结果未知，副作用可能已经发生。",
+                )
+            } else {
+                (
+                    TaskExecution::NotExecuted,
+                    "应用在启动工具前中断。该调用未执行。",
+                )
+            };
+            self.commit_entry(
+                session,
+                Entry::ToolResultSaved {
+                    origin,
+                    result: Arc::new(ToolResult {
+                        execution,
+                        resources: TaskResources::None,
+                        text: text.to_owned(),
+                        attachments: Vec::new(),
+                    }),
+                },
+            )?;
+        }
+        self.flush_tool_outputs_unlocked(session)?;
+        let mut interrupted = BTreeMap::<MessageId, Vec<TaskId>>::new();
+        for task in session.tool_tasks().values() {
+            if task.delivery == RequestDelivery::Included {
+                let request = task.last_delivery_request.unwrap_or_else(|| {
+                    panic!("An included tool output has no originating request")
+                });
+                interrupted
+                    .entry(request)
+                    .or_default()
+                    .push(task.origin.task);
+            }
+        }
+        for (request, outputs) in interrupted {
+            self.commit_entry(
+                session,
+                Entry::ToolDelivery {
+                    request,
+                    outputs,
+                    state: RequestDelivery::Unknown,
+                },
+            )?;
+        }
+        Ok(())
     }
 }
 

@@ -34,6 +34,9 @@ pub(super) enum Entry {
     ToolTaskRegistered {
         task: ToolTask,
     },
+    ToolExecutionStarted {
+        origin: TaskOrigin,
+    },
     ToolResultSaved {
         origin: TaskOrigin,
         result: Arc<ToolResult>,
@@ -120,6 +123,13 @@ impl Entry {
                 Ok(true)
             }
             Self::ToolTaskRegistered { task } => session.check_tool_registration(task),
+            Self::ToolExecutionStarted { origin } => {
+                let task = session.find_task(origin)?;
+                if task.started || task.result.is_some() {
+                    return Err(invalid(format!("工具任务 {} 已启动或结束", origin.task)));
+                }
+                Ok(true)
+            }
             Self::ToolResultSaved { origin, result } => session.check_result(origin, result),
             Self::ToolResultSaveFailed { origin, .. } => {
                 Ok(session.find_task(origin)?.result.is_none())
@@ -182,6 +192,10 @@ impl Entry {
                     .push(HistoryMessage::Assistant(reply));
             }
             Self::ToolTaskRegistered { task } => session.apply_tool_registration(task),
+            Self::ToolExecutionStarted { origin } => session.update_tool_task(&origin, |task| {
+                task.started = true;
+                task.execution = TaskExecution::Running;
+            }),
             Self::ToolResultSaved { origin, result } => {
                 let offset = session.log_bytes;
                 session.update_tool_task(&origin, |task| {
@@ -208,7 +222,11 @@ impl Entry {
                 })
             }
             Self::ToolOutputAppended { origin, id } => session.apply_tool_output(origin, id),
-            Self::ToolDelivery { outputs, state, .. } => {
+            Self::ToolDelivery {
+                request,
+                outputs,
+                state,
+            } => {
                 let tasks = Arc::make_mut(&mut session.tool_tasks);
                 for id in outputs {
                     let task = tasks
@@ -216,6 +234,7 @@ impl Entry {
                         .unwrap_or_else(|| panic!("Tool delivery has no task {id}"));
                     if task.delivery != RequestDelivery::Succeeded {
                         task.delivery = state;
+                        task.last_delivery_request = Some(request);
                     }
                 }
             }

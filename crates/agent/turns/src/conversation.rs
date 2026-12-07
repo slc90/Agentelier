@@ -5,8 +5,8 @@ use agentelier_agent_context::{
 use agentelier_agent_models::{AssistantMessage, ModelCapacity};
 use agentelier_agent_session_store::{
     self as sessions, MessageId, Reply, ReplyStatus, RequestDelivery, ResponseResult,
-    SendRestriction, Session, SessionId, SessionStore, TaskId, ToolCompletion, ToolTask, TurnId,
-    UserMessage,
+    SendRestriction, Session, SessionId, SessionStore, TaskId, TaskOrigin, ToolCompletion,
+    ToolTask, TurnId, UserMessage,
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
@@ -156,6 +156,15 @@ impl Conversation {
 
     pub fn record_tool_task(&self, store: &SessionStore, task: ToolTask) -> io::Result<()> {
         self.commit(|session| store.record_tool_task(session, task))
+            .0
+    }
+
+    pub fn start_tool_execution(
+        &self,
+        store: &SessionStore,
+        origin: &TaskOrigin,
+    ) -> io::Result<()> {
+        self.commit(|session| store.start_tool_execution(session, origin))
             .0
     }
 
