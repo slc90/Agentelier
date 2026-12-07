@@ -187,6 +187,7 @@ dependencies = [
  "agentelier_agent_turns",
  "image",
  "process-wrap",
+ "pulldown-cmark",
  "serde",
  "serde_json",
  "tempfile",

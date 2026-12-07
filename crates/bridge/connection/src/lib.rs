@@ -23,7 +23,8 @@ pub use agentelier_agent_runtime::worker::{
     WorkerEvent as ConnectionEvent,
 };
 pub use agentelier_agent_runtime::{
-    Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError,
+    SelectedSkill, Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError,
+    SkillReferenceError,
 };
 pub use agentelier_bridge_delivery::{DeliveryError, WakeFailed};
 

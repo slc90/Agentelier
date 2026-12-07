@@ -27,6 +27,12 @@ pub(crate) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "resolve_skill_references",
+        "Resolve explicit Skill references in message text and read their full instructions.",
+        resolve_skill_references,
+    );
+    register_method(
+        app,
         "agent_state",
         "Read the background Agent's lifecycle state.",
         agent_state,
@@ -114,6 +120,37 @@ fn skill_catalog(
             .collect(),
         lookup,
     })
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct SkillReferencesParams {
+    text: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct SelectedSkillView {
+    name: String,
+    instructions: String,
+    source: PathBuf,
+}
+
+fn resolve_skill_references(
+    In(params): Request<SkillReferencesParams>,
+    host: Res<AgentHost>,
+) -> Result<Vec<SelectedSkillView>, BrpError> {
+    let params = params?;
+    Ok(host
+        .running_connection()
+        .map_err(BrpError::internal)?
+        .resolve_skill_references(&params.text)
+        .map_err(BrpError::internal)?
+        .into_iter()
+        .map(|skill| SelectedSkillView {
+            name: skill.name,
+            instructions: skill.instructions,
+            source: skill.source,
+        })
+        .collect())
 }
 
 fn agent_state(In(params): Request, host: Res<AgentHost>) -> Result<&'static str, BrpError> {

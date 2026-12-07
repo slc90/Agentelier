@@ -5,4 +5,5 @@ mod skills;
 mod tools;
 pub mod worker;
 
+pub use skills::references::{SelectedSkill, SkillReferenceError};
 pub use skills::{Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError};

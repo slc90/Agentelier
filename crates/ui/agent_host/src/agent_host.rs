@@ -112,13 +112,13 @@ impl AgentHost {
     }
 
     pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {
-        if !matches!(self.lifecycle, Lifecycle::Running) {
-            return Err(io::Error::new(
-                io::ErrorKind::NotConnected,
-                "Agent 后台当前不可用",
-            ));
-        }
-        self.connection().skill_catalog()
+        self.running_connection()?.skill_catalog()
+    }
+
+    pub(crate) fn running_connection(&self) -> io::Result<&Connection> {
+        matches!(self.lifecycle, Lifecycle::Running)
+            .then(|| self.connection())
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Agent 后台当前不可用"))
     }
 
     pub fn login(&self, directory: ConfirmedLoginDirectory) -> Result<u64, SubmitError> {

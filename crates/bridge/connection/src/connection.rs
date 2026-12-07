@@ -1,6 +1,7 @@
 use crate::{
-    ChatEvent, ConnectionEvent, ContextStatus, DeliveryError, MessageId, SessionId, SessionStore,
-    SessionTarget, SkillCatalog, SubmitError, UserMessage, WakeFailed,
+    ChatEvent, ConnectionEvent, ContextStatus, DeliveryError, MessageId, SelectedSkill, SessionId,
+    SessionStore, SessionTarget, SkillCatalog, SkillReferenceError, SubmitError, UserMessage,
+    WakeFailed,
 };
 use agentelier_agent_runtime::worker::{Worker, WorkerCommand};
 use agentelier_bridge_delivery::ResultQueue;
@@ -58,6 +59,13 @@ impl Connection {
 
     pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {
         self.worker().skill_catalog()
+    }
+
+    pub fn resolve_skill_references(
+        &self,
+        text: &str,
+    ) -> Result<Vec<SelectedSkill>, SkillReferenceError> {
+        self.worker().resolve_skill_references(text)
     }
 
     pub fn restore(&self, directory: Option<PathBuf>) -> Result<(), SubmitError> {

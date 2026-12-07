@@ -1,4 +1,6 @@
-use crate::{SkillCatalog, tools::ToolRuntime};
+use crate::{
+    SelectedSkill, SkillCatalog, SkillReferenceError, skills::references, tools::ToolRuntime,
+};
 use agentelier_agent_account::{
     AccessCredential, AccessError, AccountHandle, AccountState, LoginError,
 };
@@ -174,6 +176,13 @@ impl Worker {
                 format!("无法读取共享 Skills 目录 {}：{error}", directory.display()),
             )
         })
+    }
+
+    pub fn resolve_skill_references(
+        &self,
+        text: &str,
+    ) -> Result<Vec<SelectedSkill>, SkillReferenceError> {
+        references::resolve(text, || self.skill_catalog())
     }
 
     pub fn submit(&self, command: WorkerCommand) -> Result<(), SubmitError> {
