@@ -1,0 +1,23 @@
+[package]
+name = "agentelier_ui_skills_window"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[features]
+brp = ["agentelier_ui_runtime/brp"]
+
+[dependencies]
+agentelier_bridge_connection = { path = "../../bridge/connection" }
+agentelier_ui_agent_host = { path = "../agent_host" }
+agentelier_ui_runtime = { path = "../runtime" }
+agentelier_ui_theme = { path = "../theme" }
+bevy.workspace = true
+bevy_widgetry = { workspace = true, features = ["scroll_area"] }
+tracing.workspace = true
+
+[lints]
+workspace = true

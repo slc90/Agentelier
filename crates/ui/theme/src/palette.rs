@@ -48,11 +48,11 @@ const DANGER: Color = Color::srgb_u8(0x93, 0x42, 0x4A);
 const DANGER_HOVER: Color = Color::srgb_u8(0xA0, 0x47, 0x50);
 const DANGER_PRESSED: Color = Color::srgb_u8(0x77, 0x35, 0x3C);
 const DANGER_TEXT: Color = gray(0xFA);
-const DELETE_TEXT: Color = Color::srgb_u8(0xFF, 0x87, 0x91);
+const DANGER_ACCENT_TEXT: Color = Color::srgb_u8(0xFF, 0x87, 0x91);
 
-pub fn delete_text_colors() -> WidgetryTextColorOverrides {
+pub fn danger_text_colors() -> WidgetryTextColorOverrides {
     let state = WidgetryTextStateColorOverrides {
-        foreground: Some(DELETE_TEXT),
+        foreground: Some(DANGER_ACCENT_TEXT),
     };
     WidgetryTextColorOverrides {
         normal: state.clone(),
@@ -61,7 +61,10 @@ pub fn delete_text_colors() -> WidgetryTextColorOverrides {
 }
 
 pub fn destructive_button_colors() -> WidgetryButtonColorOverrides {
-    button_color_overrides(secondary_button_colors(DELETE_TEXT, DELETE_TEXT))
+    button_color_overrides(secondary_button_colors(
+        DANGER_ACCENT_TEXT,
+        DANGER_ACCENT_TEXT,
+    ))
 }
 
 const fn gray(value: u8) -> Color {

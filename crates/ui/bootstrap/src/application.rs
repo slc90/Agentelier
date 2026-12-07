@@ -13,6 +13,7 @@ use agentelier_ui_runtime::brp::{
 use agentelier_ui_runtime::diagnostics;
 use agentelier_ui_settings::{OpenSettings, SettingsPlugin};
 use agentelier_ui_shell::{ShellPlugin, main_window};
+use agentelier_ui_skills_window::{OpenSkills, SkillsWindowPlugin};
 use bevy::log::LogPlugin;
 use bevy::ui_widgets::Activate;
 use bevy::window::{ExitCondition, PrimaryWindow};
@@ -28,6 +29,7 @@ use tracing::debug;
 
 const LOGIN_AVATAR_SIZE: u32 = 24;
 const SETTINGS_GEAR_SIZE: u32 = 20;
+const SKILLS_ICON_SIZE: u32 = 20;
 const TITLE_GAP: f32 = 8.0;
 
 pub fn run() -> std::process::ExitCode {
@@ -136,7 +138,14 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             BrpRuntimePlugin::with_ports(main_port, render_port),
             BrpRegistrationPlugin,
         ));
-        track_named_entities(&mut app, "main", &[("SettingsEntry", "settings.entry")]);
+        track_named_entities(
+            &mut app,
+            "main",
+            &[
+                ("SettingsEntry", "settings.entry"),
+                ("SkillsEntry", "skills.entry"),
+            ],
+        );
         track_named_entities(&mut app, "chat", &[("NewChat", "new")]);
     }
     app.add_plugins(agentelier_ui_system_tray::SystemTrayPlugin::new(
@@ -156,6 +165,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             AvatarPlugin::new(&data_root, assets::user_avatar()),
             ModelControlsPlugin::new(assets::fast_icon(false), assets::fast_icon(true)),
             SettingsPlugin,
+            SkillsWindowPlugin,
             agentelier_ui_archive_window::ArchiveWindowPlugin,
             agentelier_ui_navigation_naming::NamingPlugin,
             agentelier_ui_navigation_delete_confirmation::DeleteConfirmationPlugin,
@@ -193,7 +203,8 @@ fn setup(
         background,
         Box::new(bsn_list! {
             @login_entry(circle_button(bsn_list! { @title_avatar(assets::user_avatar(), LOGIN_AVATAR_SIZE) }))--
-            @settings_entry()
+            @settings_entry()--
+            @skills_entry()
         }),
         Box::new(crate::workspace::chat_sidebar(
             assets::add_icon(),
@@ -230,6 +241,18 @@ fn settings_entry() -> impl Scene {
         Node { margin: UiRect::right(px(TITLE_GAP)) }
         on(|_: On<Activate>, mut commands: Commands| {
             commands.trigger(OpenSettings);
+        })
+    }
+}
+
+fn skills_entry() -> impl Scene {
+    bsn! {
+        Name("SkillsEntry")
+        @circle_icon_button(assets::skill_icon(), SKILLS_ICON_SIZE)
+        template(|_| Ok(AccessibleLabel::new("Skills")))
+        Node { margin: UiRect::right(px(TITLE_GAP)) }
+        on(|_: On<Activate>, mut commands: Commands| {
+            commands.trigger(OpenSkills);
         })
     }
 }

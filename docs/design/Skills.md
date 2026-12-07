@@ -26,9 +26,9 @@ Agent 使用启动时传入的 `gpt_space` 路径，`Connection::skill_catalog` 
 
 ## 在窗口里查看 Skill
 
-顶部导航在设置图标旁提供 Skills 入口，图标资源为 `crates/ui/assets/src/assets/navigation/skill.svg`。点击后打开独立的 Skills 窗口，重复打开时只保留一个窗口。窗口沿用应用的深色主题，只读展示 `data/gpt_space/skills/` 中的条目。
+顶部导航在设置图标右侧提供 Skills 入口，图标资源为 `crates/ui/assets/src/assets/navigation/skill.svg`。点击后打开独立的非模态窗口，重复打开时请求聚焦已有窗口。窗口沿用应用的深色主题，只读展示 `data/gpt_space/skills/` 中的条目。每次新建窗口时经 `AgentHost` 查询目录，查询失败时在窗口内显示原因。
 
-每行名称在上，用途在下。用途自然换行，行高随内容增长，列表整体滚动。可以沿用归档窗口使用的 `WidgetryScrollArea` 承载逐项渲染的行，这样完整描述和诊断文字都能占用各自所需的高度。
+每行名称在上，用途在下。`WidgetryScrollArea` 承载完整列表，文字按可用宽度换行，行高随内容增长。
 
 若某项存在扫描问题，对应行标红，原因直接写在该行名称下方。比如 `release-notes` 缺少用途说明，该行显示「`SKILL.md` 缺少用途说明（`description`）」。元数据无法读取时，使用目录名识别该行。其他条目照常显示。目录为空时显示「暂无 Skill」。
 

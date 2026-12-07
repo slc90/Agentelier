@@ -1,7 +1,7 @@
 use crate::groups::ACTION_HOVER;
 use agentelier_bridge_connection::{ProjectId, SessionId};
 use agentelier_ui_shell::flat_button::label;
-use agentelier_ui_theme::delete_text_colors;
+use agentelier_ui_theme::danger_text_colors;
 use bevy::{
     input_focus::{
         FocusCause, InputFocus, IsFocused, IsFocusedHelper,
@@ -125,7 +125,7 @@ fn popup_menu(target: Target, nav: NavAction) -> impl Scene {
 
 fn item(control: Control, title: &'static str) -> impl Scene {
     let text_colors = if matches!(control, Control::Delete(_)) {
-        delete_text_colors()
+        danger_text_colors()
     } else {
         Default::default()
     };

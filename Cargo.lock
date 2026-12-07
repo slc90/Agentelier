@@ -372,6 +372,7 @@ dependencies = [
  "agentelier_ui_runtime",
  "agentelier_ui_settings",
  "agentelier_ui_shell",
+ "agentelier_ui_skills_window",
  "agentelier_ui_sprite_animation",
  "agentelier_ui_system_tray",
  "agentelier_ui_theme",
@@ -634,6 +635,19 @@ dependencies = [
  "agentelier_ui_theme",
  "bevy",
  "bevy_widgetry",
+]
+
+[[package]]
+name = "agentelier_ui_skills_window"
+version = "0.1.0"
+dependencies = [
+ "agentelier_bridge_connection",
+ "agentelier_ui_agent_host",
+ "agentelier_ui_runtime",
+ "agentelier_ui_theme",
+ "bevy",
+ "bevy_widgetry",
+ "tracing",
 ]
 
 [[package]]
