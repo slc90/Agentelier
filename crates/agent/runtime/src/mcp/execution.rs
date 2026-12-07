@@ -1,16 +1,18 @@
 use super::{
     McpServers, ServerConfig,
-    connection::{Attempt, ConnectionState, Discovery},
+    connection::{Attempt, Capabilities, ConnectionState, Discovery},
+    find_server,
 };
 use agentelier_agent_turns::McpToolTarget;
 use rmcp::{
     Peer, RoleClient,
-    model::{CallToolRequestParams, CallToolResult, JsonObject},
+    model::{CallToolRequestParams, CallToolResult, JsonObject, ReadResourceRequestParams},
     service::ServiceError,
 };
 use serde_json::{Value, json};
 use std::{collections::HashMap, future::Future, time::Duration};
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 const TOOL_NAME_SUFFIX_LIMIT: usize = 10;
@@ -158,6 +160,81 @@ impl McpServers {
     }
 }
 
+impl McpServers {
+    pub(crate) fn list_resources(&self, server: &str) -> Result<Value, RequestError> {
+        let registry = self.registry();
+        let configs = registry
+            .configs
+            .as_ref()
+            .map_err(|error| RequestError::Failed(error.clone()))?;
+        let config = &configs[find_server(configs, server).map_err(RequestError::Failed)?];
+        let (_, catalog) = connected(config, registry.connections.attempts.get(&config.id))?;
+        let resources = discovered(&catalog.resources, "资源")?;
+        let resources: Vec<_> = resources
+            .iter()
+            .map(|resource| {
+                json!({
+                    "name": resource.name, "uri": resource.uri, "description": resource.description,
+                })
+            })
+            .collect();
+        Ok(json!({"server_id": config.id, "server": config.name, "resources": resources}))
+    }
+
+    pub(crate) async fn read_resource(
+        &self,
+        server_id: Uuid,
+        uri: String,
+        cancel: &CancellationToken,
+    ) -> Result<Value, RequestError> {
+        let (name, peer) = self.lookup_capability(server_id, |catalog| {
+            let resources = discovered(&catalog.resources, "资源")?;
+            if !resources.iter().any(|resource| resource.uri == uri) {
+                return Err(RequestError::Failed(format!("资源目录没有 URI {uri}。")));
+            }
+            Ok(())
+        })?;
+        let parameters = ReadResourceRequestParams::new(uri.clone());
+        let result = peer
+            .request(peer.peer.read_resource(parameters), cancel)
+            .await?;
+        Ok(json!({"server_id": server_id, "server": name, "uri": uri, "result": result}))
+    }
+
+    fn lookup_capability(
+        &self,
+        server_id: Uuid,
+        validate: impl FnOnce(&Capabilities) -> Result<(), RequestError>,
+    ) -> Result<(String, ActivePeer), RequestError> {
+        let registry = self.registry();
+        let configs = registry
+            .configs
+            .as_ref()
+            .map_err(|error| RequestError::Failed(error.clone()))?;
+        let config = configs
+            .iter()
+            .find(|config| config.id == server_id)
+            .ok_or_else(|| RequestError::Failed(format!("MCP 服务器 {server_id} 已删除。")))?;
+        let (attempt, catalog) = connected(config, registry.connections.attempts.get(&server_id))?;
+        validate(catalog)?;
+        Ok((
+            config.name.clone(),
+            ActivePeer {
+                peer: catalog.peer.clone(),
+                cancel: attempt.cancel.clone(),
+            },
+        ))
+    }
+}
+
+fn discovered<'a, T>(catalog: &'a Discovery<T>, name: &str) -> Result<&'a [T], RequestError> {
+    match catalog {
+        Discovery::Loading => Err(RequestError::Failed(format!("MCP {name}目录仍在发现中。"))),
+        Discovery::Failed(reason) => Err(RequestError::Failed(reason.clone())),
+        Discovery::Ready(items) => Ok(items),
+    }
+}
+
 fn connected<'a>(
     config: &ServerConfig,
     attempt: Option<&'a Attempt>,
@@ -168,6 +245,13 @@ fn connected<'a>(
         && !catalog.peer.is_transport_closed()
     {
         return Ok((attempt, catalog));
+    }
+    if let Some(Attempt {
+        state: ConnectionState::Failed(reason),
+        ..
+    }) = attempt
+    {
+        return Err(RequestError::Failed(reason.clone()));
     }
     Err(RequestError::Failed(format!(
         "MCP 服务器 {} 的目标连接当前不可用。",

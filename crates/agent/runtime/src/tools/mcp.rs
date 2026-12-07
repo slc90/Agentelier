@@ -6,6 +6,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,7 +21,14 @@ struct Target {
     server: String,
 }
 
-pub(super) fn definitions(servers: &Arc<McpServers>) -> [ToolDefinition; 5] {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadResource {
+    server_id: Uuid,
+    uri: String,
+}
+
+pub(super) fn definitions(servers: &Arc<McpServers>) -> [ToolDefinition; 7] {
     let target = json!({
         "type": "object", "additionalProperties": false, "required": ["server"],
         "properties": {"server": {"type": "string", "description": "Exact configured server name or stable ID."}}
@@ -72,8 +80,29 @@ pub(super) fn definitions(servers: &Arc<McpServers>) -> [ToolDefinition; 5] {
             servers,
             "mcp_disable",
             "Disconnect a configured MCP server when the user requests disabling it, keeping its configuration. Ask which server if the target is ambiguous.",
-            target,
+            target.clone(),
             TargetOperation::Disable,
+        ),
+        request_definition(
+            servers,
+            "mcp_list_resources",
+            "List the discovered MCP resources on a configured server. The list gives URI and description, and its stable server ID is required for reading.",
+            target.clone(),
+            async |servers, args: Target, _| servers.list_resources(&args.server),
+        ),
+        request_definition(
+            servers,
+            "mcp_read_resource",
+            "Read the content of a discovered MCP resource when needed for the current task. Use mcp_list_resources to identify the server ID and exact URI.",
+            json!({
+                "type": "object", "additionalProperties": false, "required": ["server_id", "uri"],
+                "properties": {"server_id": {"type": "string"}, "uri": {"type": "string"}}
+            }),
+            async |servers, args: ReadResource, cancel| {
+                servers
+                    .read_resource(args.server_id, args.uri, &cancel)
+                    .await
+            },
         ),
     ]
 }
@@ -166,6 +195,35 @@ fn target_definition(
                     text: value.1.to_string(),
                     resources: TaskResources::None,
                     attachments: Vec::new(),
+                }
+            })
+        }),
+    }
+}
+
+fn request_definition<T: DeserializeOwned + 'static>(
+    servers: &Arc<McpServers>,
+    name: &str,
+    description: &str,
+    parameters: Value,
+    execute: impl AsyncFn(Arc<McpServers>, T, CancellationToken) -> Result<Value, RequestError>
+    + Copy
+    + Send
+    + Sync
+    + 'static,
+) -> ToolDefinition {
+    let servers = Arc::clone(servers);
+    ToolDefinition {
+        declaration: json!({"type": "function", "name": name, "description": description, "parameters": parameters, "strict": false}),
+        run: Arc::new(move |invocation, cancel, _| {
+            let servers = Arc::clone(&servers);
+            Box::pin(async move {
+                match serde_json::from_str::<T>(&invocation.arguments) {
+                    Ok(args) => match execute(servers, args, cancel).await {
+                        Ok(value) => tool_result((TaskExecution::Succeeded, value)),
+                        Err(error) => request_error(error),
+                    },
+                    Err(error) => failed(format!("MCP 工具参数无效：{error}")),
                 }
             })
         }),
