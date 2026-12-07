@@ -5,6 +5,7 @@ use agentelier_ui_avatar::{AvatarPlugin, title_avatar};
 use agentelier_ui_circle_button::{CircleButtonPlugin, circle_button, circle_icon_button};
 use agentelier_ui_config::load_config;
 use agentelier_ui_login::{LoginUiPlugin, login_entry};
+use agentelier_ui_mcp_window::{McpWindowPlugin, OpenMcp};
 use agentelier_ui_model_controls::ModelControlsPlugin;
 #[cfg(feature = "brp")]
 use agentelier_ui_runtime::brp::{
@@ -30,6 +31,7 @@ use tracing::debug;
 const LOGIN_AVATAR_SIZE: u32 = 24;
 const SETTINGS_GEAR_SIZE: u32 = 20;
 const SKILLS_ICON_SIZE: u32 = 20;
+const MCP_ICON_SIZE: u32 = 20;
 const TITLE_GAP: f32 = 8.0;
 
 pub fn run() -> std::process::ExitCode {
@@ -144,6 +146,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             &[
                 ("SettingsEntry", "settings.entry"),
                 ("SkillsEntry", "skills.entry"),
+                ("McpEntry", "mcp.entry"),
             ],
         );
         track_named_entities(&mut app, "chat", &[("NewChat", "new")]);
@@ -172,6 +175,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             agentelier_ui_navigation_project_directory::ProjectDirectoryPlugin,
         ))
         .add_plugins((
+            McpWindowPlugin,
             agentelier_ui_chat_activity::ChatActivityPlugin,
             agentelier_ui_chat_session::SessionDirectoryPlugin::new(&data_root),
             agentelier_ui_chat_composer::ComposerPlugin,
@@ -204,7 +208,8 @@ fn setup(
         Box::new(bsn_list! {
             @login_entry(circle_button(bsn_list! { @title_avatar(assets::user_avatar(), LOGIN_AVATAR_SIZE) }))--
             @settings_entry()--
-            @skills_entry()
+            @skills_entry()--
+            @mcp_entry()
         }),
         Box::new(crate::workspace::chat_sidebar(
             assets::add_icon(),
@@ -242,6 +247,16 @@ fn settings_entry() -> impl Scene {
         on(|_: On<Activate>, mut commands: Commands| {
             commands.trigger(OpenSettings);
         })
+    }
+}
+
+fn mcp_entry() -> impl Scene {
+    bsn! {
+        Name("McpEntry")
+        @circle_icon_button(assets::mcp_icon(), MCP_ICON_SIZE)
+        template(|_| Ok(AccessibleLabel::new("MCP")))
+        Node { margin: UiRect::right(px(TITLE_GAP)) }
+        on(|_: On<Activate>, mut commands: Commands| { commands.trigger(OpenMcp); })
     }
 }
 
