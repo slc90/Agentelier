@@ -10,13 +10,16 @@ use tracing::{
 };
 
 pub(super) fn plugin() -> LogPlugin {
+    let mut config = log_plugin();
+    // The SDK logs the entire server metadata, including instructions and inline icons.
+    config.filter.push_str(",rmcp::service=warn");
     LogPlugin {
         custom_layer: |app| {
             Some(Box::new(
                 SvgIdentityTransformFilter.and_then(file_layer(app)),
             ))
         },
-        ..log_plugin()
+        ..config
     }
 }
 

@@ -1,5 +1,8 @@
 mod catalog;
 mod connection;
+mod execution;
+
+pub(super) use execution::RequestError;
 
 pub use catalog::{McpCatalog, McpConnection, McpDirectory, McpEntry, McpServer, McpTransport};
 

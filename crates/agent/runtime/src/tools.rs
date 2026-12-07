@@ -2,7 +2,7 @@ use crate::{mcp::McpServers, skills::library::SkillLibrary};
 use agentelier_agent_session_store::{
     SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment, ToolCompletion,
 };
-use agentelier_agent_turns::{ToolDestination, ToolDispatcher, ToolInvocation};
+use agentelier_agent_turns::{ToolDeclarations, ToolDestination, ToolDispatcher, ToolInvocation};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -317,7 +317,7 @@ impl ToolRuntime {
 }
 
 impl ToolDispatcher for ToolRuntime {
-    fn declarations(&self, model: &str) -> Vec<Value> {
+    fn declarations(&self, model: &str) -> ToolDeclarations {
         let mut clock_tools = Vec::new();
         let mut declarations: Vec<_> = self
             .definitions
@@ -347,7 +347,11 @@ impl ToolDispatcher for ToolRuntime {
         if model.starts_with("gpt-6") {
             declarations.push(json!({"type": "web_search"}));
         }
-        declarations
+        let mcp_targets = self.servers.append_tool_declarations(&mut declarations);
+        ToolDeclarations {
+            items: declarations,
+            mcp_targets,
+        }
     }
 
     fn dispatch(
@@ -357,14 +361,21 @@ impl ToolDispatcher for ToolRuntime {
         cancel: CancellationToken,
     ) -> oneshot::Receiver<Result<(), String>> {
         let name = &invocation.task.name;
-        let definition = self
-            .definitions
-            .iter()
-            .find(|definition| definition.declaration["name"] == *name)
-            .unwrap_or_else(|| panic!("Admitted tool {name} has no executor"));
+        let run: Arc<Handler> = if invocation.mcp_target.is_some() {
+            let servers = Arc::clone(&self.servers);
+            Arc::new(move |invocation, cancel, _| {
+                mcp::call_tool(Arc::clone(&servers), invocation, cancel)
+            })
+        } else {
+            let definition = self
+                .definitions
+                .iter()
+                .find(|definition| definition.declaration["name"] == *name)
+                .unwrap_or_else(|| panic!("Admitted tool {name} has no executor"));
+            Arc::clone(&definition.run)
+        };
         let origin = invocation.task.origin.clone();
         let admission = self.admission(origin.session, name);
-        let run = Arc::clone(&definition.run);
         let tracking = {
             let stopping = self.stopping();
             if self.closing.is_cancelled() || stopping.contains(&origin.session) {

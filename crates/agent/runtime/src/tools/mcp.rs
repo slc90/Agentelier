@@ -1,9 +1,11 @@
-use super::{ToolDefinition, ToolResult};
-use crate::mcp::{McpServers, TransportConfig};
+use super::{ToolDefinition, ToolFuture, ToolResult};
+use crate::mcp::{McpServers, RequestError, TransportConfig};
 use agentelier_agent_session_store::{TaskExecution, TaskResources};
+use agentelier_agent_turns::ToolInvocation;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -167,6 +169,62 @@ fn target_definition(
                 }
             })
         }),
+    }
+}
+
+pub(super) fn call_tool(
+    servers: Arc<McpServers>,
+    invocation: ToolInvocation,
+    cancel: CancellationToken,
+) -> ToolFuture {
+    let target = invocation
+        .mcp_target
+        .unwrap_or_else(|| panic!("MCP invocation lost its bound target"));
+    Box::pin(async move {
+        let arguments = match serde_json::from_str::<rmcp::model::JsonObject>(&invocation.arguments)
+        {
+            Ok(arguments) => arguments,
+            Err(error) => return failed(format!("MCP 工具参数无效：{error}")),
+        };
+        let server_id = target.server_id;
+        let tool = target.tool.clone();
+        match servers.call_tool(target, arguments, &cancel).await {
+            Ok((server, result)) => {
+                let execution = if result.is_error == Some(true) {
+                    TaskExecution::Failed
+                } else {
+                    TaskExecution::Succeeded
+                };
+                tool_result((
+                    execution,
+                    json!({"server_id": server_id, "server": server, "tool": tool, "result": result}),
+                ))
+            }
+            Err(error) => request_error(error),
+        }
+    })
+}
+
+fn request_error(error: RequestError) -> ToolResult {
+    match error {
+        RequestError::Cancelled => tool_result((
+            TaskExecution::Cancelled,
+            json!({"error": "MCP 操作已取消。"}),
+        )),
+        RequestError::Failed(reason) => failed(reason),
+    }
+}
+
+fn failed(reason: String) -> ToolResult {
+    tool_result(output(Err(reason)))
+}
+
+fn tool_result((execution, value): (TaskExecution, Value)) -> ToolResult {
+    ToolResult {
+        execution,
+        text: value.to_string(),
+        resources: TaskResources::None,
+        attachments: Vec::new(),
     }
 }
 

@@ -4,13 +4,31 @@ use agentelier_agent_session_store::{
     ToolTask, TurnId,
 };
 use serde_json::Value;
-use std::{collections::HashSet, io, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    io,
+    sync::Arc,
+};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 pub struct ToolInvocation {
     pub task: ToolTask,
     pub arguments: String,
+    pub mcp_target: Option<McpToolTarget>,
+}
+
+#[derive(Clone)]
+pub struct McpToolTarget {
+    pub server_id: Uuid,
+    pub generation: Uuid,
+    pub tool: String,
+}
+
+pub struct ToolDeclarations {
+    pub items: Vec<Value>,
+    pub mcp_targets: HashMap<String, McpToolTarget>,
 }
 
 #[derive(Clone)]
@@ -67,7 +85,7 @@ impl ToolDestination {
 }
 
 pub trait ToolDispatcher {
-    fn declarations(&self, model: &str) -> Vec<Value>;
+    fn declarations(&self, model: &str) -> ToolDeclarations;
 
     fn dispatch(
         &self,
@@ -81,7 +99,7 @@ pub(crate) fn admit(
     session: &Session,
     turn: TurnId,
     reply: &Reply,
-    declarations: &[Value],
+    declarations: &ToolDeclarations,
 ) -> Result<Vec<ToolInvocation>, String> {
     let ResponseResult::Completed(items) = &reply.result else {
         return Ok(Vec::new());
@@ -110,8 +128,9 @@ pub(crate) fn admit(
                 return Err(format!("工具调用 {call_id} 尚未完成"));
             }
             let scope = match namespace {
-                None => declarations,
+                None => declarations.items.as_slice(),
                 Some(namespace) => declarations
+                    .items
                     .iter()
                     .find(|tool| tool["type"] == "namespace" && tool["name"] == namespace)
                     .and_then(|tool| tool["tools"].as_array())
@@ -156,6 +175,10 @@ pub(crate) fn admit(
             Ok(ToolInvocation {
                 task,
                 arguments: arguments.to_owned(),
+                mcp_target: match namespace {
+                    None => declarations.mcp_targets.get(name).cloned(),
+                    Some(_) => None,
+                },
             })
         })
         .collect()

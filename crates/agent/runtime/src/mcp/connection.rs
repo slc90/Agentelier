@@ -4,7 +4,7 @@ use rmcp::transport::streamable_http_client::{
     StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
 };
 use rmcp::{
-    RoleClient, ServiceExt,
+    Peer, RoleClient, ServiceExt,
     model::{Prompt, Resource, ServerCapabilities, Tool},
     service::{RunningService, ServiceError},
     transport::TokioChildProcess,
@@ -26,14 +26,16 @@ pub(super) enum Discovery<T> {
 }
 
 pub(super) struct Capabilities {
+    pub(super) peer: Peer<RoleClient>,
     pub(super) tools: Discovery<Tool>,
     pub(super) resources: Discovery<Resource>,
     pub(super) prompts: Discovery<Prompt>,
 }
 
 impl Capabilities {
-    fn new(advertised: &ServerCapabilities) -> Self {
+    fn new(peer: Peer<RoleClient>, advertised: &ServerCapabilities) -> Self {
         Self {
+            peer,
             tools: Discovery::initial(advertised.tools.is_some()),
             resources: Discovery::initial(advertised.resources.is_some()),
             prompts: Discovery::initial(advertised.prompts.is_some()),
@@ -60,8 +62,8 @@ pub(super) enum ConnectionState {
 type Readiness = Result<Value, String>;
 
 pub(super) struct Attempt {
-    generation: Uuid,
-    cancel: CancellationToken,
+    pub(super) generation: Uuid,
+    pub(super) cancel: CancellationToken,
     pub(super) done: CancellationToken,
     pub(super) state: ConnectionState,
     ready: watch::Receiver<Option<Readiness>>,
@@ -190,7 +192,7 @@ async fn run(
     let advertised = service
         .peer_info()
         .unwrap_or_else(|| panic!("MCP initialized without peer information"));
-    let capabilities = Capabilities::new(&advertised.capabilities);
+    let capabilities = Capabilities::new(service.peer().clone(), &advertised.capabilities);
     if servers
         .update_connection(id, generation, |state| {
             *state = ConnectionState::Connected(Box::new(capabilities));

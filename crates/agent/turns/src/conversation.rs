@@ -521,10 +521,8 @@ impl SessionManager {
         let session = conversation.snapshot();
         let mut first = session.turns.iter().all(|turn| turn.first_user().is_none());
         let capacity = client.model_capacity(&session.selection.model);
-        let declarations = tools.declarations(&session.selection.model);
         tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
         let mut context = EffectiveContext::load(store, &session);
-        context.set_tools(&declarations);
         let mut skills = TaskSkills::new(suggestions);
         let mut visible_outputs = session.tool_outputs().len();
         let (turn, _) = conversation.commit(|session| store.start_turn(session));
@@ -554,12 +552,13 @@ impl SessionManager {
             }
             if visible_outputs != session.tool_outputs().len() {
                 context = EffectiveContext::load(store, &session);
-                context.set_tools(&declarations);
                 visible_outputs = session.tool_outputs().len();
             }
             if stop.is_cancelled() {
                 break self.end(&active, ReplyStatus::Stopped);
             }
+            let mut declarations = tools.declarations(&session.selection.model);
+            context.set_tools(&declarations.items);
             let mut prepared = self.prepare(id, &context, &skills);
             tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
                 projected_tokens = prepared.usage.projected, "已估算普通请求上下文");
@@ -591,7 +590,7 @@ impl SessionManager {
                         }
                         break self.end(&active, ReplyStatus::Stopped);
                     }
-                    result = client.compact(&session.selection, request_input(&context, &declarations, CHAT_DEVELOPER_MESSAGE)) => result,
+                    result = client.compact(&session.selection, request_input(&context, &declarations.items, CHAT_DEVELOPER_MESSAGE)) => result,
                 };
                 let summary = match result {
                     Ok(summary) => summary,
@@ -617,7 +616,8 @@ impl SessionManager {
                     }
                 };
                 let mut replacement = rebuild_history(&context, summary, &session);
-                replacement.set_tools(&declarations);
+                declarations = tools.declarations(&session.selection.model);
+                replacement.set_tools(&declarations.items);
                 let after = replacement.measure([]).current;
                 let restriction =
                     (after >= capacity.auto_compact).then_some(SendRestriction::ContextAtCapacity);
@@ -639,7 +639,7 @@ impl SessionManager {
                     visible_outputs = session.tool_outputs().len();
                     EffectiveContext::load(store, &session)
                 };
-                context.set_tools(&declarations);
+                context.set_tools(&declarations.items);
                 self.update_usage(id, after);
                 tracing::info!(session = %id, %turn, %compaction, before_tokens = before,
                     after_tokens = after, ?restriction, "会话上下文压缩完成");
@@ -720,7 +720,7 @@ impl SessionManager {
                     tracing::debug!(operation_id, session = %id, turn = session.turns.len(), directory = ?session.directory,
                         model = selected.model, effort = selected.effort, fast = selected.fast, input_items = context.items().len(),
                         "发送会话模型请求");
-                    client.reply(selected, request_input(&context, &declarations, &developer_message), &mut output, |output| {
+                    client.reply(selected, request_input(&context, &declarations.items, &developer_message), &mut output, |output| {
                         deliver(ChatEvent::Progress {
                             session: id, response,
                             assistant: output.text(),
