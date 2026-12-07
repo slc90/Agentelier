@@ -1,5 +1,7 @@
 use super::{JobCompleted, ToolDefinition, ToolResult};
-use agentelier_agent_session_store::{ProcessExit, TaskExecution, TaskOrigin, TaskResources};
+use agentelier_agent_session_store::{
+    ProcessExit, SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources,
+};
 use agentelier_agent_turns::{ToolDestination, ToolInvocation};
 use process_wrap::tokio::{
     ChildWrapper, CommandWrap, CommandWrapper, CreationFlags, JobObject, KillOnDrop,
@@ -140,6 +142,33 @@ impl Drop for ProcessUse {
 }
 
 impl Processes {
+    pub(super) fn task_processes(
+        &self,
+        session: SessionId,
+    ) -> HashMap<TaskId, (Uuid, TaskResources)> {
+        self.registry()
+            .entries
+            .iter()
+            .filter_map(|(&id, entry)| {
+                let process = &entry.process;
+                if process.origin.session != session {
+                    return None;
+                }
+                let state = process.state();
+                let resources = if state.release_error.is_some() {
+                    TaskResources::ReleaseUnconfirmed
+                } else if state.exit.is_some() {
+                    TaskResources::None
+                } else if process.terminate.is_cancelled() || state.publishing_exit {
+                    TaskResources::Releasing
+                } else {
+                    TaskResources::Held
+                };
+                Some((process.origin.task, (id, resources)))
+            })
+            .collect()
+    }
+
     pub(super) fn new(completed: Arc<Notify>) -> Self {
         Self {
             entries: Mutex::default(),

@@ -16,6 +16,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 mod clock;
+mod control;
 mod patch;
 mod process;
 mod view_image;
@@ -83,6 +84,7 @@ impl Default for ToolRuntime {
                 view_image::definition(),
                 clock::current_definition(),
                 clock::sleep_definition(),
+                control::list_definition(&processes),
             ],
             processes,
             jobs: Mutex::default(),

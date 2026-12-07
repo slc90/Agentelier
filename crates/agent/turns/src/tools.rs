@@ -20,6 +20,10 @@ pub struct ToolDestination {
 }
 
 impl ToolDestination {
+    pub fn snapshot(&self) -> Arc<Session> {
+        self.conversation.snapshot()
+    }
+
     pub fn process_exit(
         &self,
         origin: &TaskOrigin,
