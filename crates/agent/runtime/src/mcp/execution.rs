@@ -6,7 +6,10 @@ use super::{
 use agentelier_agent_turns::McpToolTarget;
 use rmcp::{
     Peer, RoleClient,
-    model::{CallToolRequestParams, CallToolResult, JsonObject, ReadResourceRequestParams},
+    model::{
+        CallToolRequestParams, CallToolResult, GetPromptRequestParams, JsonObject,
+        ReadResourceRequestParams,
+    },
     service::ServiceError,
 };
 use serde_json::{Value, json};
@@ -224,6 +227,53 @@ impl McpServers {
                 cancel: attempt.cancel.clone(),
             },
         ))
+    }
+}
+
+impl McpServers {
+    pub(crate) fn list_prompts(&self, server: &str) -> Result<Value, RequestError> {
+        let registry = self.registry();
+        let configs = registry
+            .configs
+            .as_ref()
+            .map_err(|error| RequestError::Failed(error.clone()))?;
+        let config = &configs[find_server(configs, server).map_err(RequestError::Failed)?];
+        let (_, catalog) = connected(config, registry.connections.attempts.get(&config.id))?;
+        let prompts = discovered(&catalog.prompts, "提示词模板")?;
+        let prompts: Vec<_> = prompts.iter().map(|prompt| json!({
+            "name": prompt.name, "description": prompt.description, "arguments": prompt.arguments,
+        })).collect();
+        Ok(json!({"server_id": config.id, "server": config.name, "prompts": prompts}))
+    }
+
+    pub(crate) async fn get_prompt(
+        &self,
+        server_id: Uuid,
+        name: String,
+        arguments: JsonObject,
+        cancel: &CancellationToken,
+    ) -> Result<Value, RequestError> {
+        let (server, peer) = self.lookup_capability(server_id, |catalog| {
+            let prompts = discovered(&catalog.prompts, "提示词模板")?;
+            let prompt = prompts
+                .iter()
+                .find(|prompt| prompt.name == name)
+                .ok_or_else(|| RequestError::Failed(format!("提示词模板目录中找不到 {name}。")))?;
+            for argument in prompt.arguments.iter().flatten() {
+                if argument.required == Some(true) && !arguments.contains_key(&argument.name) {
+                    return Err(RequestError::Failed(format!(
+                        "提示词模板 {name} 缺少必填参数 {}。",
+                        argument.name
+                    )));
+                }
+            }
+            Ok(())
+        })?;
+        let parameters = GetPromptRequestParams::new(name.clone()).with_arguments(arguments);
+        let result = peer
+            .request(peer.peer.get_prompt(parameters), cancel)
+            .await?;
+        Ok(json!({"server_id": server_id, "server": server, "prompt": name, "result": result}))
     }
 }
 

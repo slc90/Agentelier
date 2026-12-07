@@ -4,7 +4,7 @@ use agentelier_agent_session_store::{TaskExecution, TaskResources};
 use agentelier_agent_turns::ToolInvocation;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
@@ -28,7 +28,15 @@ struct ReadResource {
     uri: String,
 }
 
-pub(super) fn definitions(servers: &Arc<McpServers>) -> [ToolDefinition; 7] {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GetPrompt {
+    server_id: Uuid,
+    name: String,
+    arguments: BTreeMap<String, String>,
+}
+
+pub(super) fn definitions(servers: &Arc<McpServers>) -> [ToolDefinition; 9] {
     let target = json!({
         "type": "object", "additionalProperties": false, "required": ["server"],
         "properties": {"server": {"type": "string", "description": "Exact configured server name or stable ID."}}
@@ -101,6 +109,37 @@ pub(super) fn definitions(servers: &Arc<McpServers>) -> [ToolDefinition; 7] {
             async |servers, args: ReadResource, cancel| {
                 servers
                     .read_resource(args.server_id, args.uri, &cancel)
+                    .await
+            },
+        ),
+        request_definition(
+            servers,
+            "mcp_list_prompts",
+            "List the discovered prompt templates on a configured MCP server, with their descriptions and argument requirements.",
+            target.clone(),
+            async |servers, args: Target, _| servers.list_prompts(&args.server),
+        ),
+        request_definition(
+            servers,
+            "mcp_get_prompt",
+            "Fetch a discovered MCP prompt template with the values for this task. Use mcp_list_prompts to identify the server ID, template name and required arguments.",
+            json!({
+                "type": "object", "additionalProperties": false,
+                "required": ["server_id", "name", "arguments"],
+                "properties": {
+                    "server_id": {"type": "string"},
+                    "name": {"type": "string"},
+                    "arguments": {"type": "object", "additionalProperties": {"type": "string"}}
+                }
+            }),
+            async |servers, args: GetPrompt, cancel| {
+                let arguments = args
+                    .arguments
+                    .into_iter()
+                    .map(|(key, value)| (key, Value::String(value)))
+                    .collect();
+                servers
+                    .get_prompt(args.server_id, args.name, arguments, &cancel)
                     .await
             },
         ),
