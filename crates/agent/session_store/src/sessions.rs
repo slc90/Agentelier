@@ -26,7 +26,8 @@ use journal::Entry;
 pub use summary::SessionSummary;
 pub use tools::{
     ExecutionId, RequestDelivery, ResultPersistence, TaskExecution, TaskId, TaskOrigin,
-    TaskResources, ToolAttachment, ToolCompletion, ToolOutput, ToolResult, ToolTask,
+    TaskResources, ToolAttachment, ToolCompletion, ToolHistoryPosition, ToolOutput, ToolResult,
+    ToolTask,
 };
 
 const BASE_FILE: &str = "session.json";

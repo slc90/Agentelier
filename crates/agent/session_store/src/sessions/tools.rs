@@ -1,4 +1,7 @@
-use super::{AttachmentCopy, Entry, Session, SessionId, SessionStore, TurnId};
+use super::{
+    AttachmentCopy, Entry, HistoryMessage, MessageId, ReplyStatus, Session, SessionId,
+    SessionStore, TurnId,
+};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -74,6 +77,8 @@ pub struct ToolTask {
     pub result: Option<Arc<ToolResult>>,
     #[serde(default)]
     pub conflict: Option<Arc<ToolResult>>,
+    #[serde(skip)]
+    pub(super) result_offset: u64,
 }
 
 impl ToolTask {
@@ -88,6 +93,7 @@ impl ToolTask {
             delivery: RequestDelivery::Pending,
             result: None,
             conflict: None,
+            result_offset: 0,
         }
     }
 }
@@ -124,6 +130,20 @@ pub struct ToolOutput {
     pub id: Uuid,
     pub origin: TaskOrigin,
     pub result: Arc<ToolResult>,
+    pub after: ToolHistoryPosition,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ToolHistoryPosition {
+    TurnStarted(TurnId),
+    Message(MessageId),
+    TurnEnded(TurnId),
+}
+
+impl ToolOutput {
+    pub fn wire_id(&self) -> String {
+        format!("fco_{}", self.id.simple())
+    }
 }
 
 impl Session {
@@ -257,13 +277,31 @@ impl Session {
     }
 
     pub(super) fn apply_tool_output(&mut self, origin: TaskOrigin, id: Uuid) {
+        let turn = self
+            .turns
+            .last()
+            .unwrap_or_else(|| panic!("Tool output has no session turn"));
+        let after = if turn.status == ReplyStatus::Pending {
+            match turn.messages.last() {
+                Some(HistoryMessage::User(user)) => ToolHistoryPosition::Message(user.id),
+                Some(HistoryMessage::Assistant(reply)) => ToolHistoryPosition::Message(reply.id),
+                None => ToolHistoryPosition::TurnStarted(turn.id),
+            }
+        } else {
+            ToolHistoryPosition::TurnEnded(turn.id)
+        };
         let result = self
             .find_task(&origin)
             .ok()
             .and_then(|task| task.result.clone())
             .unwrap_or_else(|| panic!("Committed result for {} disappeared", origin.task));
         self.update_tool_task(&origin, |task| task.output_id = Some(id));
-        Arc::make_mut(&mut self.tool_outputs).push(ToolOutput { id, origin, result });
+        Arc::make_mut(&mut self.tool_outputs).push(ToolOutput {
+            id,
+            origin,
+            result,
+            after,
+        });
     }
 }
 
@@ -410,6 +448,43 @@ impl SessionStore {
             },
         )?;
         Ok(id)
+    }
+
+    pub fn flush_tool_outputs(&self, session: &mut Session) -> io::Result<()> {
+        let mut pending: Vec<_> = session
+            .tool_tasks()
+            .values()
+            .filter(|task| {
+                task.result.is_some() && task.output_id.is_none() && task.conflict.is_none()
+            })
+            .map(|task| (task.result_offset, task.origin.clone()))
+            .collect();
+        pending.sort_unstable_by_key(|(offset, _)| *offset);
+        for (_, origin) in pending {
+            self.append_tool_output(session, &origin)?;
+        }
+        Ok(())
+    }
+
+    pub fn record_tool_delivery(
+        &self,
+        session: &mut Session,
+        request: MessageId,
+        outputs: Vec<TaskId>,
+        state: RequestDelivery,
+    ) -> io::Result<()> {
+        if outputs.is_empty() {
+            return Ok(());
+        }
+        let _guard = self.lock();
+        self.commit_entry(
+            session,
+            Entry::ToolDelivery {
+                request,
+                outputs,
+                state,
+            },
+        )
     }
 }
 

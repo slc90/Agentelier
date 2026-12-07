@@ -1,7 +1,7 @@
 use agentelier_agent_models::ResponseUsage;
 use agentelier_agent_session_store::{
     ContextEvent, ContextSource, HistoryMessage, Reply, ReplyStatus, ResponseResult, Session,
-    SessionStore, UserMessage,
+    SessionStore, ToolHistoryPosition, ToolOutput, UserMessage,
 };
 use serde_json::{Value, json};
 
@@ -59,6 +59,7 @@ impl EffectiveContext {
                     context.restore_project_instructions(session);
                 }
                 ContextEvent::Message(message) => context.append([message]),
+                ContextEvent::ToolOutput(output) => context.record_tool_output(output),
                 ContextEvent::TurnStopped => context.record_user_text(STOPPED_TURN_CONTEXT),
             },
         )
@@ -66,19 +67,39 @@ impl EffectiveContext {
 
     fn restore(session: &Session) -> Self {
         let mut context = Self::default();
+        let mut outputs = session.tool_outputs().iter().peekable();
+        let mut append_outputs = |context: &mut Self, position| {
+            while let Some(output) = outputs.next_if(|output| output.after == position) {
+                context.record_tool_output(output);
+            }
+        };
         // Earlier reply usage predates project instructions in a legacy session.
         for (index, turn) in session.turns.iter().enumerate() {
             if index == session.project_instructions_after_turns() {
                 context.restore_project_instructions(session);
             }
-            context.append(&turn.messages);
+            append_outputs(&mut context, ToolHistoryPosition::TurnStarted(turn.id));
+            for message in &turn.messages {
+                context.append([message]);
+                let id = match message {
+                    HistoryMessage::User(user) => user.id,
+                    HistoryMessage::Assistant(reply) => reply.id,
+                };
+                append_outputs(&mut context, ToolHistoryPosition::Message(id));
+            }
             if turn.status == ReplyStatus::Stopped {
                 context.record_user_text(STOPPED_TURN_CONTEXT);
             }
+            append_outputs(&mut context, ToolHistoryPosition::TurnEnded(turn.id));
         }
         if session.turns.len() == session.project_instructions_after_turns() {
             context.restore_project_instructions(session);
         }
+        assert!(
+            outputs.next().is_none(),
+            "Session {} has an unplaced tool output",
+            session.id
+        );
         context
     }
 
@@ -145,6 +166,17 @@ impl EffectiveContext {
                 prior_reasoning: self.reasoning_before_user,
             });
         }
+    }
+
+    fn record_tool_output(&mut self, output: &ToolOutput) {
+        let item = json!({
+            "type": "function_call_output",
+            "id": output.wire_id(),
+            "call_id": output.origin.call_id,
+            "output": output.result.text,
+        });
+        self.item_tokens += estimate::item_tokens(&item);
+        self.items.push(item);
     }
 
     pub fn items(&self) -> &[Value] {

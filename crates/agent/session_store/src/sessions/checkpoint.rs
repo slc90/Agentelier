@@ -1,4 +1,6 @@
-use super::{HistoryMessage, SendRestriction, Session, SessionId, SessionStore, expect_execution};
+use super::{
+    HistoryMessage, SendRestriction, Session, SessionId, SessionStore, ToolOutput, expect_execution,
+};
 use agentelier_agent_records::{read_record, temporary_write};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -38,6 +40,7 @@ pub enum ContextSource<'a> {
 pub enum ContextEvent<'a> {
     ProjectInstructionsInitialized,
     Message(&'a HistoryMessage),
+    ToolOutput(&'a ToolOutput),
     TurnStopped,
 }
 

@@ -1,7 +1,7 @@
 use super::{
-    ContextEvent, FILE_SHARE_READ, HistoryMessage, Reply, ReplyStatus, ResultPersistence, Session,
-    SessionId, SessionName, SessionStore, TaskExecution, TaskOrigin, TaskResources, ToolResult,
-    ToolTask, Turn, TurnId, UserMessage, removal,
+    ContextEvent, FILE_SHARE_READ, HistoryMessage, MessageId, Reply, ReplyStatus, RequestDelivery,
+    ResultPersistence, Session, SessionId, SessionName, SessionStore, TaskExecution, TaskId,
+    TaskOrigin, TaskResources, ToolResult, ToolTask, Turn, TurnId, UserMessage, removal,
 };
 use agentelier_agent_projects::ProjectInstructions;
 use serde::{Deserialize, Serialize};
@@ -51,6 +51,11 @@ pub(super) enum Entry {
     ToolOutputAppended {
         origin: TaskOrigin,
         id: uuid::Uuid,
+    },
+    ToolDelivery {
+        request: MessageId,
+        outputs: Vec<TaskId>,
+        state: RequestDelivery,
     },
     TurnEnded {
         turn: TurnId,
@@ -123,6 +128,24 @@ impl Entry {
                 session.check_result_conflict(origin, result)
             }
             Self::ToolOutputAppended { origin, id } => session.check_output(origin, *id),
+            Self::ToolDelivery {
+                request,
+                outputs,
+                state,
+            } => {
+                if *state == RequestDelivery::Pending
+                    || outputs.is_empty()
+                    || outputs.iter().any(|id| {
+                        session
+                            .tool_tasks()
+                            .get(id)
+                            .is_none_or(|task| task.output_id.is_none())
+                    })
+                {
+                    return Err(invalid(format!("请求 {request} 的工具交付记录无效")));
+                }
+                Ok(true)
+            }
             Self::Name { name } => Ok(session.name.as_ref() != Some(name)),
             Self::Archive { archived } => Ok(session.archived != *archived),
         }
@@ -159,12 +182,16 @@ impl Entry {
                     .push(HistoryMessage::Assistant(reply));
             }
             Self::ToolTaskRegistered { task } => session.apply_tool_registration(task),
-            Self::ToolResultSaved { origin, result } => session.update_tool_task(&origin, |task| {
-                task.execution = result.execution;
-                task.resources = result.resources;
-                task.persistence = ResultPersistence::Committed;
-                task.result = Some(result);
-            }),
+            Self::ToolResultSaved { origin, result } => {
+                let offset = session.log_bytes;
+                session.update_tool_task(&origin, |task| {
+                    task.execution = result.execution;
+                    task.resources = result.resources;
+                    task.persistence = ResultPersistence::Committed;
+                    task.result = Some(result);
+                    task.result_offset = offset;
+                });
+            }
             Self::ToolResultSaveFailed {
                 origin,
                 execution,
@@ -181,6 +208,17 @@ impl Entry {
                 })
             }
             Self::ToolOutputAppended { origin, id } => session.apply_tool_output(origin, id),
+            Self::ToolDelivery { outputs, state, .. } => {
+                let tasks = Arc::make_mut(&mut session.tool_tasks);
+                for id in outputs {
+                    let task = tasks
+                        .get_mut(&id)
+                        .unwrap_or_else(|| panic!("Tool delivery has no task {id}"));
+                    if task.delivery != RequestDelivery::Succeeded {
+                        task.delivery = state;
+                    }
+                }
+            }
             Self::TurnEnded { turn, status } => {
                 let target = session
                     .turns
@@ -283,6 +321,14 @@ impl SessionStore {
                 }
                 Entry::ResponseRecorded { reply, .. } => {
                     append(ContextEvent::Message(&HistoryMessage::Assistant(reply)));
+                }
+                Entry::ToolOutputAppended { id, .. } => {
+                    let output = session
+                        .tool_outputs()
+                        .iter()
+                        .find(|output| output.id == id)
+                        .ok_or_else(|| invalid(format!("未加载工具输出 {id}")))?;
+                    append(ContextEvent::ToolOutput(output));
                 }
                 Entry::TurnEnded {
                     status: ReplyStatus::Stopped,
