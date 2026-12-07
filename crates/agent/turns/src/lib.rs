@@ -2,10 +2,12 @@
 compile_error!("This application supports Windows x64 only");
 
 mod conversation;
+mod skills;
 mod tools;
 
 pub use conversation::{
     ChatEvent, ContextPhase, ContextStatus, Conversation, EnqueueError, SessionManager,
     SessionTarget,
 };
+pub use skills::{QueuedUser, SelectedSkill};
 pub use tools::{ToolDestination, ToolDispatcher, ToolInvocation};

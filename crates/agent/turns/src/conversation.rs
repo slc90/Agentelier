@@ -1,4 +1,4 @@
-use crate::{ToolDestination, ToolDispatcher, tools};
+use crate::{QueuedUser, ToolDestination, ToolDispatcher, skills::TaskSkills, tools};
 use agentelier_agent_codex_client::{CodexClient, ReplyOutput, RequestInput};
 use agentelier_agent_context::{
     CHAT_DEVELOPER_MESSAGE, ContextUsage, EffectiveContext, rebuild_history,
@@ -7,7 +7,7 @@ use agentelier_agent_models::{AssistantMessage, AssistantPhase, ModelCapacity};
 use agentelier_agent_session_store::{
     self as sessions, MessageId, Reply, ReplyStatus, RequestDelivery, ResponseResult,
     SendRestriction, Session, SessionId, SessionStore, TaskId, TaskOrigin, ToolCompletion,
-    ToolTask, TurnId, UserMessage,
+    ToolTask, TurnId,
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
@@ -87,7 +87,7 @@ pub enum ChatEvent {
 struct SessionRuntime {
     operation_id: u64,
     stop: CancellationToken,
-    queue: VecDeque<UserMessage>,
+    queue: VecDeque<QueuedUser>,
     phase: ContextPhase,
     current_tokens: Option<u64>,
 }
@@ -322,7 +322,7 @@ impl SessionManager {
         store: &SessionStore,
         target: SessionTarget,
         operation_id: u64,
-        user: UserMessage,
+        user: QueuedUser,
         wake: impl FnOnce(SessionTarget) -> bool,
     ) -> Result<(), EnqueueError> {
         let id = target.id();
@@ -430,22 +430,31 @@ impl SessionManager {
             })
     }
 
-    fn prepare(&self, id: SessionId, context: &EffectiveContext) -> PreparedRequest {
+    fn prepare(
+        &self,
+        id: SessionId,
+        context: &EffectiveContext,
+        skills: &TaskSkills,
+    ) -> PreparedRequest {
         let mut sessions = self.sessions();
         let runtime = sessions
             .get_mut(&id)
             .unwrap_or_else(|| panic!("Active session {id} disappeared"));
         runtime.phase = ContextPhase::Preparing;
         let queue = &runtime.queue;
-        let usage = context.measure(queue);
+        let usage = context.measure_with_task_instructions(
+            queue.iter().map(|entry| &entry.user),
+            skills.active_bytes(),
+            skills.queued_bytes(queue),
+        );
         runtime.current_tokens = Some(usage.current);
         PreparedRequest {
             usage,
-            messages: queue.iter().map(|user| user.id).collect(),
+            messages: queue.iter().map(|entry| entry.user.id).collect(),
         }
     }
 
-    fn take_prepared(&self, id: SessionId, prepared: &PreparedRequest) -> Vec<UserMessage> {
+    fn take_prepared(&self, id: SessionId, prepared: &PreparedRequest) -> Vec<QueuedUser> {
         let mut sessions = self.sessions();
         let queue = &mut sessions
             .get_mut(&id)
@@ -455,7 +464,7 @@ impl SessionManager {
             queue
                 .iter()
                 .take(prepared.messages.len())
-                .map(|user| user.id)
+                .map(|entry| entry.user.id)
                 .eq(prepared.messages.iter().copied()),
             "Session {id} prepared messages no longer match its queue"
         );
@@ -513,6 +522,7 @@ impl SessionManager {
         tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
         let mut context = EffectiveContext::load(store, &session);
         context.set_tools(&declarations);
+        let mut skills = TaskSkills::default();
         let mut visible_outputs = session.tool_outputs().len();
         let (turn, _) = conversation.commit(|session| store.start_turn(session));
         let active = ActiveTurn {
@@ -547,7 +557,7 @@ impl SessionManager {
             if stop.is_cancelled() {
                 break self.end(&active, ReplyStatus::Stopped);
             }
-            let mut prepared = self.prepare(id, &context);
+            let mut prepared = self.prepare(id, &context, &skills);
             tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
                 projected_tokens = prepared.usage.projected, "已估算普通请求上下文");
             if prepared.usage.projected >= capacity.auto_compact
@@ -578,7 +588,7 @@ impl SessionManager {
                         }
                         break self.end(&active, ReplyStatus::Stopped);
                     }
-                    result = client.compact(&session.selection, request_input(&context, &declarations)) => result,
+                    result = client.compact(&session.selection, request_input(&context, &declarations, CHAT_DEVELOPER_MESSAGE)) => result,
                 };
                 let summary = match result {
                     Ok(summary) => summary,
@@ -640,7 +650,7 @@ impl SessionManager {
                 if let Some(reason) = restriction {
                     break self.end(&active, ReplyStatus::Failed(reason.message().to_owned()));
                 }
-                prepared = self.prepare(id, &context);
+                prepared = self.prepare(id, &context, &skills);
             }
             if stop.is_cancelled() {
                 break self.end(&active, ReplyStatus::Stopped);
@@ -658,7 +668,11 @@ impl SessionManager {
             }
             if !prepared.messages.is_empty() {
                 let count = prepared.messages.len();
-                let users = self.take_prepared(id, &prepared);
+                let users = self
+                    .take_prepared(id, &prepared)
+                    .into_iter()
+                    .map(|entry| skills.append(entry))
+                    .collect();
                 session = conversation
                     .commit(|session| store.accept_users(session, turn, users))
                     .1;
@@ -668,7 +682,12 @@ impl SessionManager {
                     .unwrap_or_else(|| panic!("Session {id} accepted users without a turn"))
                     .messages;
                 context.append(&accepted[accepted.len() - count..]);
-                self.update_usage(id, context.measure([]).current);
+                self.update_usage(
+                    id,
+                    context
+                        .measure_with_task_instructions([], skills.active_bytes(), 0)
+                        .current,
+                );
                 deliver(ChatEvent::Accepted {
                     session: Arc::clone(&session),
                     messages: prepared.messages,
@@ -688,6 +707,7 @@ impl SessionManager {
             });
             let mut output = ReplyOutput::default();
             let selected = &session.selection;
+            let developer_message = skills.developer_message();
             let included_outputs = conversation.start_request(store, &context, response);
             let completion = tokio::select! {
                 biased;
@@ -697,7 +717,7 @@ impl SessionManager {
                     tracing::debug!(operation_id, session = %id, turn = session.turns.len(), directory = ?session.directory,
                         model = selected.model, effort = selected.effort, fast = selected.fast, input_items = context.items().len(),
                         "发送会话模型请求");
-                    client.reply(selected, request_input(&context, &declarations), &mut output, |output| {
+                    client.reply(selected, request_input(&context, &declarations, &developer_message), &mut output, |output| {
                         deliver(ChatEvent::Progress {
                             session: id, response,
                             assistant: output.text(),
@@ -753,6 +773,11 @@ impl SessionManager {
                     )
                 }
             };
+            if reply.usage().is_some() {
+                reply.set_task_instruction_tokens(EffectiveContext::task_instruction_tokens(
+                    skills.active_bytes(),
+                ));
+            }
             let calls = match tools::admit(&session, turn, &reply, &declarations) {
                 Ok(calls) => calls,
                 Err(reason) => {
@@ -794,7 +819,12 @@ impl SessionManager {
                 .and_then(|turn| turn.last_reply())
                 .unwrap_or_else(|| panic!("Session {id} lost recorded reply {response}"));
             context.record_reply(reply);
-            self.update_usage(id, context.measure([]).current);
+            self.update_usage(
+                id,
+                context
+                    .measure_with_task_instructions([], skills.active_bytes(), 0)
+                    .current,
+            );
             deliver(ChatEvent::ResponseRecorded {
                 session: Arc::clone(&session),
                 response,
@@ -886,7 +916,7 @@ impl ActiveTurn<'_> {
         TurnEnd {
             session,
             status,
-            discarded: runtime.queue.drain(..).map(|user| user.id).collect(),
+            discarded: runtime.queue.drain(..).map(|entry| entry.user.id).collect(),
         }
     }
 }
@@ -894,9 +924,10 @@ impl ActiveTurn<'_> {
 fn request_input<'a>(
     context: &'a EffectiveContext,
     declarations: &'a [serde_json::Value],
+    developer_message: &'a str,
 ) -> RequestInput<'a> {
     RequestInput {
-        developer_message: CHAT_DEVELOPER_MESSAGE,
+        developer_message,
         tools: declarations,
         items: context.items(),
     }

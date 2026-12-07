@@ -32,6 +32,7 @@ struct UsageBaseline {
     usage: ResponseUsage,
     covered_tokens: u64,
     prior_reasoning: u64,
+    task_instruction_tokens: u64,
 }
 
 pub struct ContextUsage {
@@ -166,6 +167,7 @@ impl EffectiveContext {
                 usage,
                 covered_tokens: self.item_tokens,
                 prior_reasoning: self.reasoning_before_user,
+                task_instruction_tokens: reply.task_instruction_tokens(),
             });
         }
     }
@@ -222,15 +224,30 @@ impl EffectiveContext {
     }
 
     pub fn measure<'a>(&self, pending: impl IntoIterator<Item = &'a UserMessage>) -> ContextUsage {
+        self.measure_with_task_instructions(pending, 0, 0)
+    }
+
+    pub fn measure_with_task_instructions<'a>(
+        &self,
+        pending: impl IntoIterator<Item = &'a UserMessage>,
+        active_bytes: usize,
+        queued_bytes: usize,
+    ) -> ContextUsage {
         let current = self.current_tokens();
         let pending_tokens = pending
             .into_iter()
             .map(|user| estimate::text_tokens(&user.text))
             .sum::<u64>();
         ContextUsage {
-            current,
-            projected: current + pending_tokens,
+            current: current + Self::task_instruction_tokens(active_bytes),
+            projected: current
+                + pending_tokens
+                + Self::task_instruction_tokens(active_bytes + queued_bytes),
         }
+    }
+
+    pub fn task_instruction_tokens(bytes: usize) -> u64 {
+        (bytes as u64).div_ceil(estimate::BYTES_PER_TOKEN)
     }
 
     fn current_tokens(&self) -> u64 {
@@ -244,7 +261,10 @@ impl EffectiveContext {
         } else {
             baseline.prior_reasoning
         };
-        baseline.usage.total_tokens
+        baseline
+            .usage
+            .total_tokens
+            .saturating_sub(baseline.task_instruction_tokens)
             + (self.item_tokens - baseline.covered_tokens)
             + unreported_reasoning
     }

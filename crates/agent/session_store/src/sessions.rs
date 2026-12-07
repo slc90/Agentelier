@@ -190,6 +190,8 @@ pub struct Reply {
     messages: Vec<AssistantMessage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     usage: Option<ResponseUsage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    task_instruction_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     completed_before_stop: Vec<serde_json::Value>,
 }
@@ -208,6 +210,7 @@ impl Reply {
             messages,
             result,
             usage,
+            task_instruction_tokens: None,
             completed_before_stop: Vec::new(),
         }
     }
@@ -224,6 +227,7 @@ impl Reply {
             messages,
             result: ResponseResult::Stopped,
             usage: None,
+            task_instruction_tokens: None,
             completed_before_stop,
         }
     }
@@ -271,6 +275,14 @@ impl Reply {
 
     pub fn usage(&self) -> Option<ResponseUsage> {
         self.usage
+    }
+
+    pub fn set_task_instruction_tokens(&mut self, tokens: u64) {
+        self.task_instruction_tokens = (tokens != 0).then_some(tokens);
+    }
+
+    pub fn task_instruction_tokens(&self) -> u64 {
+        self.task_instruction_tokens.unwrap_or(0)
     }
 }
 

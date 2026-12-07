@@ -1,6 +1,6 @@
 use agentelier_bridge_connection::{
     AccountState, Connection, ConnectionEvent, DeliveryError, Model, SessionId, SessionStore,
-    SessionTarget, SkillCatalog, SubmitError, UserMessage, WakeFailed,
+    SessionTarget, SkillCatalog, SubmitChatError, SubmitError, UserMessage, WakeFailed,
 };
 use agentelier_ui_config::{AppConfig, ConfirmedLoginDirectory};
 use agentelier_ui_runtime::diagnostics;
@@ -137,9 +137,9 @@ impl AgentHost {
         store: Arc<SessionStore>,
         target: SessionTarget,
         user: UserMessage,
-    ) -> Result<(), SubmitError> {
+    ) -> Result<(), SubmitChatError> {
         if !matches!(self.lifecycle, Lifecycle::Running) {
-            return Err(SubmitError::Closed);
+            return Err(SubmitChatError::Worker(SubmitError::Closed));
         }
         self.connection().submit_chat(store, target, user)
     }

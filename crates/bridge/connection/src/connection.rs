@@ -1,7 +1,7 @@
 use crate::{
     ChatEvent, ConnectionEvent, ContextStatus, DeliveryError, MessageId, SelectedSkill, SessionId,
-    SessionStore, SessionTarget, SkillCatalog, SkillReferenceError, SubmitError, UserMessage,
-    WakeFailed,
+    SessionStore, SessionTarget, SkillCatalog, SkillReferenceError, SubmitChatError, SubmitError,
+    UserMessage, WakeFailed,
 };
 use agentelier_agent_runtime::worker::{Worker, WorkerCommand};
 use agentelier_bridge_delivery::ResultQueue;
@@ -87,7 +87,7 @@ impl Connection {
         store: Arc<SessionStore>,
         target: SessionTarget,
         user: UserMessage,
-    ) -> Result<(), SubmitError> {
+    ) -> Result<(), SubmitChatError> {
         let operation_id = self.allocate_operation();
         self.worker().submit_chat(operation_id, store, target, user)
     }

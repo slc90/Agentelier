@@ -19,7 +19,7 @@ pub use agentelier_agent_models::{
     AssistantMessage, AssistantPhase, Model, ModelEdit, ModelSelection,
 };
 pub use agentelier_agent_runtime::worker::{
-    ChatEvent, ContextPhase, ContextStatus, SessionTarget, SubmitError,
+    ChatEvent, ContextPhase, ContextStatus, SessionTarget, SubmitChatError, SubmitError,
     WorkerEvent as ConnectionEvent,
 };
 pub use agentelier_agent_runtime::{

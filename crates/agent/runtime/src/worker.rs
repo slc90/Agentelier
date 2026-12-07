@@ -6,7 +6,7 @@ use agentelier_agent_account::{
 };
 use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_session_store::{SendRestriction, SessionId, SessionStore, UserMessage};
-use agentelier_agent_turns::{EnqueueError, SessionManager};
+use agentelier_agent_turns::{EnqueueError, QueuedUser, SessionManager};
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
     fmt, io,
@@ -89,6 +89,23 @@ impl fmt::Display for SubmitError {
 }
 
 impl std::error::Error for SubmitError {}
+
+#[derive(Debug)]
+pub enum SubmitChatError {
+    Worker(SubmitError),
+    SkillReference(SkillReferenceError),
+}
+
+impl fmt::Display for SubmitChatError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Worker(error) => error.fmt(f),
+            Self::SkillReference(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for SubmitChatError {}
 
 struct LoginSignal {
     cancellation: CancellationToken,
@@ -214,29 +231,40 @@ impl Worker {
         store: Arc<SessionStore>,
         target: SessionTarget,
         user: UserMessage,
-    ) -> Result<(), SubmitError> {
+    ) -> Result<(), SubmitChatError> {
         let _submissions = self.shared.logins();
         if self.shared.shutdown.is_cancelled() {
-            return Err(SubmitError::Closed);
+            return Err(SubmitChatError::Worker(SubmitError::Closed));
         }
         let id = target.id();
         let foreground = self.shared.sessions.context_state(id).0 != ContextPhase::Idle;
         if !self.shared.tools.allow_new_turn(id, foreground) {
-            return Err(SubmitError::SessionStopping);
+            return Err(SubmitChatError::Worker(SubmitError::SessionStopping));
         }
+        let skills = self
+            .resolve_skill_references(&user.text)
+            .map_err(SubmitChatError::SkillReference)?;
         self.shared
             .sessions
-            .enqueue(&store, target, operation_id, user, |target| {
-                self.sender
-                    .send(WorkerCommand::SubmitChat {
-                        store: Arc::clone(&store),
-                        target,
-                    })
-                    .is_ok()
-            })
-            .map_err(|error| match error {
-                EnqueueError::WorkerUnavailable => SubmitError::Closed,
-                EnqueueError::Restricted(reason) => SubmitError::SessionRestricted(reason),
+            .enqueue(
+                &store,
+                target,
+                operation_id,
+                QueuedUser::new(user, skills),
+                |target| {
+                    self.sender
+                        .send(WorkerCommand::SubmitChat {
+                            store: Arc::clone(&store),
+                            target,
+                        })
+                        .is_ok()
+                },
+            )
+            .map_err(|error| {
+                SubmitChatError::Worker(match error {
+                    EnqueueError::WorkerUnavailable => SubmitError::Closed,
+                    EnqueueError::Restricted(reason) => SubmitError::SessionRestricted(reason),
+                })
             })
     }
 

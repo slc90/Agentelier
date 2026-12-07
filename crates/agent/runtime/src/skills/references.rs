@@ -1,13 +1,7 @@
 use super::{SkillCatalog, SkillDiagnostic, SkillLookupError};
+use agentelier_agent_turns::SelectedSkill;
 use pulldown_cmark::{Event, Options, Parser, TagEnd};
-use std::{collections::HashSet, fmt, fs, io, ops::Range, path::PathBuf};
-
-#[derive(Debug)]
-pub struct SelectedSkill {
-    pub name: String,
-    pub instructions: String,
-    pub source: PathBuf,
-}
+use std::{collections::HashSet, fmt, fs, io, ops::Range};
 
 #[derive(Debug)]
 pub struct SkillReferenceError {

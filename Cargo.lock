@@ -404,6 +404,7 @@ dependencies = [
  "agentelier_ui_model_controls",
  "agentelier_ui_runtime",
  "agentelier_ui_shell",
+ "agentelier_ui_theme",
  "bevy",
  "bevy_widgetry",
  "bevy_widgetry_asset",
