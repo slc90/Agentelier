@@ -4,7 +4,7 @@ use agentelier_ui_agent_host::AgentHost;
 use agentelier_ui_runtime::window::{
     FIXED_WINDOW_CONTROLS, FinishWindowClosing, WindowClosePhase, fixed_window,
 };
-use agentelier_ui_theme::danger_text_colors;
+use agentelier_ui_theme::{DIVIDER, danger_text_colors};
 use bevy::{
     prelude::*,
     text::{FontWeight, LineBreak},
@@ -28,6 +28,7 @@ mod brp;
 const WINDOW_SIZE: (u32, u32) = (760, 520);
 const PADDING: f32 = 20.0;
 const ENTRY_GAP: f32 = 16.0;
+const ENTRY_PADDING: f32 = 12.0;
 const TITLE_GAP: f32 = 4.0;
 const NAME_SIZE: f32 = 19.0;
 
@@ -194,7 +195,10 @@ fn row(entry: &SkillEntry) -> impl Scene + use<> {
     };
     let row = bsn! {
         Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column,
-            row_gap: px(TITLE_GAP), flex_shrink: 0.0 }
+            row_gap: px(TITLE_GAP), flex_shrink: 0.0,
+            padding: UiRect::all(px(ENTRY_PADDING)), border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(6)) }
+        template(|_| Ok(BorderColor::all(DIVIDER)))
         Children [
             @line(name, invalid)
             TextFont { font_size: NAME_SIZE, weight: FontWeight::SEMIBOLD }--
