@@ -71,6 +71,11 @@ pub enum ChatEvent {
         session: Arc<Session>,
         response: MessageId,
     },
+    ToolPhase {
+        session: SessionId,
+        response: MessageId,
+        active: bool,
+    },
     Finished {
         operation_id: u64,
         session: Arc<Session>,
@@ -93,6 +98,7 @@ pub enum ContextPhase {
     Preparing,
     Compacting,
     Responding,
+    UsingTools,
 }
 
 pub struct ContextStatus {
@@ -792,6 +798,15 @@ impl SessionManager {
                 );
             }
             let mut synchronous = Vec::new();
+            let using_tools = !calls.is_empty();
+            if using_tools {
+                self.set_phase(id, ContextPhase::UsingTools);
+                deliver(ChatEvent::ToolPhase {
+                    session: id,
+                    response,
+                    active: true,
+                });
+            }
             for call in calls {
                 let asynchronous = call.task.asynchronous;
                 let cancel = if asynchronous {
@@ -821,6 +836,14 @@ impl SessionManager {
                 }
             }
             tokio::task::yield_now().await;
+            if using_tools {
+                self.set_phase(id, ContextPhase::Preparing);
+                deliver(ChatEvent::ToolPhase {
+                    session: id,
+                    response,
+                    active: false,
+                });
+            }
             if let Some(ending) = self.boundary(&active, status, model_continues) {
                 break ending;
             }

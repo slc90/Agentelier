@@ -1,0 +1,12 @@
+{
+  "frame_size": 96,
+  "columns": 2,
+  "rows": 2,
+  "fps": 24,
+  "actions": {
+    "using_tools": {
+      "repeat": true,
+      "frames": [[0, 7], [1, 3], [2, 7], [3, 3]]
+    }
+  }
+}

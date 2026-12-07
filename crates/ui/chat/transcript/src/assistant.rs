@@ -87,6 +87,7 @@ fn sync(
                 Some(Motion::EnterThinking | Motion::Thinking | Motion::ReturnThinking),
             )
             | (Stage::Speaking, Some(Motion::EnterSpeaking | Motion::Speaking))
+            | (Stage::UsingTools, Some(Motion::UsingTools))
             | (Stage::Settling, Some(Motion::Finish))
             | (Stage::Failure | Stage::CompactionFailure, Some(Motion::Failure))
             | (Stage::Compacting, Some(Motion::Compacting))
@@ -94,6 +95,7 @@ fn sync(
             (Stage::Thinking { returning: false }, _) => Motion::EnterThinking,
             (Stage::Thinking { returning: true }, _) => Motion::ReturnThinking,
             (Stage::Speaking, _) => Motion::EnterSpeaking,
+            (Stage::UsingTools, _) => Motion::UsingTools,
             (Stage::Settling, _) => Motion::Finish,
             (Stage::Failure | Stage::CompactionFailure, _) => Motion::Failure,
             (Stage::Compacting, _) => Motion::Compacting,
@@ -157,6 +159,7 @@ impl ReplyMotion {
             Motion::Thinking => "thinking",
             Motion::EnterSpeaking => "enter_speaking",
             Motion::Speaking => "speaking",
+            Motion::UsingTools => "using_tools",
             Motion::ReturnThinking => "return_thinking",
             Motion::Finish => "finish",
             Motion::Failure if self.stage == Stage::CompactionFailure => "compaction_failure",

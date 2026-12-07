@@ -119,6 +119,10 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
                 assets::assistant_compaction_atlas(),
                 assets::assistant_compaction_motion(),
             ),
+            (
+                assets::assistant_tool_atlas(),
+                assets::assistant_tool_motion(),
+            ),
         ),
     );
     app.add_plugins(assets::main_window_icon().map_err(|failure| failure.into_bevy_error())?);

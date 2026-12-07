@@ -35,6 +35,7 @@ struct Active {
     turn: TurnId,
     response: Option<MessageId>,
     boundary: Option<MessageId>,
+    tools: Option<MessageId>,
     returning: bool,
 }
 
@@ -122,16 +123,19 @@ impl ChatActivity {
         {
             return stage;
         }
-        if let Some(active) = self.active.get(&session)
-            && active.response == Some(response)
-        {
-            return if text.is_empty() {
-                Stage::Thinking {
-                    returning: active.returning,
-                }
-            } else {
-                Stage::Speaking
-            };
+        if let Some(active) = self.active.get(&session) {
+            if active.tools == Some(response) {
+                return Stage::UsingTools;
+            }
+            if active.response == Some(response) {
+                return if text.is_empty() {
+                    Stage::Thinking {
+                        returning: active.returning,
+                    }
+                } else {
+                    Stage::Speaking
+                };
+            }
         }
         Stage::Hidden
     }
@@ -234,6 +238,7 @@ impl ChatActivity {
                         response: None,
                         boundary: None,
                         returning: false,
+                        tools: None,
                         assistant: String::new(),
                         messages: Vec::new(),
                     },
@@ -258,6 +263,17 @@ impl ChatActivity {
                 active.returning = active.boundary.take().is_some();
                 active.assistant.clear();
                 active.messages.clear();
+                self.structure += 1;
+            }
+            ChatEvent::ToolPhase {
+                session,
+                response,
+                active: using_tools,
+            } => {
+                let active = self.active.get_mut(session).unwrap_or_else(|| {
+                    panic!("Tool phase changed without an active turn in {session}")
+                });
+                active.tools = using_tools.then_some(*response);
                 self.structure += 1;
             }
             ChatEvent::ResponseRecorded { session, response } => {

@@ -8,6 +8,7 @@ pub enum Stage {
         returning: bool,
     },
     Speaking,
+    UsingTools,
     Settling,
     Failure,
     Compacting,

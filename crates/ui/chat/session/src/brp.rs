@@ -82,6 +82,7 @@ fn context(
             ContextPhase::Preparing => "preparing",
             ContextPhase::Compacting => "compacting",
             ContextPhase::Responding => "responding",
+            ContextPhase::UsingTools => "using_tools",
         },
         send_restriction: status
             .send_restriction
