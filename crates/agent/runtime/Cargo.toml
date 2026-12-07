@@ -20,7 +20,12 @@ agentelier_agent_records = { path = "../records" }
 image.workspace = true
 process-wrap.workspace = true
 pulldown-cmark.workspace = true
-rmcp = { workspace = true, features = ["client", "transport-child-process"] }
+rmcp = { workspace = true, features = [
+  "client",
+  "reqwest-native-tls",
+  "transport-child-process",
+  "transport-streamable-http-client-reqwest",
+] }
 serde_json.workspace = true
 tempfile.workspace = true
 time = { workspace = true, features = ["formatting"] }

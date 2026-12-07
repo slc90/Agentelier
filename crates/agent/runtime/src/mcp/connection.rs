@@ -1,5 +1,8 @@
 use super::{McpServers, ServerConfig, TransportConfig};
 use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
+use rmcp::transport::streamable_http_client::{
+    StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
+};
 use rmcp::{
     RoleClient, ServiceExt, model::Tool, service::RunningService, transport::TokioChildProcess,
 };
@@ -201,9 +204,25 @@ async fn connect(
     transport: &TransportConfig,
     cancel: CancellationToken,
 ) -> Result<RunningService<RoleClient, ()>, String> {
-    let TransportConfig::Stdio { command, args } = transport else {
-        return Err("当前版本尚未接入 Streamable HTTP。".to_owned());
-    };
+    match transport {
+        TransportConfig::Stdio { command, args } => {
+            let transport = stdio_transport(command, args)?;
+            ().serve_with_ct(transport, cancel).await
+        }
+        TransportConfig::StreamableHttp { endpoint } => {
+            let config = StreamableHttpClientTransportConfig::with_uri(endpoint.as_str())
+                .reinit_on_expired_session(false);
+            let transport = StreamableHttpClientTransport::from_config(config);
+            ().serve_with_ct(transport, cancel).await
+        }
+    }
+    .map_err(|error| format!("MCP 初始化失败：{error}"))
+}
+
+fn stdio_transport(
+    command: &std::path::Path,
+    args: &[String],
+) -> Result<TokioChildProcess, String> {
     let mut process = CommandWrap::with_new(command, |process| {
         process.args(args);
     });
@@ -211,13 +230,11 @@ async fn connect(
         .wrap(KillOnDrop)
         .wrap(CreationFlags(CREATE_NO_WINDOW.0))
         .wrap(JobObject);
-    let (transport, _) = TokioChildProcess::builder(process)
+    TokioChildProcess::builder(process)
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|error| format!("启动 MCP 程序失败：{error}"))?;
-    ().serve_with_ct(transport, cancel)
-        .await
-        .map_err(|error| format!("MCP 初始化失败：{error}"))
+        .map(|(transport, _)| transport)
+        .map_err(|error| format!("启动 MCP 程序失败：{error}"))
 }
 
 async fn discover_tools(service: &RunningService<RoleClient, ()>) -> Discovery<Tool> {
