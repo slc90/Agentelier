@@ -8,7 +8,7 @@ edition.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [features]
-brp = ["agentelier_ui_runtime/brp"]
+brp = ["agentelier_ui_runtime/brp", "dep:schemars", "dep:serde"]
 
 [dependencies]
 agentelier_bridge_connection = { path = "../../bridge/connection" }
@@ -16,7 +16,13 @@ agentelier_ui_agent_host = { path = "../agent_host" }
 agentelier_ui_runtime = { path = "../runtime" }
 agentelier_ui_theme = { path = "../theme" }
 bevy.workspace = true
-bevy_widgetry = { workspace = true, features = ["scroll_area"] }
+bevy_widgetry = { workspace = true, features = [
+  "button",
+  "scroll_area",
+  "tabs",
+] }
+schemars = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
 tracing.workspace = true
 uuid.workspace = true
 

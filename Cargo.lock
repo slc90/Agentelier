@@ -510,6 +510,8 @@ dependencies = [
  "agentelier_ui_theme",
  "bevy",
  "bevy_widgetry",
+ "schemars",
+ "serde",
  "tracing",
  "uuid",
 ]
@@ -2451,6 +2453,7 @@ dependencies = [
  "bevy_widgetry_path_display",
  "bevy_widgetry_scroll_area",
  "bevy_widgetry_slider",
+ "bevy_widgetry_tabs",
  "bevy_widgetry_text_field",
  "bevy_widgetry_theme",
  "bevy_widgetry_toggle_button",
@@ -2671,6 +2674,19 @@ dependencies = [
  "bevy_widgetry_core",
  "bevy_widgetry_diagnostics",
  "bevy_widgetry_internal_log",
+ "bevy_widgetry_theme",
+]
+
+[[package]]
+name = "bevy_widgetry_tabs"
+version = "0.1.0"
+source = "git+https://github.com/slc90/bevy_widgetry#e17181c71d2d97a2a1362191a81152bef7e1d0a3"
+dependencies = [
+ "bevy",
+ "bevy_widgetry_core",
+ "bevy_widgetry_diagnostics",
+ "bevy_widgetry_internal_log",
+ "bevy_widgetry_scroll_area",
  "bevy_widgetry_theme",
 ]
 

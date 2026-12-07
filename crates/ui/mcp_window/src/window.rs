@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 #[cfg(feature = "brp")]
 mod brp;
+mod details;
 
 const WINDOW_SIZE: (u32, u32) = (760, 520);
 const PADDING: f32 = 20.0;
@@ -206,6 +207,10 @@ fn refresh(world: &mut World) {
 fn card(server: McpServer) -> impl Scene {
     let name = server.name.clone();
     let status = connection_label(&server);
+    let toggle = details::toggle(
+        server.id,
+        matches!(server.connection, McpConnection::Connected { .. }),
+    );
     #[cfg(feature = "brp")]
     let address = brp::card_address(server.id);
     let card = bsn! {
@@ -217,7 +222,8 @@ fn card(server: McpServer) -> impl Scene {
         template(|_| Ok(BorderColor::all(DIVIDER)))
         Children [
             @line(name) TextFont { font_size: NAME_SIZE, weight: FontWeight::SEMIBOLD }--
-            @line(status) template(|_| Ok(ConnectionLabel))
+            @line(status) template(|_| Ok(ConnectionLabel))--
+            @{toggle}
         ]
     };
     #[cfg(feature = "brp")]
@@ -232,6 +238,7 @@ fn update_card(world: &mut World, entity: Entity, server: &McpServer) {
     if previous.0 == *server {
         return;
     }
+    let old_server = previous.0.clone();
     let status = connection_label(server);
     let label = world
         .get::<Children>(entity)
@@ -241,6 +248,7 @@ fn update_card(world: &mut World, entity: Entity, server: &McpServer) {
         .find(|child| world.get::<ConnectionLabel>(*child).is_some())
         .unwrap_or_else(|| panic!("MCP card lost its connection label"));
     world.entity_mut(label).insert(Text(status));
+    details::refresh(world, entity, &old_server, server);
     world.entity_mut(entity).insert(ServerCard(server.clone()));
 }
 
