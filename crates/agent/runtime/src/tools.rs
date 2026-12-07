@@ -2,7 +2,7 @@ use agentelier_agent_session_store::{
     SessionId, TaskExecution, TaskResources, ToolAttachment, ToolCompletion,
 };
 use agentelier_agent_turns::{ToolDestination, ToolDispatcher, ToolInvocation};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     future::Future,
@@ -145,7 +145,8 @@ impl ToolRuntime {
 
 impl ToolDispatcher for ToolRuntime {
     fn declarations(&self, model: &str) -> Vec<Value> {
-        self.definitions
+        let mut declarations: Vec<_> = self
+            .definitions
             .iter()
             .map(|definition| {
                 let mut declaration = definition.declaration.clone();
@@ -156,7 +157,11 @@ impl ToolDispatcher for ToolRuntime {
                 }
                 declaration
             })
-            .collect()
+            .collect();
+        if model.starts_with("gpt-6") {
+            declarations.push(json!({"type": "web_search"}));
+        }
+        declarations
     }
 
     fn dispatch(
