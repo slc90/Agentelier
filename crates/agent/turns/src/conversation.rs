@@ -474,6 +474,16 @@ impl SessionManager {
         false
     }
 
+    pub fn stop_all(&self) {
+        for runtime in self.sessions().values() {
+            runtime.stop.cancel();
+        }
+    }
+
+    pub fn discard_unstarted(&self, id: SessionId) {
+        self.sessions().remove(&id);
+    }
+
     pub async fn run(
         &self,
         client: &CodexClient,
@@ -484,6 +494,10 @@ impl SessionManager {
         deliver: Arc<dyn Fn(ChatEvent) + Send + Sync>,
     ) {
         let id = target.id();
+        if shutdown.is_cancelled() {
+            self.discard_unstarted(id);
+            return;
+        }
         let (operation_id, stop) = {
             let sessions = self.sessions();
             let runtime = sessions
@@ -558,12 +572,6 @@ impl SessionManager {
                 let outputs = conversation.start_request(store, &context, compaction);
                 let result = tokio::select! {
                     biased;
-                    () = shutdown.cancelled() => {
-                        conversation.finish_request(store, compaction, outputs, false)
-                            .unwrap_or_else(|error| panic!("Unable to close request {compaction}: {error}"));
-                        self.sessions().remove(&id);
-                        return;
-                    }
                     () = stop.cancelled() => {
                         if let Err(error) = conversation.finish_request(store, compaction, outputs, false) {
                             tracing::error!(session = %id, %error, "停止压缩时工具结果交付失败");
@@ -683,12 +691,7 @@ impl SessionManager {
             let included_outputs = conversation.start_request(store, &context, response);
             let completion = tokio::select! {
                 biased;
-                () = shutdown.cancelled() => {
-                    conversation.finish_request(store, response, included_outputs, false)
-                        .unwrap_or_else(|error| panic!("Unable to close request {response}: {error}"));
-                    self.sessions().remove(&id);
-                    return;
-                }
+                () = shutdown.cancelled() => None,
                 () = stop.cancelled() => None,
                 result = async {
                     tracing::debug!(operation_id, session = %id, turn = session.turns.len(), directory = ?session.directory,
@@ -702,6 +705,11 @@ impl SessionManager {
                         });
                     }).await
                 } => Some(result),
+            };
+            let completion = if stop.is_cancelled() || shutdown.is_cancelled() {
+                None
+            } else {
+                completion
             };
             let text = output.text();
             let messages = output.messages().cloned().collect();

@@ -447,6 +447,27 @@ impl SessionStore {
         self.check_delete_unlocked(id, &mut self.lock())
     }
 
+    pub fn finish_shutdown(&self) -> io::Result<()> {
+        let opened = self.lock();
+        for &id in opened.iter() {
+            let mut session = self.load_unlocked(id)?;
+            self.recover_tool_calls(&mut session)?;
+            if session
+                .turns
+                .iter()
+                .any(|turn| turn.status == ReplyStatus::Pending)
+                || session.tool_tasks().values().any(|task| {
+                    task.output_id.is_none() || task.resources == TaskResources::ReleaseUnconfirmed
+                })
+            {
+                return Err(io::Error::other(format!(
+                    "会话 {id} 仍有待确认的收尾记录。"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     fn check_delete_unlocked(
         &self,
         id: SessionId,

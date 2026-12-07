@@ -156,19 +156,20 @@ impl Connection {
         self.worker().is_finished()
     }
 
-    pub fn join(mut self) {
-        self.close_and_join();
+    pub fn join(mut self) -> Result<(), String> {
+        self.close_and_join()
     }
 
-    fn close_and_join(&mut self) {
+    fn close_and_join(&mut self) -> Result<(), String> {
         if self.worker.is_some() {
             self.begin_close();
             let worker = self
                 .worker
                 .take()
                 .unwrap_or_else(|| panic!("Bridge lost its worker"));
-            worker.join();
+            return worker.join();
         }
+        Ok(())
     }
 
     fn worker(&self) -> &Worker {
@@ -180,6 +181,6 @@ impl Connection {
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        self.close_and_join();
+        drop(self.close_and_join());
     }
 }

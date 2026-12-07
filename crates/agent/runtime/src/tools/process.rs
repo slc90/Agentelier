@@ -142,6 +142,12 @@ impl Drop for ProcessUse {
 }
 
 impl Processes {
+    pub(super) fn stop_all(&self) {
+        for entry in self.registry().entries.values() {
+            entry.process.terminate.cancel();
+        }
+    }
+
     pub(super) fn forget_session(&self, session: SessionId) {
         self.registry()
             .entries
@@ -440,24 +446,24 @@ impl Processes {
         }
     }
 
-    pub(super) async fn drain(&self) {
-        let processes: Vec<_> = self
-            .registry()
-            .entries
-            .drain()
-            .map(|(_, entry)| entry.process)
-            .collect();
-        for process in &processes {
-            process.terminate.cancel();
-        }
-        for process in processes {
-            process.wait_for_exit().await;
-        }
+    pub(super) async fn drain(&self) -> Result<(), String> {
+        self.stop_all();
         let mut monitors = std::mem::take(&mut *self.monitors());
         while let Some(result) = monitors.join_next().await {
             result
                 .unwrap_or_else(|error| panic!("Process monitor failed during shutdown: {error}"));
         }
+        let mut registry = self.registry();
+        let failure = registry.entries.iter().find_map(|(id, entry)| {
+            entry
+                .process
+                .state()
+                .release_error
+                .as_ref()
+                .map(|error| format!("进程 {id} 回收未确认：{error}"))
+        });
+        registry.entries.clear();
+        failure.map_or(Ok(()), Err)
     }
 }
 

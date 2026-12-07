@@ -327,10 +327,16 @@ fn finish_shutdown(
         redraw.write(RequestRedraw);
         return;
     }
-    if let Some(connection) = host.connection.take() {
-        connection.join();
-    }
+    let result = host.connection.take().map_or(Ok(()), Connection::join);
     host.lifecycle = Lifecycle::Finished;
-    debug!("Agent 和界面后台任务已回收，退出应用");
-    exit.write(AppExit::Success);
+    match result {
+        Ok(()) => {
+            debug!("Agent 和界面后台任务已回收，退出应用");
+            exit.write(AppExit::Success);
+        }
+        Err(error) => {
+            error!(%error, "应用退出时未能确认后台收尾");
+            exit.write(AppExit::error());
+        }
+    }
 }

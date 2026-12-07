@@ -127,7 +127,7 @@ impl Shared {
 pub struct Worker {
     shared: Arc<Shared>,
     sender: mpsc::UnboundedSender<WorkerCommand>,
-    thread: Option<JoinHandle<()>>,
+    thread: Option<JoinHandle<Result<(), String>>>,
 }
 
 type Deliver = Arc<dyn Fn(WorkerEvent) + Send + Sync>;
@@ -145,12 +145,16 @@ impl Worker {
                     .build()
                     .unwrap_or_else(|error| panic!("Unable to start Agent runtime: {error}"));
                 debug!("Agent 后台线程已启动");
-                tokio::task::LocalSet::new().block_on(
+                let result = tokio::task::LocalSet::new().block_on(
                     &runtime,
                     run_worker(thread_shared, receiver, Arc::new(deliver)),
                 );
                 drop(runtime);
+                if let Err(error) = &result {
+                    tracing::error!(%error, "Agent 后台未能确认收尾");
+                }
                 debug!("Agent 后台线程已结束");
+                result
             })?;
         Ok(Self {
             shared,
@@ -287,28 +291,36 @@ impl Worker {
 
     pub fn begin_close(&self) {
         let _submissions = self.shared.logins();
-        self.shared.shutdown.cancel();
+        if !self.shared.shutdown.is_cancelled() {
+            self.shared.shutdown.cancel();
+            self.shared.sessions.stop_all();
+            self.shared.tools.stop_all();
+            debug!("Agent 已停止接单并请求所有会话收尾");
+        }
     }
 
     pub fn is_finished(&self) -> bool {
         self.thread.as_ref().is_none_or(JoinHandle::is_finished)
     }
 
-    pub fn join(mut self) {
-        self.close_and_join();
+    pub fn join(mut self) -> Result<(), String> {
+        self.close_and_join()
     }
 
-    fn close_and_join(&mut self) {
+    fn close_and_join(&mut self) -> Result<(), String> {
         if let Some(thread) = self.thread.take() {
             self.begin_close();
-            assert!(thread.join().is_ok(), "Agent background thread panicked");
+            return thread
+                .join()
+                .unwrap_or_else(|_| panic!("Agent background thread panicked"));
         }
+        Ok(())
     }
 }
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        self.close_and_join();
+        drop(self.close_and_join());
     }
 }
 
@@ -316,8 +328,9 @@ async fn run_worker(
     shared: Arc<Shared>,
     mut receiver: mpsc::UnboundedReceiver<WorkerCommand>,
     deliver: Deliver,
-) {
+) -> Result<(), String> {
     let mut tasks = JoinSet::new();
+    let mut stores = Vec::new();
     loop {
         tokio::select! {
             biased;
@@ -328,6 +341,11 @@ async fn run_worker(
             () = shared.tools.reap_ready() => {}
             command = receiver.recv() => {
                 let Some(command) = command else { break };
+                if let WorkerCommand::SubmitChat { store, .. } = &command
+                    && !stores.iter().any(|registered| Arc::ptr_eq(registered, store))
+                {
+                    stores.push(Arc::clone(store));
+                }
                 dispatch(command, &shared, &deliver, &mut tasks);
             }
         }
@@ -335,16 +353,34 @@ async fn run_worker(
     receiver.close();
     shared.account.cancel_active_login();
     while let Ok(command) = receiver.try_recv() {
-        if let WorkerCommand::AccessCredential(reply) = command {
-            drop(reply.send(Err(WorkerAccessError::Closed)));
+        match command {
+            WorkerCommand::AccessCredential(reply) => {
+                drop(reply.send(Err(WorkerAccessError::Closed)))
+            }
+            WorkerCommand::SubmitChat { target, .. } => {
+                shared.sessions.discard_unstarted(target.id())
+            }
+            _ => {}
         }
     }
     while let Some(joined) = tasks.join_next().await {
         joined
             .unwrap_or_else(|reason| panic!("Agent worker task failed during shutdown: {reason}"));
     }
-    shared.tools.drain().await;
+    let processes = shared.tools.drain().await;
+    let mut errors: Vec<_> = processes.err().into_iter().collect();
+    for store in stores {
+        if let Err(error) = store.finish_shutdown() {
+            errors.push(error.to_string());
+        }
+    }
     shared.logins().clear();
+    if errors.is_empty() {
+        debug!("会话任务、进程和存储提交已全部收尾");
+        Ok(())
+    } else {
+        Err(errors.join("；"))
+    }
 }
 
 fn dispatch(

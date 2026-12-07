@@ -134,6 +134,7 @@ pub(crate) struct ToolRuntime {
     permits: Mutex<HashMap<SessionId, Weak<RwLock<()>>>>,
     active: Arc<ActiveTools>,
     stopping: Mutex<HashSet<SessionId>>,
+    closing: CancellationToken,
 }
 
 impl Default for ToolRuntime {
@@ -159,11 +160,20 @@ impl Default for ToolRuntime {
             permits: Mutex::default(),
             active,
             stopping: Mutex::default(),
+            closing: CancellationToken::new(),
         }
     }
 }
 
 impl ToolRuntime {
+    pub(crate) fn stop_all(&self) {
+        self.closing.cancel();
+        for tool in self.active.entries().values() {
+            tool.cancel.cancel();
+        }
+        self.processes.stop_all();
+    }
+
     pub(crate) fn forget_session(&self, id: SessionId) {
         self.stopping().remove(&id);
         self.processes.forget_session(id);
@@ -269,12 +279,12 @@ impl ToolRuntime {
         }
     }
 
-    pub(crate) async fn drain(&self) {
+    pub(crate) async fn drain(&self) -> Result<(), String> {
         let mut jobs = std::mem::take(&mut *self.jobs());
         while let Some(result) = jobs.join_next().await {
             result.unwrap_or_else(|error| panic!("Tool execution failed during shutdown: {error}"));
         }
-        self.processes.drain().await;
+        self.processes.drain().await
     }
 }
 
@@ -329,7 +339,7 @@ impl ToolDispatcher for ToolRuntime {
         let run = Arc::clone(&definition.run);
         let tracking = {
             let stopping = self.stopping();
-            if stopping.contains(&origin.session) {
+            if self.closing.is_cancelled() || stopping.contains(&origin.session) {
                 cancel.cancel();
             }
             self.active.track(&origin, &cancel)
