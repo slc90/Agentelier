@@ -71,7 +71,10 @@ impl Default for ToolRuntime {
     fn default() -> Self {
         let processes = Arc::new(process::Processes::default());
         Self {
-            definitions: vec![process::exec_definition(&processes)],
+            definitions: vec![
+                process::exec_definition(&processes),
+                process::stdin_definition(&processes),
+            ],
             processes,
             jobs: Mutex::default(),
             completed: Arc::default(),

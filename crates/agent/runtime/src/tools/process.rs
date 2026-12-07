@@ -12,9 +12,9 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    io::{AsyncRead, AsyncReadExt},
-    process::{Child, Command},
-    sync::Notify,
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    process::{Child, ChildStdin, Command},
+    sync::{Mutex as AsyncMutex, Notify},
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -58,6 +58,39 @@ struct ExecArguments {
     yield_time_ms: Option<u64>,
 }
 
+pub(super) fn stdin_definition(processes: &Arc<Processes>) -> ToolDefinition {
+    let processes = Arc::clone(processes);
+    ToolDefinition {
+        declaration: json!({
+            "type": "function", "name": "write_stdin", "strict": false,
+            "description": "Interact with an exec_command session. Supply chars to write, close_stdin to signal EOF, or omit both to read available output.",
+            "parameters": {
+                "type": "object", "required": ["session_id"], "additionalProperties": false,
+                "properties": {
+                    "session_id": {"type": "string"},
+                    "chars": {"type": "string"},
+                    "close_stdin": {"type": "boolean"},
+                    "yield_time_ms": {"type": "integer", "minimum": 0, "maximum": MAX_YIELD_MS}
+                }
+            }
+        }),
+        run: Arc::new(move |invocation, cancel| {
+            let processes = Arc::clone(&processes);
+            Box::pin(async move { processes.write_stdin(invocation, cancel).await })
+        }),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StdinArguments {
+    session_id: Uuid,
+    chars: Option<String>,
+    #[serde(default)]
+    close_stdin: bool,
+    yield_time_ms: Option<u64>,
+}
+
 #[derive(Default)]
 pub(super) struct Processes(Mutex<HashMap<Uuid, Arc<Process>>>);
 
@@ -84,7 +117,7 @@ impl Processes {
                 .unwrap_or(DEFAULT_YIELD_MS)
                 .min(MAX_YIELD_MS),
         );
-        let child = match command(base, arguments).spawn() {
+        let mut child = match command(base, arguments).spawn() {
             Ok(child) => child,
             Err(error) => return failure(format!("无法启动命令：{error}")),
         };
@@ -92,6 +125,8 @@ impl Processes {
         let process = Arc::new(Process {
             origin: invocation.task.origin,
             state: Mutex::default(),
+            stdin: AsyncMutex::new(child.stdin.take()),
+            interaction: AsyncMutex::new(()),
             changed: Notify::new(),
             terminate: CancellationToken::new(),
         });
@@ -116,6 +151,64 @@ impl Processes {
         result
     }
 
+    async fn write_stdin(
+        &self,
+        invocation: ToolInvocation,
+        cancel: CancellationToken,
+    ) -> ToolResult {
+        let arguments: StdinArguments = match serde_json::from_str(&invocation.arguments) {
+            Ok(arguments) => arguments,
+            Err(error) => return failure(format!("交互参数无效：{error}")),
+        };
+        let process = self
+            .entries()
+            .get(&arguments.session_id)
+            .filter(|process| process.origin.session == invocation.task.origin.session)
+            .cloned();
+        let Some(process) = process else {
+            return failure("进程标识在当前会话中已失效。".to_owned());
+        };
+        let id = arguments.session_id;
+        let wait = Duration::from_millis(
+            arguments
+                .yield_time_ms
+                .unwrap_or(DEFAULT_YIELD_MS)
+                .min(MAX_YIELD_MS),
+        );
+        let _interaction = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return interaction_cancelled(),
+            guard = process.interaction.lock() => guard,
+        };
+        let deadline = tokio::time::Instant::now() + wait;
+        if arguments.close_stdin
+            || arguments
+                .chars
+                .as_ref()
+                .is_some_and(|chars| !chars.is_empty())
+        {
+            let input = process.write(arguments.chars, arguments.close_stdin);
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => return interaction_cancelled(),
+                result = input => {
+                    if let Err(error) = result {
+                        return failure(format!("无法写入进程输入：{error}"));
+                    }
+                }
+                () = tokio::time::sleep_until(deadline) => {
+                    return failure("等待进程读取输入超时，部分输入可能已经送达。".to_owned());
+                }
+            }
+        }
+        tokio::select! {
+            biased;
+            () = cancel.cancelled() => interaction_cancelled(),
+            () = process.wait_for_output() => process.consume(id, false),
+            () = tokio::time::sleep_until(deadline) => process.consume(id, false),
+        }
+    }
+
     pub(super) async fn drain(&self) {
         let processes: Vec<_> = self.entries().drain().map(|(_, process)| process).collect();
         for process in &processes {
@@ -132,11 +225,15 @@ struct ProcessState {
     stdout: Vec<u8>,
     stderr: Vec<u8>,
     exit: Option<Result<ExitStatus, String>>,
+    capture_error: Option<String>,
+    final_output_consumed: bool,
 }
 
 struct Process {
     origin: TaskOrigin,
     state: Mutex<ProcessState>,
+    stdin: AsyncMutex<Option<ChildStdin>>,
+    interaction: AsyncMutex<()>,
     changed: Notify,
     terminate: CancellationToken,
 }
@@ -149,15 +246,40 @@ impl Process {
     }
 
     async fn wait_for_exit(&self) {
+        self.wait_until(|state| state.exit.is_some()).await;
+    }
+
+    async fn wait_for_output(&self) {
+        self.wait_until(|state| {
+            state.exit.is_some() || !state.stdout.is_empty() || !state.stderr.is_empty()
+        })
+        .await;
+    }
+
+    async fn wait_until(&self, ready: impl Fn(&ProcessState) -> bool) {
         loop {
             let changed = self.changed.notified();
             tokio::pin!(changed);
             changed.as_mut().enable();
-            if self.state().exit.is_some() {
+            if ready(&self.state()) {
                 return;
             }
             changed.await;
         }
+    }
+
+    async fn write(&self, chars: Option<String>, close: bool) -> io::Result<()> {
+        let mut stream = self.stdin.lock().await;
+        if let Some(chars) = chars.filter(|chars| !chars.is_empty()) {
+            let writer = stream
+                .as_mut()
+                .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "标准输入已关闭"))?;
+            writer.write_all(chars.as_bytes()).await?;
+        }
+        if close {
+            stream.take();
+        }
+        Ok(())
     }
 
     async fn monitor(self: Arc<Self>, mut child: Child) {
@@ -184,10 +306,12 @@ impl Process {
             self.capture(stdout, |state| &mut state.stdout),
             self.capture(stderr, |state| &mut state.stderr)
         );
-        self.state().exit = Some(
-            exit.and_then(|exit| stdout.and(stderr).map(|()| exit))
-                .map_err(|error| error.to_string()),
-        );
+        self.stdin.lock().await.take();
+        {
+            let mut state = self.state();
+            state.exit = Some(exit.map_err(|error| error.to_string()));
+            state.capture_error = stdout.and(stderr).err().map(|error| error.to_string());
+        }
         self.changed.notify_waiters();
     }
 
@@ -203,6 +327,7 @@ impl Process {
                 return Ok(());
             }
             stream(&mut self.state()).extend_from_slice(&bytes[..read]);
+            self.changed.notify_waiters();
         }
     }
 
@@ -214,6 +339,13 @@ impl Process {
             "stdout": String::from_utf8_lossy(&stdout),
             "stderr": String::from_utf8_lossy(&stderr),
         });
+        if let Some(error) = &state.capture_error {
+            output["capture_error"] = json!(error);
+        }
+        if state.exit.is_some() {
+            output["output_consumed"] = json!(state.final_output_consumed);
+            state.final_output_consumed = true;
+        }
         let resources = if state.exit.is_some() {
             TaskResources::None
         } else {
@@ -270,7 +402,7 @@ fn command(base: &Path, arguments: ExecArguments) -> Command {
         .arg(arguments.cmd)
         .current_dir(directory)
         .creation_flags(CREATE_NO_WINDOW)
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -282,6 +414,15 @@ fn failure(reason: String) -> ToolResult {
         execution: TaskExecution::Failed,
         resources: TaskResources::None,
         text: json!({"error": reason}).to_string(),
+        attachments: Vec::new(),
+    }
+}
+
+fn interaction_cancelled() -> ToolResult {
+    ToolResult {
+        execution: TaskExecution::Cancelled,
+        resources: TaskResources::None,
+        text: "已取消本次进程交互。".to_owned(),
         attachments: Vec::new(),
     }
 }
