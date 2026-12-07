@@ -372,6 +372,20 @@ impl Session {
 }
 
 impl SessionStore {
+    pub fn cancel_tool_execution(
+        &self,
+        session: &mut Session,
+        origin: &TaskOrigin,
+    ) -> io::Result<()> {
+        let _guard = self.lock();
+        self.commit_entry(
+            session,
+            Entry::ToolCancellationRequested {
+                origin: origin.clone(),
+            },
+        )
+    }
+
     pub fn record_process_exit(
         &self,
         session: &mut Session,

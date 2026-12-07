@@ -1,5 +1,5 @@
 use agentelier_agent_session_store::{
-    SessionId, TaskExecution, TaskResources, ToolAttachment, ToolCompletion,
+    SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment, ToolCompletion,
 };
 use agentelier_agent_turns::{ToolDestination, ToolDispatcher, ToolInvocation};
 use serde_json::{Value, json};
@@ -50,6 +50,68 @@ enum Permit {
     Exclusive { _guard: OwnedRwLockWriteGuard<()> },
 }
 
+#[derive(Clone)]
+struct RunningTool {
+    origin: TaskOrigin,
+    cancel: CancellationToken,
+    done: CancellationToken,
+}
+
+#[derive(Default)]
+struct ActiveTools(Mutex<HashMap<TaskId, RunningTool>>);
+
+impl ActiveTools {
+    fn entries(&self) -> MutexGuard<'_, HashMap<TaskId, RunningTool>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|_| panic!("Active tool registry lock was poisoned"))
+    }
+
+    fn get(&self, origin: &TaskOrigin) -> Option<RunningTool> {
+        self.entries()
+            .get(&origin.task)
+            .filter(|tool| tool.origin == *origin)
+            .cloned()
+    }
+
+    fn track(
+        self: &Arc<Self>,
+        origin: &TaskOrigin,
+        cancel: &CancellationToken,
+    ) -> RunningToolGuard {
+        let task = RunningTool {
+            origin: origin.clone(),
+            cancel: cancel.clone(),
+            done: CancellationToken::new(),
+        };
+        assert!(
+            self.entries().insert(origin.task, task).is_none(),
+            "Tool {} is already running",
+            origin.task
+        );
+        RunningToolGuard {
+            tools: Arc::clone(self),
+            task: origin.task,
+        }
+    }
+}
+
+struct RunningToolGuard {
+    tools: Arc<ActiveTools>,
+    task: TaskId,
+}
+
+impl Drop for RunningToolGuard {
+    fn drop(&mut self) {
+        let entry = self
+            .tools
+            .entries()
+            .remove(&self.task)
+            .unwrap_or_else(|| panic!("Running tool {} lost its registration", self.task));
+        entry.done.cancel();
+    }
+}
+
 impl Admission {
     async fn wait(self) -> Permit {
         match self {
@@ -70,12 +132,14 @@ pub(crate) struct ToolRuntime {
     jobs: Mutex<JoinSet<()>>,
     completed: Arc<Notify>,
     permits: Mutex<HashMap<SessionId, Weak<RwLock<()>>>>,
+    active: Arc<ActiveTools>,
 }
 
 impl Default for ToolRuntime {
     fn default() -> Self {
         let completed = Arc::new(Notify::new());
         let processes = Arc::new(process::Processes::new(Arc::clone(&completed)));
+        let active = Arc::new(ActiveTools::default());
         Self {
             definitions: vec![
                 process::exec_definition(&processes),
@@ -86,11 +150,13 @@ impl Default for ToolRuntime {
                 clock::sleep_definition(),
                 control::list_definition(&processes),
                 control::wait_definition(),
+                control::cancel_definition(&active, &processes),
             ],
             processes,
             jobs: Mutex::default(),
             completed,
             permits: Mutex::default(),
+            active,
         }
     }
 }
@@ -198,12 +264,14 @@ impl ToolDispatcher for ToolRuntime {
         let origin = invocation.task.origin.clone();
         let admission = self.admission(origin.session, name);
         let run = Arc::clone(&definition.run);
+        let tracking = self.active.track(&origin, &cancel);
         let completed = Arc::clone(&self.completed);
         let (reply, receiver) = oneshot::channel();
         self.jobs().spawn_local(async move {
             let _notify = JobCompleted(completed);
+            let _tracking = tracking;
             let result = async {
-                if matches!(admission, Admission::Shared(_) | Admission::Exclusive(_)) {
+                if !cancel.is_cancelled() && matches!(admission, Admission::Shared(_) | Admission::Exclusive(_)) {
                     destination.queue(&origin).map_err(|error| format!("无法保存工具排队记录：{error}"))?;
                 }
                 let permit = tokio::select! {

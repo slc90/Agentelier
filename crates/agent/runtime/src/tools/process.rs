@@ -142,6 +142,23 @@ impl Drop for ProcessUse {
 }
 
 impl Processes {
+    pub(super) fn stop_task(&self, origin: &TaskOrigin) -> Option<Arc<Process>> {
+        let process = self
+            .registry()
+            .entries
+            .values()
+            .find(|entry| entry.process.origin == *origin)
+            .map(|entry| Arc::clone(&entry.process))?;
+        {
+            let state = process.state();
+            if state.exit.is_some() && state.release_error.is_none() {
+                return None;
+            }
+        }
+        process.terminate.cancel();
+        Some(process)
+    }
+
     pub(super) fn task_processes(
         &self,
         session: SessionId,
@@ -417,7 +434,7 @@ struct ProcessState {
     final_output_consumed: bool,
 }
 
-struct Process {
+pub(super) struct Process {
     origin: TaskOrigin,
     state: Mutex<ProcessState>,
     stdin: AsyncMutex<Option<ChildStdin>>,
@@ -428,6 +445,11 @@ struct Process {
 }
 
 impl Process {
+    pub(super) async fn wait_for_cleanup(&self) -> Result<(), String> {
+        self.wait_for_exit().await;
+        self.state().release_error.clone().map_or(Ok(()), Err)
+    }
+
     fn state(&self) -> MutexGuard<'_, ProcessState> {
         self.state
             .lock()

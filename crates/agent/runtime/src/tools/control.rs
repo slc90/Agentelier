@@ -1,4 +1,4 @@
-use super::{ToolDefinition, ToolResult, process::Processes};
+use super::{ActiveTools, ToolDefinition, ToolResult, process::Processes};
 use agentelier_agent_session_store::{TaskExecution, TaskId, TaskResources};
 use agentelier_agent_turns::ToolDestination;
 use serde::Deserialize;
@@ -159,4 +159,117 @@ async fn wait(
             () = tokio::time::sleep_until(deadline) => {}
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CancelArguments {
+    task_ids: BTreeSet<TaskId>,
+}
+
+pub(super) fn cancel_definition(
+    active: &Arc<ActiveTools>,
+    processes: &Arc<Processes>,
+) -> ToolDefinition {
+    let active = Arc::clone(active);
+    let processes = Arc::clone(processes);
+    ToolDefinition {
+        declaration: json!({
+            "type": "function", "name": "cancel_async_tasks", "strict": true,
+            "description": "Cancel specified asynchronous task_ids in this chat and wait for execution and process cleanup.",
+            "parameters": {
+                "type": "object", "required": ["task_ids"], "additionalProperties": false,
+                "properties": {"task_ids": {"type": "array", "items": {"type": "string"}, "minItems": 1}}
+            }
+        }),
+        run: Arc::new(move |invocation, cancel, destination| {
+            let active = Arc::clone(&active);
+            let processes = Arc::clone(&processes);
+            Box::pin(async move {
+                let arguments: CancelArguments = match serde_json::from_str(&invocation.arguments) {
+                    Ok(arguments) => arguments,
+                    Err(error) => {
+                        return result(TaskExecution::Failed, json!({"error": error.to_string()}));
+                    }
+                };
+                cancel_tasks(arguments, &active, &processes, destination, &cancel).await
+            })
+        }),
+    }
+}
+
+async fn cancel_tasks(
+    arguments: CancelArguments,
+    active: &ActiveTools,
+    processes: &Processes,
+    destination: ToolDestination,
+    cancel: &CancellationToken,
+) -> ToolResult {
+    if arguments.task_ids.is_empty() {
+        return result(
+            TaskExecution::Failed,
+            json!({"error": "至少指定一个异步任务。"}),
+        );
+    }
+    let session = destination.snapshot();
+    let mut targets = Vec::new();
+    for id in &arguments.task_ids {
+        let Some(task) = session
+            .tool_tasks()
+            .get(id)
+            .filter(|task| task.asynchronous)
+        else {
+            return result(
+                TaskExecution::Failed,
+                json!({"error": "当前会话没有该异步任务。", "task_id": id}),
+            );
+        };
+        targets.push(task.origin.clone());
+    }
+    drop(session);
+    let mut stopping = Vec::new();
+    let mut errors = Vec::new();
+    for origin in targets {
+        let tool = active.get(&origin);
+        if let Some(tool) = &tool {
+            let recorded = destination.cancelling(&origin);
+            tool.cancel.cancel();
+            if let Err(error) = recorded {
+                errors.push(json!({"task_id": origin.task, "error": error.to_string()}));
+            }
+        }
+        let process = processes.stop_task(&origin);
+        stopping.push((origin, tool, process));
+    }
+    let cleanup = async {
+        for (origin, tool, process) in stopping {
+            if let Some(tool) = tool {
+                tool.done.cancelled().await;
+            }
+            if let Some(process) = process
+                && let Err(error) = process.wait_for_cleanup().await
+            {
+                errors.push(json!({"task_id": origin.task, "error": error}));
+            }
+        }
+    };
+    tokio::select! {
+        biased;
+        () = cancel.cancelled() => return result(TaskExecution::Cancelled, json!({"cancelled": true})),
+        () = cleanup => {}
+    }
+    let session = destination.snapshot();
+    let tasks: Vec<_> = arguments.task_ids.iter().map(|id| {
+        let task = &session.tool_tasks()[id];
+        if task.result.is_none() {
+            errors.push(json!({"task_id": id, "error": "任务终态尚未可靠保存。"}));
+        }
+        json!({"task_id": id, "execution": task.execution, "resources": task.resources, "persistence": task.persistence})
+    }).collect();
+    let execution = if errors.is_empty() {
+        TaskExecution::Succeeded
+    } else {
+        TaskExecution::Failed
+    };
+    result(execution, json!({"tasks": tasks, "errors": errors}))
 }

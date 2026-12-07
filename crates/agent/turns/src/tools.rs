@@ -20,6 +20,12 @@ pub struct ToolDestination {
 }
 
 impl ToolDestination {
+    pub fn cancelling(&self, origin: &TaskOrigin) -> io::Result<()> {
+        self.conversation
+            .commit(|session| self.store.cancel_tool_execution(session, origin))
+            .0
+    }
+
     pub fn snapshot(&self) -> Arc<Session> {
         self.conversation.snapshot()
     }

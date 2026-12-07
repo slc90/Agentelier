@@ -42,6 +42,9 @@ pub(super) enum Entry {
     ToolExecutionQueued {
         origin: TaskOrigin,
     },
+    ToolCancellationRequested {
+        origin: TaskOrigin,
+    },
     ProcessExited {
         origin: TaskOrigin,
         exit: super::ProcessExit,
@@ -135,6 +138,10 @@ impl Entry {
                 Ok(true)
             }
             Self::ToolTaskRegistered { task } => session.check_tool_registration(task),
+            Self::ToolCancellationRequested { origin } => {
+                let task = session.find_task(origin)?;
+                Ok(task.result.is_none() && task.execution != TaskExecution::Cancelling)
+            }
             Self::ProcessExited { origin, exit } => {
                 let task = session.find_task(origin)?;
                 if !task.started
@@ -231,6 +238,11 @@ impl Entry {
                 }
             }
             Self::ToolTaskRegistered { task } => session.apply_tool_registration(task),
+            Self::ToolCancellationRequested { origin } => {
+                session.update_tool_task(&origin, |task| {
+                    task.execution = TaskExecution::Cancelling;
+                })
+            }
             Self::ProcessExited { origin, exit } => session.update_tool_task(&origin, |task| {
                 task.resources = exit.resources();
                 task.process_exit = Some(exit);
