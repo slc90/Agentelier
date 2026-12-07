@@ -3,6 +3,7 @@ use crate::{
     selection::{forget, reset},
 };
 use agentelier_bridge_connection::{ProjectId, SessionId};
+use agentelier_ui_agent_host::AgentHost;
 use agentelier_ui_chat_activity::ChatActivity;
 use bevy::prelude::*;
 
@@ -18,7 +19,10 @@ pub fn check(world: &World, id: SessionId) -> Result<(), String> {
     {
         return Err("找不到要删除的会话。".into());
     }
-    Ok(())
+    world
+        .resource::<AgentHost>()
+        .check_session_delete(world.resource::<Records>().sessions(), id)
+        .map_err(|error| error.to_string())
 }
 
 pub fn delete(world: &mut World, id: SessionId) -> Result<(), String> {
@@ -28,7 +32,7 @@ pub fn delete(world: &mut World, id: SessionId) -> Result<(), String> {
 
 fn remove_session(world: &mut World, id: SessionId) -> Result<(), String> {
     let store = world.resource::<Records>().sessions();
-    let cleanup = match store.delete(id) {
+    let cleanup = match world.resource::<AgentHost>().delete_session(store, id) {
         Ok(()) => Ok(()),
         Err(reason) => {
             tracing::error!(session = %id, error = %reason, "删除会话存档失败");
@@ -82,6 +86,10 @@ fn project_members(world: &World, id: ProjectId) -> Result<Vec<SessionId>, Strin
         if naming.operation(member).is_some() {
             return Err("请等待项目中的会话命名结束，再删除项目。".into());
         }
+        world
+            .resource::<AgentHost>()
+            .check_session_delete(world.resource::<Records>().sessions(), member)
+            .map_err(|error| error.to_string())?;
     }
     Ok(members)
 }

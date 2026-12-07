@@ -437,8 +437,43 @@ impl SessionStore {
 
     pub fn delete(&self, id: SessionId) -> io::Result<()> {
         let mut opened = self.lock();
+        self.check_delete_unlocked(id, &mut opened)?;
         removal::delete(self, id)?;
         opened.remove(&id);
+        Ok(())
+    }
+
+    pub fn check_delete(&self, id: SessionId) -> io::Result<()> {
+        self.check_delete_unlocked(id, &mut self.lock())
+    }
+
+    fn check_delete_unlocked(
+        &self,
+        id: SessionId,
+        opened: &mut HashSet<SessionId>,
+    ) -> io::Result<()> {
+        let mut session = self.load_unlocked(id)?;
+        if !opened.contains(&id) {
+            self.recover_tool_calls(&mut session)?;
+            self.interrupt_unlocked(&mut session, None);
+            opened.insert(id);
+        }
+        if session
+            .turns
+            .iter()
+            .any(|turn| turn.status == ReplyStatus::Pending)
+            || session.tool_tasks().values().any(|task| {
+                task.result.is_none()
+                    || task.output_id.is_none()
+                    || task.persistence != ResultPersistence::Committed
+                    || task.resources == TaskResources::ReleaseUnconfirmed
+            })
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "会话仍有待收尾或待提交的工作。",
+            ));
+        }
         Ok(())
     }
 

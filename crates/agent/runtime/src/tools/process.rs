@@ -142,6 +142,12 @@ impl Drop for ProcessUse {
 }
 
 impl Processes {
+    pub(super) fn forget_session(&self, session: SessionId) {
+        self.registry()
+            .entries
+            .retain(|_, entry| entry.process.origin.session != session);
+    }
+
     pub(super) fn add_busy_sessions(&self, sessions: &mut std::collections::HashSet<SessionId>) {
         sessions.extend(self.registry().entries.values().filter_map(|entry| {
             let state = entry.process.state();

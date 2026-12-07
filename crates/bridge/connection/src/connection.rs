@@ -112,6 +112,14 @@ impl Connection {
         self.worker().busy_sessions()
     }
 
+    pub fn check_session_delete(&self, store: &SessionStore, id: SessionId) -> io::Result<()> {
+        self.worker().check_session_delete(store, id)
+    }
+
+    pub fn delete_session(&self, store: &SessionStore, id: SessionId) -> io::Result<()> {
+        self.worker().delete_session(store, id)
+    }
+
     pub fn session_context(
         &self,
         store: &SessionStore,

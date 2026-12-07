@@ -224,6 +224,33 @@ impl Worker {
         self.shared.tools.busy_sessions()
     }
 
+    pub fn check_session_delete(&self, store: &SessionStore, id: SessionId) -> io::Result<()> {
+        let _submissions = self.shared.logins();
+        self.check_session_idle(id)?;
+        store.check_delete(id)
+    }
+
+    pub fn delete_session(&self, store: &SessionStore, id: SessionId) -> io::Result<()> {
+        let _submissions = self.shared.logins();
+        self.check_session_idle(id)?;
+        store.delete(id)?;
+        self.shared.tools.forget_session(id);
+        Ok(())
+    }
+
+    fn check_session_idle(&self, id: SessionId) -> io::Result<()> {
+        if self.shared.shutdown.is_cancelled()
+            || self.shared.sessions.context_state(id).0 != ContextPhase::Idle
+            || self.shared.tools.has_work(id)
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::WouldBlock,
+                "会话仍有正在处理的工作。",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn session_context(
         &self,
         store: &SessionStore,

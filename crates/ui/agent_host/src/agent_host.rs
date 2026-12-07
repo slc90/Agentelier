@@ -137,6 +137,22 @@ impl AgentHost {
             .map_or_else(Default::default, Connection::busy_sessions)
     }
 
+    pub fn check_session_delete(&self, store: &SessionStore, id: SessionId) -> std::io::Result<()> {
+        if let Some(connection) = &self.connection {
+            connection.check_session_delete(store, id)
+        } else {
+            store.check_delete(id)
+        }
+    }
+
+    pub fn delete_session(&self, store: &SessionStore, id: SessionId) -> std::io::Result<()> {
+        if let Some(connection) = &self.connection {
+            connection.delete_session(store, id)
+        } else {
+            store.delete(id)
+        }
+    }
+
     #[cfg(feature = "brp")]
     pub fn session_context(
         &self,

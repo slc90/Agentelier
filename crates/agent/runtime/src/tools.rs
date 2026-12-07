@@ -164,6 +164,11 @@ impl Default for ToolRuntime {
 }
 
 impl ToolRuntime {
+    pub(crate) fn forget_session(&self, id: SessionId) {
+        self.stopping().remove(&id);
+        self.processes.forget_session(id);
+    }
+
     pub(crate) fn busy_sessions(&self) -> HashSet<SessionId> {
         let mut sessions = self
             .active
