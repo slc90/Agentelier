@@ -61,7 +61,7 @@ fn populate(
         commands.entity(root).despawn_children();
         for entry in history.visible_in(project_id) {
             let id = entry.id;
-            let indicators = indicator::session(id);
+            let indicators = indicator::session(id, entry.failed);
             commands
                 .spawn_scene_with_error_handler(bsn! {
                     @sidebar_row(bsn_list! {

@@ -164,6 +164,17 @@ impl Default for ToolRuntime {
 }
 
 impl ToolRuntime {
+    pub(crate) fn busy_sessions(&self) -> HashSet<SessionId> {
+        let mut sessions = self
+            .active
+            .entries()
+            .values()
+            .map(|tool| tool.origin.session)
+            .collect();
+        self.processes.add_busy_sessions(&mut sessions);
+        sessions
+    }
+
     fn stopping(&self) -> MutexGuard<'_, HashSet<SessionId>> {
         self.stopping
             .lock()

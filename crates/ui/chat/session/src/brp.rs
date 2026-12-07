@@ -101,6 +101,7 @@ struct SessionView {
     archived: bool,
     updated_at: u64,
     waiting: bool,
+    failed: bool,
     naming_operation_id: Option<u64>,
     unread: bool,
 }
@@ -135,7 +136,8 @@ fn sessions(
                 agentelier_bridge_connection::NameSource::Model => "model",
             },
             updated_at: entry.updated_at,
-            waiting: requests.is_active(entry.id),
+            waiting: requests.is_working(entry.id),
+            failed: entry.failed,
             naming_operation_id: naming.operation(entry.id),
             unread: unread.contains(entry.id),
         })

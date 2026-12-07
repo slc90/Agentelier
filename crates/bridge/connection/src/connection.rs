@@ -108,6 +108,10 @@ impl Connection {
         self.worker().stop_reply(id)
     }
 
+    pub fn busy_sessions(&self) -> std::collections::HashSet<SessionId> {
+        self.worker().busy_sessions()
+    }
+
     pub fn session_context(
         &self,
         store: &SessionStore,

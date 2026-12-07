@@ -9,6 +9,10 @@ struct UnreadMarker(SessionId);
 #[derive(Clone, Copy, Component)]
 struct ActivityBubble(SessionId);
 
+#[cfg_attr(not(feature = "brp"), allow(dead_code))]
+#[derive(Clone, Copy, Component)]
+struct FailureMarker(SessionId);
+
 #[derive(Clone, Copy, Component)]
 struct ActivityDot {
     session: SessionId,
@@ -16,20 +20,39 @@ struct ActivityDot {
 }
 
 const BUBBLE: Color = Color::srgb_u8(69, 95, 105);
+const FAILURE: Color = Color::srgb_u8(183, 66, 68);
 const DOT_SPACING_SECONDS: f32 = 0.20;
 const DOT_CYCLE_SECONDS: f32 = 3.0 * DOT_SPACING_SECONDS;
 
-pub(super) fn session(id: SessionId) -> impl SceneList {
+pub(super) fn session(id: SessionId, failed: bool) -> impl SceneList {
     bsn_list! {
         @agentelier_ui_navigation_sidebar::unread_dot() template(move |_| Ok(UnreadMarker(id)))--
-        @activity_bubble(id)
+        @activity_bubble(id)--
+        @failure_marker(id, failed)
+    }
+}
+
+fn failure_marker(id: SessionId, failed: bool) -> impl Scene {
+    bsn! {
+        template(move |_| Ok(FailureMarker(id))) Pickable::IGNORE
+        template(|_| Ok(AccessibleLabel::new("会话回复失败")))
+        Node {
+            display: {if failed { Display::Flex } else { Display::None }},
+            width: px(14), height: px(14), flex_shrink: 0.0,
+            align_items: AlignItems::Center, justify_content: JustifyContent::Center,
+            border_radius: BorderRadius::MAX
+        }
+        BackgroundColor(FAILURE)
+        Children [
+            Pickable::IGNORE Text::new("!") TextFont { font_size: px(11) } TextColor(Color::WHITE)
+        ]
     }
 }
 
 fn activity_bubble(session: SessionId) -> impl Scene {
     bsn! {
         template(move |_| Ok(ActivityBubble(session))) Pickable::IGNORE
-        template(|_| Ok(AccessibleLabel::new("正在回复")))
+        template(|_| Ok(AccessibleLabel::new("正在处理")))
         Node { display: Display::None, width: px(22), height: px(12), flex_shrink: 0.0,
             column_gap: px(2), align_items: AlignItems::Center, justify_content: JustifyContent::Center,
             border_radius: BorderRadius::all(px(4)), margin: UiRect::new(px(0), px(0), px(0), px(2)) }
@@ -90,6 +113,19 @@ pub(super) fn install(app: &mut App) {
             },
         );
         app.add_observer(
+            |event: On<Insert<FailureMarker>>,
+             markers: Query<&FailureMarker>,
+             mut commands: Commands| {
+                let marker = markers
+                    .get(event.entity)
+                    .unwrap_or_else(|reason| panic!("Missing session failure marker: {reason}"));
+                commands.entity(event.entity).insert(BrpEntity::new(
+                    "chat",
+                    format!("session/{}/failure", marker.0),
+                ));
+            },
+        );
+        app.add_observer(
             |event: On<Insert<ActivityDot>>, dots: Query<&ActivityDot>, mut commands: Commands| {
                 let dot = dots
                     .get(event.entity)
@@ -116,7 +152,7 @@ fn sync(
         }
     }
     for (bubble, mut node) in &mut bubbles {
-        set_display(&mut node, requests.is_active(bubble.0));
+        set_display(&mut node, requests.is_working(bubble.0));
     }
 }
 
@@ -139,7 +175,7 @@ fn animate(
 ) {
     let mut animating = false;
     for (dot, parent, mut background) in &mut dots {
-        if !requests.is_active(dot.session) || !animation_visible(parent.parent(), &nodes) {
+        if !requests.is_working(dot.session) || !animation_visible(parent.parent(), &nodes) {
             continue;
         }
         let offset = dot.index as f32 * DOT_SPACING_SECONDS;

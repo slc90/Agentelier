@@ -1,4 +1,4 @@
-use super::{NameSource, Session, SessionId, SessionName, SessionStore};
+use super::{NameSource, ReplyStatus, Session, SessionId, SessionName, SessionStore};
 use agentelier_agent_projects::ProjectId;
 use agentelier_agent_records::temporary_record;
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,11 @@ pub struct SessionSummary {
     pub name_source: NameSource,
     pub archived: bool,
     pub updated_at: u64,
+    #[serde(default)]
+    pub failed: bool,
 }
+
+const SUMMARY_VERSION: u32 = 1;
 
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 struct FileRevision {
@@ -43,6 +47,8 @@ struct RecordRevision {
 
 #[derive(Deserialize, Serialize)]
 struct StoredSummary {
+    #[serde(default)]
+    version: u32,
     revision: RecordRevision,
     summary: SessionSummary,
 }
@@ -68,7 +74,11 @@ impl SessionStore {
             serde_json::from_slice::<StoredSummary>(&data).map_err(io::Error::from)
         });
         match cached {
-            Ok(cached) if cached.summary.id == id && cached.revision == revision => {
+            Ok(cached)
+                if cached.version == SUMMARY_VERSION
+                    && cached.summary.id == id
+                    && cached.revision == revision =>
+            {
                 return Ok(cached.summary);
             }
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
@@ -96,7 +106,11 @@ impl SessionStore {
 
     fn store_summary(&self, summary: SessionSummary, revision: RecordRevision) -> SessionSummary {
         let id = summary.id;
-        let stored = StoredSummary { revision, summary };
+        let stored = StoredSummary {
+            version: SUMMARY_VERSION,
+            revision,
+            summary,
+        };
         let result = temporary_record(&self.session_dir(id), &stored).and_then(|file| {
             file.persist(self.summary_path(id))
                 .map_err(|error| error.error)
@@ -131,6 +145,10 @@ impl From<&Session> for SessionSummary {
             name_source: name.source,
             archived: session.archived,
             updated_at: session.updated_at,
+            failed: session
+                .turns
+                .last()
+                .is_some_and(|turn| matches!(turn.status, ReplyStatus::Failed(_))),
         }
     }
 }

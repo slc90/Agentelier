@@ -49,12 +49,25 @@ pub struct CompactionActivity {
 pub struct ChatActivity {
     active: HashMap<SessionId, Active>,
     pending: HashMap<SessionId, Vec<UserMessage>>,
+    background: HashSet<SessionId>,
     structure: u64,
     settling: Option<(ReplyTarget, Stage)>,
     compactions: Vec<CompactionActivity>,
 }
 
 impl ChatActivity {
+    pub fn background(&self) -> &HashSet<SessionId> {
+        &self.background
+    }
+
+    pub fn set_background(&mut self, sessions: HashSet<SessionId>) {
+        self.background = sessions;
+    }
+
+    pub fn is_working(&self, session: SessionId) -> bool {
+        self.is_active(session) || self.background.contains(&session)
+    }
+
     pub fn structure(&self) -> u64 {
         self.structure
     }

@@ -142,6 +142,14 @@ impl Drop for ProcessUse {
 }
 
 impl Processes {
+    pub(super) fn add_busy_sessions(&self, sessions: &mut std::collections::HashSet<SessionId>) {
+        sessions.extend(self.registry().entries.values().filter_map(|entry| {
+            let state = entry.process.state();
+            (state.exit.is_none() || state.release_error.is_some())
+                .then_some(entry.process.origin.session)
+        }));
+    }
+
     pub(super) fn has_work(&self, session: SessionId) -> bool {
         self.registry().entries.values().any(|entry| {
             let process = &entry.process;

@@ -1,9 +1,16 @@
 use crate::{Chat, selection, titles};
 use agentelier_bridge_connection::{ChatEvent, ConnectionEvent};
-use agentelier_ui_agent_host::AgentMessage;
+use agentelier_ui_agent_host::{AgentHost, AgentMessage};
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
 use bevy::prelude::*;
 use std::sync::Arc;
+
+pub(super) fn refresh_background(host: Res<AgentHost>, mut activity: ResMut<ChatActivity>) {
+    let sessions = host.busy_sessions();
+    if &sessions != activity.background() {
+        activity.set_background(sessions);
+    }
+}
 
 pub(super) fn receive(
     mut events: MessageReader<AgentMessage>,

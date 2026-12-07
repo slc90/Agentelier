@@ -6,7 +6,7 @@ use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_session_store::{SendRestriction, SessionId, SessionStore, UserMessage};
 use agentelier_agent_turns::{EnqueueError, SessionManager};
 use std::{
-    collections::{HashMap, hash_map::Entry},
+    collections::{HashMap, HashSet, hash_map::Entry},
     fmt, io,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
@@ -218,6 +218,10 @@ impl Worker {
         let _submissions = self.shared.logins();
         let stopped_turn = self.shared.sessions.stop(id);
         self.shared.tools.stop_session(id, stopped_turn)
+    }
+
+    pub fn busy_sessions(&self) -> HashSet<SessionId> {
+        self.shared.tools.busy_sessions()
     }
 
     pub fn session_context(

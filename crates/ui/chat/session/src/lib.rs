@@ -55,6 +55,7 @@ impl Plugin for SessionDirectoryPlugin {
                 Update,
                 (
                     replies::receive,
+                    replies::refresh_background,
                     titles::receive,
                     selection::set_default_selection,
                 )

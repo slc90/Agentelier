@@ -131,6 +131,12 @@ impl AgentHost {
         matches!(self.lifecycle, Lifecycle::Running) && self.connection().stop_reply(id)
     }
 
+    pub fn busy_sessions(&self) -> std::collections::HashSet<SessionId> {
+        self.connection
+            .as_ref()
+            .map_or_else(Default::default, Connection::busy_sessions)
+    }
+
     #[cfg(feature = "brp")]
     pub fn session_context(
         &self,
