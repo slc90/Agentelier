@@ -15,6 +15,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod clock;
 mod patch;
 mod process;
 mod view_image;
@@ -80,6 +81,8 @@ impl Default for ToolRuntime {
                 process::stdin_definition(&processes),
                 patch::definition(),
                 view_image::definition(),
+                clock::current_definition(),
+                clock::sleep_definition(),
             ],
             processes,
             jobs: Mutex::default(),
@@ -145,19 +148,32 @@ impl ToolRuntime {
 
 impl ToolDispatcher for ToolRuntime {
     fn declarations(&self, model: &str) -> Vec<Value> {
+        let mut clock_tools = Vec::new();
         let mut declarations: Vec<_> = self
             .definitions
             .iter()
-            .map(|definition| {
+            .filter_map(|definition| {
                 let mut declaration = definition.declaration.clone();
+                if let Some(name) = declaration["name"]
+                    .as_str()
+                    .and_then(|name| name.strip_prefix("clock."))
+                {
+                    declaration["name"] = json!(name);
+                    clock_tools.push(declaration);
+                    return None;
+                }
                 if model != "gpt-6.2-sol"
                     && let Some(fields) = declaration.as_object_mut()
                 {
                     fields.remove("async");
                 }
-                declaration
+                Some(declaration)
             })
             .collect();
+        declarations.push(json!({
+            "type": "namespace", "name": "clock", "description": "Read the clock or wait for a duration.",
+            "tools": clock_tools,
+        }));
         if model.starts_with("gpt-6") {
             declarations.push(json!({"type": "web_search"}));
         }

@@ -20,6 +20,7 @@ image.workspace = true
 process-wrap.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
+time = { workspace = true, features = ["formatting"] }
 serde.workspace = true
 tokio = { workspace = true, features = ["process"] }
 tokio-util.workspace = true

@@ -78,16 +78,24 @@ pub(crate) fn admit(
             let call_id = field("call_id")?;
             let name = field("name")?;
             let arguments = field("arguments")?;
+            let namespace = item["namespace"]
+                .as_str()
+                .filter(|namespace| *namespace != "functions");
             if item["status"]
                 .as_str()
                 .is_some_and(|status| status != "completed")
-                || item["namespace"]
-                    .as_str()
-                    .is_some_and(|namespace| namespace != "functions")
             {
-                return Err(format!("工具调用 {call_id} 的状态或命名空间无效"));
+                return Err(format!("工具调用 {call_id} 尚未完成"));
             }
-            let declaration = declarations
+            let scope = match namespace {
+                None => declarations,
+                Some(namespace) => declarations
+                    .iter()
+                    .find(|tool| tool["type"] == "namespace" && tool["name"] == namespace)
+                    .and_then(|tool| tool["tools"].as_array())
+                    .map_or(&[][..], Vec::as_slice),
+            };
+            let declaration = scope
                 .iter()
                 .find(|tool| tool["type"] == "function" && tool["name"] == name)
                 .ok_or_else(|| format!("模型调用了本次请求未声明的工具 {name}"))?;
@@ -124,7 +132,10 @@ pub(crate) fn admit(
                 },
                 Some(directory),
             );
-            task.name = name.to_owned();
+            task.name = namespace.map_or_else(
+                || name.to_owned(),
+                |namespace| format!("{namespace}.{name}"),
+            );
             task.asynchronous = asynchronous;
             Ok(ToolInvocation {
                 task,
