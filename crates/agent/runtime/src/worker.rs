@@ -1,5 +1,5 @@
 use crate::{
-    SelectedSkill, SkillCatalog, SkillReferenceError,
+    McpCatalog, SelectedSkill, SkillCatalog, SkillReferenceError,
     mcp::McpServers,
     skills::{library::SkillLibrary, references},
     tools::ToolRuntime,
@@ -64,6 +64,7 @@ pub enum WorkerEvent {
         result: Result<(), LoginError>,
     },
     AccountChanged(AccountState),
+    McpCatalogChanged,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -121,20 +122,25 @@ struct Shared {
     logins: Mutex<HashMap<u64, LoginSignal>>,
     sessions: SessionManager,
     skills: Arc<SkillLibrary>,
+    mcp: Arc<McpServers>,
     tools: ToolRuntime,
     shutdown: CancellationToken,
 }
 
 impl Shared {
-    fn new(gpt_space: &Path) -> Self {
+    fn new(gpt_space: &Path, deliver: Deliver) -> Self {
         let account = AccountHandle::default();
         let skills = Arc::new(SkillLibrary::new(gpt_space));
+        let mcp = Arc::new(McpServers::new(gpt_space, move || {
+            deliver(WorkerEvent::McpCatalogChanged)
+        }));
         Self {
             client: CodexClient::new(account.clone()),
             account,
             logins: Mutex::default(),
             sessions: SessionManager::default(),
-            tools: ToolRuntime::new(&skills, &Arc::new(McpServers::new(gpt_space))),
+            tools: ToolRuntime::new(&skills, &mcp),
+            mcp,
             skills,
             shutdown: CancellationToken::new(),
         }
@@ -177,7 +183,8 @@ impl Worker {
         gpt_space: &Path,
         deliver: impl Fn(WorkerEvent) + Send + Sync + 'static,
     ) -> io::Result<Self> {
-        let shared = Arc::new(Shared::new(gpt_space));
+        let deliver: Deliver = Arc::new(deliver);
+        let shared = Arc::new(Shared::new(gpt_space, Arc::clone(&deliver)));
         let (sender, receiver) = mpsc::unbounded_channel();
         let thread_shared = Arc::clone(&shared);
         let thread = thread::Builder::new()
@@ -188,10 +195,8 @@ impl Worker {
                     .build()
                     .unwrap_or_else(|error| panic!("Unable to start Agent runtime: {error}"));
                 debug!("Agent 后台线程已启动");
-                let result = tokio::task::LocalSet::new().block_on(
-                    &runtime,
-                    run_worker(thread_shared, receiver, Arc::new(deliver)),
-                );
+                let result = tokio::task::LocalSet::new()
+                    .block_on(&runtime, run_worker(thread_shared, receiver, deliver));
                 drop(runtime);
                 if let Err(error) = &result {
                     tracing::error!(%error, "Agent 后台未能确认收尾");
@@ -204,6 +209,10 @@ impl Worker {
             sender,
             thread: Some(thread),
         })
+    }
+
+    pub fn mcp_catalog(&self) -> Result<Arc<McpCatalog>, String> {
+        self.shared.mcp.catalog()
     }
 
     pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {

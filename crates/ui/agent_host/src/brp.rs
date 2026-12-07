@@ -1,5 +1,5 @@
 use crate::{AgentHost, AppShutdownRequested};
-use agentelier_bridge_connection::{SkillCatalog, SkillLookupError};
+use agentelier_bridge_connection::{McpCatalog, SkillCatalog, SkillLookupError};
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method};
 use bevy::prelude::*;
 use schemars::JsonSchema;
@@ -18,6 +18,12 @@ pub(crate) fn install(app: &mut App) {
         "model_directory",
         "Read the shared model directory in service order.",
         model_directory,
+    );
+    register_method(
+        app,
+        "mcp_catalog",
+        "Read configured MCP servers, connection state and the three capability directories.",
+        mcp_catalog,
     );
     register_method(
         app,
@@ -157,6 +163,13 @@ fn resolve_skill_references(
             source: skill.source,
         })
         .collect())
+}
+
+fn mcp_catalog(In(params): Request, host: Res<AgentHost>) -> Result<McpCatalog, BrpError> {
+    params?;
+    host.mcp_catalog()
+        .map(|catalog| (*catalog).clone())
+        .map_err(BrpError::internal)
 }
 
 fn agent_state(In(params): Request, host: Res<AgentHost>) -> Result<&'static str, BrpError> {

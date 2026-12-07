@@ -27,6 +27,7 @@ rmcp = { workspace = true, features = [
   "transport-streamable-http-client-reqwest",
 ] }
 serde_json.workspace = true
+schemars.workspace = true
 tempfile.workspace = true
 time = { workspace = true, features = ["formatting"] }
 serde.workspace = true

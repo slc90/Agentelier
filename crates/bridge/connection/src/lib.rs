@@ -23,8 +23,9 @@ pub use agentelier_agent_runtime::worker::{
     WorkerEvent as ConnectionEvent,
 };
 pub use agentelier_agent_runtime::{
-    SelectedSkill, Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError,
-    SkillReferenceError, is_skill_name_character,
+    McpCatalog, McpConnection, McpDirectory, McpEntry, McpServer, McpTransport, SelectedSkill,
+    Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError, SkillReferenceError,
+    is_skill_name_character,
 };
 pub use agentelier_bridge_delivery::{DeliveryError, WakeFailed};
 

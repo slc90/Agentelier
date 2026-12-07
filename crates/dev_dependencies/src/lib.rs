@@ -8,6 +8,7 @@ use futures_channel as _;
 use http_body_util as _;
 use hyper as _;
 use reqwest as _;
+use schemars as _;
 use serde_json as _;
 use tempfile as _;
 use tinyvec as _;

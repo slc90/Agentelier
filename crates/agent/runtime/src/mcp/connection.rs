@@ -4,10 +4,13 @@ use rmcp::transport::streamable_http_client::{
     StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
 };
 use rmcp::{
-    RoleClient, ServiceExt, model::Tool, service::RunningService, transport::TokioChildProcess,
+    RoleClient, ServiceExt,
+    model::{Prompt, Resource, ServerCapabilities, Tool},
+    service::{RunningService, ServiceError},
+    transport::TokioChildProcess,
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, process::Stdio, sync::Arc, time::Duration};
+use std::{collections::HashMap, future::Future, process::Stdio, sync::Arc, time::Duration};
 use tokio::{sync::watch, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -22,30 +25,36 @@ pub(super) enum Discovery<T> {
     Failed(String),
 }
 
-pub(super) enum ConnectionState {
-    Connecting,
-    Connected(Discovery<Tool>),
-    Failed(String),
+pub(super) struct Capabilities {
+    pub(super) tools: Discovery<Tool>,
+    pub(super) resources: Discovery<Resource>,
+    pub(super) prompts: Discovery<Prompt>,
 }
 
-impl ConnectionState {
-    pub(super) fn summary(&self) -> Value {
-        match self {
-            Self::Connecting => json!({"status": "connecting"}),
-            Self::Connected(tools) => {
-                let tools = match tools {
-                    Discovery::Loading => json!({"status": "loading"}),
-                    Discovery::Ready(tools) => json!({
-                        "status": "ready", "count": tools.len(),
-                        "names": tools.iter().map(|tool| &tool.name).collect::<Vec<_>>(),
-                    }),
-                    Discovery::Failed(error) => json!({"status": "failed", "reason": error}),
-                };
-                json!({"status": "connected", "tools": tools})
-            }
-            Self::Failed(reason) => json!({"status": "failed", "reason": reason}),
+impl Capabilities {
+    fn new(advertised: &ServerCapabilities) -> Self {
+        Self {
+            tools: Discovery::initial(advertised.tools.is_some()),
+            resources: Discovery::initial(advertised.resources.is_some()),
+            prompts: Discovery::initial(advertised.prompts.is_some()),
         }
     }
+}
+
+impl<T> Discovery<T> {
+    fn initial(supported: bool) -> Self {
+        if supported {
+            Self::Loading
+        } else {
+            Self::Ready(Vec::new())
+        }
+    }
+}
+
+pub(super) enum ConnectionState {
+    Connecting,
+    Connected(Box<Capabilities>),
+    Failed(String),
 }
 
 type Readiness = Result<Value, String>;
@@ -99,7 +108,11 @@ impl Connections {
             let _done = done.drop_guard();
             let id = config.id;
             if let Err(error) = run(&servers, config, generation, cancel, &ready_tx).await {
-                if servers.update_connection(id, generation, ConnectionState::Failed(error.clone()))
+                if servers
+                    .update_connection(id, generation, |state| {
+                        *state = ConnectionState::Failed(error.clone())
+                    })
+                    .is_some()
                 {
                     tracing::error!(server_id = %id, %error, "MCP 连接失败");
                 }
@@ -115,12 +128,17 @@ impl Connections {
         Some(attempt)
     }
 
-    pub(super) fn update(&mut self, id: Uuid, generation: Uuid, state: ConnectionState) -> bool {
+    pub(super) fn update(
+        &mut self,
+        id: Uuid,
+        generation: Uuid,
+        change: impl FnOnce(&mut ConnectionState),
+    ) -> bool {
         if let Some(attempt) = self.attempts.get_mut(&id)
             && attempt.generation == generation
             && !attempt.cancel.is_cancelled()
         {
-            attempt.state = state;
+            change(&mut attempt.state);
             return true;
         }
         false
@@ -169,25 +187,21 @@ async fn run(
     .await
     .map_err(|_| "MCP 初始化超时。".to_owned())??;
     let id = config.id;
-    if servers.update_connection(
-        id,
-        generation,
-        ConnectionState::Connected(Discovery::Loading),
-    ) {
+    let advertised = service
+        .peer_info()
+        .unwrap_or_else(|| panic!("MCP initialized without peer information"));
+    let capabilities = Capabilities::new(&advertised.capabilities);
+    if servers
+        .update_connection(id, generation, |state| {
+            *state = ConnectionState::Connected(Box::new(capabilities));
+        })
+        .is_some()
+    {
         tracing::info!(server_id = %id, "已连接 MCP 服务器");
-        let tools = tokio::select! {
+        tokio::select! {
             biased;
-            () = cancel.cancelled() => None,
-            tools = discover_tools(&service) => Some(tools),
-        };
-        if let Some(tools) = tools {
-            let state = ConnectionState::Connected(tools);
-            let summary = state.summary();
-            if servers.update_connection(id, generation, state) {
-                ready.send_replace(Some(Ok(json!({
-                    "id": id, "name": config.name, "enabled": true, "connection": summary,
-                }))));
-            }
+            () = cancel.cancelled() => {}
+            () = discover(servers, id, generation, &service, &advertised.capabilities, ready) => {}
         }
     }
     let reason = service
@@ -237,16 +251,60 @@ fn stdio_transport(
         .map_err(|error| format!("启动 MCP 程序失败：{error}"))
 }
 
-async fn discover_tools(service: &RunningService<RoleClient, ()>) -> Discovery<Tool> {
-    if service
-        .peer_info()
-        .is_none_or(|info| info.capabilities.tools.is_none())
-    {
+async fn discover(
+    servers: &McpServers,
+    id: Uuid,
+    generation: Uuid,
+    service: &RunningService<RoleClient, ()>,
+    advertised: &ServerCapabilities,
+    ready: &watch::Sender<Option<Readiness>>,
+) {
+    let tools = async {
+        let tools =
+            discover_list("工具", advertised.tools.is_some(), service.list_all_tools()).await;
+        if let Some(server) = servers.update_connection(id, generation, |state| {
+            connected(state).tools = tools;
+        }) {
+            ready.send_replace(Some(Ok(json!(server))));
+        }
+    };
+    let resources = async {
+        if advertised.resources.is_some() {
+            let resources = discover_list("资源", true, service.list_all_resources()).await;
+            servers.update_connection(id, generation, |state| {
+                connected(state).resources = resources;
+            });
+        }
+    };
+    let prompts = async {
+        if advertised.prompts.is_some() {
+            let prompts = discover_list("提示词模板", true, service.list_all_prompts()).await;
+            servers.update_connection(id, generation, |state| {
+                connected(state).prompts = prompts;
+            });
+        }
+    };
+    tokio::join!(tools, resources, prompts);
+}
+
+fn connected(state: &mut ConnectionState) -> &mut Capabilities {
+    let ConnectionState::Connected(catalog) = state else {
+        panic!("MCP discovery updated a connection that was not initialized");
+    };
+    catalog
+}
+
+async fn discover_list<T>(
+    category: &str,
+    supported: bool,
+    request: impl Future<Output = Result<Vec<T>, ServiceError>>,
+) -> Discovery<T> {
+    if !supported {
         return Discovery::Ready(Vec::new());
     }
-    match tokio::time::timeout(DISCOVERY_TIMEOUT, service.list_all_tools()).await {
-        Ok(Ok(tools)) => Discovery::Ready(tools),
-        Ok(Err(error)) => Discovery::Failed(format!("无法发现 MCP 工具：{error}")),
-        Err(_) => Discovery::Failed("发现 MCP 工具超时。".to_owned()),
+    match tokio::time::timeout(DISCOVERY_TIMEOUT, request).await {
+        Ok(Ok(items)) => Discovery::Ready(items),
+        Ok(Err(error)) => Discovery::Failed(format!("无法发现 MCP {category}：{error}")),
+        Err(_) => Discovery::Failed(format!("发现 MCP {category}超时。")),
     }
 }

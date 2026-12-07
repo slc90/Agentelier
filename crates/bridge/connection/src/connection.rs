@@ -1,7 +1,7 @@
 use crate::{
-    ChatEvent, ConnectionEvent, ContextStatus, DeliveryError, MessageId, SelectedSkill, SessionId,
-    SessionStore, SessionTarget, SkillCatalog, SkillReferenceError, SubmitChatError, SubmitError,
-    UserMessage, WakeFailed,
+    ChatEvent, ConnectionEvent, ContextStatus, DeliveryError, McpCatalog, MessageId, SelectedSkill,
+    SessionId, SessionStore, SessionTarget, SkillCatalog, SkillReferenceError, SubmitChatError,
+    SubmitError, UserMessage, WakeFailed,
 };
 use agentelier_agent_runtime::worker::{Worker, WorkerCommand};
 use agentelier_bridge_delivery::ResultQueue;
@@ -55,6 +55,10 @@ impl Connection {
             progress,
             next_operation: AtomicU64::new(1),
         })
+    }
+
+    pub fn mcp_catalog(&self) -> Result<Arc<McpCatalog>, String> {
+        self.worker().mcp_catalog()
     }
 
     pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {
