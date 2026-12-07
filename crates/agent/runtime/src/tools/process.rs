@@ -25,6 +25,9 @@ use uuid::Uuid;
 use win32job::{ExtendedLimitInfo, Job};
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
+mod output;
+use output::OutputBuffer;
+
 const DEFAULT_YIELD_MS: u64 = 1000;
 const MAX_YIELD_MS: u64 = 10_000;
 const READ_CHUNK: usize = 8192;
@@ -268,8 +271,8 @@ impl Processes {
 
 #[derive(Default)]
 struct ProcessState {
-    stdout: Vec<u8>,
-    stderr: Vec<u8>,
+    stdout: OutputBuffer,
+    stderr: OutputBuffer,
     exit: Option<Result<ExitStatus, String>>,
     capture_error: Option<String>,
     release_error: Option<String>,
@@ -402,7 +405,7 @@ impl Process {
     async fn capture(
         &self,
         mut pipe: impl AsyncRead + Unpin,
-        stream: fn(&mut ProcessState) -> &mut Vec<u8>,
+        stream: fn(&mut ProcessState) -> &mut OutputBuffer,
     ) -> io::Result<()> {
         let mut bytes = [0; READ_CHUNK];
         loop {
@@ -410,7 +413,7 @@ impl Process {
             if read == 0 {
                 return Ok(());
             }
-            stream(&mut self.state()).extend_from_slice(&bytes[..read]);
+            stream(&mut self.state()).push(&bytes[..read]);
             self.changed.notify_waiters();
         }
     }
@@ -419,10 +422,7 @@ impl Process {
         let mut state = self.state();
         let stdout = std::mem::take(&mut state.stdout);
         let stderr = std::mem::take(&mut state.stderr);
-        let mut output = json!({
-            "stdout": String::from_utf8_lossy(&stdout),
-            "stderr": String::from_utf8_lossy(&stderr),
-        });
+        let mut output = json!({});
         if let Some(error) = &state.capture_error {
             output["capture_error"] = json!(error);
         }
@@ -459,10 +459,11 @@ impl Process {
         } else {
             TaskExecution::Failed
         };
+        drop(state);
         ToolResult {
             execution,
             resources,
-            text: output.to_string(),
+            text: output::encode(output, stdout, stderr),
             attachments: Vec::new(),
         }
     }
