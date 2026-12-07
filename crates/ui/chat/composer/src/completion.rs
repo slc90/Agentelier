@@ -1,7 +1,7 @@
 use crate::composer::{Composer, composer_entity};
 use agentelier_bridge_connection::is_skill_name_character;
 use agentelier_ui_agent_host::AgentHost;
-use agentelier_ui_theme::{DIVIDER, SIDEBAR};
+use agentelier_ui_theme::{DIVIDER, SIDEBAR, WORKSPACE};
 use bevy::{
     input::{
         ButtonState,
@@ -21,7 +21,10 @@ use bevy_widgetry::{
 use std::ops::Range;
 
 const ROW_HEIGHT: f32 = 30.0;
+const ROW_GAP: f32 = 2.0;
 const VISIBLE_ROWS: usize = 5;
+const POPUP_PADDING: f32 = 4.0;
+const POPUP_BORDER: f32 = 1.0;
 const HIGHLIGHT: Color = Color::srgb_u8(0x4C, 0x65, 0x57);
 
 #[derive(Resource, Default)]
@@ -171,14 +174,18 @@ pub(super) fn popup() -> impl Scene {
         Node {
             position_type: PositionType::Absolute, left: px(12), bottom: percent(100),
             width: px(360), max_width: percent(94), display: Display::None,
-            border: UiRect::all(px(1)),
+            padding: UiRect::all(px(POPUP_PADDING)), border: UiRect::all(px(POPUP_BORDER)),
+            border_radius: BorderRadius::all(px(6)),
         }
         BackgroundColor(SIDEBAR) template(|_| Ok(BorderColor::all(DIVIDER)))
         Children [
             @WidgetryScrollArea { @children: bsn_list! {
                 template(|_| Ok(Rows))
                 on(keep_editor_focus)
-                Node { width: percent(100), flex_shrink: 0.0, flex_direction: FlexDirection::Column }
+                Node {
+                    width: percent(100), flex_shrink: 0.0,
+                    flex_direction: FlexDirection::Column, row_gap: px(ROW_GAP),
+                }
             } }
             Node { width: percent(100), height: percent(100) }
         ]
@@ -207,7 +214,12 @@ fn sync_popup(
     } else {
         Display::Flex
     };
-    node.height = Val::Px(ROW_HEIGHT * popup.names.len().min(VISIBLE_ROWS) as f32 + 2.0);
+    let visible_rows = popup.names.len().min(VISIBLE_ROWS);
+    node.height = Val::Px(
+        ROW_HEIGHT * visible_rows as f32
+            + ROW_GAP * visible_rows.saturating_sub(1) as f32
+            + 2.0 * (POPUP_PADDING + POPUP_BORDER),
+    );
     commands.entity(rows).despawn_children();
     for (index, name) in popup.names.iter().cloned().enumerate() {
         let candidate = Candidate {
@@ -222,10 +234,11 @@ fn sync_popup(
                 }))
                 Node {
                     width: percent(100), height: px(ROW_HEIGHT), flex_shrink: 0.0,
-                    padding: UiRect::axes(px(12), px(0)), align_items: AlignItems::Center,
+                    padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center,
+                    border_radius: BorderRadius::all(px(4)),
                 }
                 TextLayout { linebreak: LineBreak::NoWrap }
-                BackgroundColor(SIDEBAR) on(click)
+                BackgroundColor(WORKSPACE) on(click)
             })
             .insert(ChildOf(rows));
     }
@@ -238,7 +251,7 @@ fn highlight(
 ) {
     for (entity, candidate, mut color) in &mut rows {
         let selected = candidate.index == completion.selected;
-        let background = if selected { HIGHLIGHT } else { SIDEBAR };
+        let background = if selected { HIGHLIGHT } else { WORKSPACE };
         if color.0 != background {
             color.0 = background;
             if selected {
