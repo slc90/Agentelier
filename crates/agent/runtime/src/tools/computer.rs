@@ -1,5 +1,5 @@
 use super::{ToolDefinition, ToolResult};
-use agentelier_agent_desktop::{DesktopError, DesktopResult, InputState, Windows};
+use agentelier_agent_desktop::{Automation, DesktopError, DesktopResult, InputState, Windows};
 use agentelier_agent_session_store::{
     SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment,
 };
@@ -17,6 +17,7 @@ mod capture;
 mod keyboard;
 mod mouse;
 mod native;
+mod uia;
 
 pub(super) const NAME: &str = "computer_execute";
 const EXECUTION_LIMIT: Duration = Duration::from_secs(30);
@@ -132,6 +133,7 @@ impl SessionEnvironments {
 #[derive(Default)]
 struct SessionDesktop {
     windows: Windows,
+    automation: Option<Automation>,
     last_capture: Option<capture::Geometry>,
     pending_capture: Option<(TaskId, capture::Geometry)>,
 }
@@ -161,6 +163,8 @@ pub(super) fn definition(
                 "drag_path(button, points, interval_ms) holds a button through all [[x,y], ...] screen points in order. An initial id argument uses window-local points. ",
                 "key_down(key), key_up(key), key_press(key), key_combo([key, ...]) and type_text(text) target the actual foreground application. ",
                 "Use key names such as Ctrl, Shift, Alt, Left, Enter, A, 0 and F1. Use type_text for Unicode. Combinations press in order and release in reverse. ",
+                "uia_desktop_root() and uia_window_root(id) return data.ref. uia_tree(ref) reads the control view. ",
+                "uia_tree(ref, #{view: \"raw\" | \"control\" | \"content\", depth: 2, limit: 24, cursor: previous_next}) returns data.nodes and data.next. UIA results have ok, data or error. ",
                 "Only the last successful capture of this call is attached, including on script error or timeout, if this model accepts images. ",
                 "Catch desktop errors with try/catch to read code and message. The script has 30 seconds from desktop acquisition and 16 KiB of text output. ",
                 "If the desktop is busy the script does not run and a new call is needed."
@@ -202,7 +206,7 @@ pub(super) fn definition(
                             cancel,
                             deadline,
                             image_input,
-                            origin.task,
+                            origin,
                             access,
                         )
                 })
@@ -218,7 +222,7 @@ struct Execution {
     deadline: Instant,
     output: Mutex<ExecutionOutput>,
     desktop: Arc<Mutex<SessionDesktop>>,
-    task: TaskId,
+    origin: TaskOrigin,
     access: Arc<DesktopAccess>,
     native_steps: AtomicUsize,
     frame: Mutex<Option<capture::Frame>>,
@@ -280,6 +284,25 @@ impl Execution {
             .unwrap_or_else(|_| panic!("Computer Use desktop state was poisoned"))
     }
 
+    fn automation<T>(
+        &self,
+        work: impl FnOnce(&Automation, &Windows) -> DesktopResult<T>,
+    ) -> DesktopResult<T> {
+        let mut desktop = self.desktop();
+        let SessionDesktop {
+            automation,
+            windows,
+            ..
+        } = &mut *desktop;
+        if automation.is_none() {
+            *automation = Some(Automation::start(self.origin.session)?);
+        }
+        let automation = automation
+            .as_ref()
+            .unwrap_or_else(|| panic!("UI Automation client was not initialized"));
+        work(automation, windows)
+    }
+
     fn finish(
         &self,
         mut execution: TaskExecution,
@@ -309,7 +332,7 @@ impl Execution {
             let previous = self
                 .desktop()
                 .pending_capture
-                .replace((self.task, frame.geometry));
+                .replace((self.origin.task, frame.geometry));
             assert!(
                 previous.is_none(),
                 "Computer Use has an unfinished screenshot delivery"
@@ -337,6 +360,7 @@ impl Default for Interpreter {
         native::register(&mut engine);
         mouse::register(&mut engine);
         keyboard::register(&mut engine);
+        uia::register(&mut engine);
         Self {
             engine,
             scope: Scope::new(),
@@ -353,7 +377,7 @@ impl Interpreter {
         cancel: CancellationToken,
         deadline: Instant,
         image_input: bool,
-        task: TaskId,
+        origin: TaskOrigin,
         access: Arc<DesktopAccess>,
     ) -> ToolResult {
         let run = Arc::new(Execution {
@@ -361,7 +385,7 @@ impl Interpreter {
             deadline,
             output: Mutex::default(),
             desktop: Arc::clone(&self.desktop),
-            task,
+            origin,
             access,
             native_steps: AtomicUsize::new(0),
             frame: Mutex::default(),

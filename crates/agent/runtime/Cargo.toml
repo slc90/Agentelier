@@ -22,7 +22,7 @@ agentelier_agent_records = { path = "../records" }
 image.workspace = true
 process-wrap.workspace = true
 pulldown-cmark.workspace = true
-rhai = { workspace = true, features = ["sync", "no_module"] }
+rhai = { workspace = true, features = ["sync", "no_module", "serde"] }
 rmcp = { workspace = true, features = [
   "client",
   "reqwest-native-tls",

@@ -1,0 +1,155 @@
+use crate::{Bounds, DesktopError, DesktopResult, WindowIdentity};
+use serde::{Deserialize, Serialize};
+use std::{
+    sync::mpsc::{self, SyncSender},
+    thread::{self, JoinHandle},
+};
+use uuid::Uuid;
+
+mod worker;
+use worker::Worker;
+
+type Request = Box<dyn FnOnce(&mut Worker) + Send>;
+
+pub struct Automation {
+    sender: Option<SyncSender<Request>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum View {
+    Raw,
+    #[default]
+    Control,
+    Content,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TreeOptions {
+    view: Option<View>,
+    depth: Option<u32>,
+    limit: Option<usize>,
+    cursor: Option<Uuid>,
+}
+
+#[derive(Serialize)]
+pub struct ElementRef {
+    #[serde(rename = "ref")]
+    id: Uuid,
+}
+
+#[derive(Serialize)]
+pub struct Node {
+    #[serde(rename = "ref")]
+    id: Uuid,
+    parent: Option<Uuid>,
+    depth: usize,
+    name: String,
+    automation_id: String,
+    class_name: String,
+    control_type: String,
+    control_type_id: i32,
+    process_id: i32,
+    enabled: bool,
+    offscreen: bool,
+    focused: bool,
+    bounds: Bounds,
+    patterns: Vec<&'static str>,
+}
+
+#[derive(Serialize)]
+pub struct TreePage {
+    nodes: Vec<Node>,
+    next: Option<Uuid>,
+    view: View,
+}
+
+impl Automation {
+    pub fn start(session: Uuid) -> DesktopResult<Self> {
+        let (sender, receiver) = mpsc::sync_channel::<Request>(0);
+        let (ready, started) = mpsc::sync_channel(1);
+        let worker = thread::Builder::new()
+            .name("agentelier-uia".into())
+            .spawn(move || {
+                let mut automation = match Worker::open() {
+                    Ok(automation) => automation,
+                    Err(error) => {
+                        drop(ready.send(Err(error)));
+                        return;
+                    }
+                };
+                tracing::debug!(%session, "UI Automation 工作线程已启动");
+                drop(ready.send(Ok(())));
+                for request in receiver {
+                    request(&mut automation);
+                }
+                drop(automation);
+                tracing::debug!(%session, "UI Automation 工作线程已释放会话资源");
+            })
+            .map_err(|error| unavailable(error.to_string()))?;
+        match started
+            .recv()
+            .unwrap_or_else(|_| panic!("UI Automation worker did not report startup"))
+        {
+            Ok(()) => Ok(Self {
+                sender: Some(sender),
+                worker: Some(worker),
+            }),
+            Err(error) => {
+                worker
+                    .join()
+                    .unwrap_or_else(|_| panic!("UI Automation worker panicked during startup"));
+                Err(error)
+            }
+        }
+    }
+
+    fn call<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&mut Worker) -> DesktopResult<T> + Send + 'static,
+    ) -> DesktopResult<T> {
+        let (result, response) = mpsc::sync_channel(1);
+        self.sender
+            .as_ref()
+            .unwrap_or_else(|| panic!("UI Automation client is closed"))
+            .send(Box::new(move |worker| drop(result.send(work(worker)))))
+            .unwrap_or_else(|_| panic!("UI Automation worker disconnected"));
+        response
+            .recv()
+            .unwrap_or_else(|_| panic!("UI Automation worker did not answer"))
+    }
+
+    pub fn desktop_root(&self) -> DesktopResult<ElementRef> {
+        self.call(|worker| worker.root(None))
+    }
+
+    pub fn window_root(&self, window: WindowIdentity) -> DesktopResult<ElementRef> {
+        self.call(move |worker| worker.root(Some(window)))
+    }
+
+    pub fn tree(
+        &self,
+        root: Uuid,
+        options: TreeOptions,
+        interrupted: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<TreePage> {
+        self.call(move |worker| worker.tree(root, options, interrupted))
+    }
+}
+
+impl Drop for Automation {
+    fn drop(&mut self) {
+        drop(self.sender.take());
+        if let Some(worker) = self.worker.take() {
+            worker
+                .join()
+                .unwrap_or_else(|_| panic!("UI Automation worker panicked during shutdown"));
+        }
+    }
+}
+
+fn unavailable(message: impl Into<String>) -> DesktopError {
+    DesktopError::new("uia_unavailable", message)
+}

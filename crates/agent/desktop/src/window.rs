@@ -1,4 +1,5 @@
 use crate::{CaptureSource, DesktopError, DesktopResult, ScreenCapture, capture::capture_screen};
+use serde::Serialize;
 use std::{
     collections::HashMap,
     thread,
@@ -27,7 +28,7 @@ use windows::{
 const ACTIVATION_WAIT: Duration = Duration::from_millis(250);
 const ACTIVATION_POLL: Duration = Duration::from_millis(10);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Bounds {
     pub left: i32,
     pub top: i32,
@@ -44,7 +45,7 @@ pub struct WindowDetails {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct WindowIdentity {
+pub struct WindowIdentity {
     handle: usize,
     process: u32,
     thread: u32,
@@ -66,7 +67,7 @@ impl WindowIdentity {
         HWND(self.handle as _)
     }
 
-    fn current(self) -> DesktopResult<HWND> {
+    pub(crate) fn current(self) -> DesktopResult<HWND> {
         let hwnd = self.hwnd();
         if Self::read(hwnd) == Some(self) {
             Ok(hwnd)
@@ -100,6 +101,12 @@ impl WindowIdentity {
 pub struct Windows(HashMap<WindowIdentity, Uuid>);
 
 impl Windows {
+    pub fn identity(&self, id: Uuid) -> DesktopResult<WindowIdentity> {
+        let identity = self.resolve(id)?;
+        identity.current()?;
+        Ok(identity)
+    }
+
     pub fn list(&mut self) -> DesktopResult<Vec<WindowDetails>> {
         let handles = top_level_windows()?;
         self.0.retain(|identity, _| identity.current().is_ok());

@@ -1,0 +1,301 @@
+use super::{ElementRef, Node, TreeOptions, TreePage, View, unavailable};
+use crate::{Bounds, DesktopError, DesktopResult, WindowIdentity};
+use std::{collections::HashMap, ptr};
+use uuid::Uuid;
+use windows::{
+    Win32::{
+        System::Com::{
+            CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx,
+            CoUninitialize,
+        },
+        UI::Accessibility::{
+            CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTreeWalker,
+            UIA_ExpandCollapsePatternId, UIA_GridPatternId, UIA_InvokePatternId,
+            UIA_ItemContainerPatternId, UIA_ScrollItemPatternId, UIA_ScrollPatternId,
+            UIA_SelectionItemPatternId, UIA_SelectionPatternId, UIA_TablePatternId,
+            UIA_TextPatternId, UIA_TransformPatternId, UIA_ValuePatternId,
+            UIA_VirtualizedItemPatternId, UIA_WindowPatternId,
+        },
+    },
+    core::{Error, Interface},
+};
+
+const DEFAULT_DEPTH: u32 = 2;
+const DEFAULT_PAGE_SIZE: usize = 24;
+
+pub(super) struct Worker {
+    client: IUIAutomation,
+    elements: HashMap<Uuid, Binding>,
+    cursors: HashMap<Uuid, Cursor>,
+    _apartment: Apartment,
+}
+
+#[derive(Clone)]
+struct Binding {
+    element: IUIAutomationElement,
+    window: Option<WindowIdentity>,
+}
+
+struct Cursor {
+    root: Uuid,
+    view: View,
+    depth: u32,
+    window: Option<WindowIdentity>,
+    walker: IUIAutomationTreeWalker,
+    stack: Vec<Visit>,
+}
+
+struct Visit {
+    element: IUIAutomationElement,
+    reference: Option<Uuid>,
+}
+
+struct Apartment;
+
+impl Drop for Apartment {
+    #[allow(unsafe_code)]
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() }
+    }
+}
+
+impl Worker {
+    #[allow(unsafe_code)]
+    pub(super) fn open() -> DesktopResult<Self> {
+        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }
+            .map_err(|error| unavailable(error.to_string()))?;
+        let apartment = Apartment;
+        let client = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
+            .map_err(|error| unavailable(error.to_string()))?;
+        Ok(Self {
+            client,
+            elements: HashMap::new(),
+            cursors: HashMap::new(),
+            _apartment: apartment,
+        })
+    }
+
+    #[allow(unsafe_code)]
+    pub(super) fn root(&mut self, window: Option<WindowIdentity>) -> DesktopResult<ElementRef> {
+        let element = unsafe {
+            match window {
+                Some(window) => self.client.ElementFromHandle(window.current()?),
+                None => self.client.GetRootElement(),
+            }
+        }
+        .map_err(provider_error)?;
+        Ok(ElementRef {
+            id: self.register(element, window),
+        })
+    }
+
+    pub(super) fn tree(
+        &mut self,
+        root: Uuid,
+        options: TreeOptions,
+        interrupted: impl Fn() -> bool,
+    ) -> DesktopResult<TreePage> {
+        let limit = options.limit.unwrap_or(DEFAULT_PAGE_SIZE);
+        if limit == 0 {
+            return Err(DesktopError::new(
+                "invalid_uia_query",
+                "The node limit must be positive.",
+            ));
+        }
+        let binding = self.resolve(root)?;
+        let mut cursor = if let Some(token) = options.cursor {
+            let existing = self.cursors.get(&token).ok_or_else(invalid_cursor)?;
+            if existing.root != root
+                || options.view.is_some_and(|view| existing.view != view)
+                || options.depth.is_some_and(|depth| existing.depth != depth)
+            {
+                return Err(invalid_cursor());
+            }
+            self.cursors
+                .remove(&token)
+                .unwrap_or_else(|| panic!("UI Automation traversal cursor disappeared"))
+        } else {
+            let view = options.view.unwrap_or_default();
+            Cursor {
+                root,
+                view,
+                depth: options.depth.unwrap_or(DEFAULT_DEPTH),
+                window: binding.window,
+                walker: self.walker(view)?,
+                stack: vec![Visit {
+                    element: binding.element,
+                    reference: Some(root),
+                }],
+            }
+        };
+        let mut nodes = Vec::new();
+        while !cursor.stack.is_empty() && nodes.len() < limit {
+            if interrupted() {
+                return Err(DesktopError::new(
+                    "execution_interrupted",
+                    "The UI Automation traversal was interrupted.",
+                ));
+            }
+            let depth = cursor.stack.len() - 1;
+            let parent = depth
+                .checked_sub(1)
+                .and_then(|index| cursor.stack[index].reference);
+            let visit = &mut cursor.stack[depth];
+            let id = *visit
+                .reference
+                .get_or_insert_with(|| self.register(visit.element.clone(), cursor.window));
+            nodes.push(read_node(&visit.element, id, parent, depth)?);
+            cursor.advance()?;
+        }
+        let view = cursor.view;
+        let next = (!cursor.stack.is_empty()).then(|| {
+            let token = Uuid::new_v4();
+            self.cursors.insert(token, cursor);
+            token
+        });
+        Ok(TreePage { nodes, next, view })
+    }
+
+    fn register(&mut self, element: IUIAutomationElement, window: Option<WindowIdentity>) -> Uuid {
+        let id = Uuid::new_v4();
+        self.elements.insert(id, Binding { element, window });
+        id
+    }
+
+    fn resolve(&self, reference: Uuid) -> DesktopResult<Binding> {
+        let binding = self.elements.get(&reference).ok_or_else(|| {
+            DesktopError::new(
+                "uia_reference_unavailable",
+                "The UI Automation reference is unavailable in this session.",
+            )
+        })?;
+        if let Some(window) = binding.window {
+            window.current()?;
+        }
+        Ok(binding.clone())
+    }
+
+    #[allow(unsafe_code)]
+    fn walker(&self, view: View) -> DesktopResult<IUIAutomationTreeWalker> {
+        unsafe {
+            match view {
+                View::Raw => self.client.RawViewWalker(),
+                View::Control => self.client.ControlViewWalker(),
+                View::Content => self.client.ContentViewWalker(),
+            }
+        }
+        .map_err(provider_error)
+    }
+}
+
+impl Cursor {
+    fn advance(&mut self) -> DesktopResult<()> {
+        let depth = self.stack.len() - 1;
+        if depth < self.depth as usize
+            && let Some(element) = neighbor(&self.walker, &self.stack[depth].element, true)?
+        {
+            self.stack.push(Visit {
+                element,
+                reference: None,
+            });
+            return Ok(());
+        }
+        while self.stack.len() > 1 {
+            let entry = self
+                .stack
+                .pop()
+                .unwrap_or_else(|| panic!("Missing UI Automation traversal entry"));
+            if let Some(element) = neighbor(&self.walker, &entry.element, false)? {
+                self.stack.push(Visit {
+                    element,
+                    reference: None,
+                });
+                return Ok(());
+            }
+        }
+        self.stack.clear();
+        Ok(())
+    }
+}
+
+#[allow(unsafe_code)]
+fn neighbor(
+    walker: &IUIAutomationTreeWalker,
+    from: &IUIAutomationElement,
+    child: bool,
+) -> DesktopResult<Option<IUIAutomationElement>> {
+    let mut raw = ptr::null_mut();
+    let methods = walker.vtable();
+    let find = if child {
+        methods.GetFirstChildElement
+    } else {
+        methods.GetNextSiblingElement
+    };
+    // A leaf or last sibling returns a successful HRESULT with a null result.
+    unsafe { find(walker.as_raw(), from.as_raw(), &raw mut raw).ok() }.map_err(provider_error)?;
+    Ok((!raw.is_null()).then(|| unsafe { IUIAutomationElement::from_raw(raw) }))
+}
+
+#[allow(unsafe_code)]
+fn read_node(
+    element: &IUIAutomationElement,
+    id: Uuid,
+    parent: Option<Uuid>,
+    depth: usize,
+) -> DesktopResult<Node> {
+    let fields = || unsafe {
+        let rect = element.CurrentBoundingRectangle()?;
+        let patterns = [
+            ("Invoke", UIA_InvokePatternId),
+            ("Value", UIA_ValuePatternId),
+            ("Selection", UIA_SelectionPatternId),
+            ("SelectionItem", UIA_SelectionItemPatternId),
+            ("ExpandCollapse", UIA_ExpandCollapsePatternId),
+            ("Scroll", UIA_ScrollPatternId),
+            ("ScrollItem", UIA_ScrollItemPatternId),
+            ("ItemContainer", UIA_ItemContainerPatternId),
+            ("VirtualizedItem", UIA_VirtualizedItemPatternId),
+            ("Text", UIA_TextPatternId),
+            ("Grid", UIA_GridPatternId),
+            ("Table", UIA_TablePatternId),
+            ("Window", UIA_WindowPatternId),
+            ("Transform", UIA_TransformPatternId),
+        ]
+        .into_iter()
+        .filter_map(|(name, pattern)| element.GetCurrentPattern(pattern).is_ok().then_some(name))
+        .collect();
+        Ok(Node {
+            id,
+            parent,
+            depth,
+            name: element.CurrentName()?.to_string(),
+            automation_id: element.CurrentAutomationId()?.to_string(),
+            class_name: element.CurrentClassName()?.to_string(),
+            control_type: element.CurrentLocalizedControlType()?.to_string(),
+            control_type_id: element.CurrentControlType()?.0,
+            process_id: element.CurrentProcessId()?,
+            enabled: element.CurrentIsEnabled()?.as_bool(),
+            offscreen: element.CurrentIsOffscreen()?.as_bool(),
+            focused: element.CurrentHasKeyboardFocus()?.as_bool(),
+            bounds: Bounds {
+                left: rect.left,
+                top: rect.top,
+                right: rect.right,
+                bottom: rect.bottom,
+            },
+            patterns,
+        })
+    };
+    fields().map_err(provider_error)
+}
+
+fn invalid_cursor() -> DesktopError {
+    DesktopError::new(
+        "invalid_uia_cursor",
+        "Use a continuation from this session with its original root and view.",
+    )
+}
+
+fn provider_error(error: Error) -> DesktopError {
+    DesktopError::new("uia_provider_error", error.to_string())
+}

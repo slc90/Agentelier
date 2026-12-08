@@ -151,6 +151,8 @@ dependencies = [
 name = "agentelier_agent_desktop"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "tracing",
  "uuid",
  "windows",
 ]
@@ -3179,6 +3181,7 @@ dependencies = [
  "castaway",
  "cfg-if",
  "itoa",
+ "serde",
  "static_assertions",
  "zmij",
 ]
@@ -7187,6 +7190,7 @@ dependencies = [
  "num-traits",
  "once_cell",
  "rhai_codegen",
+ "serde",
  "smallvec",
  "smartstring",
  "thin-vec",
