@@ -10,6 +10,8 @@ mod worker;
 use worker::Worker;
 pub use worker::list::ListAction;
 use worker::list::ListData;
+pub use worker::text::{TextAction, ValueAction};
+use worker::text::{TextData, ValueData};
 
 type Request = Box<dyn FnOnce(&mut Worker) + Send>;
 
@@ -183,6 +185,24 @@ impl Automation {
         interrupted: impl Fn() -> bool + Send + 'static,
     ) -> DesktopResult<ListData> {
         self.call(move |worker| worker.list(reference, action, &interrupted))
+    }
+
+    pub fn value(
+        &self,
+        reference: Uuid,
+        action: ValueAction,
+        interrupted: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<ValueData> {
+        self.call(move |worker| worker.value(reference, action, &interrupted))
+    }
+
+    pub fn text(
+        &self,
+        reference: Uuid,
+        action: TextAction,
+        interrupted: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<TextData> {
+        self.call(move |worker| worker.text(reference, action, &interrupted))
     }
 }
 

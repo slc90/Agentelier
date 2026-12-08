@@ -22,6 +22,7 @@ use windows::{
 
 pub(super) mod list;
 mod search;
+pub(super) mod text;
 use search::control_type_name;
 
 const DEFAULT_DEPTH: u32 = 2;
@@ -31,6 +32,7 @@ pub(super) struct Worker {
     client: IUIAutomation,
     elements: HashMap<Uuid, Binding>,
     cursors: HashMap<Uuid, Cursor>,
+    ranges: HashMap<Uuid, text::BoundRange>,
     _apartment: Apartment,
 }
 
@@ -88,6 +90,7 @@ impl Worker {
             client,
             elements: HashMap::new(),
             cursors: HashMap::new(),
+            ranges: HashMap::new(),
             _apartment: apartment,
         })
     }
