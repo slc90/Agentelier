@@ -21,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 mod clock;
 mod collaboration;
 pub(crate) use collaboration::SessionTools;
+mod computer;
 mod control;
 mod mcp;
 mod memory;
@@ -179,6 +180,7 @@ impl ToolRuntime {
             process::stdin_definition(&processes),
             patch::definition(),
             view_image::definition(),
+            computer::definition(),
             clock::current_definition(),
             clock::sleep_definition(),
             control::list_definition(&processes),
