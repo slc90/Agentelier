@@ -83,40 +83,15 @@ fn publish_index(
     wiki: &MemoryWiki,
     revision: Uuid,
 ) -> io::Result<()> {
-    let mut index = with_metadata(
-        &Index {
-            revision,
-            topics: wiki.topics.keys().cloned().collect(),
-            has_scan: true,
-        },
-        "# 长期记忆",
-    )?;
+    let mut index = metadata_line(&Index {
+        revision,
+        topics: wiki.topics.keys().cloned().collect(),
+        has_scan: true,
+    })?;
+    index.push_str("\n# 长期记忆\n\n");
     for (id, topic) in &wiki.topics {
         let filename = topic_filename(id);
-        let mut page = with_metadata(topic, &format!("# {}", label(&topic.title)))?;
-        line(&mut page, format_args!("{}\n", label(&topic.summary)));
-        for link in &topic.links {
-            line(
-                &mut page,
-                format_args!(
-                    "- [{}]({})",
-                    label(&wiki.topics[link].title),
-                    topic_filename(link)
-                ),
-            );
-        }
-        for entry in topic.entries.values() {
-            let content = &entry.content;
-            line(
-                &mut page,
-                format_args!(
-                    "\n## {}\n\n{}\n\n适用情境：{}",
-                    label(&content.title),
-                    content.body,
-                    content.situation
-                ),
-            );
-        }
+        let page = metadata_line(topic)?;
         temporary_write(directory, |file| file.write_all(page.as_bytes()))?
             .persist(directory.join(&filename))?;
         line(
@@ -141,9 +116,9 @@ fn topic_filename(id: &str) -> String {
     format!("topic-{id}.md")
 }
 
-fn with_metadata(value: &impl Serialize, heading: &str) -> io::Result<String> {
+fn metadata_line(value: &impl Serialize) -> io::Result<String> {
     let json = serde_json::to_string(value)?.replace("--", "\\u002d\\u002d");
-    Ok(format!("{METADATA}{json} -->\n\n{heading}\n\n"))
+    Ok(format!("{METADATA}{json} -->\n"))
 }
 
 fn metadata<T: DeserializeOwned>(markdown: &str) -> io::Result<T> {
