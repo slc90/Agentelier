@@ -91,6 +91,7 @@ struct SessionRuntime {
     operation_id: u64,
     stop: CancellationToken,
     queue: VecDeque<QueuedUser>,
+    queued_users: watch::Sender<bool>,
     phase: ContextPhase,
     current_tokens: Option<u64>,
 }
@@ -341,7 +342,9 @@ impl SessionManager {
         let mut sessions = self.sessions();
         match sessions.entry(id) {
             Entry::Occupied(mut slot) => {
-                slot.get_mut().queue.push_back(user);
+                let runtime = slot.get_mut();
+                runtime.queue.push_back(user);
+                runtime.queued_users.send_replace(true);
                 Ok(())
             }
             Entry::Vacant(slot) => {
@@ -352,6 +355,7 @@ impl SessionManager {
                     operation_id,
                     stop: CancellationToken::new(),
                     queue: VecDeque::from([user]),
+                    queued_users: watch::channel(true).0,
                     phase: ContextPhase::Preparing,
                     current_tokens: None,
                 });
@@ -459,10 +463,10 @@ impl SessionManager {
 
     fn take_prepared(&self, id: SessionId, prepared: &PreparedRequest) -> Vec<QueuedUser> {
         let mut sessions = self.sessions();
-        let queue = &mut sessions
+        let runtime = sessions
             .get_mut(&id)
-            .unwrap_or_else(|| panic!("Active session {id} disappeared"))
-            .queue;
+            .unwrap_or_else(|| panic!("Active session {id} disappeared"));
+        let queue = &mut runtime.queue;
         assert!(
             queue
                 .iter()
@@ -471,7 +475,9 @@ impl SessionManager {
                 .eq(prepared.messages.iter().copied()),
             "Session {id} prepared messages no longer match its queue"
         );
-        queue.drain(..prepared.messages.len()).collect()
+        let prepared = queue.drain(..prepared.messages.len()).collect();
+        runtime.queued_users.send_replace(!queue.is_empty());
+        prepared
     }
 
     pub fn stop(&self, id: SessionId) -> bool {
@@ -536,6 +542,7 @@ impl SessionManager {
                 operation_id: 0,
                 stop: stop.clone(),
                 queue: VecDeque::from([user]),
+                queued_users: watch::channel(true).0,
                 phase: ContextPhase::Preparing,
                 current_tokens: None,
             },
@@ -568,12 +575,16 @@ impl SessionManager {
             self.discard_unstarted(id);
             return None;
         }
-        let (operation_id, stop) = {
+        let (operation_id, stop, queued_users) = {
             let sessions = self.sessions();
             let runtime = sessions
                 .get(&id)
                 .unwrap_or_else(|| panic!("Queued session {id} has no runtime"));
-            (runtime.operation_id, runtime.stop.clone())
+            (
+                runtime.operation_id,
+                runtime.stop.clone(),
+                runtime.queued_users.subscribe(),
+            )
         };
         let conversation = self.conversation(store, target);
         let session = conversation.snapshot();
@@ -594,6 +605,7 @@ impl SessionManager {
             conversation: Arc::clone(&conversation),
             store: Arc::clone(store),
             deliver: Arc::clone(&deliver),
+            queued_users,
         };
         deliver(ChatEvent::TurnStarted {
             session: id,

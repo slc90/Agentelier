@@ -15,12 +15,15 @@ use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, MutexGuard},
+    time::Duration,
 };
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 const MAX_AGENTS: usize = 32;
 const MAX_ACTIVE_AGENTS: usize = 4;
+const DEFAULT_WAIT_SECONDS: u64 = 20;
+const MAX_WAIT_SECONDS: u64 = 120;
 const NAMESPACE: &str = "agentelier_collaboration";
 
 pub(super) fn is_tool(name: &str) -> bool {
@@ -189,18 +192,32 @@ struct FollowUpArguments {
     task: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WaitArguments {
+    timeout_seconds: Option<u64>,
+}
+
 impl ToolDispatcher for SessionTools {
     fn declarations(&self, model: &str) -> ToolDeclarations {
         let mut tools = self.child.as_ref().map_or_else(
             || self.runtime.declarations(model),
             |child| (*child.authorized).clone(),
         );
-        let mut operations = vec![declaration(
-            "send_message",
-            "Send a message to main or to a child agent ID in this session. An idle agent reads it when it next runs.",
-            json!({"recipient": {"type": "string"}, "message": {"type": "string"}}),
-            &["recipient", "message"],
-        )];
+        let mut operations = vec![
+            declaration(
+                "send_message",
+                "Send a message to main or to a child agent ID in this session. An idle agent reads it when it next runs.",
+                json!({"recipient": {"type": "string"}, "message": {"type": "string"}}),
+                &["recipient", "message"],
+            ),
+            declaration(
+                "wait_for_activity",
+                "Wait for a message or saved task result addressed to you. The main assistant also wakes for new user input. A timeout leaves tasks running.",
+                json!({"timeout_seconds": {"type": "integer", "minimum": 1, "maximum": MAX_WAIT_SECONDS, "default": DEFAULT_WAIT_SECONDS}}),
+                &[],
+            ),
+        ];
         if self.child.is_none() {
             operations.extend([
                 declaration("spawn_agent",
@@ -284,14 +301,18 @@ impl ToolDispatcher for SessionTools {
         let handler: Option<Arc<Handler>> = if is_tool(&invocation.task.name) {
             let tools = self.clone();
             Some(Arc::new(move |call, cancel, destination| {
-                let result = match operation(&call.task.name) {
-                    Some("spawn_agent") => tools.spawn(&call, &cancel, destination),
-                    Some("agent_status") => tools.status(&call, &destination),
-                    Some("send_message") => tools.send(&call, &cancel, &destination),
-                    Some("followup_task") => tools.follow_up(&call, &cancel, &destination),
-                    _ => panic!("Unknown collaboration tool {}", call.task.name),
-                };
-                Box::pin(async move { tool_result(result) })
+                let tools = tools.clone();
+                Box::pin(async move {
+                    let result = match operation(&call.task.name) {
+                        Some("spawn_agent") => tools.spawn(&call, &cancel, destination),
+                        Some("agent_status") => tools.status(&call, &destination),
+                        Some("send_message") => tools.send(&call, &cancel, &destination),
+                        Some("followup_task") => tools.follow_up(&call, &cancel, &destination),
+                        Some("wait_for_activity") => tools.wait(&call, &cancel, &destination).await,
+                        _ => panic!("Unknown collaboration tool {}", call.task.name),
+                    };
+                    tool_result(result)
+                })
             }))
         } else {
             None
@@ -302,6 +323,47 @@ impl ToolDispatcher for SessionTools {
 }
 
 impl SessionTools {
+    async fn wait(
+        &self,
+        call: &ToolInvocation,
+        cancel: &CancellationToken,
+        destination: &ToolDestination,
+    ) -> Result<Value, String> {
+        let recipient = self.validate_source(call, destination)?;
+        let arguments: WaitArguments = serde_json::from_str(&call.arguments)
+            .map_err(|error| format!("协作等待参数无效：{error}"))?;
+        let seconds = arguments.timeout_seconds.unwrap_or(DEFAULT_WAIT_SECONDS);
+        if !(1..=MAX_WAIT_SECONDS).contains(&seconds) {
+            return Err(format!("等待时间必须在 1 到 {MAX_WAIT_SECONDS} 秒之间。"));
+        }
+        let parent = self.parent(destination);
+        let mut changes = parent.subscribe();
+        let incoming = async {
+            loop {
+                if parent
+                    .snapshot()
+                    .pending_collaboration(recipient)
+                    .next()
+                    .is_some()
+                {
+                    return;
+                }
+                changes
+                    .changed()
+                    .await
+                    .unwrap_or_else(|_| panic!("Collaboration notifications closed during a turn"));
+            }
+        };
+        let wake = tokio::select! {
+            biased;
+            () = cancel.cancelled() => "cancelled",
+            () = destination.wait_for_user(), if recipient == Collaborator::Main => "user_input",
+            () = incoming => "activity",
+            () = tokio::time::sleep(Duration::from_secs(seconds)) => "timed_out",
+        };
+        Ok(json!({"status": wake}))
+    }
+
     fn identity(&self) -> Collaborator {
         self.child
             .as_ref()

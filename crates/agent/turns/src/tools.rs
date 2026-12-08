@@ -46,6 +46,7 @@ pub struct TurnDestination {
     pub(crate) conversation: Arc<Conversation>,
     pub(crate) store: Arc<SessionStore>,
     pub(crate) deliver: Arc<dyn Fn(ChatEvent) + Send + Sync>,
+    pub(crate) queued_users: tokio::sync::watch::Receiver<bool>,
 }
 
 impl Deref for ToolDestination {
@@ -71,6 +72,16 @@ impl ToolDestination {
 }
 
 impl TurnDestination {
+    pub async fn wait_for_user(&self) {
+        let mut queued_users = self.queued_users.clone();
+        drop(
+            queued_users
+                .wait_for(|queued| *queued)
+                .await
+                .unwrap_or_else(|_| panic!("User input queue closed during an active turn")),
+        );
+    }
+
     pub fn commit<R>(&self, update: impl FnOnce(&SessionStore, &mut Session) -> R) -> R {
         self.conversation
             .commit(|session| update(&self.store, session))
