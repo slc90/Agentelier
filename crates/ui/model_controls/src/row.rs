@@ -44,6 +44,7 @@ impl Plugin for ModelControlsPlugin {
         if !app.is_plugin_added::<WidgetryToggleButtonPlugin>() {
             app.add_plugins(WidgetryToggleButtonPlugin);
         }
+        crate::load_error::install(app);
         app.insert_resource(self.0.clone())
             .add_systems(Update, build_rows)
             .add_systems(
@@ -110,31 +111,22 @@ fn build_rows(
 fn sync_status(
     directory: Res<ModelDirectory>,
     rows: Query<&ModelControls>,
-    mut status: Query<(&Status, &mut Node, &mut Text)>,
+    mut status: Query<(&Status, &mut Node)>,
     mut fields: Query<(&Fields, &mut Node), Without<Status>>,
 ) {
-    for (owner, mut node, mut text) in &mut status {
-        let message = match &*directory {
-            ModelDirectory::Failed(reason) => Some(reason.as_str()),
-            ModelDirectory::Ready(_)
-                if rows.get(owner.0).is_ok_and(|row| row.selection.is_some()) =>
-            {
-                None
-            }
-            _ => Some("正在读取模型列表"),
+    for (owner, mut node) in &mut status {
+        let visible = match *directory {
+            ModelDirectory::WaitingForAccount | ModelDirectory::Loading => true,
+            ModelDirectory::Ready(_) => !rows.get(owner.0).is_ok_and(|row| row.selection.is_some()),
+            ModelDirectory::Failed(_) => false,
         };
         node.reborrow()
             .map_unchanged(|node| &mut node.display)
-            .set_if_neq(if message.is_some() {
+            .set_if_neq(if visible {
                 Display::Flex
             } else {
                 Display::None
             });
-        if let Some(message) = message
-            && text.0 != message
-        {
-            text.0 = message.to_owned();
-        }
     }
     for (owner, mut node) in &mut fields {
         let visible = matches!(*directory, ModelDirectory::Ready(_))

@@ -2,6 +2,7 @@
 compile_error!("This application supports Windows x64 only");
 
 mod fast;
+mod load_error;
 mod picker;
 mod readout;
 mod row;
