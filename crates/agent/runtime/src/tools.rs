@@ -257,7 +257,14 @@ impl ToolRuntime {
             }
             stopping.remove(&id);
         }
+        if !foreground_active {
+            self.collaboration.reopen(id);
+        }
         true
+    }
+
+    pub(crate) fn request_collaboration_stop(&self, id: SessionId) -> bool {
+        self.collaboration.request_stop(id)
     }
 
     pub(crate) fn stop_session(&self, id: SessionId, stopped_turn: bool) -> bool {
@@ -348,7 +355,7 @@ impl ToolRuntime {
         });
     }
 
-    async fn finish_delegated(&self, id: SessionId) -> Result<(), String> {
+    async fn finish_session_tools(&self, id: SessionId) -> Result<(), String> {
         self.stop_session(id, false);
         let active: Vec<_> = self
             .active
@@ -360,7 +367,11 @@ impl ToolRuntime {
         for done in active {
             done.cancelled().await;
         }
-        self.processes.finish_session(id).await?;
+        self.processes.finish_session(id).await
+    }
+
+    async fn finish_delegated(&self, id: SessionId) -> Result<(), String> {
+        self.finish_session_tools(id).await?;
         self.forget_session(id);
         Ok(())
     }

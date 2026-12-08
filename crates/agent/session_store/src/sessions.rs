@@ -317,6 +317,20 @@ impl Reply {
         });
     }
 
+    pub fn stop_before_publication(&mut self) {
+        self.withhold_final_text();
+        if let ResponseResult::Completed(items) =
+            std::mem::replace(&mut self.result, ResponseResult::Stopped)
+        {
+            self.completed_before_stop = items
+                .into_iter()
+                .filter(|item| item["type"] != "function_call")
+                .collect();
+        }
+        self.usage = None;
+        self.task_instruction_tokens = None;
+    }
+
     pub fn usage(&self) -> Option<ResponseUsage> {
         self.usage
     }

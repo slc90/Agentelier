@@ -299,8 +299,11 @@ impl Worker {
 
     pub fn stop_reply(&self, id: SessionId) -> bool {
         let _submissions = self.shared.logins();
+        let stopped_collaboration = self.shared.tools.request_collaboration_stop(id);
         let stopped_turn = self.shared.sessions.stop(id);
-        self.shared.tools.stop_session(id, stopped_turn)
+        self.shared
+            .tools
+            .stop_session(id, stopped_turn || stopped_collaboration)
     }
 
     pub fn busy_sessions(&self) -> HashSet<SessionId> {

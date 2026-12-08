@@ -7,6 +7,7 @@ use agentelier_agent_session_store::{
 use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
+    future::Future,
     io,
     ops::Deref,
     sync::Arc,
@@ -72,6 +73,13 @@ impl ToolDestination {
 }
 
 impl TurnDestination {
+    pub fn report_background_stop_failure(&self, reason: String) {
+        (self.deliver)(ChatEvent::BackgroundStopUnconfirmed {
+            session: self.snapshot().id,
+            reason,
+        });
+    }
+
     pub async fn wait_for_user(&self) {
         let mut queued_users = self.queued_users.clone();
         drop(
@@ -158,6 +166,17 @@ pub trait ToolDispatcher {
 
     fn collaboration_failure(&self) -> Option<String> {
         None
+    }
+
+    fn record_at_boundary<R>(&self, record: impl FnOnce(bool) -> R) -> R {
+        record(false)
+    }
+
+    fn finish_stopping(
+        &self,
+        _destination: &TurnDestination,
+    ) -> impl Future<Output = Result<(), String>> {
+        async { Ok(()) }
     }
 
     fn receive_collaboration(

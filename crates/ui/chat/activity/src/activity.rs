@@ -397,11 +397,9 @@ impl ChatActivity {
                     .unwrap_or_else(|| panic!("Completion for unknown session {}", session.id));
                 assert_eq!(active.operation, *operation_id);
                 self.remove_pending(session.id, discarded);
-                if *status == ReplyStatus::Stopped {
-                    self.compactions.retain(|activity| {
-                        activity.target.session != session.id || activity.stage != Stage::Compacting
-                    });
-                }
+                self.compactions.retain(|activity| {
+                    activity.target.session != session.id || activity.stage != Stage::Compacting
+                });
                 if *status == ReplyStatus::Completed {
                     if selected != Some(session.id) {
                         unread.0.insert(session.id);
@@ -412,6 +410,7 @@ impl ChatActivity {
                     }
                 }
             }
+            ChatEvent::BackgroundStopUnconfirmed { .. } => {}
         }
     }
 }

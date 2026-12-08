@@ -87,6 +87,10 @@ pub enum ChatEvent {
         status: ReplyStatus,
         discarded: Vec<MessageId>,
     },
+    BackgroundStopUnconfirmed {
+        session: SessionId,
+        reason: String,
+    },
 }
 
 struct SessionRuntime {
@@ -371,27 +375,22 @@ impl SessionManager {
         turn: &ActiveTurn<'_>,
         status: ReplyStatus,
         model_continues: bool,
-    ) -> Option<TurnEnd> {
+    ) -> TurnBoundary {
         let id = turn.session;
         let mut sessions = self.sessions();
         let Entry::Occupied(mut slot) = sessions.entry(id) else {
             panic!("Active session {id} disappeared");
         };
         let runtime = slot.get_mut();
-        if status == ReplyStatus::Completed
-            && !runtime.stop.is_cancelled()
-            && (model_continues || !runtime.queue.is_empty())
-        {
-            return None;
+        if status == ReplyStatus::Stopped || runtime.stop.is_cancelled() {
+            return TurnBoundary::Stop;
         }
-        let status = if status == ReplyStatus::Completed && runtime.stop.is_cancelled() {
-            ReplyStatus::Stopped
-        } else {
-            status
-        };
+        if status == ReplyStatus::Completed && (model_continues || !runtime.queue.is_empty()) {
+            return TurnBoundary::Continue;
+        }
         let ending = turn.finish(slot.get_mut(), status);
         slot.remove();
-        Some(ending)
+        TurnBoundary::Finished(ending)
     }
 
     fn end(&self, turn: &ActiveTurn<'_>, status: ReplyStatus) -> TurnEnd {
@@ -403,6 +402,19 @@ impl SessionManager {
         let ending = turn.finish(slot.get_mut(), status);
         slot.remove();
         ending
+    }
+
+    async fn stop_and_end(
+        &self,
+        active: &ActiveTurn<'_>,
+        destination: &TurnDestination,
+        tools: &impl ToolDispatcher,
+    ) -> TurnEnd {
+        let status = match tools.finish_stopping(destination).await {
+            Ok(()) => ReplyStatus::Stopped,
+            Err(reason) => ReplyStatus::Failed(reason),
+        };
+        self.end(active, status)
     }
 
     fn begin_compaction(&self, id: SessionId) -> bool {
@@ -617,7 +629,7 @@ impl SessionManager {
         });
         let ending = loop {
             if stop.is_cancelled() {
-                break self.end(&active, ReplyStatus::Stopped);
+                break self.stop_and_end(&active, &destination, tools).await;
             }
             let received = match tools.receive_collaboration(&destination, turn) {
                 Ok(received) => received,
@@ -640,7 +652,7 @@ impl SessionManager {
                 visible_outputs = session.tool_outputs().len();
             }
             if stop.is_cancelled() {
-                break self.end(&active, ReplyStatus::Stopped);
+                break self.stop_and_end(&active, &destination, tools).await;
             }
             let mut declarations = tools.declarations(&session.selection.model);
             context.set_tools(&declarations.items);
@@ -659,7 +671,7 @@ impl SessionManager {
                     .all(|task| task.output_id.is_some())
             {
                 if !self.begin_compaction(id) {
-                    break self.end(&active, ReplyStatus::Stopped);
+                    break self.stop_and_end(&active, &destination, tools).await;
                 }
                 let compaction = MessageId::new_v4();
                 let before = prepared.usage.current;
@@ -678,7 +690,7 @@ impl SessionManager {
                         if let Err(error) = conversation.finish_request(store, compaction, outputs, false) {
                             tracing::error!(session = %id, %error, "停止压缩时工具结果交付失败");
                         }
-                        break self.end(&active, ReplyStatus::Stopped);
+                        break self.stop_and_end(&active, &destination, tools).await;
                     }
                     result = client.compact(&session.selection, request_input(&context, &declarations.items, CHAT_DEVELOPER_MESSAGE)) => result,
                 };
@@ -744,7 +756,7 @@ impl SessionManager {
                     break self.end(&active, ReplyStatus::Failed(reason.message().to_owned()));
                 }
                 if stop.is_cancelled() {
-                    break self.end(&active, ReplyStatus::Stopped);
+                    break self.stop_and_end(&active, &destination, tools).await;
                 }
                 match tools.receive_collaboration(&destination, turn) {
                     Ok(true) => {
@@ -761,7 +773,7 @@ impl SessionManager {
                 prepared = self.prepare(id, &context, &instructions);
             }
             if stop.is_cancelled() {
-                break self.end(&active, ReplyStatus::Stopped);
+                break self.stop_and_end(&active, &destination, tools).await;
             }
             if prepared.usage.projected > capacity.effective {
                 tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
@@ -804,7 +816,7 @@ impl SessionManager {
                 first = false;
             }
             if stop.is_cancelled() {
-                break self.end(&active, ReplyStatus::Stopped);
+                break self.stop_and_end(&active, &destination, tools).await;
             }
             let response = MessageId::new_v4();
             self.set_phase(id, ContextPhase::Responding);
@@ -907,7 +919,7 @@ impl SessionManager {
                     instructions.active_bytes(),
                 ));
             }
-            let calls = match tools::admit(&session, turn, &reply, &declarations) {
+            let mut calls = match tools::admit(&session, turn, &reply, &declarations) {
                 Ok(calls) => calls,
                 Err(reason) => {
                     reply = Reply::new(
@@ -953,12 +965,21 @@ impl SessionManager {
                 .then(|| Arc::from(context.checkpoint_items()));
             let usage = reply.usage();
             tracing::debug!(session = %id, %turn, %response, ?end_turn, ?usage, "模型请求已结束");
-            session = conversation
-                .commit(|session| {
-                    let tasks = calls.iter().map(|call| call.task.clone()).collect();
-                    store.record_response_with_tools(session, turn, reply, tasks);
-                })
-                .1;
+            session = tools.record_at_boundary(|closed| {
+                if (closed || stop.is_cancelled() || shutdown.is_cancelled())
+                    && status != ReplyStatus::Stopped
+                {
+                    status = ReplyStatus::Stopped;
+                    reply.stop_before_publication();
+                    calls.clear();
+                }
+                conversation
+                    .commit(|session| {
+                        let tasks = calls.iter().map(|call| call.task.clone()).collect();
+                        store.record_response_with_tools(session, turn, reply, tasks);
+                    })
+                    .1
+            });
             let output_delivery = conversation.finish_request(
                 store,
                 response,
@@ -1041,8 +1062,10 @@ impl SessionManager {
                     Err(reason) => status = ReplyStatus::Failed(reason),
                 }
             }
-            if let Some(ending) = self.boundary(&active, status, model_continues || defer_final) {
-                break ending;
+            match self.boundary(&active, status, model_continues || defer_final) {
+                TurnBoundary::Continue => {}
+                TurnBoundary::Stop => break self.stop_and_end(&active, &destination, tools).await,
+                TurnBoundary::Finished(ending) => break ending,
             }
         };
         deliver(ChatEvent::Finished {
@@ -1104,6 +1127,12 @@ struct TurnEnd {
     session: Arc<Session>,
     status: ReplyStatus,
     discarded: Vec<MessageId>,
+}
+
+enum TurnBoundary {
+    Continue,
+    Stop,
+    Finished(TurnEnd),
 }
 
 impl ActiveTurn<'_> {

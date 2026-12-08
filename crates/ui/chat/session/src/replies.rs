@@ -25,6 +25,16 @@ pub(super) fn receive(
             continue;
         };
         activity.apply(event, selected, &mut unread);
+        if let ChatEvent::BackgroundStopUnconfirmed { session, reason } = event {
+            let session = *session;
+            let reason = reason.clone();
+            commands.queue(move |world: &mut World| {
+                let mut chat = world.resource_mut::<Chat>();
+                if chat.session().is_some_and(|current| current.id == session) {
+                    chat.set_feedback(reason);
+                }
+            });
+        }
         let (session, name) = match event {
             ChatEvent::Accepted { session, first, .. } => (session, *first),
             ChatEvent::SessionUpdated { session }

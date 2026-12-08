@@ -81,6 +81,26 @@ impl Collaborations {
         self.entries().remove(&id);
     }
 
+    pub(super) fn request_stop(&self, id: SessionId) -> bool {
+        let control = self.entries().get(&id).cloned();
+        control.is_some_and(|control| {
+            let mut state = control.state();
+            let working = state.is_busy();
+            state.close();
+            working
+        })
+    }
+
+    pub(super) fn reopen(&self, id: SessionId) {
+        let control = self.entries().get(&id).cloned();
+        if let Some(control) = control {
+            let mut state = control.state();
+            if !state.is_busy() {
+                state.closed = false;
+            }
+        }
+    }
+
     pub(super) fn add_busy_sessions(&self, sessions: &mut HashSet<SessionId>) {
         for (&id, control) in self.entries().iter() {
             let state = control.state();
@@ -129,9 +149,17 @@ struct CollaborationState {
     queued: VecDeque<ScheduledTask>,
     unsaved: HashMap<TaskId, UnsavedResult>,
     unconfirmed: HashMap<SessionId, String>,
+    closed: bool,
 }
 
 impl CollaborationState {
+    fn close(&mut self) {
+        self.closed = true;
+        for task in self.active.values() {
+            task.cancel.cancel();
+        }
+    }
+
     fn is_busy(&self) -> bool {
         self.used_slots() != 0 || !self.queued.is_empty() || !self.unsaved.is_empty()
     }
@@ -302,6 +330,48 @@ impl ToolDispatcher for SessionTools {
             .values()
             .next()
             .map(|result| result.reason.clone())
+    }
+
+    fn record_at_boundary<R>(&self, record: impl FnOnce(bool) -> R) -> R {
+        if self.child.is_some() {
+            return record(false);
+        }
+        let state = self.control.state();
+        record(state.closed)
+    }
+
+    async fn finish_stopping(&self, destination: &TurnDestination) -> Result<(), String> {
+        if self.child.is_some() {
+            return Ok(());
+        }
+        let active: Vec<_> = {
+            let mut state = self.control.state();
+            state.close();
+            self.start_waiting(&mut state);
+            state
+                .active
+                .values()
+                .map(|job| job.settled.clone())
+                .collect()
+        };
+        let mut errors: Vec<_> = self
+            .runtime
+            .finish_session_tools(self.control.session)
+            .await
+            .err()
+            .into_iter()
+            .collect();
+        for settled in active {
+            settled.cancelled().await;
+        }
+        let mut state = self.control.state();
+        errors.extend(self.retry_results(&mut state, destination).err());
+        errors.extend(state.unconfirmed.values().cloned());
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(format!("无法确认会话停止：{}", errors.join("；")))
+        }
     }
 
     fn receive_collaboration(
@@ -503,8 +573,8 @@ impl SessionTools {
         if recipient == sender || text.is_empty() {
             return Err("请指定其他 Agent 为接收者，并提供消息内容。".to_owned());
         }
-        let _state = self.control.state();
-        if self.control.shutdown.is_cancelled() || cancel.is_cancelled() {
+        let state = self.control.state();
+        if state.closed || self.control.shutdown.is_cancelled() || cancel.is_cancelled() {
             return Err("会话已停止接纳协作消息。".to_owned());
         }
         let parent = self.parent(destination);
@@ -591,7 +661,7 @@ impl SessionTools {
             .then(|| replayable_history(destination.request_history()))
             .transpose()?;
         let mut state = self.control.state();
-        if self.control.shutdown.is_cancelled() || cancel.is_cancelled() {
+        if state.closed || self.control.shutdown.is_cancelled() || cancel.is_cancelled() {
             return Err("会话已停止接纳子任务。".to_owned());
         }
         let source = destination.snapshot();
@@ -654,7 +724,7 @@ impl SessionTools {
             return Err("子任务的名称和内容不能为空。".to_owned());
         }
         let mut state = self.control.state();
-        if self.control.shutdown.is_cancelled() || cancel.is_cancelled() {
+        if state.closed || self.control.shutdown.is_cancelled() || cancel.is_cancelled() {
             return Err("会话已停止接纳子任务。".to_owned());
         }
         let agent = arguments.agent_id;
@@ -699,8 +769,8 @@ impl SessionTools {
     }
 
     fn start_waiting(&self, state: &mut CollaborationState) {
-        if self.control.shutdown.is_cancelled() {
-            drop(self.cancel_queued(state, None, "应用已关闭，追加任务未启动。"));
+        if self.control.shutdown.is_cancelled() || state.closed {
+            drop(self.cancel_queued(state, None, "会话已停止，追加任务未启动。"));
             return;
         }
         if state.unconfirmed.len() >= MAX_ACTIVE_AGENTS {
@@ -952,6 +1022,23 @@ impl SessionTools {
         );
         active.settled.cancel();
         self.start_waiting(&mut state);
+        if state.closed
+            && state.active.is_empty()
+            && !parent
+                .snapshot()
+                .turns
+                .last()
+                .is_some_and(|turn| turn.status == ReplyStatus::Pending)
+        {
+            let mut errors: Vec<_> = state.unconfirmed.values().cloned().collect();
+            errors.extend(self.retry_results(&mut state, &parent).err());
+            if !errors.is_empty() {
+                parent.report_background_stop_failure(format!(
+                    "无法确认会话停止：{}",
+                    errors.join("；")
+                ));
+            }
+        }
     }
 }
 
