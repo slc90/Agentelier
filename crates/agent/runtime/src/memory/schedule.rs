@@ -3,7 +3,7 @@ use agentelier_agent_session_store::SavedTurnRange;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{
-    io,
+    fs, io,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard},
     time::Duration,
@@ -106,6 +106,7 @@ impl MemorySchedule {
             .file
             .parent()
             .unwrap_or_else(|| panic!("Memory scheduler file must have a parent"));
+        fs::create_dir_all(directory)?;
         temporary_record(directory, &LastStart { started_at })?.persist(&self.file)?;
         let mut state = self.lock();
         state.status.last_started_at = Some(started_at);
