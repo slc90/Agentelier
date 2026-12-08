@@ -20,6 +20,7 @@ use windows::{
     core::{Error, Interface},
 };
 
+pub(super) mod events;
 pub(super) mod list;
 mod search;
 pub(super) mod table;
@@ -31,6 +32,7 @@ const DEFAULT_DEPTH: u32 = 2;
 const DEFAULT_PAGE_SIZE: usize = 24;
 
 pub(super) struct Worker {
+    subscriptions: HashMap<Uuid, events::Subscription>,
     client: IUIAutomation,
     elements: HashMap<Uuid, Binding>,
     cursors: HashMap<Uuid, Cursor>,
@@ -89,6 +91,7 @@ impl Worker {
         let client = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
             .map_err(|error| unavailable(error.to_string()))?;
         Ok(Self {
+            subscriptions: HashMap::new(),
             client,
             elements: HashMap::new(),
             cursors: HashMap::new(),

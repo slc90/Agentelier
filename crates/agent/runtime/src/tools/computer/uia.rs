@@ -21,7 +21,10 @@ pub(super) fn register(engine: &mut Engine) {
         .register_fn("uia_value", value)
         .register_fn("uia_text", text)
         .register_fn("uia_table", table)
-        .register_fn("uia_window", window);
+        .register_fn("uia_window", window)
+        .register_fn("uia_subscribe", subscribe)
+        .register_fn("uia_events", events)
+        .register_fn("uia_unsubscribe", unsubscribe);
 }
 
 fn desktop_root(ctx: NativeCallContext<'_>) -> ScriptResult<Map> {
@@ -123,6 +126,45 @@ fn window(
     })
 }
 
+fn subscribe(
+    ctx: NativeCallContext<'_>,
+    scope: ImmutableString,
+    options: Map,
+) -> ScriptResult<Map> {
+    with_run(ctx, |run| {
+        Ok(live(run.automation(|automation, _| {
+            automation.subscribe(reference_id(&scope)?, parse(options)?, interrupted(run))
+        })))
+    })
+}
+
+fn events(ctx: NativeCallContext<'_>, id: ImmutableString) -> ScriptResult<Map> {
+    with_run(ctx, |run| {
+        Ok(reported(
+            run.automation(|automation, _| automation.events(subscription_id(&id)?)),
+            "event",
+        ))
+    })
+}
+
+fn unsubscribe(ctx: NativeCallContext<'_>, id: ImmutableString) -> ScriptResult<Map> {
+    with_run(ctx, |run| {
+        Ok(live(run.automation(|automation, _| {
+            automation.unsubscribe(subscription_id(&id)?)?;
+            Ok(json!({"removed": true}))
+        })))
+    })
+}
+
+fn subscription_id(id: &str) -> DesktopResult<Uuid> {
+    Uuid::parse_str(id).map_err(|_| {
+        DesktopError::new(
+            "uia_subscription_unavailable",
+            "Use a UI Automation subscription ID from this session.",
+        )
+    })
+}
+
 fn parse<T: DeserializeOwned>(options: Map) -> DesktopResult<T> {
     rhai::serde::from_dynamic(&Dynamic::from_map(options))
         .map_err(|error| DesktopError::new("invalid_uia_query", error.to_string()))
@@ -144,8 +186,12 @@ fn reference_id(reference: &str) -> DesktopResult<Uuid> {
 }
 
 fn live<T: Serialize>(outcome: DesktopResult<T>) -> Map {
+    reported(outcome, "live")
+}
+
+fn reported<T: Serialize>(outcome: DesktopResult<T>, source: &str) -> Map {
     let value = match outcome {
-        Ok(data) => json!({"ok": true, "data": data, "source": "live"}),
+        Ok(data) => json!({"ok": true, "data": data, "source": source}),
         Err(error) => json!({"ok": false, "error": {"code": error.code, "message": error.message}}),
     };
     rhai::serde::to_dynamic(value)

@@ -11,8 +11,8 @@ pub use input::{
     InputState, Key, MouseButton, double_click_interval, mouse_position, move_cursor, scroll,
 };
 pub use uia::{
-    Automation, FindQuery, ListAction, TableAction, TextAction, TreeOptions, ValueAction,
-    WindowAction,
+    Automation, EventOptions, FindQuery, ListAction, TableAction, TextAction, TreeOptions,
+    ValueAction, WindowAction,
 };
 pub use window::{Bounds, WindowDetails, WindowIdentity, Windows};
 

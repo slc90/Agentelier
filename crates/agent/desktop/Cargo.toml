@@ -8,6 +8,7 @@ edition.workspace = true
 serde.workspace = true
 tracing.workspace = true
 uuid.workspace = true
+windows-core.workspace = true
 windows = { workspace = true, features = [
   "Win32_Graphics_Dwm",
   "Win32_Graphics_Gdi",

@@ -8,6 +8,8 @@ use uuid::Uuid;
 
 mod worker;
 use worker::Worker;
+pub use worker::events::EventOptions;
+use worker::events::{EventBatch, SubscriptionId};
 pub use worker::list::ListAction;
 use worker::list::ListData;
 pub use worker::table::TableAction;
@@ -225,6 +227,23 @@ impl Automation {
         interrupted: impl Fn() -> bool + Send + 'static,
     ) -> DesktopResult<WindowData> {
         self.call(move |worker| worker.window(reference, action, &interrupted))
+    }
+
+    pub fn subscribe(
+        &self,
+        root: Uuid,
+        options: EventOptions,
+        interrupted: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<SubscriptionId> {
+        self.call(move |worker| worker.subscribe(root, options, &interrupted))
+    }
+
+    pub fn events(&self, subscription: Uuid) -> DesktopResult<EventBatch> {
+        self.call(move |worker| worker.events(subscription))
+    }
+
+    pub fn unsubscribe(&self, subscription: Uuid) -> DesktopResult<()> {
+        self.call(move |worker| worker.unsubscribe(subscription))
     }
 }
 
