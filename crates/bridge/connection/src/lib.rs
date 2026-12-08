@@ -18,6 +18,7 @@ pub use agentelier_agent_codex_oauth::CredentialDirectoryError;
 pub use agentelier_agent_models::{
     AssistantMessage, AssistantPhase, Model, ModelEdit, ModelSelection,
 };
+pub use agentelier_agent_runtime::MemoryJobState;
 pub use agentelier_agent_runtime::worker::{
     ChatEvent, ContextPhase, ContextStatus, SessionTarget, SubmitChatError, SubmitError,
     WorkerEvent as ConnectionEvent,

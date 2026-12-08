@@ -1,6 +1,7 @@
 use crate::{AgentHost, AppShutdownRequested};
 use agentelier_bridge_connection::{
-    McpCatalog, MemoryEdit, MemoryScanRange, MemoryWiki, SkillCatalog, SkillLookupError,
+    McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryWiki, SkillCatalog,
+    SkillLookupError,
 };
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method};
 use bevy::prelude::*;
@@ -59,6 +60,18 @@ pub(crate) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "memory_extract",
+        "Extract collaboration observations from unprocessed ordinary chat rounds. Returns the start time or null when another job is running.",
+        memory_extract,
+    );
+    register_method(
+        app,
+        "memory_job_state",
+        "Read the latest long-term memory background job and any extraction results.",
+        memory_job_state,
+    );
+    register_method(
+        app,
         "agent_state",
         "Read the background Agent's lifecycle state.",
         agent_state,
@@ -69,6 +82,22 @@ pub(crate) fn install(app: &mut App) {
         "Request normal application shutdown, including background cleanup.",
         close_app,
     );
+}
+
+fn memory_extract(In(params): Request, host: Res<AgentHost>) -> Result<Option<u64>, BrpError> {
+    params?;
+    host.running_connection()
+        .map_err(BrpError::internal)?
+        .extract_memory()
+        .map_err(BrpError::internal)
+}
+
+fn memory_job_state(In(params): Request, host: Res<AgentHost>) -> Result<MemoryJobState, BrpError> {
+    params?;
+    Ok(host
+        .running_connection()
+        .map_err(BrpError::internal)?
+        .memory_job_state())
 }
 
 fn memory_scan(

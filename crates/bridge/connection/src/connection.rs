@@ -1,7 +1,8 @@
 use crate::{
     ChatEvent, ConnectionEvent, ContextStatus, DeliveryError, McpCatalog, MemoryEdit,
-    MemoryScanRange, MemoryWiki, MessageId, SelectedSkill, SessionId, SessionStore, SessionTarget,
-    SkillCatalog, SkillReferenceError, SubmitChatError, SubmitError, UserMessage, WakeFailed,
+    MemoryJobState, MemoryScanRange, MemoryWiki, MessageId, SelectedSkill, SessionId, SessionStore,
+    SessionTarget, SkillCatalog, SkillReferenceError, SubmitChatError, SubmitError, UserMessage,
+    WakeFailed,
 };
 use agentelier_agent_runtime::worker::{Worker, WorkerCommand};
 use agentelier_bridge_delivery::ResultQueue;
@@ -72,6 +73,14 @@ impl Connection {
 
     pub fn scan_memory(&self) -> io::Result<Vec<MemoryScanRange>> {
         self.worker().scan_memory()
+    }
+
+    pub fn memory_job_state(&self) -> MemoryJobState {
+        self.worker().memory_job_state()
+    }
+
+    pub fn extract_memory(&self) -> Result<Option<u64>, SubmitError> {
+        self.worker().extract_memory()
     }
 
     pub fn publish_memory(&self, edits: Vec<MemoryEdit>) -> io::Result<MemoryWiki> {

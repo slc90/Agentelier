@@ -1,5 +1,7 @@
 pub(crate) mod dialogue;
+pub(crate) mod jobs;
 mod markdown;
+pub(crate) mod observation;
 mod recall;
 mod scan;
 

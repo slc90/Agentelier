@@ -1,8 +1,9 @@
 use crate::{
-    McpCatalog, MemoryEdit, MemoryScanRange, MemoryWiki, SelectedSkill, SkillCatalog,
-    SkillReferenceError,
+    McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryWiki, SelectedSkill,
+    SkillCatalog, SkillReferenceError,
     mcp::McpServers,
     memory::Memory,
+    memory::{jobs::MemoryJobs, observation},
     skills::{library::SkillLibrary, references},
     tools::ToolRuntime,
 };
@@ -30,6 +31,9 @@ pub use agentelier_agent_turns::{ChatEvent, ContextPhase, ContextStatus, Session
 
 pub enum WorkerCommand {
     SubmitChat(SessionTarget),
+    ExtractMemory {
+        started_at: u64,
+    },
     NameSession {
         session_id: SessionId,
         operation_id: u64,
@@ -123,6 +127,7 @@ struct Shared {
     store: Arc<SessionStore>,
     skills: Arc<SkillLibrary>,
     memory: Arc<Memory>,
+    memory_jobs: MemoryJobs,
     mcp: Arc<McpServers>,
     tools: Arc<ToolRuntime>,
     shutdown: CancellationToken,
@@ -146,6 +151,7 @@ impl Shared {
             mcp,
             skills,
             memory,
+            memory_jobs: MemoryJobs::default(),
             shutdown: CancellationToken::new(),
         })
     }
@@ -239,6 +245,23 @@ impl Worker {
             .into_iter()
             .map(MemoryScanRange::from)
             .collect())
+    }
+
+    pub fn memory_job_state(&self) -> MemoryJobState {
+        self.shared.memory_jobs.state()
+    }
+
+    pub fn extract_memory(&self) -> Result<Option<u64>, SubmitError> {
+        let Some(started_at) = self.shared.memory_jobs.begin_extraction() else {
+            return Ok(None);
+        };
+        if let Err(error) = self.submit(WorkerCommand::ExtractMemory { started_at }) {
+            self.shared
+                .memory_jobs
+                .finish_extraction(started_at, Err(error.to_string()));
+            return Err(error);
+        }
+        Ok(Some(started_at))
     }
 
     pub fn publish_memory(&self, edits: Vec<MemoryEdit>) -> io::Result<MemoryWiki> {
@@ -484,6 +507,28 @@ fn dispatch(
 ) {
     let deliver = Arc::clone(deliver);
     match command {
+        WorkerCommand::ExtractMemory { started_at } => {
+            let shared = Arc::clone(shared);
+            tasks.spawn_local(async move {
+                let memory = Arc::clone(&shared.memory);
+                let store = Arc::clone(&shared.store);
+                let result = tokio::select! {
+                    biased;
+                    () = shared.shutdown.cancelled() => Err("应用关闭，协作观察提取已取消".to_owned()),
+                    result = async {
+                        let ranges = tokio::task::spawn_blocking(move || memory.scan(&store))
+                            .await
+                            .unwrap_or_else(|error| panic!("Memory scan task failed: {error}"))
+                            .map_err(|error| error.to_string())?;
+                        observation::extract(&shared.client, &ranges).await
+                    } => result,
+                };
+                if let Err(error) = &result {
+                    tracing::error!(%error, "协作观察提取失败");
+                }
+                shared.memory_jobs.finish_extraction(started_at, result);
+            });
+        }
         WorkerCommand::SubmitChat(target) => {
             let shared = Arc::clone(shared);
             tasks.spawn_local(async move {
