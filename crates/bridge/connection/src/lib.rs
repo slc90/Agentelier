@@ -26,9 +26,9 @@ pub use agentelier_agent_runtime::worker::{
 };
 pub use agentelier_agent_runtime::{
     McpCatalog, McpConnection, McpDirectory, McpEntry, McpServer, McpTransport, MemoryEdit,
-    MemoryScanRange, MemoryWiki, SelectedSkill, Skill, SkillCatalog, SkillDiagnostic, SkillEntry,
-    SkillLookupError, SkillReferenceError, is_mcp_name_character, is_mcp_reference_start,
-    is_skill_name_character,
+    MemoryEntry, MemoryScanRange, MemoryTopic, MemoryWiki, SelectedSkill, Skill, SkillCatalog,
+    SkillDiagnostic, SkillEntry, SkillLookupError, SkillReferenceError, is_mcp_name_character,
+    is_mcp_reference_start, is_skill_name_character,
 };
 pub use agentelier_bridge_delivery::{DeliveryError, WakeFailed};
 

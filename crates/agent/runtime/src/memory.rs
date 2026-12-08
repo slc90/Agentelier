@@ -22,6 +22,7 @@ use uuid::Uuid;
 pub(crate) struct Memory {
     root: PathBuf,
     published: Mutex<Publication>,
+    on_publish: Box<dyn Fn() + Send + Sync>,
 }
 
 struct Publication {
@@ -31,14 +32,14 @@ struct Publication {
 
 pub use scan::MemoryScanRange;
 
-#[derive(Clone, Default, Serialize, JsonSchema)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct MemoryWiki {
     #[schemars(with = "Option<String>")]
     pub revision: Option<Uuid>,
     pub topics: BTreeMap<String, MemoryTopic>,
 }
 
-#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Deserialize, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct MemoryTopic {
     pub title: String,
     pub summary: String,
@@ -103,7 +104,11 @@ pub enum MemoryEdit {
 }
 
 impl Memory {
-    pub(crate) fn open(gpt_space: &Path, store: &SessionStore) -> io::Result<Self> {
+    pub(crate) fn open(
+        gpt_space: &Path,
+        store: &SessionStore,
+        on_publish: impl Fn() + Send + Sync + 'static,
+    ) -> io::Result<Self> {
         let root = gpt_space.join("memory");
         let (wiki, scan) = markdown::read(&root)?;
         let scan = match scan {
@@ -112,6 +117,7 @@ impl Memory {
         };
         Ok(Self {
             root,
+            on_publish: Box::new(on_publish),
             published: Mutex::new(Publication {
                 wiki: Arc::new(wiki),
                 scan,
@@ -159,6 +165,7 @@ impl Memory {
         markdown::publish(&self.root, &wiki, published.wiki.revision, &scan)?;
         published.wiki = Arc::new(wiki);
         published.scan = scan;
+        (self.on_publish)();
         Ok(Arc::clone(&published.wiki))
     }
 }

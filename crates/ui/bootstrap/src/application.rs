@@ -6,6 +6,7 @@ use agentelier_ui_circle_button::{CircleButtonPlugin, circle_button, circle_icon
 use agentelier_ui_config::load_config;
 use agentelier_ui_login::{LoginUiPlugin, login_entry};
 use agentelier_ui_mcp_window::{McpWindowPlugin, OpenMcp};
+use agentelier_ui_memory_window::{MemoryWindowPlugin, OpenMemory};
 use agentelier_ui_model_controls::ModelControlsPlugin;
 #[cfg(feature = "brp")]
 use agentelier_ui_runtime::brp::{
@@ -32,6 +33,7 @@ const LOGIN_AVATAR_SIZE: u32 = 24;
 const SETTINGS_GEAR_SIZE: u32 = 20;
 const SKILLS_ICON_SIZE: u32 = 20;
 const MCP_ICON_SIZE: u32 = 20;
+const MEMORY_ICON_SIZE: u32 = 20;
 const TITLE_GAP: f32 = 8.0;
 
 pub fn run() -> std::process::ExitCode {
@@ -147,6 +149,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
                 ("SettingsEntry", "settings.entry"),
                 ("SkillsEntry", "skills.entry"),
                 ("McpEntry", "mcp.entry"),
+                ("MemoryEntry", "memory.entry"),
             ],
         );
         track_named_entities(&mut app, "chat", &[("NewChat", "new")]);
@@ -178,6 +181,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         ))
         .add_plugins((
             McpWindowPlugin,
+            MemoryWindowPlugin,
             agentelier_ui_chat_activity::ChatActivityPlugin,
             sessions,
             agentelier_ui_chat_composer::ComposerPlugin,
@@ -211,7 +215,8 @@ fn setup(
             @login_entry(circle_button(bsn_list! { @title_avatar(assets::user_avatar(), LOGIN_AVATAR_SIZE) }))--
             @settings_entry()--
             @skills_entry()--
-            @mcp_entry()
+            @mcp_entry()--
+            @memory_entry()
         }),
         Box::new(crate::workspace::chat_sidebar(
             assets::add_icon(),
@@ -259,6 +264,15 @@ fn mcp_entry() -> impl Scene {
         template(|_| Ok(AccessibleLabel::new("MCP")))
         Node { margin: UiRect::right(px(TITLE_GAP)) }
         on(|_: On<Activate>, mut commands: Commands| { commands.trigger(OpenMcp); })
+    }
+}
+
+fn memory_entry() -> impl Scene {
+    bsn! {
+        Name("MemoryEntry")
+        @circle_icon_button(assets::memory_icon(), MEMORY_ICON_SIZE)
+        template(|_| Ok(AccessibleLabel::new("长期记忆")))
+        on(|_: On<Activate>, mut commands: Commands| { commands.trigger(OpenMemory); })
     }
 }
 

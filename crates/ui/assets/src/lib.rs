@@ -35,6 +35,7 @@ pub fn install(app: &mut App) {
     embedded_asset!(app, "assets/navigation/settings.svg");
     embedded_asset!(app, "assets/navigation/skill.svg");
     embedded_asset!(app, "assets/navigation/mcp.svg");
+    embedded_asset!(app, "assets/navigation/memory.svg");
     embedded_asset!(app, "assets/model/fast-on.svg");
     embedded_asset!(app, "assets/model/fast-off.svg");
 }
@@ -79,6 +80,10 @@ pub fn skill_icon() -> AssetPath<'static> {
 
 pub fn mcp_icon() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/navigation/mcp.svg")).with_source("embedded")
+}
+
+pub fn memory_icon() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/navigation/memory.svg")).with_source("embedded")
 }
 
 pub fn fast_icon(enabled: bool) -> AssetPath<'static> {

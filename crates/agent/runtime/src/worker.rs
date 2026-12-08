@@ -76,6 +76,7 @@ pub enum WorkerEvent {
     },
     AccountChanged(AccountState),
     McpCatalogChanged,
+    MemoryPublished,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -145,7 +146,10 @@ struct Shared {
 impl Shared {
     fn new(gpt_space: &Path, store: Arc<SessionStore>, deliver: Deliver) -> io::Result<Self> {
         let account = AccountHandle::default();
-        let memory = Arc::new(Memory::open(gpt_space, &store)?);
+        let memory_events = Arc::clone(&deliver);
+        let memory = Arc::new(Memory::open(gpt_space, &store, move || {
+            memory_events(WorkerEvent::MemoryPublished);
+        })?);
         let memory_schedule = MemorySchedule::open(gpt_space)?;
         let skills = Arc::new(SkillLibrary::new(gpt_space));
         let mcp = Arc::new(McpServers::new(gpt_space, move || {

@@ -16,6 +16,7 @@
   - `ui/settings` 管理设置窗口、缩放与默认模型，并提供归档管理入口。
   - `ui/archive_window` 提供归档筛选与行操作，订阅会话目录并以归档窗为父窗打开删除确认。
   - `ui/skills_window` 经 `AgentHost` 查询共享 Skills 目录，在独立窗口显示用途和诊断。
+  - `ui/memory_window` 经 `AgentHost` 读取当前生效的全局记忆，在只读独立窗口按主题展示。
   - `ui/assistant_animation` 装配正文共享的助手头像、动作片段和图集布局。
   - `ui/sprite_animation` 提供正文的精灵帧播放、结束事件和侧栏复用的节点可见性查询。
   - `ui/model_controls` 为设置窗口与聊天区提供同一组模型、推理强度和 Fast 控件。

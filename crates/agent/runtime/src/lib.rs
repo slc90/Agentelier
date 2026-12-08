@@ -14,7 +14,7 @@ pub use mcp::{
 };
 pub use memory::jobs::MemoryJobState;
 pub use memory::schedule::MemoryScheduleStatus;
-pub use memory::{MemoryEdit, MemoryScanRange, MemoryWiki};
+pub use memory::{MemoryEdit, MemoryEntry, MemoryScanRange, MemoryTopic, MemoryWiki};
 pub use skills::references::SkillReferenceError;
 pub use skills::{
     Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError, is_skill_name_character,

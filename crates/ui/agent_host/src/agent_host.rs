@@ -1,7 +1,7 @@
 use agentelier_bridge_connection::{
-    AccountState, Connection, ConnectionEvent, DeliveryError, McpCatalog, Model, SessionId,
-    SessionStore, SessionTarget, SkillCatalog, SubmitChatError, SubmitError, UserMessage,
-    WakeFailed,
+    AccountState, Connection, ConnectionEvent, DeliveryError, McpCatalog, MemoryWiki, Model,
+    SessionId, SessionStore, SessionTarget, SkillCatalog, SubmitChatError, SubmitError,
+    UserMessage, WakeFailed,
 };
 use agentelier_ui_config::{AppConfig, ConfirmedLoginDirectory};
 use agentelier_ui_runtime::diagnostics;
@@ -125,6 +125,10 @@ impl AgentHost {
 
     pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {
         self.running_connection()?.skill_catalog()
+    }
+
+    pub fn active_memory(&self) -> io::Result<MemoryWiki> {
+        Ok(self.running_connection()?.active_memory())
     }
 
     pub fn skills_revision(&self) -> Option<u64> {

@@ -149,10 +149,7 @@ struct MemoryPublishParams {
 
 fn memory_active(In(params): Request, host: Res<AgentHost>) -> Result<MemoryWiki, BrpError> {
     params?;
-    Ok(host
-        .running_connection()
-        .map_err(BrpError::internal)?
-        .active_memory())
+    host.active_memory().map_err(BrpError::internal)
 }
 
 fn memory_publish(
