@@ -261,6 +261,26 @@ impl ToolDispatcher for SessionTools {
                 .is_ok_and(|arguments| arguments.inherit_history)
     }
 
+    fn gates_final_answer(&self) -> bool {
+        self.child.is_none()
+    }
+
+    fn admits_delegation(&self, invocation: &ToolInvocation) -> bool {
+        matches!(
+            operation(&invocation.task.name),
+            Some("spawn_agent" | "followup_task")
+        )
+    }
+
+    fn collaboration_failure(&self) -> Option<String> {
+        self.control
+            .state()
+            .unsaved
+            .values()
+            .next()
+            .map(|result| result.reason.clone())
+    }
+
     fn receive_collaboration(
         &self,
         destination: &TurnDestination,

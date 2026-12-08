@@ -8,7 +8,7 @@ use agentelier_agent_context::{
 };
 use agentelier_agent_models::{AssistantMessage, AssistantPhase, ModelCapacity};
 use agentelier_agent_session_store::{
-    self as sessions, MessageId, Reply, ReplyStatus, RequestDelivery, ResponseResult,
+    self as sessions, Collaborator, MessageId, Reply, ReplyStatus, RequestDelivery, ResponseResult,
     SendRestriction, Session, SessionId, SessionStore, TaskId, TaskOrigin, ToolCompletion,
     ToolTask, TurnId,
 };
@@ -19,6 +19,8 @@ use std::{
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
+
+const COLLABORATION_GUIDANCE: &str = "\nWhen you delegate work, keep coordinating or post progress as commentary. Wait for all tasks you assigned this turn, including queued follow-ups. Use their saved results in your final answer, including relevant failures or interruptions.";
 
 pub enum SessionTarget {
     New(Arc<Session>),
@@ -593,6 +595,7 @@ impl SessionManager {
         tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
         let mut context = EffectiveContext::load(store, &session);
         let mut instructions = TaskInstructions::new(suggestions);
+        let gate_final = tools.gates_final_answer();
         let mut visible_outputs = session.tool_outputs().len();
         let (turn, _) = conversation.commit(|session| store.start_turn(session));
         let active = ActiveTurn {
@@ -641,6 +644,11 @@ impl SessionManager {
             }
             let mut declarations = tools.declarations(&session.selection.model);
             context.set_tools(&declarations.items);
+            let mut included_delegations = if gate_final {
+                context.include_delegation_results(&session, turn)
+            } else {
+                HashSet::new()
+            };
             let mut prepared = self.prepare(id, &context, &instructions);
             tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
                 projected_tokens = prepared.usage.projected, "已估算普通请求上下文");
@@ -747,6 +755,9 @@ impl SessionManager {
                     Ok(false) => {}
                     Err(reason) => break self.end(&active, ReplyStatus::Failed(reason)),
                 }
+                if gate_final {
+                    included_delegations = context.include_delegation_results(&session, turn);
+                }
                 prepared = self.prepare(id, &context, &instructions);
             }
             if stop.is_cancelled() {
@@ -806,10 +817,15 @@ impl SessionManager {
             let selected = &session.selection;
             let developer_message = instructions.developer_message();
             let guidance = tools.developer_guidance(selected);
-            let developer_message = if guidance.is_empty() {
+            let collaboration_guidance = if gate_final {
+                COLLABORATION_GUIDANCE
+            } else {
+                ""
+            };
+            let developer_message = if guidance.is_empty() && collaboration_guidance.is_empty() {
                 developer_message
             } else {
-                format!("{developer_message}\n\n{guidance}").into()
+                format!("{developer_message}\n\n{guidance}{collaboration_guidance}").into()
             };
             let included_outputs = conversation.start_request(store, &context, response);
             let completion = tokio::select! {
@@ -819,12 +835,22 @@ impl SessionManager {
                 result = async {
                     tracing::debug!(operation_id, session = %id, turn = session.turns.len(), directory = ?session.directory,
                         model = selected.model, effort = selected.effort, fast = selected.fast, input_items = context.items().len(),
+                        ?included_delegations,
                         "发送会话模型请求");
                     client.reply(selected, request_input(&context, &declarations.items, &developer_message), &mut output, |output| {
+                        let messages: Vec<_> = output.messages()
+                            .filter(|message| !gate_final || message.phase == Some(AssistantPhase::Commentary))
+                            .cloned().collect();
+                        let assistant = if gate_final {
+                            messages.iter().filter(|message| !message.text.is_empty())
+                                .map(|message| message.text.as_str()).collect::<Vec<_>>().join("\n")
+                        } else {
+                            output.text()
+                        };
                         deliver(ChatEvent::Progress {
                             session: id, response,
-                            assistant: output.text(),
-                            messages: output.messages().cloned().collect(),
+                            assistant,
+                            messages,
                         });
                     }).await
                 } => Some(result),
@@ -902,6 +928,25 @@ impl SessionManager {
                             && !message.text.is_empty()
                     })
             });
+            let proposes_final = !model_continues
+                || reply.messages().iter().any(|message| {
+                    !message.text.is_empty() && message.phase != Some(AssistantPhase::Commentary)
+                });
+            let defer_final = gate_final
+                && status == ReplyStatus::Completed
+                && proposes_final
+                && (!conversation
+                    .snapshot()
+                    .delegations()
+                    .iter()
+                    .filter(|task| task.parent_turn == turn)
+                    .all(|task| {
+                        task.status.is_terminal() && included_delegations.contains(&task.id)
+                    })
+                    || calls.iter().any(|call| tools.admits_delegation(call)));
+            if gate_final && (defer_final || status != ReplyStatus::Completed) {
+                reply.withhold_final_text();
+            }
             let request_history: Option<Arc<[serde_json::Value]>> = calls
                 .iter()
                 .any(|call| tools.captures_history(call))
@@ -990,7 +1035,13 @@ impl SessionManager {
                     active: false,
                 });
             }
-            if let Some(ending) = self.boundary(&active, status, model_continues) {
+            if defer_final && status == ReplyStatus::Completed && !using_tools {
+                match wait_for_delegations(&destination, turn, &stop, tools).await {
+                    Ok(()) => {}
+                    Err(reason) => status = ReplyStatus::Failed(reason),
+                }
+            }
+            if let Some(ending) = self.boundary(&active, status, model_continues || defer_final) {
                 break ending;
             }
         };
@@ -1001,6 +1052,44 @@ impl SessionManager {
             discarded: ending.discarded,
         });
         Some((ending.session, ending.status))
+    }
+}
+
+async fn wait_for_delegations(
+    destination: &TurnDestination,
+    turn: TurnId,
+    stop: &CancellationToken,
+    tools: &impl ToolDispatcher,
+) -> Result<(), String> {
+    let mut changes = destination.subscribe();
+    loop {
+        if stop.is_cancelled() {
+            return Ok(());
+        }
+        if let Some(reason) = tools.collaboration_failure() {
+            return Err(reason);
+        }
+        let session = destination.snapshot();
+        if session
+            .delegations()
+            .iter()
+            .filter(|task| task.parent_turn == turn)
+            .all(|task| task.status.is_terminal())
+            || session
+                .pending_collaboration(Collaborator::Main)
+                .next()
+                .is_some()
+        {
+            return Ok(());
+        }
+        tokio::select! {
+            biased;
+            () = stop.cancelled() => return Ok(()),
+            () = destination.wait_for_user() => return Ok(()),
+            update = changes.changed() => {
+                update.unwrap_or_else(|_| panic!("Collaboration notifications closed while waiting for results"));
+            }
+        }
     }
 }
 

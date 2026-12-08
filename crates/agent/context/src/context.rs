@@ -1,11 +1,15 @@
 use agentelier_agent_models::ResponseUsage;
 use agentelier_agent_session_store::{
-    ContextEvent, ContextSource, HistoryMessage, Reply, ReplyStatus, ResponseResult, Session,
-    SessionStore, ToolHistoryPosition, ToolOutput, UserMessage, expect_execution,
+    CollaborationContent, CollaborationInput, ContextEvent, ContextSource, HistoryMessage, Reply,
+    ReplyStatus, ResponseResult, Session, SessionStore, TaskId, ToolHistoryPosition, ToolOutput,
+    TurnId, UserMessage, expect_execution,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
-use std::io::{self, Read};
+use std::{
+    collections::HashSet,
+    io::{self, Read},
+};
 
 use crate::estimate;
 
@@ -108,13 +112,45 @@ impl EffectiveContext {
                 HistoryMessage::User(user) => self.record_user_text(&user.text),
                 HistoryMessage::Assistant(reply) => self.record_reply(reply),
                 HistoryMessage::Collaboration(input) => {
-                    let payload = json!(input);
-                    self.record_user_text(&format!(
-                        "<collaboration_input>\n{payload}\n</collaboration_input>"
-                    ));
+                    self.record_user_text(&collaboration_text(input));
                 }
             }
         }
+    }
+
+    pub fn include_delegation_results(
+        &mut self,
+        session: &Session,
+        turn: TurnId,
+    ) -> HashSet<TaskId> {
+        let mut included = HashSet::new();
+        let current = session
+            .turns
+            .last()
+            .filter(|entry| entry.id == turn)
+            .unwrap_or_else(|| panic!("Missing active turn {turn} for delegation results"));
+        for message in &current.messages {
+            let HistoryMessage::Collaboration(input) = message else {
+                continue;
+            };
+            let CollaborationContent::TaskResult { result } = &input.content else {
+                continue;
+            };
+            if result.parent_turn != turn {
+                continue;
+            }
+            let text = collaboration_text(input);
+            if !self
+                .items
+                .iter()
+                .any(|item| item["role"] == "user" && item["content"][0]["text"] == text)
+            {
+                // A checkpoint may have summarized or truncated an earlier copy of this result.
+                self.record_user_text(&text);
+            }
+            included.insert(result.task_id);
+        }
+        included
     }
 
     pub(crate) fn restore_project_instructions(&mut self, session: &Session) {
@@ -278,4 +314,9 @@ fn user_item(text: &str) -> Value {
         "role": "user",
         "content": [{"type": "input_text", "text": text}],
     })
+}
+
+fn collaboration_text(input: &CollaborationInput) -> String {
+    let payload = json!(input);
+    format!("<collaboration_input>\n{payload}\n</collaboration_input>")
 }

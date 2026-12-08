@@ -1,4 +1,4 @@
-use agentelier_agent_models::{AssistantMessage, ModelSelection, ResponseUsage};
+use agentelier_agent_models::{AssistantMessage, AssistantPhase, ModelSelection, ResponseUsage};
 use agentelier_agent_projects::{
     InstructionLoadError, ProjectId, ProjectInstructions, ProjectStore,
 };
@@ -293,6 +293,28 @@ impl Reply {
             ResponseResult::Stopped => &self.completed_before_stop,
             ResponseResult::Failed(_) => &[],
         }
+    }
+
+    pub fn withhold_final_text(&mut self) {
+        self.messages
+            .retain(|message| message.phase == Some(AssistantPhase::Commentary));
+        self.text = self
+            .messages
+            .iter()
+            .filter(|message| !message.text.is_empty())
+            .map(|message| message.text.as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let items = match &mut self.result {
+            ResponseResult::Completed(items) => items,
+            ResponseResult::Stopped => &mut self.completed_before_stop,
+            ResponseResult::Failed(_) => return,
+        };
+        items.retain(|item| {
+            item["type"] != "message"
+                || item["role"] != "assistant"
+                || item["phase"] == "commentary"
+        });
     }
 
     pub fn usage(&self) -> Option<ResponseUsage> {

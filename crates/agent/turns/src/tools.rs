@@ -148,6 +148,18 @@ pub trait ToolDispatcher {
         false
     }
 
+    fn gates_final_answer(&self) -> bool {
+        false
+    }
+
+    fn admits_delegation(&self, _invocation: &ToolInvocation) -> bool {
+        false
+    }
+
+    fn collaboration_failure(&self) -> Option<String> {
+        None
+    }
+
     fn receive_collaboration(
         &self,
         _destination: &TurnDestination,
