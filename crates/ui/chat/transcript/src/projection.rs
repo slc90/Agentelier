@@ -146,10 +146,10 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
             _ => None,
         };
         if let Some(text) = notice {
-            let style = if turn.status == ReplyStatus::Stopped
+            let style = if matches!(turn.status, ReplyStatus::Stopped | ReplyStatus::Failed(_))
                 && !entries[reply_start..]
                     .iter()
-                    .any(|entry| entry.line.is_some())
+                    .any(|entry| matches!(entry.key, EntryKey::Assistant(..)))
             {
                 NoticeStyle::Assistant
             } else {
