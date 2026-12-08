@@ -23,6 +23,15 @@ pub enum DelegationStatus {
 }
 
 impl DelegationStatus {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Completed(_) => "completed",
+            Self::Failed(_) => "failed",
+            Self::Interrupted(_) => "interrupted",
+        }
+    }
+
     pub fn is_terminal(&self) -> bool {
         *self != Self::Running
     }

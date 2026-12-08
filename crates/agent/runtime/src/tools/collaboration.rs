@@ -23,8 +23,12 @@ const MAX_ACTIVE_AGENTS: usize = 4;
 const NAMESPACE: &str = "agentelier_collaboration";
 
 pub(super) fn is_tool(name: &str) -> bool {
-    name.split_once('.')
-        .is_some_and(|(namespace, _)| namespace == NAMESPACE)
+    operation(name).is_some()
+}
+
+fn operation(name: &str) -> Option<&str> {
+    let (namespace, name) = name.split_once('.')?;
+    (namespace == NAMESPACE).then_some(name)
 }
 
 const EXPLICIT_DELEGATION: &str = "Delegate only when the user requests delegation for the current task. Follow any requested division of work and give each child a concrete assignment. Keep edits to shared files in disjoint scopes.";
@@ -126,6 +130,12 @@ struct SpawnArguments {
     inherit_history: bool,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StatusArguments {
+    agent_id: Option<SessionId>,
+}
+
 impl ToolDispatcher for SessionTools {
     fn declarations(&self, model: &str) -> ToolDeclarations {
         if let Some(child) = &self.child {
@@ -136,21 +146,17 @@ impl ToolDispatcher for SessionTools {
             "type": "namespace",
             "name": NAMESPACE,
             "description": "Coordinate work within the current chat session.",
-            "tools": [{
-                "type": "function",
-                "name": "spawn_agent",
-                "description": "Delegate a concrete independent task. Returns agent and task IDs after admission while the child works in parallel.",
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "name": {"type": "string"},
-                        "task": {"type": "string"},
+            "tools": [
+                declaration("spawn_agent",
+                    "Delegate a concrete independent task. Returns agent and task IDs after admission while the child works in parallel.",
+                    json!({
+                        "name": {"type": "string"}, "task": {"type": "string"},
                         "inherit_history": {"type": "boolean", "description": "Start with the conversation seen by this request. Defaults to false."}
-                    },
-                    "required": ["name", "task"],
-                    "additionalProperties": false
-                }
-            }]
+                    }), &["name", "task"]),
+                declaration("agent_status",
+                    "Read the names and execution states of tasks for a child agent. Omit agent_id to list tasks in this session.",
+                    json!({"agent_id": {"type": "string"}}), &[])
+            ]
         }));
         tools
     }
@@ -167,7 +173,7 @@ impl ToolDispatcher for SessionTools {
     }
 
     fn captures_history(&self, invocation: &ToolInvocation) -> bool {
-        is_tool(&invocation.task.name)
+        operation(&invocation.task.name) == Some("spawn_agent")
             && serde_json::from_str::<SpawnArguments>(&invocation.arguments)
                 .is_ok_and(|arguments| arguments.inherit_history)
     }
@@ -181,7 +187,11 @@ impl ToolDispatcher for SessionTools {
         let handler: Option<Arc<Handler>> = if is_tool(&invocation.task.name) {
             let tools = self.clone();
             Some(Arc::new(move |call, cancel, destination| {
-                let result = tools.spawn(&call, &cancel, destination);
+                let result = match operation(&call.task.name) {
+                    Some("spawn_agent") => tools.spawn(&call, &cancel, destination),
+                    Some("agent_status") => tools.status(&call, &destination),
+                    _ => panic!("Unknown collaboration tool {}", call.task.name),
+                };
                 Box::pin(async move { tool_result(result) })
             }))
         } else {
@@ -193,6 +203,48 @@ impl ToolDispatcher for SessionTools {
 }
 
 impl SessionTools {
+    fn status(
+        &self,
+        call: &ToolInvocation,
+        destination: &ToolDestination,
+    ) -> Result<Value, String> {
+        let source = self.main_source(call, destination)?;
+        let arguments: StatusArguments = serde_json::from_str(&call.arguments)
+            .map_err(|error| format!("查询子任务的参数无效：{error}"))?;
+        let tasks: Vec<_> = source
+            .delegations()
+            .iter()
+            .filter(|task| arguments.agent_id.is_none_or(|id| task.agent == id))
+            .map(|task| {
+                json!({
+                    "agent_id": task.agent, "task_id": task.id, "name": task.name,
+                    "parent_turn": task.parent_turn, "status": task.status.name(),
+                })
+            })
+            .collect();
+        if tasks.is_empty()
+            && let Some(id) = arguments.agent_id
+        {
+            return Err(format!("当前会话找不到子 Agent {id}。"));
+        }
+        Ok(json!({"tasks": tasks}))
+    }
+
+    fn main_source(
+        &self,
+        call: &ToolInvocation,
+        destination: &ToolDestination,
+    ) -> Result<Arc<agentelier_agent_session_store::Session>, String> {
+        let source = destination.snapshot();
+        if self.child.is_some()
+            || call.task.origin.session != self.control.session
+            || source.id != self.control.session
+        {
+            return Err("此协作操作仅限当前会话的主助手。".to_owned());
+        }
+        Ok(source)
+    }
+
     fn spawn(
         &self,
         call: &ToolInvocation,
@@ -200,12 +252,7 @@ impl SessionTools {
         destination: ToolDestination,
     ) -> Result<Value, String> {
         let origin = &call.task.origin;
-        if self.child.is_some()
-            || origin.session != self.control.session
-            || destination.snapshot().id != origin.session
-        {
-            return Err("只有当前会话的主助手可以创建子 Agent。".to_owned());
-        }
+        self.main_source(call, &destination)?;
         let arguments: SpawnArguments = serde_json::from_str(&call.arguments)
             .map_err(|error| format!("创建子 Agent 的参数无效：{error}"))?;
         let name = arguments.name.trim();
@@ -372,4 +419,11 @@ fn tool_result(result: Result<Value, String>) -> ToolResult {
         resources: TaskResources::None,
         attachments: Vec::new(),
     }
+}
+
+fn declaration(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+    json!({
+        "type": "function", "name": name, "description": description,
+        "parameters": {"type": "object", "properties": properties, "required": required, "additionalProperties": false}
+    })
 }
