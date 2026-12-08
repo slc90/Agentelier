@@ -59,7 +59,7 @@ pub(super) fn install(app: &mut App) {
     register_method(
         app,
         "login_confirm_directory",
-        "Confirm the active picker's current directory selection, which can start browser authorization. Returns whether the picker accepted the action.",
+        "Confirm the current directory and try its saved credentials before browser authorization. Returns whether the picker accepted the action.",
         confirm_directory,
     );
     register_method(
@@ -120,7 +120,6 @@ fn state(
     ui: Res<LoginUi>,
     errors: Res<errors::ErrorUi>,
     host: Res<AgentHost>,
-    phase: Query<&authorization::Phase>,
 ) -> Result<LoginState, BrpError> {
     params?;
     let account = match &ui.account {
@@ -133,13 +132,11 @@ fn state(
         LoginFlow::Idle => "idle",
         LoginFlow::Selecting(_) => "selecting_directory",
         LoginFlow::DirectoryConfirmed => "directory_confirmed",
+        LoginFlow::CheckingCredentials { .. } => "checking_credentials",
         LoginFlow::Authorizing { window: None, .. } => "cancelling_authorization",
         LoginFlow::Authorizing {
-            window: Some(root), ..
-        } => match phase.get(root) {
-            Ok(authorization::Phase::Waiting(_)) => "waiting_for_browser",
-            _ => "preparing_browser_authorization",
-        },
+            window: Some(_), ..
+        } => "waiting_for_browser",
     };
     Ok(LoginState {
         account,
@@ -185,14 +182,14 @@ fn directory_action(world: &mut World, action: WidgetryFileDialogAction) -> Resu
 fn copy_link(
     In(params): Request,
     ui: Res<LoginUi>,
-    phase: Query<&authorization::Phase>,
+    links: Query<&authorization::AuthorizationLink>,
     mut status: Query<&mut Text, With<authorization::Status>>,
     mut clipboard: ResMut<Clipboard>,
 ) -> Result<bool, BrpError> {
     params?;
     Ok(authorization::copy_authorization_link(
         &ui,
-        &phase,
+        &links,
         &mut status,
         &mut clipboard,
     ))

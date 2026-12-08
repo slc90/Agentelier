@@ -41,6 +41,9 @@ enum LoginFlow {
     Idle,
     Selecting(Entity),
     DirectoryConfirmed,
+    CheckingCredentials {
+        operation_id: u64,
+    },
     Authorizing {
         operation_id: u64,
         window: Option<Entity>,
@@ -83,6 +86,7 @@ impl LoginUi {
         match (&self.flow, &self.account) {
             (LoginFlow::Selecting(_), _) => "选择登录目录",
             (LoginFlow::DirectoryConfirmed, _) => "登录目录已确认",
+            (LoginFlow::CheckingCredentials { .. }, _) => "正在检查已有凭据",
             (
                 LoginFlow::Authorizing {
                     window: Some(_), ..
@@ -269,7 +273,7 @@ fn directory_selected(
         Ok(directory) => {
             ui.flow = LoginFlow::DirectoryConfirmed;
             confirmed.write(DirectoryConfirmed(directory));
-            debug!("登录目录已保存并交付授权流程");
+            debug!("登录目录已保存并交付登录流程");
         }
         Err(reason) => {
             error!(%reason, "无法确认登录目录");

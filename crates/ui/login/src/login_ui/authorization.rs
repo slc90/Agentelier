@@ -12,29 +12,19 @@ use bevy_widgetry::{
     button::WidgetryButton,
     scene::WidgetrySceneCommandsExt,
     text::WidgetryText,
-    text_field::{WidgetryReadOnlyTextField, WidgetryTextFieldHeadless, WidgetryTextFieldPlugin},
+    text_field::{WidgetryReadOnlyTextField, WidgetryTextFieldPlugin},
     window::widgetry_window_target,
 };
 use std::fmt;
 use tracing::{debug, error};
 
-const PREPARING: &str = "正在准备授权链接…";
 const WAITING: &str = "请在浏览器中打开链接，选择 ChatGPT 账号并完成授权。";
 
 #[derive(Component)]
-pub(super) enum Phase {
-    Preparing,
-    Waiting(String),
-}
+pub(super) struct AuthorizationLink(String);
 
 #[derive(Component)]
 pub(super) struct Status;
-
-#[derive(Component)]
-struct LinkField;
-
-#[derive(Component)]
-struct ReadyControl;
 
 #[derive(Message)]
 pub(super) struct AuthorizationFailed(pub(super) AuthorizationFailure);
@@ -60,13 +50,7 @@ pub(super) fn install(app: &mut App) {
     }
     app.add_message::<AuthorizationFailed>().add_systems(
         Update,
-        (
-            super::receive_account,
-            receive,
-            start,
-            render,
-            super::sync_entry,
-        )
+        (super::receive_account, receive, start, super::sync_entry)
             .chain()
             .after(AgentHostSystems)
             .in_set(LoginSystems),
@@ -76,10 +60,8 @@ pub(super) fn install(app: &mut App) {
 fn start(
     mut directory: MessageReader<DirectoryConfirmed>,
     host: Res<AgentHost>,
-    main: Single<Entity, With<PrimaryWindow>>,
     mut ui: ResMut<LoginUi>,
     mut failures: MessageWriter<AuthorizationFailed>,
-    mut commands: Commands,
 ) {
     let Some(DirectoryConfirmed(directory)) = directory.read().next() else {
         return;
@@ -89,14 +71,8 @@ fn start(
     }
     match host.login(directory.clone()) {
         Ok(operation_id) => {
-            let window = commands
-                .spawn_scene_with_error_handler(authorization_window(*main))
-                .id();
-            ui.flow = LoginFlow::Authorizing {
-                operation_id,
-                window: Some(window),
-            };
-            debug!(operation_id, "授权窗口正在准备链接");
+            ui.flow = LoginFlow::CheckingCredentials { operation_id };
+            debug!(operation_id, "正在尝试使用所选目录中的 Codex 凭据");
         }
         Err(reason) => {
             ui.flow = LoginFlow::Idle;
@@ -109,31 +85,37 @@ fn start(
 
 fn receive(
     mut messages: MessageReader<AgentMessage>,
+    host: Res<AgentHost>,
+    main: Single<Entity, With<PrimaryWindow>>,
     mut ui: ResMut<LoginUi>,
-    mut phases: Query<&mut Phase>,
     mut failures: MessageWriter<AuthorizationFailed>,
     mut commands: Commands,
 ) {
     for AgentMessage(event) in messages.read() {
-        let LoginFlow::Authorizing {
-            operation_id,
-            window,
-        } = ui.flow
-        else {
-            continue;
+        let (operation_id, window) = match ui.flow {
+            LoginFlow::CheckingCredentials { operation_id } => (operation_id, None),
+            LoginFlow::Authorizing {
+                operation_id,
+                window,
+            } => (operation_id, window),
+            _ => continue,
         };
         match event {
             ConnectionEvent::AuthorizationLink {
                 operation_id: incoming,
                 url,
-            } if *incoming == operation_id => {
-                if let Some(window) = window
-                    && let Ok(mut phase) = phases.get_mut(window)
-                    && matches!(*phase, Phase::Preparing)
-                {
-                    *phase = Phase::Waiting(url.clone());
-                    debug!(operation_id, "授权窗口正在等待浏览器");
-                }
+            } if *incoming == operation_id
+                && matches!(ui.flow, LoginFlow::CheckingCredentials { .. })
+                && !host.is_closing() =>
+            {
+                let window = commands
+                    .spawn_scene_with_error_handler(authorization_window(*main, url.clone()))
+                    .id();
+                ui.flow = LoginFlow::Authorizing {
+                    operation_id,
+                    window: Some(window),
+                };
+                debug!(operation_id, "授权窗口正在等待浏览器");
             }
             ConnectionEvent::LoginFinished {
                 operation_id: incoming,
@@ -143,7 +125,7 @@ fn receive(
                 if let Some(window) = window {
                     commands
                         .entity(window)
-                        .remove::<Phase>()
+                        .remove::<AuthorizationLink>()
                         .insert(WindowClosePhase::Requested);
                 }
                 if let Err(reason) = result
@@ -154,28 +136,6 @@ fn receive(
             }
             _ => {}
         }
-    }
-}
-
-fn render(
-    phase: Query<&Phase, Changed<Phase>>,
-    field: Query<Entity, With<LinkField>>,
-    mut controls: Query<&mut Visibility, With<ReadyControl>>,
-    mut status: Query<&mut Text, With<Status>>,
-    mut commands: Commands,
-) {
-    let Ok(Phase::Waiting(url)) = phase.single() else {
-        return;
-    };
-    let field = field
-        .single()
-        .unwrap_or_else(|_| panic!("Authorization window lost its link field"));
-    WidgetryTextFieldHeadless::set_text(&mut commands, field, url.clone());
-    for mut visibility in &mut controls {
-        *visibility = Visibility::Inherited;
-    }
-    for mut status in &mut status {
-        status.0 = WAITING.to_owned();
     }
 }
 
@@ -216,7 +176,7 @@ pub(super) fn cancel_authorization(world: &mut World) -> bool {
     };
     world
         .entity_mut(root)
-        .remove::<Phase>()
+        .remove::<AuthorizationLink>()
         .insert(WindowClosePhase::Requested);
     true
 }
@@ -224,16 +184,16 @@ pub(super) fn cancel_authorization(world: &mut World) -> bool {
 fn copy_link(
     _: On<Activate>,
     ui: Res<LoginUi>,
-    phase: Query<&Phase>,
+    links: Query<&AuthorizationLink>,
     mut status: Query<&mut Text, With<Status>>,
     mut clipboard: ResMut<Clipboard>,
 ) {
-    copy_authorization_link(&ui, &phase, &mut status, &mut clipboard);
+    copy_authorization_link(&ui, &links, &mut status, &mut clipboard);
 }
 
 pub(super) fn copy_authorization_link(
     ui: &LoginUi,
-    phase: &Query<&Phase>,
+    links: &Query<&AuthorizationLink>,
     status: &mut Query<&mut Text, With<Status>>,
     clipboard: &mut Clipboard,
 ) -> bool {
@@ -243,7 +203,7 @@ pub(super) fn copy_authorization_link(
     else {
         return false;
     };
-    let Ok(Phase::Waiting(url)) = phase.get(root) else {
+    let Ok(AuthorizationLink(url)) = links.get(root) else {
         return false;
     };
     let copied = clipboard.set_text(url).is_ok();
@@ -258,10 +218,11 @@ pub(super) fn copy_authorization_link(
     copied
 }
 
-fn authorization_window(parent: Entity) -> impl Scene {
+fn authorization_window(parent: Entity, url: String) -> impl Scene {
+    let link = url.clone();
     bsn! {
         Name("BrowserAuthorizationWindow")
-        template(|_| Ok(Phase::Preparing))
+        template(move |_| Ok(AuthorizationLink(url.clone())))
         @modal(
             parent, "Codex 浏览器授权", (640, 270),
             bsn_list! {
@@ -274,12 +235,11 @@ fn authorization_window(parent: Entity) -> impl Scene {
                 Children [
                     Name("AuthorizationStatus")
                     template(|_| Ok(Status))
-                    Text(PREPARING) WidgetryText--
+                    Text(WAITING) WidgetryText--
                     Name("AuthorizationLink")
-                    @WidgetryReadOnlyTextField { @multiline: true, @visible_lines: {Some(3.0)}, }
-                    template(|_| Ok(LinkField))
-                    template(|_| Ok(ReadyControl))
-                    Visibility::Hidden
+                    @WidgetryReadOnlyTextField {
+                        @value: {link}, @multiline: true, @visible_lines: {Some(3.0)},
+                    }
                     Node { width: percent(100) }--
                     Name("AuthorizationCopy")
                     @WidgetryButton {
@@ -287,8 +247,6 @@ fn authorization_window(parent: Entity) -> impl Scene {
                             Text("复制链接") WidgetryText template(|_| Ok(Pickable::IGNORE))
                         }) as Box<dyn SceneList>)},
                     }
-                    template(|_| Ok(ReadyControl))
-                    Visibility::Hidden
                     Node {
                         align_self: AlignSelf::FlexEnd,
                         padding: UiRect::horizontal(px(14)),
