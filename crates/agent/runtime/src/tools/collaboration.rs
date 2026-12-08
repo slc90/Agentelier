@@ -27,6 +27,9 @@ pub(super) fn is_tool(name: &str) -> bool {
         .is_some_and(|(namespace, _)| namespace == NAMESPACE)
 }
 
+const EXPLICIT_DELEGATION: &str = "Delegate only when the user requests delegation for the current task. Follow any requested division of work and give each child a concrete assignment. Keep edits to shared files in disjoint scopes.";
+const ULTRA_DELEGATION: &str = "Actively consider delegating independent work when it will improve speed or quality. Choose a concrete assignment for each child and continue your own work in parallel. Keep edits to shared files in disjoint scopes. The user's explicit instructions about whether and how to delegate take precedence.";
+
 #[derive(Default)]
 pub(super) struct Collaborations(Mutex<HashMap<SessionId, Weak<Collaboration>>>);
 
@@ -146,11 +149,14 @@ impl ToolDispatcher for SessionTools {
         tools
     }
 
-    fn developer_guidance(&self, _selection: &ModelSelection) -> &'static str {
+    fn developer_guidance(&self, selection: &ModelSelection) -> &'static str {
         if self.child.is_some() {
             "You are a child agent in this chat. Work on the assigned task only, within the user's authorization and the scope your parent delegated. Keep shared edits within your assignment. Return findings and any limitations to your parent."
+        } else if selection.effort == "ultra" {
+            tracing::debug!(session = %self.control.session, "为当前 Ultra 请求附加主动委派指导");
+            ULTRA_DELEGATION
         } else {
-            ""
+            EXPLICIT_DELEGATION
         }
     }
 
