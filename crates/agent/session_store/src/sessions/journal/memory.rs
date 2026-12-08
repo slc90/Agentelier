@@ -1,7 +1,7 @@
 use super::{Entry, File, ReplyStatus, SessionId, SessionStore, TurnId, invalid, read_entry};
 use serde::Serialize;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs, io,
     io::{BufReader, Read, Seek, SeekFrom},
 };
@@ -30,6 +30,15 @@ const TURNS_PER_RANGE: usize = 16;
 const JOURNAL_TAIL_BYTES: usize = 8_192;
 
 impl SessionStore {
+    pub fn with_memory_sources<T>(
+        &self,
+        apply: impl FnOnce(&BTreeSet<SessionId>) -> io::Result<T>,
+    ) -> io::Result<T> {
+        let _guard = self.lock();
+        let sessions = self.ordinary_session_ids()?.into_iter().collect();
+        apply(&sessions)
+    }
+
     pub fn memory_start_positions(&self) -> io::Result<BTreeMap<SessionId, u64>> {
         let _guard = self.lock();
         self.ordinary_session_ids()?

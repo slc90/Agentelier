@@ -83,6 +83,10 @@ impl Connection {
         self.worker().extract_memory()
     }
 
+    pub fn consolidate_memory(&self) -> Result<Option<u64>, SubmitError> {
+        self.worker().consolidate_memory()
+    }
+
     pub fn publish_memory(&self, edits: Vec<MemoryEdit>) -> io::Result<MemoryWiki> {
         self.worker().publish_memory(edits)
     }

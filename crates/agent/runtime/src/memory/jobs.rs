@@ -1,4 +1,4 @@
-use super::observation::MemoryObservation;
+use super::{consolidation::MemoryBatchResult, observation::MemoryObservation};
 use agentelier_agent_records::now;
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -16,6 +16,14 @@ pub enum MemoryJobState {
         started_at: u64,
         finished_at: u64,
         observations: Vec<MemoryObservation>,
+    },
+    Consolidating {
+        started_at: u64,
+    },
+    Consolidated {
+        started_at: u64,
+        finished_at: u64,
+        batch: MemoryBatchResult,
     },
     Failed {
         started_at: u64,
@@ -36,12 +44,42 @@ impl MemoryJobs {
 
     pub(crate) fn begin_extraction(&self) -> Option<u64> {
         let mut state = self.lock();
-        if matches!(*state, MemoryJobState::Extracting { .. }) {
+        if state.running() {
             return None;
         }
         let started_at = now();
         *state = MemoryJobState::Extracting { started_at };
         Some(started_at)
+    }
+
+    pub(crate) fn begin_consolidation(&self) -> Option<u64> {
+        let mut state = self.lock();
+        if state.running() {
+            return None;
+        }
+        let started_at = now();
+        *state = MemoryJobState::Consolidating { started_at };
+        Some(started_at)
+    }
+
+    pub(crate) fn finish_consolidation(
+        &self,
+        started_at: u64,
+        result: Result<MemoryBatchResult, String>,
+    ) {
+        let finished_at = now();
+        *self.lock() = match result {
+            Ok(batch) => MemoryJobState::Consolidated {
+                started_at,
+                finished_at,
+                batch,
+            },
+            Err(reason) => MemoryJobState::Failed {
+                started_at,
+                finished_at,
+                reason,
+            },
+        };
     }
 
     pub(crate) fn finish_extraction(
@@ -66,5 +104,11 @@ impl MemoryJobs {
 
     pub(crate) fn state(&self) -> MemoryJobState {
         self.lock().clone()
+    }
+}
+
+impl MemoryJobState {
+    pub(crate) fn running(&self) -> bool {
+        matches!(self, Self::Extracting { .. } | Self::Consolidating { .. })
     }
 }

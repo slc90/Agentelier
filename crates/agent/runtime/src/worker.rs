@@ -3,7 +3,7 @@ use crate::{
     SkillCatalog, SkillReferenceError,
     mcp::McpServers,
     memory::Memory,
-    memory::{jobs::MemoryJobs, observation},
+    memory::{consolidation, jobs::MemoryJobs, observation},
     skills::{library::SkillLibrary, references},
     tools::ToolRuntime,
 };
@@ -32,6 +32,9 @@ pub use agentelier_agent_turns::{ChatEvent, ContextPhase, ContextStatus, Session
 pub enum WorkerCommand {
     SubmitChat(SessionTarget),
     ExtractMemory {
+        started_at: u64,
+    },
+    ConsolidateMemory {
         started_at: u64,
     },
     NameSession {
@@ -259,6 +262,19 @@ impl Worker {
             self.shared
                 .memory_jobs
                 .finish_extraction(started_at, Err(error.to_string()));
+            return Err(error);
+        }
+        Ok(Some(started_at))
+    }
+
+    pub fn consolidate_memory(&self) -> Result<Option<u64>, SubmitError> {
+        let Some(started_at) = self.shared.memory_jobs.begin_consolidation() else {
+            return Ok(None);
+        };
+        if let Err(error) = self.submit(WorkerCommand::ConsolidateMemory { started_at }) {
+            self.shared
+                .memory_jobs
+                .finish_consolidation(started_at, Err(error.to_string()));
             return Err(error);
         }
         Ok(Some(started_at))
@@ -516,10 +532,7 @@ fn dispatch(
                     biased;
                     () = shared.shutdown.cancelled() => Err("应用关闭，协作观察提取已取消".to_owned()),
                     result = async {
-                        let ranges = tokio::task::spawn_blocking(move || memory.scan(&store))
-                            .await
-                            .unwrap_or_else(|error| panic!("Memory scan task failed: {error}"))
-                            .map_err(|error| error.to_string())?;
+                        let ranges = scan_for_memory(memory, store).await?;
                         observation::extract(&shared.client, &ranges).await
                     } => result,
                 };
@@ -528,6 +541,9 @@ fn dispatch(
                 }
                 shared.memory_jobs.finish_extraction(started_at, result);
             });
+        }
+        WorkerCommand::ConsolidateMemory { started_at } => {
+            start_memory_batch(tasks, Arc::clone(shared), started_at, None);
         }
         WorkerCommand::SubmitChat(target) => {
             let shared = Arc::clone(shared);
@@ -672,4 +688,39 @@ fn dispatch(
             });
         }
     }
+}
+
+async fn scan_for_memory(
+    memory: Arc<Memory>,
+    store: Arc<SessionStore>,
+) -> Result<Vec<agentelier_agent_session_store::SavedTurnRange>, String> {
+    tokio::task::spawn_blocking(move || memory.scan(&store))
+        .await
+        .unwrap_or_else(|error| panic!("Memory scan task failed: {error}"))
+        .map_err(|error| error.to_string())
+}
+
+fn start_memory_batch(
+    tasks: &mut JoinSet<()>,
+    shared: Arc<Shared>,
+    started_at: u64,
+    ranges: Option<Vec<agentelier_agent_session_store::SavedTurnRange>>,
+) {
+    tasks.spawn_local(async move {
+        let result = tokio::select! {
+            biased;
+            () = shared.shutdown.cancelled() => Err("应用关闭，长期记忆整理已取消".to_owned()),
+            result = async {
+                let ranges = match ranges {
+                    Some(ranges) => ranges,
+                    None => scan_for_memory(Arc::clone(&shared.memory), Arc::clone(&shared.store)).await?,
+                };
+                consolidation::process(&shared.memory, &shared.store, &shared.client, &ranges).await
+            } => result,
+        };
+        if let Err(error) = &result {
+            tracing::error!(%error, "本批长期记忆整理失败");
+        }
+        shared.memory_jobs.finish_consolidation(started_at, result);
+    });
 }

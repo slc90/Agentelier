@@ -1,3 +1,4 @@
+pub(crate) mod consolidation;
 pub(crate) mod dialogue;
 pub(crate) mod jobs;
 mod markdown;
@@ -19,7 +20,11 @@ use uuid::Uuid;
 
 pub(crate) struct Memory {
     root: PathBuf,
-    published: Mutex<Arc<MemoryWiki>>,
+    published: Mutex<Publication>,
+}
+
+struct Publication {
+    wiki: Arc<MemoryWiki>,
     scan: scan::ScanProgress,
 }
 
@@ -99,23 +104,28 @@ pub enum MemoryEdit {
 impl Memory {
     pub(crate) fn open(gpt_space: &Path, store: &SessionStore) -> io::Result<Self> {
         let root = gpt_space.join("memory");
-        let wiki = markdown::read(&root)?;
-        let scan = scan::ScanProgress::open(&root, store)?;
+        let (wiki, scan) = markdown::read(&root)?;
+        let scan = match scan {
+            Some(scan) => scan,
+            None => scan::ScanProgress::open(&root, store)?,
+        };
         Ok(Self {
             root,
-            published: Mutex::new(Arc::new(wiki)),
-            scan,
+            published: Mutex::new(Publication {
+                wiki: Arc::new(wiki),
+                scan,
+            }),
         })
     }
 
-    fn published(&self) -> MutexGuard<'_, Arc<MemoryWiki>> {
+    fn published(&self) -> MutexGuard<'_, Publication> {
         self.published
             .lock()
             .unwrap_or_else(|_| panic!("Published memory lock was poisoned"))
     }
 
     pub(crate) fn snapshot(&self) -> Arc<MemoryWiki> {
-        Arc::clone(&self.published())
+        Arc::clone(&self.published().wiki)
     }
 
     pub(crate) fn publish(&self, edits: Vec<MemoryEdit>) -> io::Result<Arc<MemoryWiki>> {
@@ -127,17 +137,28 @@ impl Memory {
         edits: impl FnOnce(&MemoryWiki) -> io::Result<Vec<MemoryEdit>>,
     ) -> io::Result<Arc<MemoryWiki>> {
         let mut published = self.published();
-        let edits = edits(&published)?;
-        let mut wiki = (**published).clone();
+        let edits = edits(&published.wiki)?;
+        let scan = published.scan.clone();
+        self.commit(&mut published, edits, scan)
+    }
+
+    fn commit(
+        &self,
+        published: &mut Publication,
+        edits: Vec<MemoryEdit>,
+        scan: scan::ScanProgress,
+    ) -> io::Result<Arc<MemoryWiki>> {
+        let mut wiki = (*published.wiki).clone();
         let at = now();
         for edit in edits {
             wiki.apply(edit, at)?;
         }
         wiki.validate()?;
         wiki.revision = Some(Uuid::new_v4());
-        markdown::publish(&self.root, &wiki, published.revision)?;
-        *published = Arc::new(wiki);
-        Ok(Arc::clone(&published))
+        markdown::publish(&self.root, &wiki, published.wiki.revision, &scan)?;
+        published.wiki = Arc::new(wiki);
+        published.scan = scan;
+        Ok(Arc::clone(&published.wiki))
     }
 }
 

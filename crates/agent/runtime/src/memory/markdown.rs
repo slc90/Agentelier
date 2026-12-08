@@ -1,5 +1,5 @@
-use super::{MemoryTopic, MemoryWiki, invalid, valid_topic_id};
-use agentelier_agent_records::temporary_write;
+use super::{MemoryTopic, MemoryWiki, invalid, scan::ScanProgress, valid_topic_id};
+use agentelier_agent_records::{read_record, temporary_record, temporary_write};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     fmt::Write as _,
@@ -10,18 +10,23 @@ use std::{
 use uuid::Uuid;
 
 const INDEX: &str = "_index.md";
+const SCAN: &str = "scan.json";
 const METADATA: &str = "<!-- agentelier-memory ";
 
 #[derive(Deserialize, Serialize)]
 struct Index {
     revision: Uuid,
     topics: Vec<String>,
+    #[serde(default)]
+    has_scan: bool,
 }
 
-pub(super) fn read(root: &Path) -> io::Result<MemoryWiki> {
+pub(super) fn read(root: &Path) -> io::Result<(MemoryWiki, Option<ScanProgress>)> {
     let index = match fs::read_to_string(root.join(INDEX)) {
         Ok(index) => index,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(MemoryWiki::default()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            return Ok((MemoryWiki::default(), None));
+        }
         Err(error) => return Err(error),
     };
     let index: Index = metadata(&index)?;
@@ -39,17 +44,29 @@ pub(super) fn read(root: &Path) -> io::Result<MemoryWiki> {
         wiki.topics.insert(id, topic);
     }
     wiki.validate()?;
-    Ok(wiki)
+    let scan = index
+        .has_scan
+        .then(|| read_record(&directory.join(SCAN)))
+        .transpose()?;
+    Ok((wiki, scan))
 }
 
-pub(super) fn publish(root: &Path, wiki: &MemoryWiki, previous: Option<Uuid>) -> io::Result<()> {
+pub(super) fn publish(
+    root: &Path,
+    wiki: &MemoryWiki,
+    previous: Option<Uuid>,
+    scan: &ScanProgress,
+) -> io::Result<()> {
     let revision = wiki
         .revision
         .unwrap_or_else(|| panic!("Publication must have an ID"));
     let directory = revision_directory(root, revision);
     fs::create_dir_all(root.join("revisions"))?;
     fs::create_dir(&directory)?;
-    let result = publish_index(root, &directory, wiki, revision);
+    let result = (|| {
+        temporary_record(&directory, scan)?.persist(directory.join(SCAN))?;
+        publish_index(root, &directory, wiki, revision)
+    })();
     if let Err(error) = result {
         clean(&directory);
         return Err(error);
@@ -70,6 +87,7 @@ fn publish_index(
         &Index {
             revision,
             topics: wiki.topics.keys().cloned().collect(),
+            has_scan: true,
         },
         "# 长期记忆",
     )?;

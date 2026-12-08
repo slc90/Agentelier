@@ -66,6 +66,12 @@ pub(crate) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "memory_consolidate",
+        "Run one batch of long-term memory extraction, integration and publication. Returns the start time or null when another job is running.",
+        memory_consolidate,
+    );
+    register_method(
+        app,
         "memory_job_state",
         "Read the latest long-term memory background job and any extraction results.",
         memory_job_state,
@@ -82,6 +88,14 @@ pub(crate) fn install(app: &mut App) {
         "Request normal application shutdown, including background cleanup.",
         close_app,
     );
+}
+
+fn memory_consolidate(In(params): Request, host: Res<AgentHost>) -> Result<Option<u64>, BrpError> {
+    params?;
+    host.running_connection()
+        .map_err(BrpError::internal)?
+        .consolidate_memory()
+        .map_err(BrpError::internal)
 }
 
 fn memory_extract(In(params): Request, host: Res<AgentHost>) -> Result<Option<u64>, BrpError> {
