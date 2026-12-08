@@ -22,6 +22,7 @@ use windows::{
 
 pub(super) mod list;
 mod search;
+pub(super) mod table;
 pub(super) mod text;
 use search::control_type_name;
 

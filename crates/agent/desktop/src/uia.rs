@@ -10,6 +10,8 @@ mod worker;
 use worker::Worker;
 pub use worker::list::ListAction;
 use worker::list::ListData;
+pub use worker::table::TableAction;
+use worker::table::TableData;
 pub use worker::text::{TextAction, ValueAction};
 use worker::text::{TextData, ValueData};
 
@@ -203,6 +205,15 @@ impl Automation {
         interrupted: impl Fn() -> bool + Send + 'static,
     ) -> DesktopResult<TextData> {
         self.call(move |worker| worker.text(reference, action, &interrupted))
+    }
+
+    pub fn table(
+        &self,
+        reference: Uuid,
+        action: TableAction,
+        interrupted: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<TableData> {
+        self.call(move |worker| worker.table(reference, action, &interrupted))
     }
 }
 

@@ -19,7 +19,8 @@ pub(super) fn register(engine: &mut Engine) {
         .register_fn("uia_properties", properties)
         .register_fn("uia_list", list)
         .register_fn("uia_value", value)
-        .register_fn("uia_text", text);
+        .register_fn("uia_text", text)
+        .register_fn("uia_table", table);
 }
 
 fn desktop_root(ctx: NativeCallContext<'_>) -> ScriptResult<Map> {
@@ -97,6 +98,14 @@ fn text(ctx: NativeCallContext<'_>, reference: ImmutableString, action: Map) -> 
     with_run(ctx, |run| {
         Ok(live(run.automation(|automation, _| {
             automation.text(reference_id(&reference)?, parse(action)?, interrupted(run))
+        })))
+    })
+}
+
+fn table(ctx: NativeCallContext<'_>, reference: ImmutableString, action: Map) -> ScriptResult<Map> {
+    with_run(ctx, |run| {
+        Ok(live(run.automation(|automation, _| {
+            automation.table(reference_id(&reference)?, parse(action)?, interrupted(run))
         })))
     })
 }
