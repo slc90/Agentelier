@@ -300,9 +300,11 @@ impl MemoryWiki {
 
 impl MemoryContent {
     fn is_active(&self, at: u64) -> bool {
-        self.status == MemoryStatus::Active
-            && self.starts_at.is_none_or(|start| at >= start)
-            && self.ends_at.is_none_or(|end| at < end)
+        self.status == MemoryStatus::Active && self.applies_at(at)
+    }
+
+    fn applies_at(&self, at: u64) -> bool {
+        self.starts_at.is_none_or(|start| at >= start) && self.ends_at.is_none_or(|end| at < end)
     }
 }
 

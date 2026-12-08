@@ -38,6 +38,7 @@ pub struct ToolDeclarations {
 
 pub struct RecalledMemory {
     pub ids: Vec<Uuid>,
+    pub clarification: Option<Uuid>,
     pub text: String,
 }
 
