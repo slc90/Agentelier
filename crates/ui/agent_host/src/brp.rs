@@ -1,5 +1,7 @@
 use crate::{AgentHost, AppShutdownRequested};
-use agentelier_bridge_connection::{McpCatalog, SkillCatalog, SkillLookupError};
+use agentelier_bridge_connection::{
+    McpCatalog, MemoryEdit, MemoryWiki, SkillCatalog, SkillLookupError,
+};
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method};
 use bevy::prelude::*;
 use schemars::JsonSchema;
@@ -39,6 +41,18 @@ pub(crate) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "memory_active",
+        "Read the currently effective global memory topics and entries.",
+        memory_active,
+    );
+    register_method(
+        app,
+        "memory_publish",
+        "Publish a validated batch of global memory edits. Times use Unix milliseconds.",
+        memory_publish,
+    );
+    register_method(
+        app,
         "agent_state",
         "Read the background Agent's lifecycle state.",
         agent_state,
@@ -49,6 +63,29 @@ pub(crate) fn install(app: &mut App) {
         "Request normal application shutdown, including background cleanup.",
         close_app,
     );
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct MemoryPublishParams {
+    edits: Vec<MemoryEdit>,
+}
+
+fn memory_active(In(params): Request, host: Res<AgentHost>) -> Result<MemoryWiki, BrpError> {
+    params?;
+    Ok(host
+        .running_connection()
+        .map_err(BrpError::internal)?
+        .active_memory())
+}
+
+fn memory_publish(
+    In(params): Request<MemoryPublishParams>,
+    host: Res<AgentHost>,
+) -> Result<MemoryWiki, BrpError> {
+    host.running_connection()
+        .map_err(BrpError::internal)?
+        .publish_memory(params?.edits)
+        .map_err(BrpError::internal)
 }
 
 #[derive(Deserialize, JsonSchema)]

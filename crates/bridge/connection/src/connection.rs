@@ -1,7 +1,7 @@
 use crate::{
-    ChatEvent, ConnectionEvent, ContextStatus, DeliveryError, McpCatalog, MessageId, SelectedSkill,
-    SessionId, SessionStore, SessionTarget, SkillCatalog, SkillReferenceError, SubmitChatError,
-    SubmitError, UserMessage, WakeFailed,
+    ChatEvent, ConnectionEvent, ContextStatus, DeliveryError, McpCatalog, MemoryEdit, MemoryWiki,
+    MessageId, SelectedSkill, SessionId, SessionStore, SessionTarget, SkillCatalog,
+    SkillReferenceError, SubmitChatError, SubmitError, UserMessage, WakeFailed,
 };
 use agentelier_agent_runtime::worker::{Worker, WorkerCommand};
 use agentelier_bridge_delivery::ResultQueue;
@@ -63,6 +63,14 @@ impl Connection {
 
     pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {
         self.worker().skill_catalog()
+    }
+
+    pub fn active_memory(&self) -> MemoryWiki {
+        self.worker().active_memory()
+    }
+
+    pub fn publish_memory(&self, edits: Vec<MemoryEdit>) -> io::Result<MemoryWiki> {
+        self.worker().publish_memory(edits)
     }
 
     pub fn skills_revision(&self) -> u64 {

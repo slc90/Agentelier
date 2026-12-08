@@ -1,6 +1,7 @@
 use crate::{
-    McpCatalog, SelectedSkill, SkillCatalog, SkillReferenceError,
+    McpCatalog, MemoryEdit, MemoryWiki, SelectedSkill, SkillCatalog, SkillReferenceError,
     mcp::McpServers,
+    memory::Memory,
     skills::{library::SkillLibrary, references},
     tools::ToolRuntime,
 };
@@ -122,19 +123,21 @@ struct Shared {
     logins: Mutex<HashMap<u64, LoginSignal>>,
     sessions: SessionManager,
     skills: Arc<SkillLibrary>,
+    memory: Memory,
     mcp: Arc<McpServers>,
     tools: Arc<ToolRuntime>,
     shutdown: CancellationToken,
 }
 
 impl Shared {
-    fn new(gpt_space: &Path, deliver: Deliver) -> Self {
+    fn new(gpt_space: &Path, deliver: Deliver) -> io::Result<Self> {
         let account = AccountHandle::default();
+        let memory = Memory::open(gpt_space)?;
         let skills = Arc::new(SkillLibrary::new(gpt_space));
         let mcp = Arc::new(McpServers::new(gpt_space, move || {
             deliver(WorkerEvent::McpCatalogChanged)
         }));
-        Self {
+        Ok(Self {
             client: Arc::new(CodexClient::new(account.clone())),
             account,
             logins: Mutex::default(),
@@ -142,8 +145,9 @@ impl Shared {
             tools: Arc::new(ToolRuntime::new(&skills, &mcp)),
             mcp,
             skills,
+            memory,
             shutdown: CancellationToken::new(),
-        }
+        })
     }
 
     fn logins(&self) -> MutexGuard<'_, HashMap<u64, LoginSignal>> {
@@ -184,7 +188,7 @@ impl Worker {
         deliver: impl Fn(WorkerEvent) + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let deliver: Deliver = Arc::new(deliver);
-        let shared = Arc::new(Shared::new(gpt_space, Arc::clone(&deliver)));
+        let shared = Arc::new(Shared::new(gpt_space, Arc::clone(&deliver))?);
         let (sender, receiver) = mpsc::unbounded_channel();
         let thread_shared = Arc::clone(&shared);
         let thread = thread::Builder::new()
@@ -217,6 +221,20 @@ impl Worker {
 
     pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {
         self.shared.skills.catalog()
+    }
+
+    pub fn active_memory(&self) -> MemoryWiki {
+        self.shared
+            .memory
+            .snapshot()
+            .active(agentelier_agent_records::now())
+    }
+
+    pub fn publish_memory(&self, edits: Vec<MemoryEdit>) -> io::Result<MemoryWiki> {
+        self.shared
+            .memory
+            .publish(edits)
+            .map(|wiki| wiki.active(agentelier_agent_records::now()))
     }
 
     pub fn skills_revision(&self) -> u64 {
