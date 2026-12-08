@@ -214,6 +214,8 @@ pub struct Reply {
     usage: Option<ResponseUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     task_instruction_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recalled_memory_tokens: Option<u64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     completed_before_stop: Vec<serde_json::Value>,
 }
@@ -233,6 +235,7 @@ impl Reply {
             result,
             usage,
             task_instruction_tokens: None,
+            recalled_memory_tokens: None,
             completed_before_stop: Vec::new(),
         }
     }
@@ -250,6 +253,7 @@ impl Reply {
             result: ResponseResult::Stopped,
             usage: None,
             task_instruction_tokens: None,
+            recalled_memory_tokens: None,
             completed_before_stop,
         }
     }
@@ -329,6 +333,7 @@ impl Reply {
         }
         self.usage = None;
         self.task_instruction_tokens = None;
+        self.recalled_memory_tokens = None;
     }
 
     pub fn usage(&self) -> Option<ResponseUsage> {
@@ -341,6 +346,14 @@ impl Reply {
 
     pub fn task_instruction_tokens(&self) -> u64 {
         self.task_instruction_tokens.unwrap_or(0)
+    }
+
+    pub fn set_recalled_memory_tokens(&mut self, tokens: u64) {
+        self.recalled_memory_tokens = (tokens != 0).then_some(tokens);
+    }
+
+    pub fn recalled_memory_tokens(&self) -> u64 {
+        self.recalled_memory_tokens.unwrap_or(0)
     }
 }
 

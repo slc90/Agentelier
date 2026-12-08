@@ -36,6 +36,11 @@ pub struct ToolDeclarations {
     pub mcp_targets: HashMap<String, McpToolTarget>,
 }
 
+pub struct RecalledMemory {
+    pub ids: Vec<Uuid>,
+    pub text: String,
+}
+
 #[derive(Clone)]
 pub struct ToolDestination {
     pub(crate) turn: TurnDestination,
@@ -151,6 +156,14 @@ pub trait ToolDispatcher {
 
     fn developer_guidance(&self, _selection: &ModelSelection) -> Cow<'static, str> {
         Cow::Borrowed("")
+    }
+
+    fn recall(
+        &self,
+        _session: &Session,
+        _pending_users: &[String],
+    ) -> impl Future<Output = Option<RecalledMemory>> {
+        async { None }
     }
 
     fn captures_history(&self, _invocation: &ToolInvocation) -> bool {

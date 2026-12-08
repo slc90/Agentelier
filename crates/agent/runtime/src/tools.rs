@@ -153,6 +153,7 @@ impl Admission {
 
 pub(crate) struct ToolRuntime {
     definitions: Vec<ToolDefinition>,
+    memory: Arc<Memory>,
     servers: Arc<McpServers>,
     processes: Arc<process::Processes>,
     jobs: Mutex<JoinSet<()>>,
@@ -192,6 +193,7 @@ impl ToolRuntime {
         definitions.extend(mcp::definitions(servers));
         Self {
             definitions,
+            memory: Arc::clone(memory),
             servers: Arc::clone(servers),
             processes,
             jobs: Mutex::default(),

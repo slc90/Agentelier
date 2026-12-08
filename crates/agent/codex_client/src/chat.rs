@@ -5,6 +5,7 @@ use crate::{
 use agentelier_agent_account::{ModelSendError, OutputBoundary};
 use agentelier_agent_models::{AssistantMessage, ModelSelection, ResponseUsage};
 use reqwest::Response;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
@@ -56,6 +57,7 @@ pub struct Completion {
     pub items: Vec<Value>,
     pub end_turn: Option<bool>,
     pub usage: Option<ResponseUsage>,
+    pub cached_input_tokens: Option<u64>,
 }
 
 impl Completion {
@@ -167,6 +169,9 @@ impl Completion {
             items,
             end_turn,
             usage,
+            cached_input_tokens: event
+                .pointer("/response/usage/input_tokens_details/cached_tokens")
+                .and_then(Value::as_u64),
         })
     }
 }
@@ -175,6 +180,7 @@ pub struct RequestInput<'a> {
     pub developer_message: &'a str,
     pub tools: &'a [Value],
     pub items: &'a [Value],
+    pub recalled_memory: Option<&'a str>,
 }
 
 fn request_payload(
@@ -188,15 +194,61 @@ fn request_payload(
         "content": [{"type": "input_text", "text": input.developer_message}],
     });
     let items: Vec<_> = std::iter::once(&developer).chain(input.items).collect();
-    json!({
+    let mut payload = json!({
         "model":selected.model, "reasoning":{"effort":client.inference_effort(selected)},
         "service_tier": if selected.fast {"priority"} else {"default"},
         "tools":input.tools, "input":items, "stream":true, "store":false,
         "include":["reasoning.encrypted_content"],
-    })
+    });
+    if let Some(memory) = input.recalled_memory {
+        let items = payload["input"]
+            .as_array_mut()
+            .unwrap_or_else(|| panic!("Request input must be an array"));
+        #[cfg(debug_assertions)]
+        {
+            use std::hash::{DefaultHasher, Hash, Hasher};
+            let mut prefix = DefaultHasher::new();
+            for item in &*items {
+                item.to_string().hash(&mut prefix);
+            }
+            tracing::debug!(model = %selected.model, prefix_hash = prefix.finish(),
+                item_index = items.len(), role = "developer", "在请求末尾附加长期记忆");
+        }
+        items.push(json!({
+            "type":"message", "role":"developer",
+            "content":[{"type":"input_text", "text":memory}]
+        }));
+    }
+    payload
 }
 
 impl CodexClient {
+    pub async fn json_task<T: DeserializeOwned>(
+        &self,
+        selection: &ModelSelection,
+        instructions: &str,
+        input: &Value,
+    ) -> Result<T, String> {
+        let items = [json!({
+            "type":"message", "role":"user",
+            "content":[{"type":"input_text", "text":input.to_string()}],
+        })];
+        let request = RequestInput {
+            developer_message: instructions,
+            tools: &[],
+            items: &items,
+            recalled_memory: None,
+        };
+        let mut output = ReplyOutput::default();
+        self.reply(selection, request, &mut output, |_| {}).await?;
+        let text = output.text();
+        let text = text.trim();
+        let document = text
+            .strip_prefix("```json")
+            .and_then(|text| text.strip_suffix("```"))
+            .unwrap_or(text);
+        serde_json::from_str(document).map_err(|error| format!("模型未返回有效的 JSON：{error}"))
+    }
     pub async fn reply(
         &self,
         selected: &ModelSelection,

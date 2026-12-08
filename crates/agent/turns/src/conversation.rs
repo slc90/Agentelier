@@ -1,5 +1,5 @@
 use crate::{
-    QueuedUser, SkillSuggestion, ToolDestination, ToolDispatcher, TurnDestination,
+    QueuedUser, RecalledMemory, SkillSuggestion, ToolDestination, ToolDispatcher, TurnDestination,
     skills::TaskInstructions, tools,
 };
 use agentelier_agent_codex_client::{CodexClient, ReplyOutput, RequestInput};
@@ -21,6 +21,8 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 const COLLABORATION_GUIDANCE: &str = "\nWhen you delegate work, keep coordinating or post progress as commentary. Wait for all tasks you assigned this turn, including queued follow-ups. Use their saved results in your final answer, including relevant failures or interruptions.";
+const RECALL_PENDING_MESSAGES: usize = 4;
+const RECALL_MESSAGE_CHARS: usize = 1_500;
 
 pub enum SessionTarget {
     New(Arc<Session>),
@@ -122,6 +124,18 @@ pub struct ContextStatus {
 struct PreparedRequest {
     usage: ContextUsage,
     messages: Vec<MessageId>,
+    pending_for_recall: Vec<String>,
+}
+
+impl PreparedRequest {
+    fn include_recall(&mut self, memory: Option<&RecalledMemory>) -> u64 {
+        let tokens = memory.map_or(0, |memory| {
+            EffectiveContext::task_instruction_tokens(memory.text.len())
+        });
+        self.usage.current += tokens;
+        self.usage.projected += tokens;
+        tokens
+    }
 }
 
 pub enum EnqueueError {
@@ -472,6 +486,11 @@ impl SessionManager {
         PreparedRequest {
             usage,
             messages: queue.iter().map(|entry| entry.user.id).collect(),
+            pending_for_recall: queue
+                .iter()
+                .skip(queue.len().saturating_sub(RECALL_PENDING_MESSAGES))
+                .map(|entry| entry.user.text.chars().take(RECALL_MESSAGE_CHARS).collect())
+                .collect(),
         }
     }
 
@@ -627,6 +646,14 @@ impl SessionManager {
             turn,
             operation_id,
         });
+        let select_memory = async |session: &Session, prepared: &PreparedRequest| {
+            tokio::select! {
+                biased;
+                () = shutdown.cancelled() => None,
+                () = stop.cancelled() => None,
+                memory = tools.recall(session, &prepared.pending_for_recall) => memory,
+            }
+        };
         let ending = loop {
             if stop.is_cancelled() {
                 break self.stop_and_end(&active, &destination, tools).await;
@@ -662,6 +689,11 @@ impl SessionManager {
                 HashSet::new()
             };
             let mut prepared = self.prepare(id, &context, &instructions);
+            let mut memory = select_memory(&session, &prepared).await;
+            let mut recalled_tokens = prepared.include_recall(memory.as_ref());
+            if stop.is_cancelled() || shutdown.is_cancelled() {
+                break self.stop_and_end(&active, &destination, tools).await;
+            }
             tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
                 projected_tokens = prepared.usage.projected, "已估算普通请求上下文");
             if prepared.usage.projected >= capacity.auto_compact
@@ -771,8 +803,10 @@ impl SessionManager {
                     included_delegations = context.include_delegation_results(&session, turn);
                 }
                 prepared = self.prepare(id, &context, &instructions);
+                memory = select_memory(&session, &prepared).await;
+                recalled_tokens = prepared.include_recall(memory.as_ref());
             }
-            if stop.is_cancelled() {
+            if stop.is_cancelled() || shutdown.is_cancelled() {
                 break self.stop_and_end(&active, &destination, tools).await;
             }
             if prepared.usage.projected > capacity.effective {
@@ -806,7 +840,8 @@ impl SessionManager {
                     id,
                     context
                         .measure_with_task_instructions([], instructions.active_bytes(), 0)
-                        .current,
+                        .current
+                        + recalled_tokens,
                 );
                 deliver(ChatEvent::Accepted {
                     session: Arc::clone(&session),
@@ -849,7 +884,12 @@ impl SessionManager {
                         model = selected.model, effort = selected.effort, fast = selected.fast, input_items = context.items().len(),
                         ?included_delegations,
                         "发送会话模型请求");
-                    client.reply(selected, request_input(&context, &declarations.items, &developer_message), &mut output, |output| {
+                    let mut request = request_input(&context, &declarations.items, &developer_message);
+                    if let Some(memory) = &memory {
+                        request.recalled_memory = Some(&memory.text);
+                        tracing::debug!(session = %id, %response, entries = ?memory.ids, recalled_tokens, "发送本次召回的记忆条目");
+                    }
+                    client.reply(selected, request, &mut output, |output| {
                         let messages: Vec<_> = output.messages()
                             .filter(|message| !gate_final || message.phase == Some(AssistantPhase::Commentary))
                             .cloned().collect();
@@ -875,17 +915,22 @@ impl SessionManager {
             let text = output.text();
             let messages = output.messages().cloned().collect();
             let (mut reply, mut status, end_turn) = match completion {
-                Some(Ok(completion)) => (
-                    Reply::new(
-                        response,
-                        text,
-                        messages,
-                        ResponseResult::Completed(completion.items),
-                        completion.usage,
-                    ),
-                    ReplyStatus::Completed,
-                    completion.end_turn,
-                ),
+                Some(Ok(completion)) => {
+                    if memory.is_some() {
+                        tracing::debug!(session = %id, %response, cached_tokens = ?completion.cached_input_tokens, "后端已返回含长期记忆的请求用量");
+                    }
+                    (
+                        Reply::new(
+                            response,
+                            text,
+                            messages,
+                            ResponseResult::Completed(completion.items),
+                            completion.usage,
+                        ),
+                        ReplyStatus::Completed,
+                        completion.end_turn,
+                    )
+                }
                 Some(Err(reason)) => (
                     Reply::new(
                         response,
@@ -915,6 +960,7 @@ impl SessionManager {
                 }
             };
             if reply.usage().is_some() {
+                reply.set_recalled_memory_tokens(recalled_tokens);
                 reply.set_task_instruction_tokens(EffectiveContext::task_instruction_tokens(
                     instructions.active_bytes(),
                 ));
@@ -1157,5 +1203,6 @@ fn request_input<'a>(
         developer_message,
         tools: declarations,
         items: context.items(),
+        recalled_memory: None,
     }
 }

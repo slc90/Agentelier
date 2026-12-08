@@ -1,5 +1,6 @@
 pub(crate) mod dialogue;
 mod markdown;
+mod recall;
 
 use agentelier_agent_records::now;
 use schemars::JsonSchema;
@@ -42,7 +43,7 @@ pub enum MemoryStatus {
     Disabled,
 }
 
-#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Deserialize, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct MemoryContent {
     pub title: String,
     pub body: String,
@@ -52,7 +53,7 @@ pub struct MemoryContent {
     pub ends_at: Option<u64>,
 }
 
-#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+#[derive(Clone, Deserialize, PartialEq, Eq, Serialize, JsonSchema)]
 pub struct MemoryEntry {
     #[serde(flatten)]
     pub content: MemoryContent,

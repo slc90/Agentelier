@@ -36,7 +36,7 @@ struct UsageBaseline {
     usage: ResponseUsage,
     covered_tokens: u64,
     prior_reasoning: u64,
-    task_instruction_tokens: u64,
+    temporary_instruction_tokens: u64,
 }
 
 pub struct ContextUsage {
@@ -205,7 +205,8 @@ impl EffectiveContext {
                 usage,
                 covered_tokens: self.item_tokens,
                 prior_reasoning: self.reasoning_before_user,
-                task_instruction_tokens: reply.task_instruction_tokens(),
+                temporary_instruction_tokens: reply.task_instruction_tokens()
+                    + reply.recalled_memory_tokens(),
             });
         }
     }
@@ -302,7 +303,7 @@ impl EffectiveContext {
         baseline
             .usage
             .total_tokens
-            .saturating_sub(baseline.task_instruction_tokens)
+            .saturating_sub(baseline.temporary_instruction_tokens)
             + (self.item_tokens - baseline.covered_tokens)
             + unreported_reasoning
     }

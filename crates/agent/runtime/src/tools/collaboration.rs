@@ -7,8 +7,8 @@ use agentelier_agent_session_store::{
     TaskResources, TurnId, UserMessage,
 };
 use agentelier_agent_turns::{
-    QueuedUser, SessionManager, SessionTarget, ToolDeclarations, ToolDestination, ToolDispatcher,
-    ToolInvocation, TurnDestination,
+    QueuedUser, RecalledMemory, SessionManager, SessionTarget, ToolDeclarations, ToolDestination,
+    ToolDispatcher, ToolInvocation, TurnDestination,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -313,6 +313,16 @@ impl ToolDispatcher for SessionTools {
         operation(&invocation.task.name) == Some("spawn_agent")
             && serde_json::from_str::<SpawnArguments>(&invocation.arguments)
                 .is_ok_and(|arguments| arguments.inherit_history)
+    }
+
+    async fn recall(&self, session: &Session, pending_users: &[String]) -> Option<RecalledMemory> {
+        if self.child.is_some() {
+            return None;
+        }
+        self.runtime
+            .memory
+            .recall(&self.control.client, session, pending_users)
+            .await
     }
 
     fn gates_final_answer(&self) -> bool {
