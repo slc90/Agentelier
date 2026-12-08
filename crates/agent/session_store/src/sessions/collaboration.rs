@@ -18,7 +18,41 @@ pub struct CollaborationInput {
     pub id: MessageId,
     pub sender: Collaborator,
     pub recipient: Collaborator,
-    pub text: String,
+    #[serde(flatten)]
+    pub content: CollaborationContent,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+pub enum CollaborationContent {
+    Message { text: String },
+    TaskResult { result: DelegationResult },
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct DelegationResult {
+    pub task_id: TaskId,
+    pub parent_turn: TurnId,
+    pub name: String,
+    pub status: DelegationStatus,
+}
+
+impl CollaborationInput {
+    pub(super) fn for_result(task: &DelegatedTask) -> Self {
+        Self {
+            id: task.id,
+            sender: Collaborator::Child(task.agent),
+            recipient: Collaborator::Main,
+            content: CollaborationContent::TaskResult {
+                result: DelegationResult {
+                    task_id: task.id,
+                    parent_turn: task.parent_turn,
+                    name: task.name.clone(),
+                    status: task.status.clone(),
+                },
+            },
+        }
+    }
 }
 
 #[derive(Clone, Debug)]

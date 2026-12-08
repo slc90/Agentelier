@@ -219,6 +219,7 @@ impl ToolRuntime {
     pub(crate) fn forget_session(&self, id: SessionId) {
         self.stopping().remove(&id);
         self.processes.forget_session(id);
+        self.collaboration.forget(id);
     }
 
     pub(crate) fn busy_sessions(&self) -> HashSet<SessionId> {
@@ -330,7 +331,13 @@ impl ToolRuntime {
             result.unwrap_or_else(|error| panic!("Tool execution failed during shutdown: {error}"));
         }
         self.servers.drain().await;
-        self.processes.drain().await
+        let mut errors = self.collaboration.unsaved_errors();
+        errors.extend(self.processes.drain().await.err());
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("；"))
+        }
     }
 
     fn spawn_delegated(&self, run: impl Future<Output = ()> + 'static) {

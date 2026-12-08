@@ -1,9 +1,10 @@
 use super::{Handler, ToolResult, ToolRuntime};
 use agentelier_agent_codex_client::CodexClient;
-use agentelier_agent_models::ModelSelection;
+use agentelier_agent_models::{AssistantPhase, ModelSelection};
 use agentelier_agent_session_store::{
-    CollaborationInput, Collaborator, DelegatedTask, DelegationKind, DelegationStatus, MessageId,
-    ReplyStatus, Session, SessionId, TaskExecution, TaskId, TaskResources, TurnId, UserMessage,
+    CollaborationContent, CollaborationInput, Collaborator, DelegatedTask, DelegationKind,
+    DelegationStatus, MessageId, ReplyStatus, Session, SessionId, TaskExecution, TaskId,
+    TaskResources, TurnId, UserMessage,
 };
 use agentelier_agent_turns::{
     QueuedUser, SessionManager, SessionTarget, ToolDeclarations, ToolDestination, ToolDispatcher,
@@ -13,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::{Arc, Mutex, MutexGuard, Weak},
+    sync::{Arc, Mutex, MutexGuard},
 };
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -35,10 +36,10 @@ const EXPLICIT_DELEGATION: &str = "Delegate only when the user requests delegati
 const ULTRA_DELEGATION: &str = "Actively consider delegating independent work when it will improve speed or quality. Choose a concrete assignment for each child and continue your own work in parallel. Keep edits to shared files in disjoint scopes. The user's explicit instructions about whether and how to delegate take precedence.";
 
 #[derive(Default)]
-pub(super) struct Collaborations(Mutex<HashMap<SessionId, Weak<Collaboration>>>);
+pub(super) struct Collaborations(Mutex<HashMap<SessionId, Arc<Collaboration>>>);
 
 impl Collaborations {
-    fn entries(&self) -> MutexGuard<'_, HashMap<SessionId, Weak<Collaboration>>> {
+    fn entries(&self) -> MutexGuard<'_, HashMap<SessionId, Arc<Collaboration>>> {
         self.0
             .lock()
             .unwrap_or_else(|_| panic!("Collaboration registry lock was poisoned"))
@@ -52,20 +53,14 @@ impl Collaborations {
         shutdown: &CancellationToken,
     ) -> SessionTools {
         let mut entries = self.entries();
-        entries.retain(|_, entry| entry.strong_count() != 0);
-        let control = entries
-            .get(&session)
-            .and_then(Weak::upgrade)
-            .unwrap_or_else(|| {
-                let control = Arc::new(Collaboration {
-                    session,
-                    client,
-                    shutdown: shutdown.clone(),
-                    state: Mutex::default(),
-                });
-                entries.insert(session, Arc::downgrade(&control));
-                control
-            });
+        let control = Arc::clone(entries.entry(session).or_insert_with(|| {
+            Arc::new(Collaboration {
+                session,
+                client,
+                shutdown: shutdown.clone(),
+                state: Mutex::default(),
+            })
+        }));
         SessionTools {
             runtime: Arc::clone(runtime),
             control,
@@ -76,20 +71,35 @@ impl Collaborations {
     pub(super) fn has_work(&self, id: SessionId) -> bool {
         self.entries()
             .get(&id)
-            .and_then(Weak::upgrade)
             .is_some_and(|control| control.state().is_busy())
+    }
+
+    pub(super) fn forget(&self, id: SessionId) {
+        self.entries().remove(&id);
     }
 
     pub(super) fn add_busy_sessions(&self, sessions: &mut HashSet<SessionId>) {
         for (&id, control) in self.entries().iter() {
-            if let Some(control) = control.upgrade() {
-                let state = control.state();
-                if state.is_busy() {
-                    sessions.retain(|session| !state.active.contains_key(session));
-                    sessions.insert(id);
-                }
+            let state = control.state();
+            if state.is_busy() {
+                sessions.retain(|session| !state.active.contains_key(session));
+                sessions.insert(id);
             }
         }
+    }
+
+    pub(super) fn unsaved_errors(&self) -> Vec<String> {
+        self.entries()
+            .values()
+            .flat_map(|control| {
+                control
+                    .state()
+                    .unsaved
+                    .values()
+                    .map(|result| result.reason.clone())
+                    .collect::<Vec<_>>()
+            })
+            .collect()
     }
 }
 
@@ -112,12 +122,19 @@ impl Collaboration {
 struct CollaborationState {
     active: HashMap<SessionId, TaskId>,
     queued: VecDeque<ScheduledTask>,
+    unsaved: HashMap<TaskId, UnsavedResult>,
 }
 
 impl CollaborationState {
     fn is_busy(&self) -> bool {
-        !self.active.is_empty() || !self.queued.is_empty()
+        !self.active.is_empty() || !self.queued.is_empty() || !self.unsaved.is_empty()
     }
+}
+
+struct UnsavedResult {
+    agent: SessionId,
+    status: DelegationStatus,
+    reason: String,
 }
 
 struct ScheduledTask {
@@ -232,11 +249,13 @@ impl ToolDispatcher for SessionTools {
         destination: &TurnDestination,
         turn: TurnId,
     ) -> Result<bool, String> {
-        let state = self.control.state();
+        let mut state = self.control.state();
         let recipient = self.identity();
         let parent = self.parent(destination);
         if recipient == Collaborator::Main {
+            self.retry_results(&mut state, parent)?;
             self.recover_delegations(&state, parent)?;
+            self.start_waiting(&mut state);
         }
         let inputs: Vec<_> = parent
             .snapshot()
@@ -351,7 +370,9 @@ impl SessionTools {
                         id,
                         sender,
                         recipient,
-                        text: text.to_owned(),
+                        content: CollaborationContent::Message {
+                            text: text.to_owned(),
+                        },
                     },
                 )
             })
@@ -516,26 +537,21 @@ impl SessionTools {
 
     fn start_waiting(&self, state: &mut CollaborationState) {
         if self.control.shutdown.is_cancelled() {
-            for job in state.queued.drain(..) {
+            while let Some(job) = state.queued.pop_front() {
                 let status =
                     DelegationStatus::Interrupted("应用已关闭，追加任务未启动。".to_owned());
-                let saved = job
-                    .parent
-                    .commit(|store, session| store.finish_delegation(session, job.task.id, status));
-                agentelier_agent_session_store::expect_execution(
-                    self.control.session,
-                    "cancel_queued_delegation",
-                    saved,
-                );
+                self.finish_task(state, &job.parent, &job.task, status);
             }
             return;
         }
         while state.active.len() < MAX_ACTIVE_AGENTS {
-            let Some(index) = state
-                .queued
-                .iter()
-                .position(|job| !state.active.contains_key(&job.task.agent))
-            else {
+            let Some(index) = state.queued.iter().position(|job| {
+                !state.active.contains_key(&job.task.agent)
+                    && !state
+                        .unsaved
+                        .values()
+                        .any(|result| result.agent == job.task.agent)
+            }) else {
                 break;
             };
             let job = state
@@ -551,6 +567,50 @@ impl SessionTools {
                 result,
             );
             self.launch(state, job);
+        }
+    }
+
+    fn retry_results(
+        &self,
+        state: &mut CollaborationState,
+        parent: &TurnDestination,
+    ) -> Result<(), String> {
+        let mut failure = None;
+        state.unsaved.retain(
+            |&task, result| match save_result(parent, task, &result.status) {
+                Ok(()) => false,
+                Err(reason) => {
+                    result.reason = reason;
+                    failure = Some(result.reason.clone());
+                    true
+                }
+            },
+        );
+        failure.map_or(Ok(()), Err)
+    }
+
+    fn finish_task(
+        &self,
+        state: &mut CollaborationState,
+        parent: &TurnDestination,
+        task: &DelegatedTask,
+        status: DelegationStatus,
+    ) {
+        match save_result(parent, task.id, &status) {
+            Ok(()) => {
+                tracing::debug!(session = %self.control.session, agent = %task.agent, task = %task.id, "子任务已保存终态");
+            }
+            Err(reason) => {
+                tracing::error!(session = %self.control.session, task = %task.id, %reason, "子任务结果写入失败");
+                state.unsaved.insert(
+                    task.id,
+                    UnsavedResult {
+                        agent: task.agent,
+                        status,
+                        reason,
+                    },
+                );
+            }
         }
     }
 
@@ -646,15 +706,25 @@ impl SessionTools {
             Err(reason) => DelegationStatus::Failed(format!("无法确认子任务工具收尾：{reason}")),
             Ok(()) => match outcome {
                 Some((session, ReplyStatus::Completed)) => {
-                    let answer = session
+                    let reply = session
                         .turns
                         .last()
                         .and_then(|turn| turn.last_reply())
-                        .map(|reply| reply.text.clone())
                         .unwrap_or_else(|| {
                             panic!("Completed delegated task {} has no reply", task.id)
                         });
-                    DelegationStatus::Completed(answer)
+                    let messages = reply.messages();
+                    let final_text = messages
+                        .iter()
+                        .filter(|message| message.phase == Some(AssistantPhase::FinalAnswer))
+                        .map(|message| message.text.as_str())
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    DelegationStatus::Completed(if final_text.is_empty() {
+                        reply.text.clone()
+                    } else {
+                        final_text
+                    })
                 }
                 Some((_, ReplyStatus::Failed(reason))) => DelegationStatus::Failed(reason),
                 Some((_, ReplyStatus::Stopped | ReplyStatus::Interrupted)) | None => {
@@ -666,14 +736,7 @@ impl SessionTools {
             },
         };
         let mut state = self.control.state();
-        let saved =
-            parent.commit(|store, session| store.finish_delegation(session, task.id, status));
-        agentelier_agent_session_store::expect_execution(
-            self.control.session,
-            "delegation_finished",
-            saved,
-        );
-        tracing::debug!(session = %self.control.session, agent = %child.agent, task = %task.id, "子任务已保存终态");
+        self.finish_task(&mut state, &parent, &task, status);
         assert!(
             state.active.remove(&child.agent) == Some(task.id),
             "Delegated agent {} lost its slot",
@@ -681,6 +744,18 @@ impl SessionTools {
         );
         self.start_waiting(&mut state);
     }
+}
+
+fn save_result(
+    parent: &TurnDestination,
+    task: TaskId,
+    status: &DelegationStatus,
+) -> Result<(), String> {
+    let save =
+        || parent.commit(|store, session| store.finish_delegation(session, task, status.clone()));
+    save()
+        .or_else(|_| save())
+        .map_err(|error| format!("无法保存子任务 {task} 的结果：{error}"))
 }
 
 fn child_tools(destination: &ToolDestination) -> Arc<ToolDeclarations> {

@@ -346,11 +346,15 @@ impl Entry {
                     .status = DelegationStatus::Running;
             }
             Self::DelegationFinished { task, status } => {
-                Arc::make_mut(&mut session.delegations)
+                let finished = Arc::make_mut(&mut session.delegations)
                     .iter_mut()
                     .find(|entry| entry.id == task)
-                    .unwrap_or_else(|| panic!("Result for unknown delegation {task}"))
-                    .status = status;
+                    .unwrap_or_else(|| panic!("Result for unknown delegation {task}"));
+                finished.status = status;
+                Arc::make_mut(&mut session.inbox).push(super::collaboration::InboxEntry {
+                    input: CollaborationInput::for_result(finished),
+                    delivered: false,
+                });
             }
             Self::CollaborationSent { input } => {
                 Arc::make_mut(&mut session.inbox).push(super::collaboration::InboxEntry {
