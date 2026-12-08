@@ -19,11 +19,14 @@ use tracing::{debug, error, info, warn};
 const RESULTS_PER_UPDATE: usize = 32;
 const JOB_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
-pub struct AgentHostPlugin(PathBuf);
+pub struct AgentHostPlugin {
+    gpt_space: PathBuf,
+    store: Arc<SessionStore>,
+}
 
 impl AgentHostPlugin {
-    pub fn new(gpt_space: PathBuf) -> Self {
-        Self(gpt_space)
+    pub fn new(gpt_space: PathBuf, store: Arc<SessionStore>) -> Self {
+        Self { gpt_space, store }
     }
 }
 
@@ -52,6 +55,7 @@ pub enum AppShutdownRequested {
 #[derive(Resource)]
 pub struct AgentHost {
     gpt_space: PathBuf,
+    store: Arc<SessionStore>,
     connection: Option<Connection>,
     lifecycle: Lifecycle,
 }
@@ -71,7 +75,8 @@ impl Plugin for AgentHostPlugin {
         #[cfg(feature = "brp")]
         crate::brp::install(app);
         app.insert_resource(AgentHost {
-            gpt_space: self.0.clone(),
+            gpt_space: self.gpt_space.clone(),
+            store: Arc::clone(&self.store),
             connection: None,
             lifecycle: Lifecycle::WaitingForWindow,
         })
@@ -147,14 +152,13 @@ impl AgentHost {
 
     pub fn submit_chat(
         &self,
-        store: Arc<SessionStore>,
         target: SessionTarget,
         user: UserMessage,
     ) -> Result<(), SubmitChatError> {
         if !matches!(self.lifecycle, Lifecycle::Running) {
             return Err(SubmitChatError::Worker(SubmitError::Closed));
         }
-        self.connection().submit_chat(store, target, user)
+        self.connection().submit_chat(target, user)
     }
 
     pub fn stop_reply(&self, id: SessionId) -> bool {
@@ -250,7 +254,7 @@ fn start_after_window(
         return Ok(());
     }
     let proxy = (**proxy).clone();
-    let connection = Connection::start(&host.gpt_space, move || {
+    let connection = Connection::start(&host.gpt_space, Arc::clone(&host.store), move || {
         proxy
             .send_event(WinitUserEvent::WakeUp)
             .map_err(|_| WakeFailed)

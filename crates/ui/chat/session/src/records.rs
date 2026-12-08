@@ -9,9 +9,9 @@ pub struct Records {
 }
 
 impl Records {
-    pub(crate) fn new(root: &Path) -> Self {
+    pub(crate) fn new(root: &Path, sessions: Arc<SessionStore>) -> Self {
         Self {
-            sessions: Arc::new(SessionStore::new(root.join("sessions"))),
+            sessions,
             projects: ProjectStore::new(root.join("projects")),
         }
     }

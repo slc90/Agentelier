@@ -15,9 +15,13 @@ mod selection;
 mod titles;
 mod view;
 
+use agentelier_bridge_connection::SessionStore;
 use agentelier_ui_agent_host::AgentHostSystems;
 use bevy::prelude::*;
-use std::{path::Path, path::PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 pub use history::History;
 pub use projects::Projects;
@@ -33,17 +37,27 @@ pub use view::{DraftView, ReadingPosition, ReadingView};
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SessionSystems;
 
-pub struct SessionDirectoryPlugin(PathBuf);
+pub struct SessionDirectoryPlugin {
+    root: PathBuf,
+    sessions: Arc<SessionStore>,
+}
 
 impl SessionDirectoryPlugin {
     pub fn new(root: &Path) -> Self {
-        Self(root.to_path_buf())
+        Self {
+            root: root.to_path_buf(),
+            sessions: Arc::new(SessionStore::new(root.join("sessions"))),
+        }
+    }
+
+    pub fn session_store(&self) -> Arc<SessionStore> {
+        Arc::clone(&self.sessions)
     }
 }
 
 impl Plugin for SessionDirectoryPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(Records::new(&self.0))
+        app.insert_resource(Records::new(&self.root, self.session_store()))
             .init_resource::<History>()
             .init_resource::<Projects>()
             .init_resource::<Chat>()

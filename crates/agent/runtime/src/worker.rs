@@ -1,5 +1,6 @@
 use crate::{
-    McpCatalog, MemoryEdit, MemoryWiki, SelectedSkill, SkillCatalog, SkillReferenceError,
+    McpCatalog, MemoryEdit, MemoryScanRange, MemoryWiki, SelectedSkill, SkillCatalog,
+    SkillReferenceError,
     mcp::McpServers,
     memory::Memory,
     skills::{library::SkillLibrary, references},
@@ -28,10 +29,7 @@ use tracing::debug;
 pub use agentelier_agent_turns::{ChatEvent, ContextPhase, ContextStatus, SessionTarget};
 
 pub enum WorkerCommand {
-    SubmitChat {
-        store: Arc<SessionStore>,
-        target: SessionTarget,
-    },
+    SubmitChat(SessionTarget),
     NameSession {
         session_id: SessionId,
         operation_id: u64,
@@ -122,6 +120,7 @@ struct Shared {
     client: Arc<CodexClient>,
     logins: Mutex<HashMap<u64, LoginSignal>>,
     sessions: SessionManager,
+    store: Arc<SessionStore>,
     skills: Arc<SkillLibrary>,
     memory: Arc<Memory>,
     mcp: Arc<McpServers>,
@@ -130,9 +129,9 @@ struct Shared {
 }
 
 impl Shared {
-    fn new(gpt_space: &Path, deliver: Deliver) -> io::Result<Self> {
+    fn new(gpt_space: &Path, store: Arc<SessionStore>, deliver: Deliver) -> io::Result<Self> {
         let account = AccountHandle::default();
-        let memory = Arc::new(Memory::open(gpt_space)?);
+        let memory = Arc::new(Memory::open(gpt_space, &store)?);
         let skills = Arc::new(SkillLibrary::new(gpt_space));
         let mcp = Arc::new(McpServers::new(gpt_space, move || {
             deliver(WorkerEvent::McpCatalogChanged)
@@ -142,6 +141,7 @@ impl Shared {
             account,
             logins: Mutex::default(),
             sessions: SessionManager::default(),
+            store,
             tools: Arc::new(ToolRuntime::new(&skills, &mcp, &memory)),
             mcp,
             skills,
@@ -185,10 +185,11 @@ type Deliver = Arc<dyn Fn(WorkerEvent) + Send + Sync>;
 impl Worker {
     pub fn spawn(
         gpt_space: &Path,
+        store: Arc<SessionStore>,
         deliver: impl Fn(WorkerEvent) + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let deliver: Deliver = Arc::new(deliver);
-        let shared = Arc::new(Shared::new(gpt_space, Arc::clone(&deliver))?);
+        let shared = Arc::new(Shared::new(gpt_space, store, Arc::clone(&deliver))?);
         let (sender, receiver) = mpsc::unbounded_channel();
         let thread_shared = Arc::clone(&shared);
         let thread = thread::Builder::new()
@@ -228,6 +229,16 @@ impl Worker {
             .memory
             .snapshot()
             .active(agentelier_agent_records::now())
+    }
+
+    pub fn scan_memory(&self) -> io::Result<Vec<MemoryScanRange>> {
+        Ok(self
+            .shared
+            .memory
+            .scan(&self.shared.store)?
+            .into_iter()
+            .map(MemoryScanRange::from)
+            .collect())
     }
 
     pub fn publish_memory(&self, edits: Vec<MemoryEdit>) -> io::Result<MemoryWiki> {
@@ -274,7 +285,6 @@ impl Worker {
     pub fn submit_chat(
         &self,
         operation_id: u64,
-        store: Arc<SessionStore>,
         target: SessionTarget,
         user: UserMessage,
     ) -> Result<(), SubmitChatError> {
@@ -294,18 +304,11 @@ impl Worker {
         self.shared
             .sessions
             .enqueue(
-                &store,
+                &self.shared.store,
                 target,
                 operation_id,
                 QueuedUser::new(user, skills, mcp_references),
-                |target| {
-                    self.sender
-                        .send(WorkerCommand::SubmitChat {
-                            store: Arc::clone(&store),
-                            target,
-                        })
-                        .is_ok()
-                },
+                |target| self.sender.send(WorkerCommand::SubmitChat(target)).is_ok(),
             )
             .map_err(|error| {
                 SubmitChatError::Worker(match error {
@@ -430,7 +433,6 @@ async fn run_worker(
     deliver: Deliver,
 ) -> Result<(), String> {
     let mut tasks = JoinSet::new();
-    let mut stores = Vec::new();
     loop {
         tokio::select! {
             biased;
@@ -441,11 +443,6 @@ async fn run_worker(
             () = shared.tools.reap_ready() => {}
             command = receiver.recv() => {
                 let Some(command) = command else { break };
-                if let WorkerCommand::SubmitChat { store, .. } = &command
-                    && !stores.iter().any(|registered| Arc::ptr_eq(registered, store))
-                {
-                    stores.push(Arc::clone(store));
-                }
                 dispatch(command, &shared, &deliver, &mut tasks);
             }
         }
@@ -457,9 +454,7 @@ async fn run_worker(
             WorkerCommand::AccessCredential(reply) => {
                 drop(reply.send(Err(WorkerAccessError::Closed)))
             }
-            WorkerCommand::SubmitChat { target, .. } => {
-                shared.sessions.discard_unstarted(target.id())
-            }
+            WorkerCommand::SubmitChat(target) => shared.sessions.discard_unstarted(target.id()),
             _ => {}
         }
     }
@@ -469,10 +464,8 @@ async fn run_worker(
     }
     let processes = shared.tools.drain().await;
     let mut errors: Vec<_> = processes.err().into_iter().collect();
-    for store in stores {
-        if let Err(error) = store.finish_shutdown() {
-            errors.push(error.to_string());
-        }
+    if let Err(error) = shared.store.finish_shutdown() {
+        errors.push(error.to_string());
     }
     shared.logins().clear();
     if errors.is_empty() {
@@ -491,7 +484,7 @@ fn dispatch(
 ) {
     let deliver = Arc::clone(deliver);
     match command {
-        WorkerCommand::SubmitChat { store, target, .. } => {
+        WorkerCommand::SubmitChat(target) => {
             let shared = Arc::clone(shared);
             tasks.spawn_local(async move {
                 let before = shared.account.account_state();
@@ -505,7 +498,7 @@ fn dispatch(
                     .sessions
                     .run(
                         &shared.client,
-                        &store,
+                        &shared.store,
                         target,
                         &shared.shutdown,
                         &tools,

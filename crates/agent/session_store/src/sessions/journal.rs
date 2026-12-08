@@ -15,6 +15,8 @@ use std::{
     sync::Arc,
 };
 
+pub(super) mod memory;
+
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Entry {
@@ -77,6 +79,8 @@ pub(super) enum Entry {
     TurnEnded {
         turn: TurnId,
         status: ReplyStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        ended_at: Option<u64>,
     },
     DelegationRegistered {
         task: DelegatedTask,
@@ -149,7 +153,7 @@ impl Entry {
                     Err(invalid(format!("找不到活动轮次 {turn}")))
                 }
             }
-            Self::TurnEnded { turn, status } => {
+            Self::TurnEnded { turn, status, .. } => {
                 if *status == ReplyStatus::Pending
                     || !session
                         .turns
@@ -435,7 +439,7 @@ impl Entry {
                     }
                 }
             }
-            Self::TurnEnded { turn, status } => {
+            Self::TurnEnded { turn, status, .. } => {
                 let target = session
                     .turns
                     .iter_mut()

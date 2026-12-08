@@ -1,6 +1,6 @@
 use crate::{completion::ReferenceCompletion, directory};
 use agentelier_ui_agent_host::{AgentHost, ModelDirectory};
-use agentelier_ui_chat_session::{Chat, ReadingPosition, ReadingView, Records, submit};
+use agentelier_ui_chat_session::{Chat, ReadingPosition, ReadingView, submit};
 use bevy::{
     input::{
         ButtonState, InputSystems,
@@ -135,10 +135,7 @@ pub(crate) fn send_draft(world: &mut World) -> bool {
     }
 
     if !submit(world, text, |world, target, user| {
-        let store = world.resource::<Records>().sessions().clone();
-        world
-            .resource::<AgentHost>()
-            .submit_chat(store, target, user)
+        world.resource::<AgentHost>().submit_chat(target, user)
     }) {
         return false;
     }

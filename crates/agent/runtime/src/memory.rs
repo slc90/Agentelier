@@ -1,8 +1,10 @@
 pub(crate) mod dialogue;
 mod markdown;
 mod recall;
+mod scan;
 
 use agentelier_agent_records::now;
+use agentelier_agent_session_store::SessionStore;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -16,7 +18,10 @@ use uuid::Uuid;
 pub(crate) struct Memory {
     root: PathBuf,
     published: Mutex<Arc<MemoryWiki>>,
+    scan: scan::ScanProgress,
 }
+
+pub use scan::MemoryScanRange;
 
 #[derive(Clone, Default, Serialize, JsonSchema)]
 pub struct MemoryWiki {
@@ -90,12 +95,14 @@ pub enum MemoryEdit {
 }
 
 impl Memory {
-    pub(crate) fn open(gpt_space: &Path) -> io::Result<Self> {
+    pub(crate) fn open(gpt_space: &Path, store: &SessionStore) -> io::Result<Self> {
         let root = gpt_space.join("memory");
         let wiki = markdown::read(&root)?;
+        let scan = scan::ScanProgress::open(&root, store)?;
         Ok(Self {
             root,
             published: Mutex::new(Arc::new(wiki)),
+            scan,
         })
     }
 

@@ -1,7 +1,7 @@
 use crate::{
-    ChatEvent, ConnectionEvent, ContextStatus, DeliveryError, McpCatalog, MemoryEdit, MemoryWiki,
-    MessageId, SelectedSkill, SessionId, SessionStore, SessionTarget, SkillCatalog,
-    SkillReferenceError, SubmitChatError, SubmitError, UserMessage, WakeFailed,
+    ChatEvent, ConnectionEvent, ContextStatus, DeliveryError, McpCatalog, MemoryEdit,
+    MemoryScanRange, MemoryWiki, MessageId, SelectedSkill, SessionId, SessionStore, SessionTarget,
+    SkillCatalog, SkillReferenceError, SubmitChatError, SubmitError, UserMessage, WakeFailed,
 };
 use agentelier_agent_runtime::worker::{Worker, WorkerCommand};
 use agentelier_bridge_delivery::ResultQueue;
@@ -30,12 +30,13 @@ pub struct Connection {
 impl Connection {
     pub fn start(
         gpt_space: &Path,
+        store: Arc<SessionStore>,
         wake: impl Fn() -> Result<(), WakeFailed> + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let (results, deliver) = ResultQueue::channel(wake);
         let progress = Arc::new(Mutex::new(HashMap::new()));
         let pending = Arc::clone(&progress);
-        let worker = Worker::spawn(gpt_space, move |event| {
+        let worker = Worker::spawn(gpt_space, store, move |event| {
             if let ConnectionEvent::Chat(ChatEvent::Progress { response, .. }) = &event {
                 let id = *response;
                 let previous = pending
@@ -69,6 +70,10 @@ impl Connection {
         self.worker().active_memory()
     }
 
+    pub fn scan_memory(&self) -> io::Result<Vec<MemoryScanRange>> {
+        self.worker().scan_memory()
+    }
+
     pub fn publish_memory(&self, edits: Vec<MemoryEdit>) -> io::Result<MemoryWiki> {
         self.worker().publish_memory(edits)
     }
@@ -100,12 +105,11 @@ impl Connection {
 
     pub fn submit_chat(
         &self,
-        store: Arc<SessionStore>,
         target: SessionTarget,
         user: UserMessage,
     ) -> Result<(), SubmitChatError> {
         let operation_id = self.allocate_operation();
-        self.worker().submit_chat(operation_id, store, target, user)
+        self.worker().submit_chat(operation_id, target, user)
     }
 
     pub fn name_session(

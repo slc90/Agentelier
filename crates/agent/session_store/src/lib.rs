@@ -13,3 +13,4 @@ pub use sessions::{
     ToolHistoryPosition, ToolOutput, ToolResult, ToolTask, Turn, TurnId, UserMessage,
     expect_execution,
 };
+pub use sessions::{SavedExchange, SavedTurn, SavedTurnRange};

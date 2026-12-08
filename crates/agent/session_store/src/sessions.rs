@@ -18,6 +18,7 @@ mod attachments;
 mod checkpoint;
 mod collaboration;
 mod journal;
+pub use journal::memory::{SavedExchange, SavedTurn, SavedTurnRange};
 mod removal;
 mod summary;
 mod tools;
@@ -658,7 +659,14 @@ impl SessionStore {
 
     pub fn end_turn(&self, session: &mut Session, turn: TurnId, status: ReplyStatus) {
         let _guard = self.lock();
-        self.append_execution(session, Entry::TurnEnded { turn, status });
+        self.append_execution(
+            session,
+            Entry::TurnEnded {
+                turn,
+                status,
+                ended_at: Some(now()),
+            },
+        );
     }
 
     pub fn interrupt_pending(&self, session: &mut Session, active_turn: Option<TurnId>) {
@@ -675,6 +683,7 @@ impl SessionStore {
                     Entry::TurnEnded {
                         turn: turn.id,
                         status: ReplyStatus::Interrupted,
+                        ended_at: Some(now()),
                     },
                 );
             }

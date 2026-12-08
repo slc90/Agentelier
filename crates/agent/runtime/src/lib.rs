@@ -12,7 +12,7 @@ pub use mcp::{
     McpCatalog, McpConnection, McpDirectory, McpEntry, McpServer, McpTransport,
     is_mcp_name_character, is_mcp_reference_start,
 };
-pub use memory::{MemoryEdit, MemoryWiki};
+pub use memory::{MemoryEdit, MemoryScanRange, MemoryWiki};
 pub use skills::references::SkillReferenceError;
 pub use skills::{
     Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError, is_skill_name_character,

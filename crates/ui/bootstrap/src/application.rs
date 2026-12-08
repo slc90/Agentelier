@@ -155,6 +155,8 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         assets::SYSTEM_TRAY_ICON,
         assets::POWER_OFF_ICON,
     ));
+    let sessions = agentelier_ui_chat_session::SessionDirectoryPlugin::new(&data_root);
+    let agent_host = AgentHostPlugin::new(gpt_space, sessions.session_store());
     app.insert_resource(loaded.config)
         .insert_resource(loaded.file)
         .add_plugins((
@@ -163,7 +165,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             CircleButtonPlugin,
             agentelier_ui_sprite_animation::SpriteAnimationPlugin,
             WidgetryWindowPlugin,
-            AgentHostPlugin::new(gpt_space),
+            agent_host,
             LoginUiPlugin,
             AvatarPlugin::new(&data_root, assets::user_avatar()),
             ModelControlsPlugin::new(assets::fast_icon(false), assets::fast_icon(true)),
@@ -177,7 +179,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         .add_plugins((
             McpWindowPlugin,
             agentelier_ui_chat_activity::ChatActivityPlugin,
-            agentelier_ui_chat_session::SessionDirectoryPlugin::new(&data_root),
+            sessions,
             agentelier_ui_chat_composer::ComposerPlugin,
             agentelier_ui_chat_transcript::TranscriptPlugin,
             agentelier_ui_navigation_sidebar::SidebarPlugin,
