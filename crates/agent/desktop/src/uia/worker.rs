@@ -9,12 +9,8 @@ use windows::{
             CoUninitialize,
         },
         UI::Accessibility::{
-            CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTreeWalker,
-            UIA_E_ELEMENTNOTAVAILABLE, UIA_ExpandCollapsePatternId, UIA_GridPatternId,
-            UIA_InvokePatternId, UIA_ItemContainerPatternId, UIA_ScrollItemPatternId,
-            UIA_ScrollPatternId, UIA_SelectionItemPatternId, UIA_SelectionPatternId,
-            UIA_TablePatternId, UIA_TextPatternId, UIA_TransformPatternId, UIA_ValuePatternId,
-            UIA_VirtualizedItemPatternId, UIA_WindowPatternId,
+            self as uia, CUIAutomation, IUIAutomation, IUIAutomationElement,
+            IUIAutomationTreeWalker, UIA_E_ELEMENTNOTAVAILABLE,
         },
     },
     core::{Error, Interface},
@@ -23,6 +19,7 @@ use windows::{
 pub(super) mod events;
 pub(super) mod list;
 mod search;
+pub(super) mod snapshot;
 pub(super) mod table;
 pub(super) mod text;
 pub(super) mod wait;
@@ -31,9 +28,82 @@ use search::control_type_name;
 
 const DEFAULT_DEPTH: u32 = 2;
 const DEFAULT_PAGE_SIZE: usize = 24;
+const NODE_PATTERNS: [(&str, uia::UIA_PATTERN_ID, uia::UIA_PROPERTY_ID); 14] = [
+    (
+        "Invoke",
+        uia::UIA_InvokePatternId,
+        uia::UIA_IsInvokePatternAvailablePropertyId,
+    ),
+    (
+        "Value",
+        uia::UIA_ValuePatternId,
+        uia::UIA_IsValuePatternAvailablePropertyId,
+    ),
+    (
+        "Selection",
+        uia::UIA_SelectionPatternId,
+        uia::UIA_IsSelectionPatternAvailablePropertyId,
+    ),
+    (
+        "SelectionItem",
+        uia::UIA_SelectionItemPatternId,
+        uia::UIA_IsSelectionItemPatternAvailablePropertyId,
+    ),
+    (
+        "ExpandCollapse",
+        uia::UIA_ExpandCollapsePatternId,
+        uia::UIA_IsExpandCollapsePatternAvailablePropertyId,
+    ),
+    (
+        "Scroll",
+        uia::UIA_ScrollPatternId,
+        uia::UIA_IsScrollPatternAvailablePropertyId,
+    ),
+    (
+        "ScrollItem",
+        uia::UIA_ScrollItemPatternId,
+        uia::UIA_IsScrollItemPatternAvailablePropertyId,
+    ),
+    (
+        "ItemContainer",
+        uia::UIA_ItemContainerPatternId,
+        uia::UIA_IsItemContainerPatternAvailablePropertyId,
+    ),
+    (
+        "VirtualizedItem",
+        uia::UIA_VirtualizedItemPatternId,
+        uia::UIA_IsVirtualizedItemPatternAvailablePropertyId,
+    ),
+    (
+        "Text",
+        uia::UIA_TextPatternId,
+        uia::UIA_IsTextPatternAvailablePropertyId,
+    ),
+    (
+        "Grid",
+        uia::UIA_GridPatternId,
+        uia::UIA_IsGridPatternAvailablePropertyId,
+    ),
+    (
+        "Table",
+        uia::UIA_TablePatternId,
+        uia::UIA_IsTablePatternAvailablePropertyId,
+    ),
+    (
+        "Window",
+        uia::UIA_WindowPatternId,
+        uia::UIA_IsWindowPatternAvailablePropertyId,
+    ),
+    (
+        "Transform",
+        uia::UIA_TransformPatternId,
+        uia::UIA_IsTransformPatternAvailablePropertyId,
+    ),
+];
 
 pub(super) struct Worker {
     subscriptions: HashMap<Uuid, events::Subscription>,
+    snapshots: HashMap<Uuid, snapshot::Snapshot>,
     client: IUIAutomation,
     elements: HashMap<Uuid, Binding>,
     cursors: HashMap<Uuid, Cursor>,
@@ -93,6 +163,7 @@ impl Worker {
             .map_err(|error| unavailable(error.to_string()))?;
         Ok(Self {
             subscriptions: HashMap::new(),
+            snapshots: HashMap::new(),
             client,
             elements: HashMap::new(),
             cursors: HashMap::new(),
@@ -321,25 +392,12 @@ fn read_node(
     let fields = || unsafe {
         let rect = element.CurrentBoundingRectangle()?;
         let control_type_id = element.CurrentControlType()?.0;
-        let patterns = [
-            ("Invoke", UIA_InvokePatternId),
-            ("Value", UIA_ValuePatternId),
-            ("Selection", UIA_SelectionPatternId),
-            ("SelectionItem", UIA_SelectionItemPatternId),
-            ("ExpandCollapse", UIA_ExpandCollapsePatternId),
-            ("Scroll", UIA_ScrollPatternId),
-            ("ScrollItem", UIA_ScrollItemPatternId),
-            ("ItemContainer", UIA_ItemContainerPatternId),
-            ("VirtualizedItem", UIA_VirtualizedItemPatternId),
-            ("Text", UIA_TextPatternId),
-            ("Grid", UIA_GridPatternId),
-            ("Table", UIA_TablePatternId),
-            ("Window", UIA_WindowPatternId),
-            ("Transform", UIA_TransformPatternId),
-        ]
-        .into_iter()
-        .filter_map(|(name, pattern)| element.GetCurrentPattern(pattern).is_ok().then_some(name))
-        .collect();
+        let patterns = NODE_PATTERNS
+            .into_iter()
+            .filter_map(|(name, pattern, _)| {
+                element.GetCurrentPattern(pattern).is_ok().then_some(name)
+            })
+            .collect();
         Ok(Node {
             id,
             parent,

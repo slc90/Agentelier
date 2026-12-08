@@ -25,7 +25,9 @@ pub(super) fn register(engine: &mut Engine) {
         .register_fn("uia_subscribe", subscribe)
         .register_fn("uia_events", events)
         .register_fn("uia_unsubscribe", unsubscribe)
-        .register_fn("uia_wait", wait);
+        .register_fn("uia_wait", wait)
+        .register_fn("uia_snapshot", snapshot)
+        .register_fn("uia_snapshot_page", snapshot_page);
 }
 
 fn desktop_root(ctx: NativeCallContext<'_>) -> ScriptResult<Map> {
@@ -174,6 +176,36 @@ fn wait(ctx: NativeCallContext<'_>, scope: ImmutableString, options: Map) -> Scr
             run.print(&error.message);
         }
         Ok(live(result))
+    })
+}
+
+fn snapshot(ctx: NativeCallContext<'_>, scope: ImmutableString, options: Map) -> ScriptResult<Map> {
+    with_run(ctx, |run| {
+        Ok(reported(
+            run.automation(|automation, _| {
+                automation.snapshot(reference_id(&scope)?, parse(options)?, interrupted(run))
+            }),
+            "snapshot",
+        ))
+    })
+}
+
+fn snapshot_page(
+    ctx: NativeCallContext<'_>,
+    id: ImmutableString,
+    options: Map,
+) -> ScriptResult<Map> {
+    with_run(ctx, |run| {
+        let outcome = run.automation(|automation, _| {
+            let id = Uuid::parse_str(&id).map_err(|_| {
+                DesktopError::new(
+                    "uia_snapshot_unavailable",
+                    "Use a snapshot ID from this session.",
+                )
+            })?;
+            automation.snapshot_page(id, parse(options)?, interrupted(run))
+        });
+        Ok(reported(outcome, "snapshot"))
     })
 }
 

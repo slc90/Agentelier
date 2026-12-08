@@ -21,6 +21,7 @@ use windows::Win32::UI::Accessibility::{
 
 #[allow(unsafe_code)]
 mod callback;
+pub(super) use callback::runtime_id;
 
 const EVENT_CAPACITY: usize = 128;
 static EVENT_REGISTRATION: Mutex<()> = Mutex::new(());
@@ -85,22 +86,22 @@ pub struct SubscriptionId {
 
 #[derive(Default, Serialize)]
 pub struct EventBatch {
-    events: VecDeque<Notice>,
-    dropped: u64,
+    pub(super) events: VecDeque<Notice>,
+    pub(super) dropped: u64,
 }
 
-type RuntimeId = Vec<i32>;
+pub(super) type RuntimeId = Vec<i32>;
 
 #[derive(Serialize)]
-struct Notice {
-    sender: Option<RuntimeId>,
+pub(super) struct Notice {
+    pub(super) sender: Option<RuntimeId>,
     #[serde(flatten)]
-    kind: NoticeKind,
+    pub(super) kind: NoticeKind,
 }
 
 #[derive(Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-enum NoticeKind {
+pub(super) enum NoticeKind {
     Structure {
         change: StructureChange,
         parent: Option<RuntimeId>,
@@ -117,7 +118,7 @@ enum NoticeKind {
 
 #[derive(Clone, Copy, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum StructureChange {
+pub(super) enum StructureChange {
     ChildAdded,
     ChildRemoved,
     ChildrenInvalidated,
@@ -201,7 +202,7 @@ impl Worker {
             .subscriptions
             .get(&id)
             .ok_or_else(subscription_unavailable)?;
-        Ok(subscription.queue.take())
+        Ok(subscription.take_events())
     }
 
     pub(in crate::uia) fn unsubscribe(&mut self, id: Uuid) -> DesktopResult<()> {
@@ -273,7 +274,7 @@ impl Subscription {
                         "Supply valid property IDs to watch.",
                     ));
                 }
-                let handler: IUIAutomationPropertyChangedEventHandler = handler.into();
+                let handler = handler.property_interface().map_err(provider_error)?;
                 unsafe {
                     self.client.AddPropertyChangedEventHandlerNativeArray(
                         &self.root,
@@ -320,6 +321,15 @@ impl Subscription {
 
     pub(super) fn wait_for_notice(&self, timeout: Duration) -> bool {
         self.queue.wait_for_notice(timeout)
+    }
+
+    pub(super) fn take_events(&self) -> EventBatch {
+        self.queue.take()
+    }
+
+    pub(super) fn observes(&self, element: &IUIAutomationElement) -> bool {
+        use windows::core::Interface;
+        self.root.as_raw() == element.as_raw()
     }
 
     #[allow(unsafe_code)]

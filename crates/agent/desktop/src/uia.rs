@@ -13,6 +13,8 @@ pub use worker::events::EventOptions;
 use worker::events::{EventBatch, SubscriptionId};
 pub use worker::list::ListAction;
 use worker::list::ListData;
+use worker::snapshot::SnapshotPage;
+pub use worker::snapshot::{SnapshotOptions, SnapshotPageOptions};
 pub use worker::table::TableAction;
 use worker::table::TableData;
 pub use worker::text::{TextAction, ValueAction};
@@ -71,7 +73,7 @@ pub struct ElementRef {
     id: Uuid,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct Node {
     #[serde(rename = "ref")]
     id: Uuid,
@@ -257,6 +259,24 @@ impl Automation {
         cancelled: impl Fn() -> bool + Send + 'static,
     ) -> DesktopResult<WaitData> {
         self.call(move |worker| worker.wait(scope, options, deadline, &cancelled))
+    }
+
+    pub fn snapshot(
+        &self,
+        root: Uuid,
+        options: SnapshotOptions,
+        interrupted: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<SnapshotPage> {
+        self.call(move |worker| worker.snapshot(root, options, &interrupted))
+    }
+
+    pub fn snapshot_page(
+        &self,
+        id: Uuid,
+        options: SnapshotPageOptions,
+        interrupted: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<SnapshotPage> {
+        self.call(move |worker| worker.snapshot_page(id, options, &interrupted))
     }
 }
 

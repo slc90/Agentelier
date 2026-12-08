@@ -1,6 +1,6 @@
 use super::{NoticeKind, Queue, RuntimeId, StructureChange};
 use crate::uia::worker::{Direction, neighbor};
-use std::sync::Arc;
+use std::{ffi::c_void, mem::ManuallyDrop, sync::Arc};
 use windows::{
     Win32::{
         System::{
@@ -15,7 +15,6 @@ use windows::{
             CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationEventHandler,
             IUIAutomationEventHandler_Impl, IUIAutomationFocusChangedEventHandler,
             IUIAutomationFocusChangedEventHandler_Impl, IUIAutomationPropertyChangedEventHandler,
-            IUIAutomationPropertyChangedEventHandler_Impl,
             IUIAutomationStructureChangedEventHandler,
             IUIAutomationStructureChangedEventHandler_Impl, IUIAutomationTreeWalker,
             StructureChangeType, StructureChangeType_ChildAdded as CHILD_ADDED,
@@ -27,13 +26,69 @@ use windows::{
             UIA_PROPERTY_ID,
         },
     },
-    core::{Ref, Result, implement},
+    core::{
+        GUID, HRESULT, IUnknown, IUnknown_Vtbl, IUnknownImpl, Interface, Ref, Result, RuntimeName,
+        implement,
+    },
 };
+
+windows_core::imp::define_interface!(
+    PropertyChangedEventHandler,
+    PropertyChangedEventHandler_Vtbl,
+    0x40cd37d4_c756_4b0c_8c6f_bddfeeb13b50
+);
+windows_core::imp::interface_hierarchy!(PropertyChangedEventHandler, IUnknown);
+impl RuntimeName for PropertyChangedEventHandler {}
+
+// UIA passes newValue as an [in] VARIANT. The 0.62 binding's generated callback
+// would clear this caller-owned value on return, so borrow it at the ABI boundary.
+#[repr(C)]
+pub struct PropertyChangedEventHandler_Vtbl {
+    base: IUnknown_Vtbl,
+    changed: unsafe extern "system" fn(
+        *mut c_void,
+        Ref<'_, IUIAutomationElement>,
+        UIA_PROPERTY_ID,
+        ManuallyDrop<VARIANT>,
+    ) -> HRESULT,
+}
+
+#[allow(non_camel_case_types)]
+pub trait PropertyChangedEventHandler_Impl: IUnknownImpl {
+    fn property_changed(&self, sender: Ref<IUIAutomationElement>, property: UIA_PROPERTY_ID);
+}
+
+impl PropertyChangedEventHandler_Vtbl {
+    pub const fn new<Identity: PropertyChangedEventHandler_Impl, const OFFSET: isize>() -> Self {
+        unsafe extern "system" fn changed<
+            Identity: PropertyChangedEventHandler_Impl,
+            const OFFSET: isize,
+        >(
+            this: *mut c_void,
+            sender: Ref<'_, IUIAutomationElement>,
+            property: UIA_PROPERTY_ID,
+            _new_value: ManuallyDrop<VARIANT>,
+        ) -> HRESULT {
+            let interface = this.cast::<*const ()>();
+            let handler = unsafe { &*interface.offset(OFFSET).cast::<Identity>() };
+            handler.property_changed(sender, property);
+            HRESULT(0)
+        }
+        Self {
+            base: IUnknown_Vtbl::new::<Identity, OFFSET>(),
+            changed: changed::<Identity, OFFSET>,
+        }
+    }
+
+    pub fn matches(iid: &GUID) -> bool {
+        iid == &PropertyChangedEventHandler::IID
+    }
+}
 
 #[implement(
     IUIAutomationEventHandler,
     IUIAutomationFocusChangedEventHandler,
-    IUIAutomationPropertyChangedEventHandler,
+    PropertyChangedEventHandler,
     IUIAutomationStructureChangedEventHandler
 )]
 pub(super) struct Handler {
@@ -44,6 +99,11 @@ pub(super) struct Handler {
 impl Handler {
     pub(super) fn new(queue: Arc<Queue>, focus_scope: Option<RuntimeId>) -> Self {
         Self { queue, focus_scope }
+    }
+
+    pub(super) fn property_interface(self) -> Result<IUIAutomationPropertyChangedEventHandler> {
+        let handler: PropertyChangedEventHandler = self.into();
+        handler.cast()
     }
 }
 
@@ -61,20 +121,14 @@ impl IUIAutomationEventHandler_Impl for Handler_Impl {
     }
 }
 
-impl IUIAutomationPropertyChangedEventHandler_Impl for Handler_Impl {
-    fn HandlePropertyChangedEvent(
-        &self,
-        sender: Ref<IUIAutomationElement>,
-        property: UIA_PROPERTY_ID,
-        _new_value: &VARIANT,
-    ) -> Result<()> {
+impl PropertyChangedEventHandler_Impl for Handler_Impl {
+    fn property_changed(&self, sender: Ref<IUIAutomationElement>, property: UIA_PROPERTY_ID) {
         self.queue.push(
             sender.as_ref().and_then(runtime_id),
             NoticeKind::Property {
                 property_id: property.0,
             },
         );
-        Ok(())
     }
 }
 
@@ -151,7 +205,7 @@ fn raw_walker() -> Option<IUIAutomationTreeWalker> {
     unsafe { client.RawViewWalker() }.ok()
 }
 
-pub(super) fn runtime_id(element: &IUIAutomationElement) -> Option<RuntimeId> {
+pub(in crate::uia::worker) fn runtime_id(element: &IUIAutomationElement) -> Option<RuntimeId> {
     let array = unsafe { element.GetRuntimeId() }.ok()?;
     let result = array_id(array);
     if !array.is_null()
