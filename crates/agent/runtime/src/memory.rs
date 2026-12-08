@@ -8,7 +8,6 @@ mod scan;
 pub(crate) mod schedule;
 
 use agentelier_agent_records::now;
-use agentelier_agent_session_store::SessionStore;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -106,21 +105,16 @@ pub enum MemoryEdit {
 impl Memory {
     pub(crate) fn open(
         gpt_space: &Path,
-        store: &SessionStore,
         on_publish: impl Fn() + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let root = gpt_space.join("memory");
         let (wiki, scan) = markdown::read(&root)?;
-        let scan = match scan {
-            Some(scan) => scan,
-            None => scan::ScanProgress::open(&root, store)?,
-        };
         Ok(Self {
             root,
             on_publish: Box::new(on_publish),
             published: Mutex::new(Publication {
                 wiki: Arc::new(wiki),
-                scan,
+                scan: scan.unwrap_or_default(),
             }),
         })
     }

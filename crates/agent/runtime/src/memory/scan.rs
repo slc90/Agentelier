@@ -1,13 +1,10 @@
 use super::Memory;
-use agentelier_agent_records::{read_record, temporary_record};
 use agentelier_agent_session_store::{SavedTurnRange, SessionId, SessionStore, TurnId};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{collections::BTreeMap, io};
 
-const SCAN_ORIGIN: &str = "scan-origin.json";
-
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 pub(super) struct ScanProgress {
     offsets: BTreeMap<SessionId, u64>,
 }
@@ -28,21 +25,6 @@ impl ScanProgress {
             *offset = range.through;
         }
         Ok(Self { offsets })
-    }
-    pub(super) fn open(root: &Path, store: &SessionStore) -> io::Result<Self> {
-        let path = root.join(SCAN_ORIGIN);
-        match read_record(&path) {
-            Ok(progress) => Ok(progress),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let progress = Self {
-                    offsets: store.memory_start_positions()?,
-                };
-                fs::create_dir_all(root)?;
-                temporary_record(root, &progress)?.persist(&path)?;
-                Ok(progress)
-            }
-            Err(error) => Err(error),
-        }
     }
 }
 

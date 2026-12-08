@@ -27,7 +27,6 @@ pub struct SavedTurnRange {
 }
 
 const TURNS_PER_RANGE: usize = 16;
-const JOURNAL_TAIL_BYTES: usize = 8_192;
 
 impl SessionStore {
     pub fn with_memory_sources<T>(
@@ -37,18 +36,6 @@ impl SessionStore {
         let _guard = self.lock();
         let sessions = self.ordinary_session_ids()?.into_iter().collect();
         apply(&sessions)
-    }
-
-    pub fn memory_start_positions(&self) -> io::Result<BTreeMap<SessionId, u64>> {
-        let _guard = self.lock();
-        self.ordinary_session_ids()?
-            .into_iter()
-            .map(|id| {
-                let mut log = self.memory_log(id)?;
-                let position = log.as_mut().map(complete_end).transpose()?.unwrap_or(0);
-                Ok((id, position))
-            })
-            .collect()
     }
 
     pub fn scan_memory_turns(
@@ -105,22 +92,6 @@ impl SessionStore {
             Err(error) => Err(error),
         }
     }
-}
-
-fn complete_end(file: &mut File) -> io::Result<u64> {
-    let mut end = file.metadata()?.len();
-    let mut buffer = [0; JOURNAL_TAIL_BYTES];
-    while end > 0 {
-        let start = end.saturating_sub(JOURNAL_TAIL_BYTES as u64);
-        let size = (end - start) as usize;
-        file.seek(SeekFrom::Start(start))?;
-        file.read_exact(&mut buffer[..size])?;
-        if let Some(last_newline) = buffer[..size].iter().rposition(|byte| *byte == b'\n') {
-            return Ok(start + last_newline as u64 + 1);
-        }
-        end = start;
-    }
-    Ok(0)
 }
 
 fn scan_range(mut file: File, mut range: SavedTurnRange) -> io::Result<SavedTurnRange> {

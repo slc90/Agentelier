@@ -153,7 +153,7 @@ impl Shared {
     fn new(gpt_space: &Path, store: Arc<SessionStore>, deliver: Deliver) -> io::Result<Self> {
         let account = AccountHandle::default();
         let memory_events = Arc::clone(&deliver);
-        let memory = Arc::new(Memory::open(gpt_space, &store, move || {
+        let memory = Arc::new(Memory::open(gpt_space, move || {
             memory_events(WorkerEvent::MemoryPublished);
         })?);
         let memory_schedule = MemorySchedule::open(gpt_space)?;
