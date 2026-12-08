@@ -9,7 +9,7 @@ use rhai::{
 use std::sync::{Arc, atomic::Ordering};
 use uuid::Uuid;
 
-type ScriptResult<T> = Result<T, Box<EvalAltResult>>;
+pub(super) type ScriptResult<T> = Result<T, Box<EvalAltResult>>;
 
 pub(super) fn register(engine: &mut Engine) {
     engine
@@ -21,7 +21,7 @@ pub(super) fn register(engine: &mut Engine) {
         .register_fn("window_at", window_at);
 }
 
-fn with_run<T>(
+pub(super) fn with_run<T>(
     ctx: NativeCallContext<'_>,
     action: impl FnOnce(&Execution) -> DesktopResult<T>,
 ) -> ScriptResult<T> {
@@ -33,7 +33,11 @@ fn with_run<T>(
         return Err(EvalAltResult::ErrorTerminated(Dynamic::UNIT, Position::NONE).into());
     }
     tag.native_steps.fetch_add(1, Ordering::Relaxed);
-    action(&tag).map_err(|error| {
+    let result = action(&tag);
+    if tag.interruption().is_some() {
+        return Err(EvalAltResult::ErrorTerminated(Dynamic::UNIT, Position::NONE).into());
+    }
+    result.map_err(|error| {
         EvalAltResult::ErrorRuntime(
             Dynamic::from_map(Map::from_iter([
                 ("code".into(), Dynamic::from(error.code)),
@@ -45,7 +49,7 @@ fn with_run<T>(
     })
 }
 
-fn window_id(id: &str) -> DesktopResult<Uuid> {
+pub(super) fn window_id(id: &str) -> DesktopResult<Uuid> {
     Uuid::parse_str(id).map_err(|_| {
         DesktopError::new(
             "window_unavailable",
@@ -135,7 +139,7 @@ fn last_capture(desktop: &SessionDesktop) -> DesktopResult<&Geometry> {
     })
 }
 
-fn point((x, y): (i64, i64)) -> Map {
+pub(super) fn point((x, y): (i64, i64)) -> Map {
     Map::from_iter([
         ("x".into(), Dynamic::from(x)),
         ("y".into(), Dynamic::from(y)),

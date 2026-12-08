@@ -2,9 +2,13 @@
 compile_error!("This application supports Windows x64 only");
 
 mod capture;
+mod input;
 mod window;
 
 pub use capture::{CaptureSource, ScreenCapture, capture_desktop, display_bounds};
+pub use input::{
+    InputState, MouseButton, double_click_interval, mouse_position, move_cursor, scroll,
+};
 pub use window::{Bounds, WindowDetails, Windows};
 
 pub struct DesktopError {

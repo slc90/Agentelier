@@ -1,5 +1,5 @@
 use super::{ToolDefinition, ToolResult};
-use agentelier_agent_desktop::Windows;
+use agentelier_agent_desktop::{DesktopError, DesktopResult, InputState, Windows};
 use agentelier_agent_session_store::{
     SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment,
 };
@@ -14,6 +14,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 mod capture;
+mod mouse;
 mod native;
 
 pub(super) const NAME: &str = "computer_execute";
@@ -28,11 +29,14 @@ struct Arguments {
 }
 
 #[derive(Default)]
-pub(super) struct DesktopAccess(Mutex<Option<Instant>>);
+pub(super) struct DesktopAccess {
+    acquired: Mutex<Option<Instant>>,
+    inputs: Mutex<InputState>,
+}
 
 impl DesktopAccess {
     fn acquired_at(&self) -> MutexGuard<'_, Option<Instant>> {
-        self.0
+        self.acquired
             .lock()
             .unwrap_or_else(|_| panic!("Desktop permit lock was poisoned"))
     }
@@ -51,6 +55,12 @@ impl DesktopAccess {
         self.acquired_at()
             .unwrap_or_else(|| panic!("Computer Use started without the desktop permit"))
             + EXECUTION_LIMIT
+    }
+
+    fn inputs(&self) -> MutexGuard<'_, InputState> {
+        self.inputs
+            .lock()
+            .unwrap_or_else(|_| panic!("Desktop input state was poisoned"))
     }
 }
 
@@ -143,6 +153,9 @@ pub(super) fn definition(
                 "capture_window(id) captures the visible screen region of a window, including occlusion, without activating it. It also returns window_id and complete window_bounds. ",
                 "screen_at(x, y) converts zero-based pixel indices in the last delivered screenshot to physical screen coordinates. ",
                 "window_at(id, x, y) converts the same pixel into the specified window's full bounds. A stale screenshot requires a new capture. ",
+                "mouse_position() and mouse_move(x, y) use physical screen pixels. mouse_move(id, x, y) uses the window's full local bounds. ",
+                "mouse_down(button), mouse_up(button), click(button) and double_click(button) accept left, middle or right. Down/up return whether an input was sent. ",
+                "scroll(horizontal, vertical) takes Windows wheel deltas (120 per notch), positive right and up. Held inputs are released before the call ends. ",
                 "Only the last successful capture of this call is attached, including on script error or timeout, if this model accepts images. ",
                 "Catch desktop errors with try/catch to read code and message. The script has 30 seconds from desktop acquisition and 16 KiB of text output. ",
                 "If the desktop is busy the script does not run and a new call is needed."
@@ -156,18 +169,25 @@ pub(super) fn definition(
             let deadline = desktop.deadline();
             let environments = Arc::clone(&environments);
             let image_input = destination.supports_image_input();
+            let access = Arc::clone(&desktop);
             Box::pin(async move {
-                let arguments: Arguments = match serde_json::from_str(&invocation.arguments) {
-                    Ok(arguments) => arguments,
-                    Err(error) => {
+                tokio::task::spawn_blocking(move || {
+                    if let Err(error) = access.inputs().release_all() {
                         return ExecutionOutput::default().finish(
                             TaskExecution::Failed,
-                            Some(&format!("Invalid computer_execute arguments: {error}")),
+                            Some(&format!("{}: {}", error.code, error.message)),
                         );
                     }
-                };
-                let origin = invocation.task.origin;
-                tokio::task::spawn_blocking(move || {
+                    let arguments: Arguments = match serde_json::from_str(&invocation.arguments) {
+                        Ok(arguments) => arguments,
+                        Err(error) => {
+                            return ExecutionOutput::default().finish(
+                                TaskExecution::Failed,
+                                Some(&format!("Invalid computer_execute arguments: {error}")),
+                            );
+                        }
+                    };
+                    let origin = invocation.task.origin;
                     environments
                         .environment(origin.session)
                         .lock()
@@ -178,6 +198,7 @@ pub(super) fn definition(
                             deadline,
                             image_input,
                             origin.task,
+                            access,
                         )
                 })
                 .await
@@ -193,6 +214,7 @@ struct Execution {
     output: Mutex<ExecutionOutput>,
     desktop: Arc<Mutex<SessionDesktop>>,
     task: TaskId,
+    access: Arc<DesktopAccess>,
     native_steps: AtomicUsize,
     frame: Mutex<Option<capture::Frame>>,
 }
@@ -215,6 +237,26 @@ impl Execution {
         self.output().line(text);
     }
 
+    fn ensure_running(&self) -> DesktopResult<()> {
+        match self.interruption() {
+            Some((_, reason)) => Err(DesktopError::new("execution_interrupted", reason)),
+            None => Ok(()),
+        }
+    }
+
+    fn pause(&self, duration: Duration) -> DesktopResult<()> {
+        self.ensure_running()?;
+        let now = Instant::now();
+        let until = now + duration.min(self.deadline.saturating_duration_since(now));
+        tokio::runtime::Handle::current().block_on(async {
+            tokio::select! {
+                () = self.cancel.cancelled() => {}
+                () = tokio::time::sleep_until(until.into()) => {}
+            }
+        });
+        self.ensure_running()
+    }
+
     fn output(&self) -> MutexGuard<'_, ExecutionOutput> {
         self.output
             .lock()
@@ -235,18 +277,27 @@ impl Execution {
 
     fn finish(
         &self,
-        execution: TaskExecution,
+        mut execution: TaskExecution,
         error: Option<&str>,
         image_input: bool,
     ) -> ToolResult {
+        let mut error = error.map(str::to_owned);
+        if let Err(failure) = self.access.inputs().release_all() {
+            let summary = error.get_or_insert_with(String::new);
+            if !summary.is_empty() {
+                summary.push('\n');
+            }
+            summary.push_str(&format!("{}: {}", failure.code, failure.message));
+            execution = TaskExecution::Failed;
+        }
         let output = std::mem::take(&mut *self.output());
         let Some(frame) = self.frame().take() else {
-            return output.finish(execution, error);
+            return output.finish(execution, error.as_deref());
         };
         let mut summary = frame.description(image_input);
         if let Some(error) = error {
             summary.push('\n');
-            summary.push_str(error);
+            summary.push_str(&error);
         }
         let mut result = output.finish(execution, Some(&summary));
         if image_input {
@@ -279,6 +330,7 @@ impl Default for Interpreter {
         let mut engine = Engine::new();
         engine.on_debug(|_, _, _| {});
         native::register(&mut engine);
+        mouse::register(&mut engine);
         Self {
             engine,
             scope: Scope::new(),
@@ -296,6 +348,7 @@ impl Interpreter {
         deadline: Instant,
         image_input: bool,
         task: TaskId,
+        access: Arc<DesktopAccess>,
     ) -> ToolResult {
         let run = Arc::new(Execution {
             cancel,
@@ -303,6 +356,7 @@ impl Interpreter {
             output: Mutex::default(),
             desktop: Arc::clone(&self.desktop),
             task,
+            access,
             native_steps: AtomicUsize::new(0),
             frame: Mutex::default(),
         });
@@ -322,11 +376,14 @@ impl Interpreter {
         }
         match evaluated {
             Ok((value, ast)) => {
-                self.functions = ast.clone_functions_only();
                 if !value.is_unit() {
                     run.print(&value.to_string());
                 }
-                run.finish(TaskExecution::Succeeded, None, image_input)
+                let result = run.finish(TaskExecution::Succeeded, None, image_input);
+                if result.execution == TaskExecution::Succeeded {
+                    self.functions = ast.clone_functions_only();
+                }
+                result
             }
             Err(error) => run.finish(TaskExecution::Failed, Some(&error), image_input),
         }
