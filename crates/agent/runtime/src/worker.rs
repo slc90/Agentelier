@@ -123,7 +123,7 @@ struct Shared {
     logins: Mutex<HashMap<u64, LoginSignal>>,
     sessions: SessionManager,
     skills: Arc<SkillLibrary>,
-    memory: Memory,
+    memory: Arc<Memory>,
     mcp: Arc<McpServers>,
     tools: Arc<ToolRuntime>,
     shutdown: CancellationToken,
@@ -132,7 +132,7 @@ struct Shared {
 impl Shared {
     fn new(gpt_space: &Path, deliver: Deliver) -> io::Result<Self> {
         let account = AccountHandle::default();
-        let memory = Memory::open(gpt_space)?;
+        let memory = Arc::new(Memory::open(gpt_space)?);
         let skills = Arc::new(SkillLibrary::new(gpt_space));
         let mcp = Arc::new(McpServers::new(gpt_space, move || {
             deliver(WorkerEvent::McpCatalogChanged)
@@ -142,7 +142,7 @@ impl Shared {
             account,
             logins: Mutex::default(),
             sessions: SessionManager::default(),
-            tools: Arc::new(ToolRuntime::new(&skills, &mcp)),
+            tools: Arc::new(ToolRuntime::new(&skills, &mcp, &memory)),
             mcp,
             skills,
             memory,

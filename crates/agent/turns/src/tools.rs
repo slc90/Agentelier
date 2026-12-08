@@ -6,6 +6,7 @@ use agentelier_agent_session_store::{
 };
 use serde_json::Value;
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet},
     future::Future,
     io,
@@ -148,8 +149,8 @@ impl TurnDestination {
 pub trait ToolDispatcher {
     fn declarations(&self, model: &str) -> ToolDeclarations;
 
-    fn developer_guidance(&self, _selection: &ModelSelection) -> &'static str {
-        ""
+    fn developer_guidance(&self, _selection: &ModelSelection) -> Cow<'static, str> {
+        Cow::Borrowed("")
     }
 
     fn captures_history(&self, _invocation: &ToolInvocation) -> bool {

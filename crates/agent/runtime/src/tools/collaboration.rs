@@ -13,6 +13,7 @@ use agentelier_agent_turns::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, MutexGuard},
     time::Duration,
@@ -295,15 +296,17 @@ impl ToolDispatcher for SessionTools {
         tools
     }
 
-    fn developer_guidance(&self, selection: &ModelSelection) -> &'static str {
+    fn developer_guidance(&self, selection: &ModelSelection) -> Cow<'static, str> {
         if self.child.is_some() {
-            "You are a child agent in this chat. Work on the assigned task only, within the user's authorization and the scope your parent delegated. Keep shared edits within your assignment. Return findings and any limitations to your parent."
-        } else if selection.effort == "ultra" {
+            return "You are a child agent in this chat. Work on the assigned task only, within the user's authorization and the scope your parent delegated. Keep shared edits within your assignment. Return findings and any limitations to your parent.".into();
+        }
+        let delegation = if selection.effort == "ultra" {
             tracing::debug!(session = %self.control.session, "为当前 Ultra 请求附加主动委派指导");
             ULTRA_DELEGATION
         } else {
             EXPLICIT_DELEGATION
-        }
+        };
+        format!("{delegation}\n\n{}", super::memory::GUIDANCE).into()
     }
 
     fn captures_history(&self, invocation: &ToolInvocation) -> bool {
@@ -1056,9 +1059,10 @@ fn save_result(
 
 fn child_tools(destination: &ToolDestination) -> Arc<ToolDeclarations> {
     let mut authorized = destination.request_tools().clone();
-    authorized
-        .items
-        .retain(|tool| tool["type"] != "namespace" || tool["name"] != NAMESPACE);
+    authorized.items.retain(|tool| {
+        (tool["type"] != "namespace" || tool["name"] != NAMESPACE)
+            && !tool["name"].as_str().is_some_and(super::memory::is_tool)
+    });
     Arc::new(authorized)
 }
 

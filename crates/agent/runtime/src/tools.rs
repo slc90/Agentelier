@@ -1,4 +1,4 @@
-use crate::{mcp::McpServers, skills::library::SkillLibrary};
+use crate::{mcp::McpServers, memory::Memory, skills::library::SkillLibrary};
 use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_session_store::{
     SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment, ToolCompletion,
@@ -23,6 +23,7 @@ mod collaboration;
 pub(crate) use collaboration::SessionTools;
 mod control;
 mod mcp;
+mod memory;
 mod patch;
 mod process;
 mod skills;
@@ -164,7 +165,11 @@ pub(crate) struct ToolRuntime {
 }
 
 impl ToolRuntime {
-    pub(crate) fn new(skills: &Arc<SkillLibrary>, servers: &Arc<McpServers>) -> Self {
+    pub(crate) fn new(
+        skills: &Arc<SkillLibrary>,
+        servers: &Arc<McpServers>,
+        memory: &Arc<Memory>,
+    ) -> Self {
         let completed = Arc::new(Notify::new());
         let processes = Arc::new(process::Processes::new(Arc::clone(&completed)));
         let active = Arc::new(ActiveTools::default());
@@ -181,6 +186,8 @@ impl ToolRuntime {
             skills::import_definition(skills),
             skills::delete_definition(skills),
             skills::create_definition(skills),
+            memory::inspect(memory),
+            memory::change(memory),
         ];
         definitions.extend(mcp::definitions(servers));
         Self {

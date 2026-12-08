@@ -1,3 +1,4 @@
+pub(crate) mod dialogue;
 mod markdown;
 
 use agentelier_agent_records::now;
@@ -108,7 +109,15 @@ impl Memory {
     }
 
     pub(crate) fn publish(&self, edits: Vec<MemoryEdit>) -> io::Result<Arc<MemoryWiki>> {
+        self.update(|_| Ok(edits))
+    }
+
+    fn update(
+        &self,
+        edits: impl FnOnce(&MemoryWiki) -> io::Result<Vec<MemoryEdit>>,
+    ) -> io::Result<Arc<MemoryWiki>> {
         let mut published = self.published();
+        let edits = edits(&published)?;
         let mut wiki = (**published).clone();
         let at = now();
         for edit in edits {
@@ -123,6 +132,12 @@ impl Memory {
 }
 
 impl MemoryWiki {
+    fn entry(&self, id: Uuid) -> Option<(&str, &MemoryEntry)> {
+        self.topics
+            .iter()
+            .find_map(|(topic, page)| page.entries.get(&id).map(|entry| (topic.as_str(), entry)))
+    }
+
     pub fn active(&self, at: u64) -> Self {
         let mut view = self.clone();
         view.topics.retain(|_, topic| {
