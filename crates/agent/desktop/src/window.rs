@@ -1,4 +1,4 @@
-use crate::{DesktopError, DesktopResult};
+use crate::{CaptureSource, DesktopError, DesktopResult, ScreenCapture, capture::capture_screen};
 use std::{
     collections::HashMap,
     thread,
@@ -74,6 +74,20 @@ impl WindowIdentity {
             Err(unavailable())
         }
     }
+
+    fn visible(self) -> DesktopResult<HWND> {
+        let hwnd = self.current()?;
+        if is_minimized(hwnd) {
+            return Err(DesktopError::new(
+                "window_minimized",
+                "The window is minimized.",
+            ));
+        }
+        if !is_visible(hwnd) {
+            return Err(DesktopError::new("window_hidden", "The window is hidden."));
+        }
+        Ok(hwnd)
+    }
 }
 
 #[derive(Default)]
@@ -112,16 +126,7 @@ impl Windows {
 
     pub fn activate(&self, id: Uuid, interrupted: impl Fn() -> bool) -> DesktopResult<bool> {
         let identity = self.resolve(id)?;
-        let hwnd = identity.current()?;
-        if is_minimized(hwnd) {
-            return Err(DesktopError::new(
-                "window_minimized",
-                "The window is minimized.",
-            ));
-        }
-        if !is_visible(hwnd) {
-            return Err(DesktopError::new("window_hidden", "The window is hidden."));
-        }
+        identity.visible()?;
         if interrupted() {
             return Ok(false);
         }
@@ -137,6 +142,15 @@ impl Windows {
             }
             thread::sleep(ACTIVATION_POLL);
         }
+    }
+
+    pub fn capture_window(&self, id: Uuid) -> DesktopResult<ScreenCapture> {
+        let identity = self.resolve(id)?;
+        let bounds = window_bounds(identity.visible()?).ok_or_else(unavailable)?;
+        identity.current()?;
+        let capture = capture_screen(CaptureSource::Window { id, bounds })?;
+        identity.visible()?;
+        Ok(capture)
     }
 
     fn resolve(&self, id: Uuid) -> DesktopResult<WindowIdentity> {

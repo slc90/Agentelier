@@ -1,5 +1,6 @@
 use crate::{Bounds, DesktopError, DesktopResult, window::physical_pixels};
 use std::{ptr, slice};
+use uuid::Uuid;
 use windows::{
     Win32::{
         Foundation::{LPARAM, RECT},
@@ -17,6 +18,7 @@ const BITMAP_PIXEL_BYTES: usize = 4;
 const BITMAP_BITS_PER_PIXEL: u16 = 32;
 
 pub struct ScreenCapture {
+    pub source: CaptureSource,
     pub area: Bounds,
     pub monitors: Vec<Bounds>,
     pub width: u32,
@@ -24,21 +26,51 @@ pub struct ScreenCapture {
     pub rgb: Vec<u8>,
 }
 
+#[derive(Clone, Copy)]
+pub enum CaptureSource {
+    Desktop,
+    Window { id: Uuid, bounds: Bounds },
+}
+
 pub fn capture_desktop() -> DesktopResult<ScreenCapture> {
+    capture_screen(CaptureSource::Desktop)
+}
+
+pub(crate) fn capture_screen(source: CaptureSource) -> DesktopResult<ScreenCapture> {
     physical_pixels(|| {
         let monitors = monitor_bounds()?;
         let area = monitors
             .iter()
             .copied()
+            .filter_map(|monitor| match source {
+                CaptureSource::Desktop => Some(monitor),
+                CaptureSource::Window { bounds, .. } => intersect(monitor, bounds),
+            })
             .reduce(|left, right| Bounds {
                 left: left.left.min(right.left),
                 top: left.top.min(right.top),
                 right: left.right.max(right.right),
                 bottom: left.bottom.max(right.bottom),
             })
-            .ok_or_else(|| capture_error("No desktop monitor is available."))?;
-        capture(area, monitors)
+            .ok_or_else(|| match source {
+                CaptureSource::Desktop => capture_error("No desktop monitor is available."),
+                CaptureSource::Window { .. } => DesktopError::new(
+                    "window_offscreen",
+                    "The window does not intersect any display.",
+                ),
+            })?;
+        capture(source, area, monitors)
     })
+}
+
+fn intersect(left: Bounds, right: Bounds) -> Option<Bounds> {
+    let overlap = Bounds {
+        left: left.left.max(right.left),
+        top: left.top.max(right.top),
+        right: left.right.min(right.right),
+        bottom: left.bottom.min(right.bottom),
+    };
+    (overlap.left < overlap.right && overlap.top < overlap.bottom).then_some(overlap)
 }
 
 #[allow(unsafe_code)]
@@ -69,7 +101,11 @@ fn monitor_bounds() -> DesktopResult<Vec<Bounds>> {
 }
 
 #[allow(unsafe_code)]
-fn capture(area: Bounds, monitors: Vec<Bounds>) -> DesktopResult<ScreenCapture> {
+fn capture(
+    source: CaptureSource,
+    area: Bounds,
+    monitors: Vec<Bounds>,
+) -> DesktopResult<ScreenCapture> {
     let width = area.right.checked_sub(area.left).filter(|width| *width > 0);
     let height = area
         .bottom
@@ -147,6 +183,7 @@ fn capture(area: Bounds, monitors: Vec<Bounds>) -> DesktopResult<ScreenCapture> 
         rgb.extend_from_slice(&[pixel[2], pixel[1], pixel[0]]);
     }
     Ok(ScreenCapture {
+        source,
         area,
         monitors,
         width: width as u32,

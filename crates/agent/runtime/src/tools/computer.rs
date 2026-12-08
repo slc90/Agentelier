@@ -105,6 +105,7 @@ pub(super) fn definition(
                 "windows() returns top-level application windows with id, title, bounds {x,y,width,height} in physical pixels, foreground and minimized. ",
                 "activate(id) requests foreground for an available, visible and unminimized window and returns whether it is actually foreground. ",
                 "capture_desktop() captures the virtual desktop in native physical pixels and returns width, height, area, monitors and the native action number. ",
+                "capture_window(id) captures the visible screen region of a window, including occlusion, without activating it. It also returns window_id and complete window_bounds. ",
                 "Only the last successful capture of this call is attached, including on script error or timeout, if this model accepts images. ",
                 "Catch desktop errors with try/catch to read code and message. The script has 30 seconds from desktop acquisition and 16 KiB of text output. ",
                 "If the desktop is busy the script does not run and a new call is needed."

@@ -1,5 +1,5 @@
 use super::{Execution, capture::Frame};
-use agentelier_agent_desktop::{Bounds, DesktopError, DesktopResult};
+use agentelier_agent_desktop::{Bounds, DesktopError, DesktopResult, ScreenCapture};
 use rhai::{
     Array, Dynamic, Engine, EvalAltResult, ImmutableString, Map, NativeCallContext, Position,
 };
@@ -12,7 +12,8 @@ pub(super) fn register(engine: &mut Engine) {
     engine
         .register_fn("windows", windows)
         .register_fn("activate", activate)
-        .register_fn("capture_desktop", capture_desktop);
+        .register_fn("capture_desktop", capture_desktop)
+        .register_fn("capture_window", capture_window);
 }
 
 fn with_run<T>(
@@ -96,10 +97,24 @@ fn activate(ctx: NativeCallContext<'_>, id: ImmutableString) -> ScriptResult<boo
 
 fn capture_desktop(ctx: NativeCallContext<'_>) -> ScriptResult<Map> {
     with_run(ctx, |run| {
-        let capture = agentelier_agent_desktop::capture_desktop()?;
-        let frame = Frame::encode(capture, run.native_steps.load(Ordering::Relaxed))?;
-        let information = frame.information();
-        *run.frame() = Some(frame);
-        Ok(information)
+        scan(run, agentelier_agent_desktop::capture_desktop()?)
     })
+}
+
+fn capture_window(ctx: NativeCallContext<'_>, id: ImmutableString) -> ScriptResult<Map> {
+    with_run(ctx, |run| {
+        let capture = run
+            .windows
+            .lock()
+            .unwrap_or_else(|_| panic!("Window registry lock was poisoned"))
+            .capture_window(window_id(&id)?)?;
+        scan(run, capture)
+    })
+}
+
+fn scan(run: &Execution, capture: ScreenCapture) -> DesktopResult<Map> {
+    let frame = Frame::encode(capture, run.native_steps.load(Ordering::Relaxed))?;
+    let information = frame.information();
+    *run.frame() = Some(frame);
+    Ok(information)
 }
