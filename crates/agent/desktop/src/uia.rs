@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     sync::mpsc::{self, SyncSender},
     thread::{self, JoinHandle},
+    time::Instant,
 };
 use uuid::Uuid;
 
@@ -16,6 +17,8 @@ pub use worker::table::TableAction;
 use worker::table::TableData;
 pub use worker::text::{TextAction, ValueAction};
 use worker::text::{TextData, ValueData};
+use worker::wait::WaitData;
+pub use worker::wait::WaitOptions;
 pub use worker::window::WindowAction;
 use worker::window::WindowData;
 
@@ -244,6 +247,16 @@ impl Automation {
 
     pub fn unsubscribe(&self, subscription: Uuid) -> DesktopResult<()> {
         self.call(move |worker| worker.unsubscribe(subscription))
+    }
+
+    pub fn wait(
+        &self,
+        scope: Uuid,
+        options: WaitOptions,
+        deadline: Instant,
+        cancelled: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<WaitData> {
+        self.call(move |worker| worker.wait(scope, options, deadline, &cancelled))
     }
 }
 

@@ -3,7 +3,8 @@ use crate::{DesktopError, DesktopResult};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Condvar, Mutex, PoisonError},
+    time::Duration,
 };
 use uuid::Uuid;
 use windows::Win32::UI::Accessibility::{
@@ -127,20 +128,38 @@ enum StructureChange {
 }
 
 #[derive(Default)]
-struct Queue(Mutex<EventBatch>);
+struct Queue {
+    batch: Mutex<EventBatch>,
+    ready: Condvar,
+}
 
 impl Queue {
     fn push(&self, sender: Option<RuntimeId>, kind: NoticeKind) {
-        let mut batch = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut batch = self.batch.lock().unwrap_or_else(PoisonError::into_inner);
         if batch.events.len() == EVENT_CAPACITY {
             drop(batch.events.pop_front());
             batch.dropped = batch.dropped.saturating_add(1);
         }
         batch.events.push_back(Notice { sender, kind });
+        self.ready.notify_one();
     }
 
     fn take(&self) -> EventBatch {
-        std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner))
+        std::mem::take(&mut *self.batch.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn wait_for_notice(&self, timeout: Duration) -> bool {
+        let batch = self.batch.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut batch, _) = self
+            .ready
+            .wait_timeout_while(batch, timeout, |batch| batch.events.is_empty())
+            .unwrap_or_else(PoisonError::into_inner);
+        let notified = !batch.events.is_empty();
+        if notified {
+            batch.events.clear();
+            batch.dropped = 0;
+        }
+        notified
     }
 }
 
@@ -201,7 +220,7 @@ impl Worker {
 }
 
 impl Subscription {
-    fn new(client: &IUIAutomation, root: IUIAutomationElement) -> Self {
+    pub(super) fn new(client: &IUIAutomation, root: IUIAutomationElement) -> Self {
         Self {
             id: Uuid::new_v4(),
             client: client.clone(),
@@ -212,7 +231,7 @@ impl Subscription {
     }
 
     #[allow(unsafe_code)]
-    fn register(&mut self, options: EventOptions) -> DesktopResult<()> {
+    pub(super) fn register(&mut self, options: EventOptions) -> DesktopResult<()> {
         let focus_scope = if matches!(options, EventOptions::Focus) {
             Some(callback::runtime_id(&self.root).ok_or_else(|| {
                 DesktopError::new(
@@ -297,6 +316,10 @@ impl Subscription {
             }
         }
         Ok(())
+    }
+
+    pub(super) fn wait_for_notice(&self, timeout: Duration) -> bool {
+        self.queue.wait_for_notice(timeout)
     }
 
     #[allow(unsafe_code)]

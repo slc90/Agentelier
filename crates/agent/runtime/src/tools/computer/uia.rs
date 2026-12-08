@@ -24,7 +24,8 @@ pub(super) fn register(engine: &mut Engine) {
         .register_fn("uia_window", window)
         .register_fn("uia_subscribe", subscribe)
         .register_fn("uia_events", events)
-        .register_fn("uia_unsubscribe", unsubscribe);
+        .register_fn("uia_unsubscribe", unsubscribe)
+        .register_fn("uia_wait", wait);
 }
 
 fn desktop_root(ctx: NativeCallContext<'_>) -> ScriptResult<Map> {
@@ -153,6 +154,26 @@ fn unsubscribe(ctx: NativeCallContext<'_>, id: ImmutableString) -> ScriptResult<
             automation.unsubscribe(subscription_id(&id)?)?;
             Ok(json!({"removed": true}))
         })))
+    })
+}
+
+fn wait(ctx: NativeCallContext<'_>, scope: ImmutableString, options: Map) -> ScriptResult<Map> {
+    with_run(ctx, |run| {
+        let cancel = run.cancel.clone();
+        let result = run.automation(|automation, _| {
+            automation.wait(
+                reference_id(&scope)?,
+                parse(options)?,
+                run.deadline,
+                move || cancel.is_cancelled(),
+            )
+        });
+        if let Err(error) = &result
+            && matches!(error.code, "uia_wait_timeout" | "uia_wait_cancelled")
+        {
+            run.print(&error.message);
+        }
+        Ok(live(result))
     })
 }
 

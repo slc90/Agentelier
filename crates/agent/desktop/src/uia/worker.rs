@@ -25,6 +25,7 @@ pub(super) mod list;
 mod search;
 pub(super) mod table;
 pub(super) mod text;
+pub(super) mod wait;
 pub(super) mod window;
 use search::control_type_name;
 

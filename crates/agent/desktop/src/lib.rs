@@ -12,7 +12,7 @@ pub use input::{
 };
 pub use uia::{
     Automation, EventOptions, FindQuery, ListAction, TableAction, TextAction, TreeOptions,
-    ValueAction, WindowAction,
+    ValueAction, WaitOptions, WindowAction,
 };
 pub use window::{Bounds, WindowDetails, WindowIdentity, Windows};
 
