@@ -28,6 +28,11 @@ impl Unread {
     }
 }
 
+enum ToolActivity {
+    Running(MessageId),
+    Returning(MessageId),
+}
+
 struct Active {
     assistant: String,
     messages: Vec<AssistantMessage>,
@@ -35,7 +40,7 @@ struct Active {
     turn: TurnId,
     response: Option<MessageId>,
     boundary: Option<MessageId>,
-    tools: Option<MessageId>,
+    tool_activity: Option<ToolActivity>,
     returning: bool,
 }
 
@@ -137,8 +142,14 @@ impl ChatActivity {
             return stage;
         }
         if let Some(active) = self.active.get(&session) {
-            if active.tools == Some(response) {
-                return Stage::UsingTools;
+            match active.tool_activity {
+                Some(ToolActivity::Running(target)) if target == response => {
+                    return Stage::UsingTools;
+                }
+                Some(ToolActivity::Returning(target)) if target == response => {
+                    return Stage::Thinking { returning: true };
+                }
+                _ => {}
             }
             if active.response == Some(response) {
                 return if text.is_empty() {
@@ -251,7 +262,7 @@ impl ChatActivity {
                         response: None,
                         boundary: None,
                         returning: false,
-                        tools: None,
+                        tool_activity: None,
                         assistant: String::new(),
                         messages: Vec::new(),
                     },
@@ -274,6 +285,7 @@ impl ChatActivity {
                 assert_eq!(active.turn, *turn);
                 assert!(active.response.replace(*response).is_none());
                 active.returning = active.boundary.take().is_some();
+                active.tool_activity = None;
                 active.assistant.clear();
                 active.messages.clear();
                 self.structure += 1;
@@ -286,7 +298,11 @@ impl ChatActivity {
                 let active = self.active.get_mut(session).unwrap_or_else(|| {
                     panic!("Tool phase changed without an active turn in {session}")
                 });
-                active.tools = using_tools.then_some(*response);
+                active.tool_activity = Some(if *using_tools {
+                    ToolActivity::Running(*response)
+                } else {
+                    ToolActivity::Returning(*response)
+                });
                 self.structure += 1;
             }
             ChatEvent::ResponseRecorded { session, response } => {
@@ -338,7 +354,7 @@ impl ChatActivity {
                 turn,
                 compaction,
             } => {
-                let active = self.active.get(session).unwrap_or_else(|| {
+                let active = self.active.get_mut(session).unwrap_or_else(|| {
                     panic!("Compaction started without an active turn in {session}")
                 });
                 assert_eq!(active.turn, *turn);
@@ -346,6 +362,7 @@ impl ChatActivity {
                     active.response.is_none(),
                     "Compaction overlapped an open reply in {session}"
                 );
+                active.tool_activity = None;
                 let after_reply = active.boundary;
                 self.compactions.push(CompactionActivity {
                     target: CompactionTarget {
