@@ -157,6 +157,7 @@ pub(crate) struct ToolRuntime {
     memory: Arc<Memory>,
     servers: Arc<McpServers>,
     processes: Arc<process::Processes>,
+    computer: Arc<computer::SessionEnvironments>,
     jobs: Mutex<JoinSet<()>>,
     completed: Arc<Notify>,
     permits: Mutex<HashMap<SessionId, Weak<RwLock<()>>>>,
@@ -174,13 +175,14 @@ impl ToolRuntime {
     ) -> Self {
         let completed = Arc::new(Notify::new());
         let processes = Arc::new(process::Processes::new(Arc::clone(&completed)));
+        let computer = Arc::new(computer::SessionEnvironments::default());
         let active = Arc::new(ActiveTools::default());
         let mut definitions = vec![
             process::exec_definition(&processes),
             process::stdin_definition(&processes),
             patch::definition(),
             view_image::definition(),
-            computer::definition(),
+            computer::definition(&computer),
             clock::current_definition(),
             clock::sleep_definition(),
             control::list_definition(&processes),
@@ -198,6 +200,7 @@ impl ToolRuntime {
             memory: Arc::clone(memory),
             servers: Arc::clone(servers),
             processes,
+            computer,
             jobs: Mutex::default(),
             completed,
             permits: Mutex::default(),
@@ -230,6 +233,7 @@ impl ToolRuntime {
     pub(crate) fn forget_session(&self, id: SessionId) {
         self.stopping().remove(&id);
         self.processes.forget_session(id);
+        self.computer.forget(id);
         self.collaboration.forget(id);
     }
 

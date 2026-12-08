@@ -1,9 +1,10 @@
 use super::{ToolDefinition, ToolResult};
-use agentelier_agent_session_store::{TaskExecution, TaskResources};
-use rhai::{Dynamic, Engine, Scope};
+use agentelier_agent_session_store::{SessionId, TaskExecution, TaskResources};
+use rhai::{AST, Dynamic, Engine, Scope};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
+    collections::HashMap,
     sync::{Arc, Mutex, MutexGuard},
     time::{Duration, Instant},
 };
@@ -19,18 +20,40 @@ struct Arguments {
     script: String,
 }
 
-pub(super) fn definition() -> ToolDefinition {
+#[derive(Default)]
+pub(super) struct SessionEnvironments(Mutex<HashMap<SessionId, Arc<Mutex<Interpreter>>>>);
+
+impl SessionEnvironments {
+    fn entries(&self) -> MutexGuard<'_, HashMap<SessionId, Arc<Mutex<Interpreter>>>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|_| panic!("Computer Use session registry was poisoned"))
+    }
+
+    fn environment(&self, id: SessionId) -> Arc<Mutex<Interpreter>> {
+        Arc::clone(self.entries().entry(id).or_default())
+    }
+
+    pub(super) fn forget(&self, id: SessionId) {
+        let environment = self.entries().remove(&id);
+        drop(environment);
+    }
+}
+
+pub(super) fn definition(environments: &Arc<SessionEnvironments>) -> ToolDefinition {
+    let environments = Arc::clone(environments);
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": "computer_execute", "strict": true,
-            "description": "Run a Rhai script and receive its print lines followed by its non-unit return value. Use print(value) for intermediate output. An execution error includes its reason. The script has 30 seconds and the text result is limited to 16 KiB.",
+            "description": "Run a Rhai script and receive its print lines followed by its non-unit return value. Use print(value) for intermediate output. Variables and successfully defined functions are available to later calls in the same running chat. An execution error includes its reason. The script has 30 seconds and the text result is limited to 16 KiB.",
             "parameters": {
                 "type": "object", "required": ["script"], "additionalProperties": false,
                 "properties": {"script": {"type": "string"}}
             }
         }),
-        run: Arc::new(|invocation, cancel, _| {
+        run: Arc::new(move |invocation, cancel, _| {
             let deadline = Instant::now() + EXECUTION_LIMIT;
+            let environments = Arc::clone(&environments);
             Box::pin(async move {
                 let arguments: Arguments = match serde_json::from_str(&invocation.arguments) {
                     Ok(arguments) => arguments,
@@ -41,9 +64,16 @@ pub(super) fn definition() -> ToolDefinition {
                         );
                     }
                 };
-                tokio::task::spawn_blocking(move || execute(&arguments.script, cancel, deadline))
-                    .await
-                    .unwrap_or_else(|error| panic!("Computer Use worker failed: {error}"))
+                let session = invocation.task.origin.session;
+                tokio::task::spawn_blocking(move || {
+                    environments
+                        .environment(session)
+                        .lock()
+                        .unwrap_or_else(|_| panic!("Computer Use interpreter was poisoned"))
+                        .execute(&arguments.script, cancel, deadline)
+                })
+                .await
+                .unwrap_or_else(|error| panic!("Computer Use worker failed: {error}"))
             })
         }),
     }
@@ -80,44 +110,77 @@ impl Execution {
     }
 }
 
-fn execute(script: &str, cancel: CancellationToken, deadline: Instant) -> ToolResult {
-    let run = Arc::new(Execution {
-        cancel,
-        deadline,
-        output: Mutex::default(),
-    });
-    let mut engine = Engine::new();
-    engine.set_default_tag(Dynamic::from(Arc::clone(&run)));
-    let printing = Arc::clone(&run);
-    engine.on_print(move |text| printing.print(text));
-    engine.on_debug(|_, _, _| {});
-    let stopping = Arc::clone(&run);
-    engine.on_progress(move |_| stopping.interruption().map(|_| Dynamic::UNIT));
-    let mut scope = Scope::new();
-    let evaluated = engine
-        .compile(script)
-        .map_err(|error| format!("Rhai syntax error: {error}"))
-        .and_then(|ast| {
-            if let Some((_, reason)) = run.interruption() {
-                return Err(reason.to_owned());
-            }
-            engine
-                .eval_ast_with_scope::<Dynamic>(&mut scope, &ast)
-                .map_err(|error| format!("Rhai execution error: {error}"))
-        });
-    engine.set_default_tag(Dynamic::UNIT);
-    let mut output = std::mem::take(&mut *run.output());
-    if let Some((status, reason)) = run.interruption() {
-        return output.finish(status, Some(reason));
-    }
-    match evaluated {
-        Ok(value) => {
-            if !value.is_unit() {
-                output.line(&value.to_string());
-            }
-            output.finish(TaskExecution::Succeeded, None)
+struct Interpreter {
+    engine: Engine,
+    scope: Scope<'static>,
+    functions: AST,
+}
+
+impl Default for Interpreter {
+    fn default() -> Self {
+        let mut engine = Engine::new();
+        engine.on_debug(|_, _, _| {});
+        Self {
+            engine,
+            scope: Scope::new(),
+            functions: AST::empty(),
         }
-        Err(error) => output.finish(TaskExecution::Failed, Some(&error)),
+    }
+}
+
+impl Interpreter {
+    fn execute(
+        &mut self,
+        script: &str,
+        cancel: CancellationToken,
+        deadline: Instant,
+    ) -> ToolResult {
+        let run = Arc::new(Execution {
+            cancel,
+            deadline,
+            output: Mutex::default(),
+        });
+        self.engine.set_default_tag(Dynamic::from(Arc::clone(&run)));
+        let printing = Arc::clone(&run);
+        self.engine.on_print(move |text| printing.print(text));
+        let stopping = Arc::clone(&run);
+        self.engine
+            .on_progress(move |_| stopping.interruption().map(|_| Dynamic::UNIT));
+        let evaluated = self.evaluate(script, &run);
+        self.engine
+            .set_default_tag(Dynamic::UNIT)
+            .on_print(|_| {})
+            .on_progress(|_| None);
+        let mut output = std::mem::take(&mut *run.output());
+        if let Some((status, reason)) = run.interruption() {
+            return output.finish(status, Some(reason));
+        }
+        match evaluated {
+            Ok((value, ast)) => {
+                self.functions = ast.clone_functions_only();
+                if !value.is_unit() {
+                    output.line(&value.to_string());
+                }
+                output.finish(TaskExecution::Succeeded, None)
+            }
+            Err(error) => output.finish(TaskExecution::Failed, Some(&error)),
+        }
+    }
+
+    fn evaluate(&mut self, script: &str, run: &Execution) -> Result<(Dynamic, AST), String> {
+        let script = self
+            .engine
+            .compile_with_scope(&self.scope, script)
+            .map_err(|error| format!("Rhai syntax error: {error}"))?;
+        if let Some((_, reason)) = run.interruption() {
+            return Err(reason.to_owned());
+        }
+        let ast = self.functions.merge(&script);
+        let value = self
+            .engine
+            .eval_ast_with_scope::<Dynamic>(&mut self.scope, &ast)
+            .map_err(|error| format!("Rhai execution error: {error}"))?;
+        Ok((value, ast))
     }
 }
 
