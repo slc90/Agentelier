@@ -320,6 +320,14 @@ pub struct SessionManager {
 }
 
 impl SessionManager {
+    pub fn while_idle<R>(&self, operation: impl FnOnce() -> R) -> Option<R> {
+        let sessions = self.sessions();
+        if sessions.is_empty() {
+            Some(operation())
+        } else {
+            None
+        }
+    }
     fn sessions(&self) -> MutexGuard<'_, HashMap<SessionId, SessionRuntime>> {
         self.sessions
             .lock()

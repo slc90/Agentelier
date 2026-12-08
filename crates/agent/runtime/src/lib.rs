@@ -13,6 +13,7 @@ pub use mcp::{
     is_mcp_name_character, is_mcp_reference_start,
 };
 pub use memory::jobs::MemoryJobState;
+pub use memory::schedule::MemoryScheduleStatus;
 pub use memory::{MemoryEdit, MemoryScanRange, MemoryWiki};
 pub use skills::references::SkillReferenceError;
 pub use skills::{

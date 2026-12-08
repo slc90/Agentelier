@@ -30,6 +30,10 @@ pub enum MemoryJobState {
         finished_at: u64,
         reason: String,
     },
+    Cancelled {
+        started_at: u64,
+        finished_at: u64,
+    },
 }
 
 #[derive(Default)]
@@ -104,6 +108,18 @@ impl MemoryJobs {
 
     pub(crate) fn state(&self) -> MemoryJobState {
         self.lock().clone()
+    }
+
+    pub(crate) fn running(&self) -> bool {
+        self.lock().running()
+    }
+
+    pub(crate) fn cancel(&self, started_at: u64) {
+        *self.lock() = MemoryJobState::Cancelled {
+            started_at,
+            finished_at: now(),
+        };
+        tracing::debug!(started_at, "应用关闭，已取消长期记忆后台任务");
     }
 }
 

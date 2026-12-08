@@ -1,7 +1,7 @@
 use crate::{AgentHost, AppShutdownRequested};
 use agentelier_bridge_connection::{
-    McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryWiki, SkillCatalog,
-    SkillLookupError,
+    McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryWiki,
+    SkillCatalog, SkillLookupError,
 };
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method};
 use bevy::prelude::*;
@@ -78,6 +78,12 @@ pub(crate) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "memory_schedule",
+        "Read the age of pending memory material, next eligible time and previous batch start.",
+        memory_schedule,
+    );
+    register_method(
+        app,
         "agent_state",
         "Read the background Agent's lifecycle state.",
         agent_state,
@@ -88,6 +94,17 @@ pub(crate) fn install(app: &mut App) {
         "Request normal application shutdown, including background cleanup.",
         close_app,
     );
+}
+
+fn memory_schedule(
+    In(params): Request,
+    host: Res<AgentHost>,
+) -> Result<MemoryScheduleStatus, BrpError> {
+    params?;
+    Ok(host
+        .running_connection()
+        .map_err(BrpError::internal)?
+        .memory_schedule_status())
 }
 
 fn memory_consolidate(In(params): Request, host: Res<AgentHost>) -> Result<Option<u64>, BrpError> {

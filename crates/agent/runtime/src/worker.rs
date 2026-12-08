@@ -1,9 +1,14 @@
 use crate::{
-    McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryWiki, SelectedSkill,
-    SkillCatalog, SkillReferenceError,
+    McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryWiki,
+    SelectedSkill, SkillCatalog, SkillReferenceError,
     mcp::McpServers,
     memory::Memory,
-    memory::{consolidation, jobs::MemoryJobs, observation},
+    memory::{
+        consolidation,
+        jobs::MemoryJobs,
+        observation,
+        schedule::{self, MemorySchedule},
+    },
     skills::{library::SkillLibrary, references},
     tools::ToolRuntime,
 };
@@ -131,6 +136,7 @@ struct Shared {
     skills: Arc<SkillLibrary>,
     memory: Arc<Memory>,
     memory_jobs: MemoryJobs,
+    memory_schedule: MemorySchedule,
     mcp: Arc<McpServers>,
     tools: Arc<ToolRuntime>,
     shutdown: CancellationToken,
@@ -140,6 +146,7 @@ impl Shared {
     fn new(gpt_space: &Path, store: Arc<SessionStore>, deliver: Deliver) -> io::Result<Self> {
         let account = AccountHandle::default();
         let memory = Arc::new(Memory::open(gpt_space, &store)?);
+        let memory_schedule = MemorySchedule::open(gpt_space)?;
         let skills = Arc::new(SkillLibrary::new(gpt_space));
         let mcp = Arc::new(McpServers::new(gpt_space, move || {
             deliver(WorkerEvent::McpCatalogChanged)
@@ -155,6 +162,7 @@ impl Shared {
             skills,
             memory,
             memory_jobs: MemoryJobs::default(),
+            memory_schedule,
             shutdown: CancellationToken::new(),
         })
     }
@@ -252,6 +260,10 @@ impl Worker {
 
     pub fn memory_job_state(&self) -> MemoryJobState {
         self.shared.memory_jobs.state()
+    }
+
+    pub fn memory_schedule_status(&self) -> MemoryScheduleStatus {
+        self.shared.memory_schedule.status()
     }
 
     pub fn extract_memory(&self) -> Result<Option<u64>, SubmitError> {
@@ -472,6 +484,8 @@ async fn run_worker(
     deliver: Deliver,
 ) -> Result<(), String> {
     let mut tasks = JoinSet::new();
+    let mut memory_ticks = tokio::time::interval(schedule::CHECK_INTERVAL);
+    memory_ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {
             biased;
@@ -484,6 +498,7 @@ async fn run_worker(
                 let Some(command) = command else { break };
                 dispatch(command, &shared, &deliver, &mut tasks);
             }
+            _ = memory_ticks.tick() => schedule_memory(&shared, &mut tasks).await,
         }
     }
     receiver.close();
@@ -494,6 +509,10 @@ async fn run_worker(
                 drop(reply.send(Err(WorkerAccessError::Closed)))
             }
             WorkerCommand::SubmitChat(target) => shared.sessions.discard_unstarted(target.id()),
+            WorkerCommand::ExtractMemory { started_at }
+            | WorkerCommand::ConsolidateMemory { started_at } => {
+                shared.memory_jobs.cancel(started_at);
+            }
             _ => {}
         }
     }
@@ -530,7 +549,10 @@ fn dispatch(
                 let store = Arc::clone(&shared.store);
                 let result = tokio::select! {
                     biased;
-                    () = shared.shutdown.cancelled() => Err("应用关闭，协作观察提取已取消".to_owned()),
+                    () = shared.shutdown.cancelled() => {
+                        shared.memory_jobs.cancel(started_at);
+                        return;
+                    }
                     result = async {
                         let ranges = scan_for_memory(memory, store).await?;
                         observation::extract(&shared.client, &ranges).await
@@ -706,10 +728,20 @@ fn start_memory_batch(
     started_at: u64,
     ranges: Option<Vec<agentelier_agent_session_store::SavedTurnRange>>,
 ) {
+    if let Err(error) = shared.memory_schedule.record_start(started_at) {
+        tracing::error!(%error, "无法保存长期记忆批次的启动时间");
+        shared
+            .memory_jobs
+            .finish_consolidation(started_at, Err(error.to_string()));
+        return;
+    }
     tasks.spawn_local(async move {
         let result = tokio::select! {
             biased;
-            () = shared.shutdown.cancelled() => Err("应用关闭，长期记忆整理已取消".to_owned()),
+            () = shared.shutdown.cancelled() => {
+                shared.memory_jobs.cancel(started_at);
+                return;
+            }
             result = async {
                 let ranges = match ranges {
                     Some(ranges) => ranges,
@@ -723,4 +755,37 @@ fn start_memory_batch(
         }
         shared.memory_jobs.finish_consolidation(started_at, result);
     });
+}
+
+async fn schedule_memory(shared: &Arc<Shared>, tasks: &mut JoinSet<()>) {
+    if shared.memory_jobs.running() {
+        return;
+    }
+    let ranges = match scan_for_memory(Arc::clone(&shared.memory), Arc::clone(&shared.store)).await
+    {
+        Ok(ranges) => ranges,
+        Err(error) => {
+            shared.memory_schedule.scan_failed(error);
+            return;
+        }
+    };
+    if !shared
+        .memory_schedule
+        .observe(&ranges, agentelier_agent_records::now())
+        || shared.shutdown.is_cancelled()
+        || !matches!(shared.account.account_state(), AccountState::SignedIn(_))
+    {
+        return;
+    }
+    if shared
+        .sessions
+        .while_idle(|| {
+            if let Some(started_at) = shared.memory_jobs.begin_consolidation() {
+                start_memory_batch(tasks, Arc::clone(shared), started_at, Some(ranges));
+            }
+        })
+        .is_none()
+    {
+        shared.memory_schedule.waiting_for_chat();
+    }
 }

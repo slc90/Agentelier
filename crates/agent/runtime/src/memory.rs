@@ -5,6 +5,7 @@ mod markdown;
 pub(crate) mod observation;
 mod recall;
 mod scan;
+pub(crate) mod schedule;
 
 use agentelier_agent_records::now;
 use agentelier_agent_session_store::SessionStore;

@@ -1,8 +1,8 @@
 use crate::{
     ChatEvent, ConnectionEvent, ContextStatus, DeliveryError, McpCatalog, MemoryEdit,
-    MemoryJobState, MemoryScanRange, MemoryWiki, MessageId, SelectedSkill, SessionId, SessionStore,
-    SessionTarget, SkillCatalog, SkillReferenceError, SubmitChatError, SubmitError, UserMessage,
-    WakeFailed,
+    MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryWiki, MessageId, SelectedSkill,
+    SessionId, SessionStore, SessionTarget, SkillCatalog, SkillReferenceError, SubmitChatError,
+    SubmitError, UserMessage, WakeFailed,
 };
 use agentelier_agent_runtime::worker::{Worker, WorkerCommand};
 use agentelier_bridge_delivery::ResultQueue;
@@ -77,6 +77,10 @@ impl Connection {
 
     pub fn memory_job_state(&self) -> MemoryJobState {
         self.worker().memory_job_state()
+    }
+
+    pub fn memory_schedule_status(&self) -> MemoryScheduleStatus {
+        self.worker().memory_schedule_status()
     }
 
     pub fn extract_memory(&self) -> Result<Option<u64>, SubmitError> {
