@@ -464,6 +464,7 @@ impl ToolRuntime {
         };
         let origin = invocation.task.origin.clone();
         let admission = self.admission(origin.session, name);
+        let computer = (name == computer::NAME).then(|| Arc::clone(&self.computer));
         let tracking = {
             let stopping = self.stopping();
             if self.closing.is_cancelled() || stopping.contains(&origin.session) {
@@ -496,10 +497,15 @@ impl ToolRuntime {
                     Err(rejection) => rejection,
                 };
                 tracing::debug!(session = %origin.session, task_id = %origin.task, ?output.execution, "工具任务已结束");
-                destination.finish(ToolCompletion {
+                let computer = computer.filter(|_| !output.attachments.is_empty());
+                let saved = destination.finish(ToolCompletion {
                     origin: origin.clone(), execution: output.execution, resources: output.resources,
                     text: output.text, attachments: output.attachments,
-                }).map_err(|error| format!("工具结果交付失败：{error}"))
+                });
+                if let Some(computer) = computer {
+                    computer.finish_capture(&origin, saved.is_ok());
+                }
+                saved.map_err(|error| format!("工具结果交付失败：{error}"))
             }.await;
             if let Err(error) = &result {
                 tracing::error!(session = %origin.session, task_id = %origin.task, %error, "会话工具任务提交失败");

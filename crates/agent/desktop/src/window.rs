@@ -88,6 +88,12 @@ impl WindowIdentity {
         }
         Ok(hwnd)
     }
+
+    fn bounds(self) -> DesktopResult<Bounds> {
+        let bounds = window_bounds(self.visible()?).ok_or_else(unavailable)?;
+        self.current()?;
+        Ok(bounds)
+    }
 }
 
 #[derive(Default)]
@@ -146,11 +152,14 @@ impl Windows {
 
     pub fn capture_window(&self, id: Uuid) -> DesktopResult<ScreenCapture> {
         let identity = self.resolve(id)?;
-        let bounds = window_bounds(identity.visible()?).ok_or_else(unavailable)?;
-        identity.current()?;
+        let bounds = identity.bounds()?;
         let capture = capture_screen(CaptureSource::Window { id, bounds })?;
         identity.visible()?;
         Ok(capture)
+    }
+
+    pub fn bounds(&self, id: Uuid) -> DesktopResult<Bounds> {
+        self.resolve(id)?.bounds()
     }
 
     fn resolve(&self, id: Uuid) -> DesktopResult<WindowIdentity> {

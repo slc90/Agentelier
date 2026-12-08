@@ -36,6 +36,10 @@ pub fn capture_desktop() -> DesktopResult<ScreenCapture> {
     capture_screen(CaptureSource::Desktop)
 }
 
+pub fn display_bounds() -> DesktopResult<Vec<Bounds>> {
+    physical_pixels(monitor_bounds)
+}
+
 pub(crate) fn capture_screen(source: CaptureSource) -> DesktopResult<ScreenCapture> {
     physical_pixels(|| {
         let monitors = monitor_bounds()?;

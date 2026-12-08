@@ -1,4 +1,7 @@
-use super::{Execution, capture::Frame};
+use super::{
+    Execution, SessionDesktop,
+    capture::{Frame, Geometry},
+};
 use agentelier_agent_desktop::{Bounds, DesktopError, DesktopResult, ScreenCapture};
 use rhai::{
     Array, Dynamic, Engine, EvalAltResult, ImmutableString, Map, NativeCallContext, Position,
@@ -13,7 +16,9 @@ pub(super) fn register(engine: &mut Engine) {
         .register_fn("windows", windows)
         .register_fn("activate", activate)
         .register_fn("capture_desktop", capture_desktop)
-        .register_fn("capture_window", capture_window);
+        .register_fn("capture_window", capture_window)
+        .register_fn("screen_at", screen_at)
+        .register_fn("window_at", window_at);
 }
 
 fn with_run<T>(
@@ -66,11 +71,7 @@ pub(super) fn bounds(value: Bounds) -> Dynamic {
 
 fn windows(ctx: NativeCallContext<'_>) -> ScriptResult<Array> {
     with_run(ctx, |run| {
-        let rows = run
-            .windows
-            .lock()
-            .unwrap_or_else(|_| panic!("Window registry lock was poisoned"))
-            .list()?;
+        let rows = run.desktop().windows.list()?;
         Ok(rows
             .into_iter()
             .map(|window| {
@@ -88,9 +89,8 @@ fn windows(ctx: NativeCallContext<'_>) -> ScriptResult<Array> {
 
 fn activate(ctx: NativeCallContext<'_>, id: ImmutableString) -> ScriptResult<bool> {
     with_run(ctx, |run| {
-        run.windows
-            .lock()
-            .unwrap_or_else(|_| panic!("Window registry lock was poisoned"))
+        run.desktop()
+            .windows
             .activate(window_id(&id)?, || run.interruption().is_some())
     })
 }
@@ -103,13 +103,43 @@ fn capture_desktop(ctx: NativeCallContext<'_>) -> ScriptResult<Map> {
 
 fn capture_window(ctx: NativeCallContext<'_>, id: ImmutableString) -> ScriptResult<Map> {
     with_run(ctx, |run| {
-        let capture = run
-            .windows
-            .lock()
-            .unwrap_or_else(|_| panic!("Window registry lock was poisoned"))
-            .capture_window(window_id(&id)?)?;
+        let capture = run.desktop().windows.capture_window(window_id(&id)?)?;
         scan(run, capture)
     })
+}
+
+fn screen_at(ctx: NativeCallContext<'_>, x: i64, y: i64) -> ScriptResult<Map> {
+    with_run(ctx, |run| {
+        let desktop = run.desktop();
+        last_capture(&desktop)?
+            .screen_at(&desktop.windows, x, y)
+            .map(point)
+    })
+}
+
+fn window_at(ctx: NativeCallContext<'_>, id: ImmutableString, x: i64, y: i64) -> ScriptResult<Map> {
+    with_run(ctx, |run| {
+        let desktop = run.desktop();
+        last_capture(&desktop)?
+            .window_at(&desktop.windows, window_id(&id)?, x, y)
+            .map(point)
+    })
+}
+
+fn last_capture(desktop: &SessionDesktop) -> DesktopResult<&Geometry> {
+    desktop.last_capture.as_ref().ok_or_else(|| {
+        DesktopError::new(
+            "screenshot_unavailable",
+            "Take a screenshot before using image coordinates.",
+        )
+    })
+}
+
+fn point((x, y): (i64, i64)) -> Map {
+    Map::from_iter([
+        ("x".into(), Dynamic::from(x)),
+        ("y".into(), Dynamic::from(y)),
+    ])
 }
 
 fn scan(run: &Execution, capture: ScreenCapture) -> DesktopResult<Map> {

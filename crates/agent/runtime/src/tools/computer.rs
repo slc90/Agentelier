@@ -1,6 +1,8 @@
 use super::{ToolDefinition, ToolResult};
 use agentelier_agent_desktop::Windows;
-use agentelier_agent_session_store::{SessionId, TaskExecution, TaskResources, ToolAttachment};
+use agentelier_agent_session_store::{
+    SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment,
+};
 use rhai::{AST, Dynamic, Engine, Scope};
 use serde::Deserialize;
 use serde_json::json;
@@ -88,6 +90,39 @@ impl SessionEnvironments {
         let environment = self.entries().remove(&id);
         drop(environment);
     }
+
+    pub(super) fn finish_capture(&self, origin: &TaskOrigin, saved: bool) {
+        let environment = self
+            .entries()
+            .get(&origin.session)
+            .cloned()
+            .unwrap_or_else(|| panic!("Computer Use session disappeared before saving its image"));
+        let interpreter = environment
+            .lock()
+            .unwrap_or_else(|_| panic!("Computer Use interpreter was poisoned"));
+        let mut desktop = interpreter
+            .desktop
+            .lock()
+            .unwrap_or_else(|_| panic!("Computer Use desktop state was poisoned"));
+        let (task, geometry) = desktop
+            .pending_capture
+            .take()
+            .unwrap_or_else(|| panic!("Computer Use screenshot has no matching geometry"));
+        assert_eq!(
+            task, origin.task,
+            "Computer Use screenshot belongs to another task"
+        );
+        if saved {
+            desktop.last_capture = Some(geometry);
+        }
+    }
+}
+
+#[derive(Default)]
+struct SessionDesktop {
+    windows: Windows,
+    last_capture: Option<capture::Geometry>,
+    pending_capture: Option<(TaskId, capture::Geometry)>,
 }
 
 pub(super) fn definition(
@@ -106,6 +141,8 @@ pub(super) fn definition(
                 "activate(id) requests foreground for an available, visible and unminimized window and returns whether it is actually foreground. ",
                 "capture_desktop() captures the virtual desktop in native physical pixels and returns width, height, area, monitors and the native action number. ",
                 "capture_window(id) captures the visible screen region of a window, including occlusion, without activating it. It also returns window_id and complete window_bounds. ",
+                "screen_at(x, y) converts zero-based pixel indices in the last delivered screenshot to physical screen coordinates. ",
+                "window_at(id, x, y) converts the same pixel into the specified window's full bounds. A stale screenshot requires a new capture. ",
                 "Only the last successful capture of this call is attached, including on script error or timeout, if this model accepts images. ",
                 "Catch desktop errors with try/catch to read code and message. The script has 30 seconds from desktop acquisition and 16 KiB of text output. ",
                 "If the desktop is busy the script does not run and a new call is needed."
@@ -129,13 +166,19 @@ pub(super) fn definition(
                         );
                     }
                 };
-                let session = invocation.task.origin.session;
+                let origin = invocation.task.origin;
                 tokio::task::spawn_blocking(move || {
                     environments
-                        .environment(session)
+                        .environment(origin.session)
                         .lock()
                         .unwrap_or_else(|_| panic!("Computer Use interpreter was poisoned"))
-                        .execute(&arguments.script, cancel, deadline, image_input)
+                        .execute(
+                            &arguments.script,
+                            cancel,
+                            deadline,
+                            image_input,
+                            origin.task,
+                        )
                 })
                 .await
                 .unwrap_or_else(|error| panic!("Computer Use worker failed: {error}"))
@@ -148,7 +191,8 @@ struct Execution {
     cancel: CancellationToken,
     deadline: Instant,
     output: Mutex<ExecutionOutput>,
-    windows: Arc<Mutex<Windows>>,
+    desktop: Arc<Mutex<SessionDesktop>>,
+    task: TaskId,
     native_steps: AtomicUsize,
     frame: Mutex<Option<capture::Frame>>,
 }
@@ -183,6 +227,12 @@ impl Execution {
             .unwrap_or_else(|_| panic!("Computer Use screenshot lock was poisoned"))
     }
 
+    fn desktop(&self) -> MutexGuard<'_, SessionDesktop> {
+        self.desktop
+            .lock()
+            .unwrap_or_else(|_| panic!("Computer Use desktop state was poisoned"))
+    }
+
     fn finish(
         &self,
         execution: TaskExecution,
@@ -200,6 +250,14 @@ impl Execution {
         }
         let mut result = output.finish(execution, Some(&summary));
         if image_input {
+            let previous = self
+                .desktop()
+                .pending_capture
+                .replace((self.task, frame.geometry));
+            assert!(
+                previous.is_none(),
+                "Computer Use has an unfinished screenshot delivery"
+            );
             result.attachments.push(ToolAttachment {
                 mime: "image/png".to_owned(),
                 bytes: frame.png,
@@ -213,7 +271,7 @@ struct Interpreter {
     engine: Engine,
     scope: Scope<'static>,
     functions: AST,
-    windows: Arc<Mutex<Windows>>,
+    desktop: Arc<Mutex<SessionDesktop>>,
 }
 
 impl Default for Interpreter {
@@ -225,7 +283,7 @@ impl Default for Interpreter {
             engine,
             scope: Scope::new(),
             functions: AST::empty(),
-            windows: Arc::default(),
+            desktop: Arc::default(),
         }
     }
 }
@@ -237,12 +295,14 @@ impl Interpreter {
         cancel: CancellationToken,
         deadline: Instant,
         image_input: bool,
+        task: TaskId,
     ) -> ToolResult {
         let run = Arc::new(Execution {
             cancel,
             deadline,
             output: Mutex::default(),
-            windows: Arc::clone(&self.windows),
+            desktop: Arc::clone(&self.desktop),
+            task,
             native_steps: AtomicUsize::new(0),
             frame: Mutex::default(),
         });
