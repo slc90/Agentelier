@@ -165,6 +165,7 @@ pub(super) fn definition(
                 "Use key names such as Ctrl, Shift, Alt, Left, Enter, A, 0 and F1. Use type_text for Unicode. Combinations press in order and release in reverse. ",
                 "uia_desktop_root() and uia_window_root(id) return data.ref. uia_tree(ref) reads the control view. ",
                 "uia_tree(ref, #{view: \"raw\" | \"control\" | \"content\", depth: 2, limit: 24, cursor: previous_next}) returns data.nodes and data.next. UIA results have ok, data or error. ",
+                "uia_find(scope_ref, #{name, automation_id, control_type, class_name, view}) combines given properties as exact filters and returns the unique node with data.ref. control_type accepts a canonical name such as Edit, a localized name, or a numeric type ID. uia_properties(ref) reads current properties and supported patterns. ",
                 "Only the last successful capture of this call is attached, including on script error or timeout, if this model accepts images. ",
                 "Catch desktop errors with try/catch to read code and message. The script has 30 seconds from desktop acquisition and 16 KiB of text output. ",
                 "If the desktop is busy the script does not run and a new call is needed."

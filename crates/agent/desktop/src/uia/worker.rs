@@ -1,4 +1,4 @@
-use super::{ElementRef, Node, TreeOptions, TreePage, View, unavailable};
+use super::{ElementRef, FindQuery, Node, TreeOptions, TreePage, View, unavailable};
 use crate::{Bounds, DesktopError, DesktopResult, WindowIdentity};
 use std::{collections::HashMap, ptr};
 use uuid::Uuid;
@@ -10,15 +10,18 @@ use windows::{
         },
         UI::Accessibility::{
             CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationTreeWalker,
-            UIA_ExpandCollapsePatternId, UIA_GridPatternId, UIA_InvokePatternId,
-            UIA_ItemContainerPatternId, UIA_ScrollItemPatternId, UIA_ScrollPatternId,
-            UIA_SelectionItemPatternId, UIA_SelectionPatternId, UIA_TablePatternId,
-            UIA_TextPatternId, UIA_TransformPatternId, UIA_ValuePatternId,
+            UIA_E_ELEMENTNOTAVAILABLE, UIA_ExpandCollapsePatternId, UIA_GridPatternId,
+            UIA_InvokePatternId, UIA_ItemContainerPatternId, UIA_ScrollItemPatternId,
+            UIA_ScrollPatternId, UIA_SelectionItemPatternId, UIA_SelectionPatternId,
+            UIA_TablePatternId, UIA_TextPatternId, UIA_TransformPatternId, UIA_ValuePatternId,
             UIA_VirtualizedItemPatternId, UIA_WindowPatternId,
         },
     },
     core::{Error, Interface},
 };
+
+mod search;
+use search::control_type_name;
 
 const DEFAULT_DEPTH: u32 = 2;
 const DEFAULT_PAGE_SIZE: usize = 24;
@@ -34,6 +37,13 @@ pub(super) struct Worker {
 struct Binding {
     element: IUIAutomationElement,
     window: Option<WindowIdentity>,
+    locator: Option<Locator>,
+}
+
+#[derive(Clone)]
+struct Locator {
+    scope: Uuid,
+    query: FindQuery,
 }
 
 struct Cursor {
@@ -102,7 +112,7 @@ impl Worker {
                 "The node limit must be positive.",
             ));
         }
-        let binding = self.resolve(root)?;
+        let binding = self.resolve(root, &interrupted)?;
         let mut cursor = if let Some(token) = options.cursor {
             let existing = self.cursors.get(&token).ok_or_else(invalid_cursor)?;
             if existing.root != root
@@ -130,12 +140,7 @@ impl Worker {
         };
         let mut nodes = Vec::new();
         while !cursor.stack.is_empty() && nodes.len() < limit {
-            if interrupted() {
-                return Err(DesktopError::new(
-                    "execution_interrupted",
-                    "The UI Automation traversal was interrupted.",
-                ));
-            }
+            check_interruption(&interrupted)?;
             let depth = cursor.stack.len() - 1;
             let parent = depth
                 .checked_sub(1)
@@ -158,21 +163,56 @@ impl Worker {
 
     fn register(&mut self, element: IUIAutomationElement, window: Option<WindowIdentity>) -> Uuid {
         let id = Uuid::new_v4();
-        self.elements.insert(id, Binding { element, window });
+        self.elements.insert(
+            id,
+            Binding {
+                element,
+                window,
+                locator: None,
+            },
+        );
         id
     }
 
-    fn resolve(&self, reference: Uuid) -> DesktopResult<Binding> {
-        let binding = self.elements.get(&reference).ok_or_else(|| {
-            DesktopError::new(
-                "uia_reference_unavailable",
-                "The UI Automation reference is unavailable in this session.",
-            )
-        })?;
+    #[allow(unsafe_code)]
+    fn resolve(
+        &mut self,
+        reference: Uuid,
+        interrupted: &impl Fn() -> bool,
+    ) -> DesktopResult<Binding> {
+        check_interruption(interrupted)?;
+        let mut binding = self
+            .elements
+            .get(&reference)
+            .cloned()
+            .ok_or_else(reference_unavailable)?;
         if let Some(window) = binding.window {
             window.current()?;
         }
-        Ok(binding.clone())
+        if let Err(error) = unsafe { binding.element.CurrentProcessId() } {
+            if error.code().0 as u32 != UIA_E_ELEMENTNOTAVAILABLE {
+                return Err(provider_error(error));
+            }
+            let locator = binding.locator.as_ref().ok_or_else(reference_unavailable)?;
+            let window = binding.window.ok_or_else(reference_unavailable)?;
+            let scope = self.resolve(locator.scope, interrupted)?;
+            let matched = self
+                .locate(&scope, &locator.query, Some(window), interrupted)?
+                .ok_or_else(reference_unavailable)?;
+            binding.element = matched.element;
+            self.elements.insert(reference, binding.clone());
+            tracing::debug!(%reference, "UI Automation 已在原范围内重新绑定失效引用");
+        }
+        Ok(binding)
+    }
+
+    pub(super) fn properties(
+        &mut self,
+        reference: Uuid,
+        interrupted: &impl Fn() -> bool,
+    ) -> DesktopResult<Node> {
+        let binding = self.resolve(reference, interrupted)?;
+        read_node(&binding.element, reference, None, 0)
     }
 
     #[allow(unsafe_code)]
@@ -192,7 +232,8 @@ impl Cursor {
     fn advance(&mut self) -> DesktopResult<()> {
         let depth = self.stack.len() - 1;
         if depth < self.depth as usize
-            && let Some(element) = neighbor(&self.walker, &self.stack[depth].element, true)?
+            && let Some(element) =
+                neighbor(&self.walker, &self.stack[depth].element, Direction::Child)?
         {
             self.stack.push(Visit {
                 element,
@@ -205,7 +246,7 @@ impl Cursor {
                 .stack
                 .pop()
                 .unwrap_or_else(|| panic!("Missing UI Automation traversal entry"));
-            if let Some(element) = neighbor(&self.walker, &entry.element, false)? {
+            if let Some(element) = neighbor(&self.walker, &entry.element, Direction::Sibling)? {
                 self.stack.push(Visit {
                     element,
                     reference: None,
@@ -218,18 +259,24 @@ impl Cursor {
     }
 }
 
+enum Direction {
+    Child,
+    Sibling,
+    Parent,
+}
+
 #[allow(unsafe_code)]
 fn neighbor(
     walker: &IUIAutomationTreeWalker,
     from: &IUIAutomationElement,
-    child: bool,
+    direction: Direction,
 ) -> DesktopResult<Option<IUIAutomationElement>> {
     let mut raw = ptr::null_mut();
     let methods = walker.vtable();
-    let find = if child {
-        methods.GetFirstChildElement
-    } else {
-        methods.GetNextSiblingElement
+    let find = match direction {
+        Direction::Child => methods.GetFirstChildElement,
+        Direction::Sibling => methods.GetNextSiblingElement,
+        Direction::Parent => methods.GetParentElement,
     };
     // A leaf or last sibling returns a successful HRESULT with a null result.
     unsafe { find(walker.as_raw(), from.as_raw(), &raw mut raw).ok() }.map_err(provider_error)?;
@@ -245,6 +292,7 @@ fn read_node(
 ) -> DesktopResult<Node> {
     let fields = || unsafe {
         let rect = element.CurrentBoundingRectangle()?;
+        let control_type_id = element.CurrentControlType()?.0;
         let patterns = [
             ("Invoke", UIA_InvokePatternId),
             ("Value", UIA_ValuePatternId),
@@ -272,7 +320,8 @@ fn read_node(
             automation_id: element.CurrentAutomationId()?.to_string(),
             class_name: element.CurrentClassName()?.to_string(),
             control_type: element.CurrentLocalizedControlType()?.to_string(),
-            control_type_id: element.CurrentControlType()?.0,
+            control_type_id,
+            control_type_name: control_type_name(control_type_id),
             process_id: element.CurrentProcessId()?,
             enabled: element.CurrentIsEnabled()?.as_bool(),
             offscreen: element.CurrentIsOffscreen()?.as_bool(),
@@ -297,5 +346,27 @@ fn invalid_cursor() -> DesktopError {
 }
 
 fn provider_error(error: Error) -> DesktopError {
-    DesktopError::new("uia_provider_error", error.to_string())
+    if error.code().0 as u32 == UIA_E_ELEMENTNOTAVAILABLE {
+        reference_unavailable()
+    } else {
+        DesktopError::new("uia_provider_error", error.to_string())
+    }
+}
+
+fn reference_unavailable() -> DesktopError {
+    DesktopError::new(
+        "uia_reference_unavailable",
+        "The UI Automation reference is unavailable in its original scope.",
+    )
+}
+
+fn check_interruption(interrupted: &impl Fn() -> bool) -> DesktopResult<()> {
+    if interrupted() {
+        Err(DesktopError::new(
+            "execution_interrupted",
+            "UI Automation was interrupted.",
+        ))
+    } else {
+        Ok(())
+    }
 }

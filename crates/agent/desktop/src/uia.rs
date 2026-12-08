@@ -34,6 +34,24 @@ pub struct TreeOptions {
     cursor: Option<Uuid>,
 }
 
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FindQuery {
+    name: Option<String>,
+    automation_id: Option<String>,
+    control_type: Option<ControlType>,
+    class_name: Option<String>,
+    #[serde(default)]
+    view: View,
+}
+
+#[derive(Clone, Deserialize)]
+#[serde(untagged)]
+enum ControlType {
+    Id(i32),
+    Name(String),
+}
+
 #[derive(Serialize)]
 pub struct ElementRef {
     #[serde(rename = "ref")]
@@ -51,6 +69,7 @@ pub struct Node {
     class_name: String,
     control_type: String,
     control_type_id: i32,
+    control_type_name: Option<&'static str>,
     process_id: i32,
     enabled: bool,
     offscreen: bool,
@@ -136,6 +155,23 @@ impl Automation {
         interrupted: impl Fn() -> bool + Send + 'static,
     ) -> DesktopResult<TreePage> {
         self.call(move |worker| worker.tree(root, options, interrupted))
+    }
+
+    pub fn find(
+        &self,
+        scope: Uuid,
+        query: FindQuery,
+        interrupted: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<Node> {
+        self.call(move |worker| worker.find(scope, query, &interrupted))
+    }
+
+    pub fn properties(
+        &self,
+        reference: Uuid,
+        interrupted: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<Node> {
+        self.call(move |worker| worker.properties(reference, &interrupted))
     }
 }
 

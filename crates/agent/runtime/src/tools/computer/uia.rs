@@ -4,7 +4,7 @@ use super::{
 };
 use agentelier_agent_desktop::{DesktopError, DesktopResult, TreeOptions};
 use rhai::{Dynamic, Engine, ImmutableString, Map, NativeCallContext};
-use serde::Serialize;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
 use std::time::Instant;
 use uuid::Uuid;
@@ -14,7 +14,9 @@ pub(super) fn register(engine: &mut Engine) {
         .register_fn("uia_desktop_root", desktop_root)
         .register_fn("uia_window_root", window_root)
         .register_fn("uia_tree", tree_default)
-        .register_fn("uia_tree", tree_options);
+        .register_fn("uia_tree", tree_options)
+        .register_fn("uia_find", find)
+        .register_fn("uia_properties", properties);
 }
 
 fn desktop_root(ctx: NativeCallContext<'_>) -> ScriptResult<Map> {
@@ -45,23 +47,42 @@ fn tree_options(
     options: Map,
 ) -> ScriptResult<Map> {
     with_run(ctx, |run| {
-        let parsed = rhai::serde::from_dynamic(&Dynamic::from_map(options))
-            .map_err(|error| DesktopError::new("invalid_uia_query", error.to_string()));
         Ok(live(
-            parsed.and_then(|options| tree(run, &reference, options)),
+            parse(options).and_then(|options| tree(run, &reference, options)),
         ))
     })
 }
 
 fn tree(run: &Execution, reference: &str, options: TreeOptions) -> DesktopResult<impl Serialize> {
     let reference = reference_id(reference)?;
+    run.automation(|automation, _| automation.tree(reference, options, interrupted(run)))
+}
+
+fn find(ctx: NativeCallContext<'_>, scope: ImmutableString, query: Map) -> ScriptResult<Map> {
+    with_run(ctx, |run| {
+        Ok(live(run.automation(|automation, _| {
+            automation.find(reference_id(&scope)?, parse(query)?, interrupted(run))
+        })))
+    })
+}
+
+fn properties(ctx: NativeCallContext<'_>, reference: ImmutableString) -> ScriptResult<Map> {
+    with_run(ctx, |run| {
+        Ok(live(run.automation(|automation, _| {
+            automation.properties(reference_id(&reference)?, interrupted(run))
+        })))
+    })
+}
+
+fn parse<T: DeserializeOwned>(options: Map) -> DesktopResult<T> {
+    rhai::serde::from_dynamic(&Dynamic::from_map(options))
+        .map_err(|error| DesktopError::new("invalid_uia_query", error.to_string()))
+}
+
+fn interrupted(run: &Execution) -> impl Fn() -> bool + Send + 'static {
     let cancel = run.cancel.clone();
     let deadline = run.deadline;
-    run.automation(|automation, _| {
-        automation.tree(reference, options, move || {
-            cancel.is_cancelled() || Instant::now() >= deadline
-        })
-    })
+    move || cancel.is_cancelled() || Instant::now() >= deadline
 }
 
 fn reference_id(reference: &str) -> DesktopResult<Uuid> {

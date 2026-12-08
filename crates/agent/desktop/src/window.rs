@@ -16,9 +16,9 @@ use windows::{
                 SetThreadDpiAwarenessContext,
             },
             WindowsAndMessaging::{
-                EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowTextLengthW,
-                GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-                SetForegroundWindow,
+                EnumWindows, GA_ROOT, GetAncestor, GetForegroundWindow, GetWindowRect,
+                GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+                IsWindowVisible, SetForegroundWindow,
             },
         },
     },
@@ -52,6 +52,11 @@ pub struct WindowIdentity {
 }
 
 impl WindowIdentity {
+    #[allow(unsafe_code)]
+    pub(crate) fn top_level(hwnd: HWND) -> Option<Self> {
+        Self::read(unsafe { GetAncestor(hwnd, GA_ROOT) })
+    }
+
     #[allow(unsafe_code)]
     fn read(hwnd: HWND) -> Option<Self> {
         let mut process = 0;
