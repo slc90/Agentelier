@@ -16,12 +16,14 @@ pub use uuid::Uuid as SessionId;
 
 mod attachments;
 mod checkpoint;
+mod collaboration;
 mod journal;
 mod removal;
 mod summary;
 mod tools;
 pub use attachments::AttachmentCopy;
 pub use checkpoint::{ContextEvent, ContextSource};
+pub use collaboration::{DelegatedTask, DelegationStatus};
 use journal::Entry;
 pub use summary::SessionSummary;
 pub use tools::{
@@ -58,6 +60,8 @@ pub struct Session {
     tool_tasks: Arc<std::collections::BTreeMap<TaskId, ToolTask>>,
     #[serde(skip)]
     tool_outputs: Arc<Vec<ToolOutput>>,
+    #[serde(skip)]
+    delegations: Arc<Vec<DelegatedTask>>,
 }
 
 impl Session {
@@ -96,6 +100,7 @@ impl Session {
             send_restriction: None,
             tool_tasks: Arc::default(),
             tool_outputs: Arc::default(),
+            delegations: Arc::default(),
         })
     }
 

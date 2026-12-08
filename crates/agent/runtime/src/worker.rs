@@ -118,12 +118,12 @@ struct LoginSignal {
 
 struct Shared {
     account: AccountHandle,
-    client: CodexClient,
+    client: Arc<CodexClient>,
     logins: Mutex<HashMap<u64, LoginSignal>>,
     sessions: SessionManager,
     skills: Arc<SkillLibrary>,
     mcp: Arc<McpServers>,
-    tools: ToolRuntime,
+    tools: Arc<ToolRuntime>,
     shutdown: CancellationToken,
 }
 
@@ -135,11 +135,11 @@ impl Shared {
             deliver(WorkerEvent::McpCatalogChanged)
         }));
         Self {
-            client: CodexClient::new(account.clone()),
+            client: Arc::new(CodexClient::new(account.clone())),
             account,
             logins: Mutex::default(),
             sessions: SessionManager::default(),
-            tools: ToolRuntime::new(&skills, &mcp),
+            tools: Arc::new(ToolRuntime::new(&skills, &mcp)),
             mcp,
             skills,
             shutdown: CancellationToken::new(),
@@ -475,14 +475,19 @@ fn dispatch(
             tasks.spawn_local(async move {
                 let before = shared.account.account_state();
                 let suggestions = shared.skill_suggestions();
-                shared
+                let tools = shared.tools.session_tools(
+                    target.id(),
+                    Arc::clone(&shared.client),
+                    &shared.shutdown,
+                );
+                let _ = shared
                     .sessions
                     .run(
                         &shared.client,
                         &store,
                         target,
                         &shared.shutdown,
-                        &shared.tools,
+                        &tools,
                         suggestions,
                         {
                             let deliver = Arc::clone(&deliver);

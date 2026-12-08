@@ -495,6 +495,39 @@ impl SessionManager {
         self.sessions().remove(&id);
     }
 
+    pub async fn run_delegated(
+        client: &CodexClient,
+        store: &Arc<SessionStore>,
+        target: SessionTarget,
+        stop: &CancellationToken,
+        tools: &impl ToolDispatcher,
+        user: QueuedUser,
+    ) -> Option<(Arc<Session>, ReplyStatus)> {
+        let manager = Self::default();
+        let id = target.id();
+        manager.sessions().insert(
+            id,
+            SessionRuntime {
+                operation_id: 0,
+                stop: stop.clone(),
+                queue: VecDeque::from([user]),
+                phase: ContextPhase::Preparing,
+                current_tokens: None,
+            },
+        );
+        manager
+            .run(
+                client,
+                store,
+                target,
+                stop,
+                tools,
+                Vec::new(),
+                Arc::new(|_| {}),
+            )
+            .await
+    }
+
     pub async fn run(
         &self,
         client: &CodexClient,
@@ -504,11 +537,11 @@ impl SessionManager {
         tools: &impl ToolDispatcher,
         suggestions: Vec<SkillSuggestion>,
         deliver: Arc<dyn Fn(ChatEvent) + Send + Sync>,
-    ) {
+    ) -> Option<(Arc<Session>, ReplyStatus)> {
         let id = target.id();
         if shutdown.is_cancelled() {
             self.discard_unstarted(id);
-            return;
+            return None;
         }
         let (operation_id, stop) = {
             let sessions = self.sessions();
@@ -711,6 +744,12 @@ impl SessionManager {
             let mut output = ReplyOutput::default();
             let selected = &session.selection;
             let developer_message = instructions.developer_message();
+            let guidance = tools.developer_guidance(selected);
+            let developer_message = if guidance.is_empty() {
+                developer_message
+            } else {
+                format!("{developer_message}\n\n{guidance}").into()
+            };
             let included_outputs = conversation.start_request(store, &context, response);
             let completion = tokio::select! {
                 biased;
@@ -848,6 +887,7 @@ impl SessionManager {
                     active: true,
                 });
             }
+            let request_tools = Arc::new(declarations);
             for call in calls {
                 let asynchronous = call.task.asynchronous;
                 let cancel = if asynchronous {
@@ -861,6 +901,7 @@ impl SessionManager {
                         conversation: Arc::clone(&conversation),
                         store: Arc::clone(store),
                         deliver: Arc::clone(&deliver),
+                        request_tools: Arc::clone(&request_tools),
                     },
                     cancel,
                 );
@@ -891,10 +932,11 @@ impl SessionManager {
         };
         deliver(ChatEvent::Finished {
             operation_id,
-            session: ending.session,
-            status: ending.status,
+            session: Arc::clone(&ending.session),
+            status: ending.status.clone(),
             discarded: ending.discarded,
         });
+        Some((ending.session, ending.status))
     }
 }
 

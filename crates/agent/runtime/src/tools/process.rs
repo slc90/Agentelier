@@ -186,6 +186,29 @@ impl Processes {
         stopped
     }
 
+    pub(super) async fn finish_session(&self, session: SessionId) -> Result<(), String> {
+        let processes: Vec<_> = self
+            .registry()
+            .entries
+            .values()
+            .filter(|entry| entry.process.origin.session == session)
+            .map(|entry| Arc::clone(&entry.process))
+            .collect();
+        let mut errors = Vec::new();
+        for process in processes {
+            process.terminate.cancel();
+            process.wait_for_exit().await;
+            if let Some(reason) = process.state().release_error.clone() {
+                errors.push(format!("进程任务 {}：{reason}", process.origin.task));
+            }
+        }
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("；"))
+        }
+    }
+
     pub(super) fn stop_task(&self, origin: &TaskOrigin) -> Option<(Arc<Process>, bool)> {
         let process = self
             .registry()

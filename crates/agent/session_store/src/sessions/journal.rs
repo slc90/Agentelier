@@ -1,7 +1,8 @@
 use super::{
-    ContextEvent, FILE_SHARE_READ, HistoryMessage, MessageId, Reply, ReplyStatus, RequestDelivery,
-    ResultPersistence, Session, SessionId, SessionName, SessionStore, TaskExecution, TaskId,
-    TaskOrigin, TaskResources, ToolResult, ToolTask, Turn, TurnId, UserMessage, removal,
+    ContextEvent, DelegatedTask, DelegationStatus, FILE_SHARE_READ, HistoryMessage, MessageId,
+    Reply, ReplyStatus, RequestDelivery, ResultPersistence, Session, SessionId, SessionName,
+    SessionStore, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolResult, ToolTask, Turn,
+    TurnId, UserMessage, removal,
 };
 use agentelier_agent_projects::ProjectInstructions;
 use serde::{Deserialize, Serialize};
@@ -76,6 +77,13 @@ pub(super) enum Entry {
         turn: TurnId,
         status: ReplyStatus,
     },
+    DelegationRegistered {
+        task: DelegatedTask,
+    },
+    DelegationFinished {
+        task: TaskId,
+        status: DelegationStatus,
+    },
     Name {
         name: SessionName,
     },
@@ -138,6 +146,32 @@ impl Entry {
                 Ok(true)
             }
             Self::ToolTaskRegistered { task } => session.check_tool_registration(task),
+            Self::DelegationRegistered { task } => {
+                if task.status != DelegationStatus::Running
+                    || !session.turns.last().is_some_and(|turn| {
+                        turn.id == task.parent_turn && turn.status == ReplyStatus::Pending
+                    })
+                    || session
+                        .delegations()
+                        .iter()
+                        .any(|existing| existing.id == task.id || existing.agent == task.agent)
+                {
+                    return Err(invalid(format!("无法接纳子任务 {}", task.id)));
+                }
+                Ok(true)
+            }
+            Self::DelegationFinished { task, status } => {
+                let previous = &session
+                    .delegations()
+                    .iter()
+                    .find(|entry| entry.id == *task)
+                    .ok_or_else(|| invalid(format!("找不到子任务 {task}")))?
+                    .status;
+                if !status.is_terminal() || (previous.is_terminal() && previous != status) {
+                    return Err(invalid(format!("子任务 {task} 的结束记录无效")));
+                }
+                Ok(previous != status)
+            }
             Self::ToolCancellationRequested { origin } => {
                 let task = session.find_task(origin)?;
                 Ok(task.result.is_none() && task.execution != TaskExecution::Cancelling)
@@ -238,6 +272,16 @@ impl Entry {
                 }
             }
             Self::ToolTaskRegistered { task } => session.apply_tool_registration(task),
+            Self::DelegationRegistered { task } => {
+                Arc::make_mut(&mut session.delegations).push(task)
+            }
+            Self::DelegationFinished { task, status } => {
+                Arc::make_mut(&mut session.delegations)
+                    .iter_mut()
+                    .find(|entry| entry.id == task)
+                    .unwrap_or_else(|| panic!("Result for unknown delegation {task}"))
+                    .status = status;
+            }
             Self::ToolCancellationRequested { origin } => {
                 session.update_tool_task(&origin, |task| {
                     task.execution = TaskExecution::Cancelling;

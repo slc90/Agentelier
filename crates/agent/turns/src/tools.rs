@@ -1,4 +1,5 @@
 use crate::{ChatEvent, Conversation};
+use agentelier_agent_models::ModelSelection;
 use agentelier_agent_session_store::{
     ExecutionId, Reply, ResponseResult, Session, SessionStore, TaskId, TaskOrigin, ToolCompletion,
     ToolTask, TurnId,
@@ -26,6 +27,7 @@ pub struct McpToolTarget {
     pub tool: String,
 }
 
+#[derive(Clone)]
 pub struct ToolDeclarations {
     pub items: Vec<Value>,
     pub mcp_targets: HashMap<String, McpToolTarget>,
@@ -36,9 +38,24 @@ pub struct ToolDestination {
     pub(crate) conversation: Arc<Conversation>,
     pub(crate) store: Arc<SessionStore>,
     pub(crate) deliver: Arc<dyn Fn(ChatEvent) + Send + Sync>,
+    pub(crate) request_tools: Arc<ToolDeclarations>,
 }
 
 impl ToolDestination {
+    pub fn request_tools(&self) -> &ToolDeclarations {
+        &self.request_tools
+    }
+
+    pub fn commit<R>(&self, update: impl FnOnce(&SessionStore, &mut Session) -> R) -> R {
+        self.conversation
+            .commit(|session| update(&self.store, session))
+            .0
+    }
+
+    pub fn delegated_histories(&self) -> SessionStore {
+        self.store.delegated_histories(self.snapshot().id)
+    }
+
     pub fn cancelling(&self, origin: &TaskOrigin) -> io::Result<()> {
         self.conversation
             .commit(|session| self.store.cancel_tool_execution(session, origin))
@@ -86,6 +103,10 @@ impl ToolDestination {
 
 pub trait ToolDispatcher {
     fn declarations(&self, model: &str) -> ToolDeclarations;
+
+    fn developer_guidance(&self, _selection: &ModelSelection) -> &'static str {
+        ""
+    }
 
     fn dispatch(
         &self,

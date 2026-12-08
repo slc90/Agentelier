@@ -1,8 +1,9 @@
 use crate::{mcp::McpServers, skills::library::SkillLibrary};
+use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_session_store::{
     SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment, ToolCompletion,
 };
-use agentelier_agent_turns::{ToolDeclarations, ToolDestination, ToolDispatcher, ToolInvocation};
+use agentelier_agent_turns::{ToolDeclarations, ToolDestination, ToolInvocation};
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -18,6 +19,8 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 mod clock;
+mod collaboration;
+pub(crate) use collaboration::SessionTools;
 mod control;
 mod mcp;
 mod patch;
@@ -157,6 +160,7 @@ pub(crate) struct ToolRuntime {
     active: Arc<ActiveTools>,
     stopping: Mutex<HashSet<SessionId>>,
     closing: CancellationToken,
+    collaboration: collaboration::Collaborations,
 }
 
 impl ToolRuntime {
@@ -189,7 +193,18 @@ impl ToolRuntime {
             active,
             stopping: Mutex::default(),
             closing: CancellationToken::new(),
+            collaboration: collaboration::Collaborations::default(),
         }
+    }
+
+    pub(crate) fn session_tools(
+        self: &Arc<Self>,
+        session: SessionId,
+        client: Arc<CodexClient>,
+        shutdown: &CancellationToken,
+    ) -> SessionTools {
+        self.collaboration
+            .for_session(self, session, client, shutdown)
     }
 
     pub(crate) fn stop_all(&self) {
@@ -214,6 +229,7 @@ impl ToolRuntime {
             .map(|tool| tool.origin.session)
             .collect();
         self.processes.add_busy_sessions(&mut sessions);
+        self.collaboration.add_busy_sessions(&mut sessions);
         sessions
     }
 
@@ -229,6 +245,7 @@ impl ToolRuntime {
             .values()
             .any(|tool| tool.origin.session == id)
             || self.processes.has_work(id)
+            || self.collaboration.has_work(id)
     }
 
     pub(crate) fn allow_new_turn(&self, id: SessionId, foreground_active: bool) -> bool {
@@ -268,6 +285,7 @@ impl ToolRuntime {
                 Admission::Independent
             }
             "list_async_tasks" | "wait_for_tasks" | "cancel_async_tasks" => Admission::Control,
+            name if collaboration::is_tool(name) => Admission::Control,
             _ => {
                 let mut permits = self
                     .permits
@@ -314,9 +332,34 @@ impl ToolRuntime {
         self.servers.drain().await;
         self.processes.drain().await
     }
+
+    fn spawn_delegated(&self, run: impl Future<Output = ()> + 'static) {
+        let completed = Arc::clone(&self.completed);
+        self.jobs().spawn_local(async move {
+            let _notify = JobCompleted(completed);
+            run.await;
+        });
+    }
+
+    async fn finish_delegated(&self, id: SessionId) -> Result<(), String> {
+        self.stop_session(id, false);
+        let active: Vec<_> = self
+            .active
+            .entries()
+            .values()
+            .filter(|tool| tool.origin.session == id)
+            .map(|tool| tool.done.clone())
+            .collect();
+        for done in active {
+            done.cancelled().await;
+        }
+        self.processes.finish_session(id).await?;
+        self.forget_session(id);
+        Ok(())
+    }
 }
 
-impl ToolDispatcher for ToolRuntime {
+impl ToolRuntime {
     fn declarations(&self, model: &str) -> ToolDeclarations {
         let mut clock_tools = Vec::new();
         let mut declarations: Vec<_> = self
@@ -359,9 +402,12 @@ impl ToolDispatcher for ToolRuntime {
         invocation: ToolInvocation,
         destination: ToolDestination,
         cancel: CancellationToken,
+        collaboration: Option<Arc<Handler>>,
     ) -> oneshot::Receiver<Result<(), String>> {
         let name = &invocation.task.name;
-        let run: Arc<Handler> = if invocation.mcp_target.is_some() {
+        let run: Arc<Handler> = if let Some(run) = collaboration {
+            run
+        } else if invocation.mcp_target.is_some() {
             let servers = Arc::clone(&self.servers);
             Arc::new(move |invocation, cancel, _| {
                 mcp::call_tool(Arc::clone(&servers), invocation, cancel)
