@@ -14,6 +14,8 @@ pub use worker::table::TableAction;
 use worker::table::TableData;
 pub use worker::text::{TextAction, ValueAction};
 use worker::text::{TextData, ValueData};
+pub use worker::window::WindowAction;
+use worker::window::WindowData;
 
 type Request = Box<dyn FnOnce(&mut Worker) + Send>;
 
@@ -214,6 +216,15 @@ impl Automation {
         interrupted: impl Fn() -> bool + Send + 'static,
     ) -> DesktopResult<TableData> {
         self.call(move |worker| worker.table(reference, action, &interrupted))
+    }
+
+    pub fn window(
+        &self,
+        reference: Uuid,
+        action: WindowAction,
+        interrupted: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<WindowData> {
+        self.call(move |worker| worker.window(reference, action, &interrupted))
     }
 }
 
