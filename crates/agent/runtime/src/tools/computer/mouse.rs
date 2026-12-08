@@ -5,6 +5,8 @@ use super::{
 use agentelier_agent_desktop::{self as desktop, DesktopError, DesktopResult, MouseButton};
 use rhai::{Engine, ImmutableString, Map, NativeCallContext};
 
+mod drag;
+
 pub(super) fn register(engine: &mut Engine) {
     engine
         .register_fn("mouse_position", mouse_position)
@@ -15,6 +17,7 @@ pub(super) fn register(engine: &mut Engine) {
         .register_fn("click", click)
         .register_fn("double_click", double_click)
         .register_fn("scroll", scroll);
+    drag::register(engine);
 }
 
 fn mouse_position(ctx: NativeCallContext<'_>) -> ScriptResult<Map> {

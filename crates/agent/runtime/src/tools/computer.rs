@@ -156,6 +156,8 @@ pub(super) fn definition(
                 "mouse_position() and mouse_move(x, y) use physical screen pixels. mouse_move(id, x, y) uses the window's full local bounds. ",
                 "mouse_down(button), mouse_up(button), click(button) and double_click(button) accept left, middle or right. Down/up return whether an input was sent. ",
                 "scroll(horizontal, vertical) takes Windows wheel deltas (120 per notch), positive right and up. Held inputs are released before the call ends. ",
+                "drag(button, x1, y1, x2, y2) moves between two screen points while holding one button. drag(id, button, x1, y1, x2, y2) uses window-local points. ",
+                "drag_path(button, points, interval_ms) holds a button through all [[x,y], ...] screen points in order. An initial id argument uses window-local points. ",
                 "Only the last successful capture of this call is attached, including on script error or timeout, if this model accepts images. ",
                 "Catch desktop errors with try/catch to read code and message. The script has 30 seconds from desktop acquisition and 16 KiB of text output. ",
                 "If the desktop is busy the script does not run and a new call is needed."
