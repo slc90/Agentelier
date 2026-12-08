@@ -10,4 +10,7 @@ pub use conversation::{
     SessionTarget,
 };
 pub use skills::{QueuedUser, SelectedMcpServer, SelectedSkill, SkillSuggestion};
-pub use tools::{McpToolTarget, ToolDeclarations, ToolDestination, ToolDispatcher, ToolInvocation};
+pub use tools::{
+    McpToolTarget, ToolDeclarations, ToolDestination, ToolDispatcher, ToolInvocation,
+    TurnDestination,
+};

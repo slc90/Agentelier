@@ -1,6 +1,5 @@
 use super::{
-    AttachmentCopy, Entry, HistoryMessage, MessageId, ReplyStatus, Session, SessionId,
-    SessionStore, TurnId,
+    AttachmentCopy, Entry, MessageId, ReplyStatus, Session, SessionId, SessionStore, TurnId,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -247,7 +246,7 @@ impl Session {
                                     && item["call_id"].as_str() == Some(&origin.call_id)
                             })
                     }
-                    super::HistoryMessage::User(_) => false,
+                    _ => false,
                 })
         })
     }
@@ -348,11 +347,11 @@ impl Session {
             .last()
             .unwrap_or_else(|| panic!("Tool output has no session turn"));
         let after = if turn.status == ReplyStatus::Pending {
-            match turn.messages.last() {
-                Some(HistoryMessage::User(user)) => ToolHistoryPosition::Message(user.id),
-                Some(HistoryMessage::Assistant(reply)) => ToolHistoryPosition::Message(reply.id),
-                None => ToolHistoryPosition::TurnStarted(turn.id),
-            }
+            turn.messages
+                .last()
+                .map_or(ToolHistoryPosition::TurnStarted(turn.id), |message| {
+                    ToolHistoryPosition::Message(message.id())
+                })
         } else {
             ToolHistoryPosition::TurnEnded(turn.id)
         };

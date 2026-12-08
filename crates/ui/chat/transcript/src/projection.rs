@@ -108,6 +108,7 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
                         turn.status != ReplyStatus::Pending,
                     );
                 }
+                HistoryMessage::Collaboration(_) => {}
             }
         }
         if let Some((response, messages)) = requests.response_messages(session.id, turn.id) {

@@ -1,7 +1,31 @@
-use super::{Session, SessionId, SessionName, SessionStore, TaskId, TurnId, journal::Entry};
+use super::{
+    HistoryMessage, MessageId, Session, SessionId, SessionName, SessionStore, TaskId, TurnId,
+    journal::Entry,
+};
 use agentelier_agent_records::now;
 use serde::{Deserialize, Serialize};
 use std::{io, sync::Arc};
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Collaborator {
+    Main,
+    Child(SessionId),
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct CollaborationInput {
+    pub id: MessageId,
+    pub sender: Collaborator,
+    pub recipient: Collaborator,
+    pub text: String,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct InboxEntry {
+    pub input: CollaborationInput,
+    pub delivered: bool,
+}
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct DelegatedTask {
@@ -57,11 +81,35 @@ impl Session {
             tool_tasks: Arc::default(),
             tool_outputs: Arc::default(),
             delegations: Arc::default(),
+            inbox: Arc::default(),
         }
     }
 
     pub fn delegations(&self) -> &[DelegatedTask] {
         &self.delegations
+    }
+
+    pub fn knows_collaborator(&self, agent: Collaborator) -> bool {
+        match agent {
+            Collaborator::Main => true,
+            Collaborator::Child(agent) => self.delegations().iter().any(|task| task.agent == agent),
+        }
+    }
+
+    pub fn pending_collaboration(
+        &self,
+        recipient: Collaborator,
+    ) -> impl Iterator<Item = &CollaborationInput> {
+        self.inbox
+            .iter()
+            .filter(move |entry| !entry.delivered && entry.input.recipient == recipient)
+            .map(|entry| &entry.input)
+    }
+
+    pub(super) fn has_collaboration_input(&self, id: MessageId) -> bool {
+        self.turns.iter().flat_map(|turn| &turn.messages).any(
+            |message| matches!(message, HistoryMessage::Collaboration(input) if input.id == id),
+        )
     }
 }
 
@@ -87,5 +135,47 @@ impl SessionStore {
     ) -> io::Result<()> {
         let _guard = self.lock();
         self.commit_entry(session, Entry::DelegationFinished { task, status })
+    }
+
+    pub fn send_collaboration(
+        &self,
+        session: &mut Session,
+        input: CollaborationInput,
+    ) -> io::Result<()> {
+        let _guard = self.lock();
+        self.commit_entry(session, Entry::CollaborationSent { input })
+    }
+
+    pub fn accept_collaboration(
+        &self,
+        session: &mut Session,
+        turn: TurnId,
+        inputs: &[CollaborationInput],
+    ) -> io::Result<bool> {
+        let _guard = self.lock();
+        let mut appended = false;
+        for input in inputs {
+            if !session.has_collaboration_input(input.id) {
+                self.commit_entry(
+                    session,
+                    Entry::CollaborationAccepted {
+                        turn,
+                        input: input.clone(),
+                    },
+                )?;
+                appended = true;
+            }
+        }
+        Ok(appended)
+    }
+
+    pub fn mark_collaboration_delivered(
+        &self,
+        session: &mut Session,
+        recipient: Collaborator,
+        inputs: Vec<MessageId>,
+    ) -> io::Result<()> {
+        let _guard = self.lock();
+        self.commit_entry(session, Entry::CollaborationDelivered { recipient, inputs })
     }
 }

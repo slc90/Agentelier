@@ -1,5 +1,6 @@
 use crate::{
-    QueuedUser, SkillSuggestion, ToolDestination, ToolDispatcher, skills::TaskInstructions, tools,
+    QueuedUser, SkillSuggestion, ToolDestination, ToolDispatcher, TurnDestination,
+    skills::TaskInstructions, tools,
 };
 use agentelier_agent_codex_client::{CodexClient, ReplyOutput, RequestInput};
 use agentelier_agent_context::{
@@ -575,12 +576,24 @@ impl SessionManager {
             conversation: &conversation,
             store,
         };
+        let destination = TurnDestination {
+            conversation: Arc::clone(&conversation),
+            store: Arc::clone(store),
+            deliver: Arc::clone(&deliver),
+        };
         deliver(ChatEvent::TurnStarted {
             session: id,
             turn,
             operation_id,
         });
         let ending = loop {
+            if stop.is_cancelled() {
+                break self.end(&active, ReplyStatus::Stopped);
+            }
+            let received = match tools.receive_collaboration(&destination, turn) {
+                Ok(received) => received,
+                Err(reason) => break self.end(&active, ReplyStatus::Failed(reason)),
+            };
             let mut session = match conversation.refresh_before_request(store) {
                 Ok(session) => session,
                 Err(reason) => {
@@ -593,7 +606,7 @@ impl SessionManager {
             if let Some(reason) = session.tool_delivery_error() {
                 break self.end(&active, ReplyStatus::Failed(reason.to_owned()));
             }
-            if visible_outputs != session.tool_outputs().len() {
+            if received || visible_outputs != session.tool_outputs().len() {
                 context = EffectiveContext::load(store, &session);
                 visible_outputs = session.tool_outputs().len();
             }
@@ -695,6 +708,18 @@ impl SessionManager {
                 });
                 if let Some(reason) = restriction {
                     break self.end(&active, ReplyStatus::Failed(reason.message().to_owned()));
+                }
+                if stop.is_cancelled() {
+                    break self.end(&active, ReplyStatus::Stopped);
+                }
+                match tools.receive_collaboration(&destination, turn) {
+                    Ok(true) => {
+                        session = conversation.snapshot();
+                        context = EffectiveContext::load(store, &session);
+                        context.set_tools(&declarations.items);
+                    }
+                    Ok(false) => {}
+                    Err(reason) => break self.end(&active, ReplyStatus::Failed(reason)),
                 }
                 prepared = self.prepare(id, &context, &instructions);
             }
@@ -912,9 +937,7 @@ impl SessionManager {
                 let result = tools.dispatch(
                     call,
                     ToolDestination {
-                        conversation: Arc::clone(&conversation),
-                        store: Arc::clone(store),
-                        deliver: Arc::clone(&deliver),
+                        turn: destination.clone(),
                         request_tools: Arc::clone(&request_tools),
                         request_history: request_history.clone(),
                     },

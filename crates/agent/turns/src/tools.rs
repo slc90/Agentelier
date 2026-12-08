@@ -8,6 +8,7 @@ use serde_json::Value;
 use std::{
     collections::{HashMap, HashSet},
     io,
+    ops::Deref,
     sync::Arc,
 };
 use tokio::sync::oneshot;
@@ -35,14 +36,31 @@ pub struct ToolDeclarations {
 
 #[derive(Clone)]
 pub struct ToolDestination {
-    pub(crate) conversation: Arc<Conversation>,
-    pub(crate) store: Arc<SessionStore>,
-    pub(crate) deliver: Arc<dyn Fn(ChatEvent) + Send + Sync>,
+    pub(crate) turn: TurnDestination,
     pub(crate) request_tools: Arc<ToolDeclarations>,
     pub(crate) request_history: Option<Arc<[Value]>>,
 }
 
+#[derive(Clone)]
+pub struct TurnDestination {
+    pub(crate) conversation: Arc<Conversation>,
+    pub(crate) store: Arc<SessionStore>,
+    pub(crate) deliver: Arc<dyn Fn(ChatEvent) + Send + Sync>,
+}
+
+impl Deref for ToolDestination {
+    type Target = TurnDestination;
+
+    fn deref(&self) -> &Self::Target {
+        &self.turn
+    }
+}
+
 impl ToolDestination {
+    pub fn turn_destination(&self) -> TurnDestination {
+        self.turn.clone()
+    }
+
     pub fn request_tools(&self) -> &ToolDeclarations {
         &self.request_tools
     }
@@ -50,7 +68,9 @@ impl ToolDestination {
     pub fn request_history(&self) -> Option<&[Value]> {
         self.request_history.as_deref()
     }
+}
 
+impl TurnDestination {
     pub fn commit<R>(&self, update: impl FnOnce(&SessionStore, &mut Session) -> R) -> R {
         self.conversation
             .commit(|session| update(&self.store, session))
@@ -115,6 +135,14 @@ pub trait ToolDispatcher {
 
     fn captures_history(&self, _invocation: &ToolInvocation) -> bool {
         false
+    }
+
+    fn receive_collaboration(
+        &self,
+        _destination: &TurnDestination,
+        _turn: TurnId,
+    ) -> Result<bool, String> {
+        Ok(false)
     }
 
     fn dispatch(

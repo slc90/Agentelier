@@ -23,7 +23,7 @@ mod summary;
 mod tools;
 pub use attachments::AttachmentCopy;
 pub use checkpoint::{ContextEvent, ContextSource};
-pub use collaboration::{DelegatedTask, DelegationStatus};
+pub use collaboration::{CollaborationInput, Collaborator, DelegatedTask, DelegationStatus};
 use journal::Entry;
 pub use summary::SessionSummary;
 pub use tools::{
@@ -62,6 +62,8 @@ pub struct Session {
     tool_outputs: Arc<Vec<ToolOutput>>,
     #[serde(skip)]
     delegations: Arc<Vec<DelegatedTask>>,
+    #[serde(skip)]
+    inbox: Arc<Vec<collaboration::InboxEntry>>,
 }
 
 impl Session {
@@ -101,6 +103,7 @@ impl Session {
             tool_tasks: Arc::default(),
             tool_outputs: Arc::default(),
             delegations: Arc::default(),
+            inbox: Arc::default(),
         })
     }
 
@@ -178,6 +181,17 @@ pub struct Turn {
 pub enum HistoryMessage {
     User(UserMessage),
     Assistant(Reply),
+    Collaboration(CollaborationInput),
+}
+
+impl HistoryMessage {
+    pub fn id(&self) -> MessageId {
+        match self {
+            Self::User(message) => message.id,
+            Self::Assistant(reply) => reply.id,
+            Self::Collaboration(input) => input.id,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -319,14 +333,14 @@ impl Turn {
     pub fn first_user(&self) -> Option<&UserMessage> {
         self.messages.iter().find_map(|entry| match entry {
             HistoryMessage::User(user) => Some(user),
-            HistoryMessage::Assistant(_) => None,
+            _ => None,
         })
     }
 
     pub fn last_reply(&self) -> Option<&Reply> {
         self.messages.iter().rev().find_map(|entry| match entry {
             HistoryMessage::Assistant(reply) => Some(reply),
-            HistoryMessage::User(_) => None,
+            _ => None,
         })
     }
 }

@@ -84,11 +84,7 @@ impl EffectiveContext {
             append_outputs(&mut context, ToolHistoryPosition::TurnStarted(turn.id));
             for message in &turn.messages {
                 context.append([message]);
-                let id = match message {
-                    HistoryMessage::User(user) => user.id,
-                    HistoryMessage::Assistant(reply) => reply.id,
-                };
-                append_outputs(&mut context, ToolHistoryPosition::Message(id));
+                append_outputs(&mut context, ToolHistoryPosition::Message(message.id()));
             }
             if turn.status == ReplyStatus::Stopped {
                 context.record_user_text(STOPPED_TURN_CONTEXT);
@@ -111,6 +107,12 @@ impl EffectiveContext {
             match message {
                 HistoryMessage::User(user) => self.record_user_text(&user.text),
                 HistoryMessage::Assistant(reply) => self.record_reply(reply),
+                HistoryMessage::Collaboration(input) => {
+                    let payload = json!(input);
+                    self.record_user_text(&format!(
+                        "<collaboration_input>\n{payload}\n</collaboration_input>"
+                    ));
+                }
             }
         }
     }

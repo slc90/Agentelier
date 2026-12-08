@@ -1,8 +1,8 @@
 use super::{
-    ContextEvent, DelegatedTask, DelegationStatus, FILE_SHARE_READ, HistoryMessage, MessageId,
-    Reply, ReplyStatus, RequestDelivery, ResultPersistence, Session, SessionId, SessionName,
-    SessionStore, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolResult, ToolTask, Turn,
-    TurnId, UserMessage, removal,
+    CollaborationInput, Collaborator, ContextEvent, DelegatedTask, DelegationStatus,
+    FILE_SHARE_READ, HistoryMessage, MessageId, Reply, ReplyStatus, RequestDelivery,
+    ResultPersistence, Session, SessionId, SessionName, SessionStore, TaskExecution, TaskId,
+    TaskOrigin, TaskResources, ToolResult, ToolTask, Turn, TurnId, UserMessage, removal,
 };
 use agentelier_agent_projects::ProjectInstructions;
 use serde::{Deserialize, Serialize};
@@ -83,6 +83,17 @@ pub(super) enum Entry {
     DelegationFinished {
         task: TaskId,
         status: DelegationStatus,
+    },
+    CollaborationSent {
+        input: CollaborationInput,
+    },
+    CollaborationAccepted {
+        turn: TurnId,
+        input: CollaborationInput,
+    },
+    CollaborationDelivered {
+        recipient: Collaborator,
+        inputs: Vec<MessageId>,
     },
     Name {
         name: SessionName,
@@ -171,6 +182,36 @@ impl Entry {
                     return Err(invalid(format!("子任务 {task} 的结束记录无效")));
                 }
                 Ok(previous != status)
+            }
+            Self::CollaborationSent { input } => {
+                if input.sender == input.recipient
+                    || !session.knows_collaborator(input.sender)
+                    || !session.knows_collaborator(input.recipient)
+                    || session.inbox.iter().any(|entry| entry.input.id == input.id)
+                {
+                    return Err(invalid(format!("协作消息 {} 的接纳记录无效", input.id)));
+                }
+                Ok(true)
+            }
+            Self::CollaborationAccepted { turn, input } => {
+                if !session.turns.last().is_some_and(|active| {
+                    active.id == *turn && active.status == ReplyStatus::Pending
+                }) {
+                    return Err(invalid(format!("无法向轮次 {turn} 交付协作消息")));
+                }
+                Ok(!session.has_collaboration_input(input.id))
+            }
+            Self::CollaborationDelivered { recipient, inputs } => {
+                let mut changed = false;
+                for id in inputs {
+                    let entry = session
+                        .inbox
+                        .iter()
+                        .find(|entry| entry.input.id == *id && entry.input.recipient == *recipient)
+                        .ok_or_else(|| invalid(format!("找不到待交付的协作消息 {id}")))?;
+                    changed |= !entry.delivered;
+                }
+                Ok(changed)
             }
             Self::ToolCancellationRequested { origin } => {
                 let task = session.find_task(origin)?;
@@ -281,6 +322,24 @@ impl Entry {
                     .find(|entry| entry.id == task)
                     .unwrap_or_else(|| panic!("Result for unknown delegation {task}"))
                     .status = status;
+            }
+            Self::CollaborationSent { input } => {
+                Arc::make_mut(&mut session.inbox).push(super::collaboration::InboxEntry {
+                    input,
+                    delivered: false,
+                });
+            }
+            Self::CollaborationAccepted { input, .. } => {
+                last_turn(session)
+                    .messages
+                    .push(HistoryMessage::Collaboration(input));
+            }
+            Self::CollaborationDelivered { recipient, inputs } => {
+                for entry in Arc::make_mut(&mut session.inbox) {
+                    if entry.input.recipient == recipient && inputs.contains(&entry.input.id) {
+                        entry.delivered = true;
+                    }
+                }
             }
             Self::ToolCancellationRequested { origin } => {
                 session.update_tool_task(&origin, |task| {
@@ -445,6 +504,9 @@ impl SessionStore {
                 }
                 Entry::ResponseRecorded { reply, .. } => {
                     append(ContextEvent::Message(&HistoryMessage::Assistant(reply)));
+                }
+                Entry::CollaborationAccepted { input, .. } => {
+                    append(ContextEvent::Message(&HistoryMessage::Collaboration(input)));
                 }
                 Entry::ToolOutputAppended { id, .. } => {
                     let output = session

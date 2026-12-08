@@ -2,12 +2,12 @@ use super::{Handler, ToolResult, ToolRuntime};
 use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_models::ModelSelection;
 use agentelier_agent_session_store::{
-    DelegatedTask, DelegationStatus, MessageId, ReplyStatus, SessionId, TaskExecution, TaskId,
-    TaskResources, UserMessage,
+    CollaborationInput, Collaborator, DelegatedTask, DelegationStatus, MessageId, ReplyStatus,
+    Session, SessionId, TaskExecution, TaskId, TaskResources, TurnId, UserMessage,
 };
 use agentelier_agent_turns::{
     QueuedUser, SessionManager, SessionTarget, ToolDeclarations, ToolDestination, ToolDispatcher,
-    ToolInvocation,
+    ToolInvocation, TurnDestination,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -119,6 +119,7 @@ pub(crate) struct SessionTools {
 struct ChildTools {
     agent: SessionId,
     authorized: Arc<ToolDeclarations>,
+    parent: TurnDestination,
 }
 
 #[derive(Deserialize)]
@@ -136,17 +137,27 @@ struct StatusArguments {
     agent_id: Option<SessionId>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SendArguments {
+    recipient: String,
+    message: String,
+}
+
 impl ToolDispatcher for SessionTools {
     fn declarations(&self, model: &str) -> ToolDeclarations {
-        if let Some(child) = &self.child {
-            return (*child.authorized).clone();
-        }
-        let mut tools = self.runtime.declarations(model);
-        tools.items.push(json!({
-            "type": "namespace",
-            "name": NAMESPACE,
-            "description": "Coordinate work within the current chat session.",
-            "tools": [
+        let mut tools = self.child.as_ref().map_or_else(
+            || self.runtime.declarations(model),
+            |child| (*child.authorized).clone(),
+        );
+        let mut operations = vec![declaration(
+            "send_message",
+            "Send a message to main or to a child agent ID in this session. An idle agent reads it when it next runs.",
+            json!({"recipient": {"type": "string"}, "message": {"type": "string"}}),
+            &["recipient", "message"],
+        )];
+        if self.child.is_none() {
+            operations.extend([
                 declaration("spawn_agent",
                     "Delegate a concrete independent task. Returns agent and task IDs after admission while the child works in parallel.",
                     json!({
@@ -156,7 +167,13 @@ impl ToolDispatcher for SessionTools {
                 declaration("agent_status",
                     "Read the names and execution states of tasks for a child agent. Omit agent_id to list tasks in this session.",
                     json!({"agent_id": {"type": "string"}}), &[])
-            ]
+            ]);
+        }
+        tools.items.push(json!({
+            "type": "namespace",
+            "name": NAMESPACE,
+            "description": "Coordinate work within the current chat session.",
+            "tools": operations,
         }));
         tools
     }
@@ -178,6 +195,32 @@ impl ToolDispatcher for SessionTools {
                 .is_ok_and(|arguments| arguments.inherit_history)
     }
 
+    fn receive_collaboration(
+        &self,
+        destination: &TurnDestination,
+        turn: TurnId,
+    ) -> Result<bool, String> {
+        let _state = self.control.active();
+        let recipient = self.identity();
+        let parent = self.parent(destination);
+        let inputs: Vec<_> = parent
+            .snapshot()
+            .pending_collaboration(recipient)
+            .cloned()
+            .collect();
+        if inputs.is_empty() {
+            return Ok(false);
+        }
+        let appended = destination
+            .commit(|store, session| store.accept_collaboration(session, turn, &inputs))
+            .map_err(|error| format!("无法保存协作输入：{error}"))?;
+        let ids = inputs.into_iter().map(|input| input.id).collect();
+        parent
+            .commit(|store, session| store.mark_collaboration_delivered(session, recipient, ids))
+            .map_err(|error| format!("无法确认协作输入交付：{error}"))?;
+        Ok(appended)
+    }
+
     fn dispatch(
         &self,
         invocation: ToolInvocation,
@@ -190,6 +233,7 @@ impl ToolDispatcher for SessionTools {
                 let result = match operation(&call.task.name) {
                     Some("spawn_agent") => tools.spawn(&call, &cancel, destination),
                     Some("agent_status") => tools.status(&call, &destination),
+                    Some("send_message") => tools.send(&call, &cancel, &destination),
                     _ => panic!("Unknown collaboration tool {}", call.task.name),
                 };
                 Box::pin(async move { tool_result(result) })
@@ -203,6 +247,82 @@ impl ToolDispatcher for SessionTools {
 }
 
 impl SessionTools {
+    fn identity(&self) -> Collaborator {
+        self.child
+            .as_ref()
+            .map_or(Collaborator::Main, |child| Collaborator::Child(child.agent))
+    }
+
+    fn parent<'a>(&'a self, destination: &'a TurnDestination) -> &'a TurnDestination {
+        self.child
+            .as_ref()
+            .map_or(destination, |child| &child.parent)
+    }
+
+    fn validate_source(
+        &self,
+        call: &ToolInvocation,
+        destination: &TurnDestination,
+    ) -> Result<Collaborator, String> {
+        let actor = self.identity();
+        let session = match actor {
+            Collaborator::Main => self.control.session,
+            Collaborator::Child(agent) => agent,
+        };
+        if call.task.origin.session != session || destination.snapshot().id != session {
+            return Err("协作工具的调用来源与当前会话身份不匹配。".to_owned());
+        }
+        Ok(actor)
+    }
+
+    fn send(
+        &self,
+        call: &ToolInvocation,
+        cancel: &CancellationToken,
+        destination: &ToolDestination,
+    ) -> Result<Value, String> {
+        let sender = self.validate_source(call, destination)?;
+        let arguments: SendArguments = serde_json::from_str(&call.arguments)
+            .map_err(|error| format!("协作消息参数无效：{error}"))?;
+        let recipient = match arguments.recipient.as_str() {
+            "main" => Collaborator::Main,
+            id => Collaborator::Child(
+                id.parse()
+                    .map_err(|_| format!("无法识别协作接收者 {id}。"))?,
+            ),
+        };
+        let text = arguments.message.trim();
+        if recipient == sender || text.is_empty() {
+            return Err("请指定其他 Agent 为接收者，并提供消息内容。".to_owned());
+        }
+        let _state = self.control.active();
+        if self.control.shutdown.is_cancelled() || cancel.is_cancelled() {
+            return Err("会话已停止接纳协作消息。".to_owned());
+        }
+        let parent = self.parent(destination);
+        if !parent.snapshot().knows_collaborator(recipient) {
+            return Err(format!(
+                "当前会话找不到协作接收者 {}。",
+                arguments.recipient
+            ));
+        }
+        let id = MessageId::new_v4();
+        parent
+            .commit(|store, session| {
+                store.send_collaboration(
+                    session,
+                    CollaborationInput {
+                        id,
+                        sender,
+                        recipient,
+                        text: text.to_owned(),
+                    },
+                )
+            })
+            .map_err(|error| format!("无法保存协作消息：{error}"))?;
+        Ok(json!({"message_id": id}))
+    }
+
     fn status(
         &self,
         call: &ToolInvocation,
@@ -234,15 +354,11 @@ impl SessionTools {
         &self,
         call: &ToolInvocation,
         destination: &ToolDestination,
-    ) -> Result<Arc<agentelier_agent_session_store::Session>, String> {
-        let source = destination.snapshot();
-        if self.child.is_some()
-            || call.task.origin.session != self.control.session
-            || source.id != self.control.session
-        {
+    ) -> Result<Arc<Session>, String> {
+        if self.validate_source(call, destination)? != Collaborator::Main {
             return Err("此协作操作仅限当前会话的主助手。".to_owned());
         }
-        Ok(source)
+        Ok(destination.snapshot())
     }
 
     fn spawn(
@@ -304,6 +420,7 @@ impl SessionTools {
             child: Some(ChildTools {
                 agent,
                 authorized: Arc::new(authorized),
+                parent: destination.turn_destination(),
             }),
         };
         self.runtime.spawn_delegated(async move {
