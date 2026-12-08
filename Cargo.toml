@@ -39,6 +39,7 @@ members = [
   "crates/agent/account",
   "crates/agent/codex_client",
   "crates/agent/context",
+  "crates/agent/desktop",
   "crates/agent/models",
   "crates/agent/projects",
   "crates/agent/records",

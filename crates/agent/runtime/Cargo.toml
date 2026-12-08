@@ -14,6 +14,7 @@ dev = ["agentelier_agent_session_store/dev"]
 [dependencies]
 agentelier_agent_turns = { path = "../turns" }
 agentelier_agent_codex_client = { path = "../codex_client" }
+agentelier_agent_desktop = { path = "../desktop" }
 agentelier_agent_account = { path = "../account" }
 agentelier_agent_session_store = { path = "../session_store" }
 agentelier_agent_models = { path = "../models" }

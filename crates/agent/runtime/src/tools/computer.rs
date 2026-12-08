@@ -1,4 +1,5 @@
 use super::{ToolDefinition, ToolResult};
+use agentelier_agent_desktop::Windows;
 use agentelier_agent_session_store::{SessionId, TaskExecution, TaskResources};
 use rhai::{AST, Dynamic, Engine, Scope};
 use serde::Deserialize;
@@ -9,6 +10,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
+
+mod native;
 
 pub(super) const NAME: &str = "computer_execute";
 const EXECUTION_LIMIT: Duration = Duration::from_secs(30);
@@ -95,7 +98,14 @@ pub(super) fn definition(
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": NAME, "strict": true,
-            "description": "Run a Rhai script and receive its print lines followed by its non-unit return value. Use print(value) for intermediate output. Variables and successfully defined functions are available to later calls in the same running chat. An execution error includes its reason. The script has 30 seconds starting when it acquires the desktop, and the text result is limited to 16 KiB. If the desktop is busy, the script does not run and a new call is needed.",
+            "description": concat!(
+                "Run a Rhai script and receive its print lines followed by its non-unit return value. Use print(value) for intermediate output. ",
+                "Variables and successfully defined functions are available to later calls in the same running chat. ",
+                "windows() returns top-level application windows with id, title, bounds {x,y,width,height} in physical pixels, foreground and minimized. ",
+                "activate(id) requests foreground for an available, visible and unminimized window and returns whether it is actually foreground. ",
+                "Catch desktop errors with try/catch to read code and message. The script has 30 seconds from desktop acquisition and 16 KiB of text output. ",
+                "If the desktop is busy the script does not run and a new call is needed."
+            ),
             "parameters": {
                 "type": "object", "required": ["script"], "additionalProperties": false,
                 "properties": {"script": {"type": "string"}}
@@ -133,6 +143,7 @@ struct Execution {
     cancel: CancellationToken,
     deadline: Instant,
     output: Mutex<ExecutionOutput>,
+    windows: Arc<Mutex<Windows>>,
 }
 
 impl Execution {
@@ -164,16 +175,19 @@ struct Interpreter {
     engine: Engine,
     scope: Scope<'static>,
     functions: AST,
+    windows: Arc<Mutex<Windows>>,
 }
 
 impl Default for Interpreter {
     fn default() -> Self {
         let mut engine = Engine::new();
         engine.on_debug(|_, _, _| {});
+        native::register(&mut engine);
         Self {
             engine,
             scope: Scope::new(),
             functions: AST::empty(),
+            windows: Arc::default(),
         }
     }
 }
@@ -189,6 +203,7 @@ impl Interpreter {
             cancel,
             deadline,
             output: Mutex::default(),
+            windows: Arc::clone(&self.windows),
         });
         self.engine.set_default_tag(Dynamic::from(Arc::clone(&run)));
         let printing = Arc::clone(&run);

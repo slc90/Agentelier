@@ -1,0 +1,28 @@
+[package]
+name = "agentelier_agent_desktop"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+uuid.workspace = true
+windows = { workspace = true, features = [
+  "Win32_Graphics_Dwm",
+  "Win32_UI_HiDpi",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[lints.rust]
+unsafe_code = "deny"
+warnings = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+let_underscore_must_use = "deny"
+disallowed_macros = "deny"
+type_complexity = "allow"
+too_many_arguments = "allow"

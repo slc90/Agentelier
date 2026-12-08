@@ -1,0 +1,22 @@
+#[cfg(not(all(target_os = "windows", target_pointer_width = "64")))]
+compile_error!("This application supports Windows x64 only");
+
+mod window;
+
+pub use window::{Bounds, WindowDetails, Windows};
+
+pub struct DesktopError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl DesktopError {
+    pub fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+pub type DesktopResult<T> = Result<T, DesktopError>;

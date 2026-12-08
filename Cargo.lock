@@ -148,6 +148,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_agent_desktop"
+version = "0.1.0"
+dependencies = [
+ "uuid",
+ "windows",
+]
+
+[[package]]
 name = "agentelier_agent_models"
 version = "0.1.0"
 dependencies = [
@@ -182,6 +190,7 @@ version = "0.1.0"
 dependencies = [
  "agentelier_agent_account",
  "agentelier_agent_codex_client",
+ "agentelier_agent_desktop",
  "agentelier_agent_models",
  "agentelier_agent_records",
  "agentelier_agent_session_store",
