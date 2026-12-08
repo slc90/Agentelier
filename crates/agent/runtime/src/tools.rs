@@ -68,12 +68,14 @@ enum Admission {
     Control,
     Shared(Arc<RwLock<()>>),
     Exclusive(Arc<RwLock<()>>),
+    Desktop(Arc<computer::DesktopAccess>),
 }
 
 enum Permit {
     Independent,
     Shared { _guard: OwnedRwLockReadGuard<()> },
     Exclusive { _guard: OwnedRwLockWriteGuard<()> },
+    Desktop { _guard: computer::DesktopPermit },
 }
 
 #[derive(Clone)]
@@ -139,8 +141,8 @@ impl Drop for RunningToolGuard {
 }
 
 impl Admission {
-    async fn wait(self) -> Permit {
-        match self {
+    async fn acquire(self) -> Result<Permit, ToolResult> {
+        Ok(match self {
             Self::Independent | Self::Control => Permit::Independent,
             Self::Shared(lock) => Permit::Shared {
                 _guard: lock.read_owned().await,
@@ -148,7 +150,10 @@ impl Admission {
             Self::Exclusive(lock) => Permit::Exclusive {
                 _guard: lock.write_owned().await,
             },
-        }
+            Self::Desktop(desktop) => Permit::Desktop {
+                _guard: desktop.try_acquire().ok_or_else(computer::busy)?,
+            },
+        })
     }
 }
 
@@ -158,6 +163,7 @@ pub(crate) struct ToolRuntime {
     servers: Arc<McpServers>,
     processes: Arc<process::Processes>,
     computer: Arc<computer::SessionEnvironments>,
+    desktop: Arc<computer::DesktopAccess>,
     jobs: Mutex<JoinSet<()>>,
     completed: Arc<Notify>,
     permits: Mutex<HashMap<SessionId, Weak<RwLock<()>>>>,
@@ -176,13 +182,14 @@ impl ToolRuntime {
         let completed = Arc::new(Notify::new());
         let processes = Arc::new(process::Processes::new(Arc::clone(&completed)));
         let computer = Arc::new(computer::SessionEnvironments::default());
+        let desktop = Arc::new(computer::DesktopAccess::default());
         let active = Arc::new(ActiveTools::default());
         let mut definitions = vec![
             process::exec_definition(&processes),
             process::stdin_definition(&processes),
             patch::definition(),
             view_image::definition(),
-            computer::definition(&computer),
+            computer::definition(&computer, &desktop),
             clock::current_definition(),
             clock::sleep_definition(),
             control::list_definition(&processes),
@@ -201,6 +208,7 @@ impl ToolRuntime {
             servers: Arc::clone(servers),
             processes,
             computer,
+            desktop,
             jobs: Mutex::default(),
             completed,
             permits: Mutex::default(),
@@ -304,6 +312,7 @@ impl ToolRuntime {
 
     fn admission(&self, session: SessionId, name: &str) -> Admission {
         match name {
+            computer::NAME => Admission::Desktop(Arc::clone(&self.desktop)),
             "exec_command" | "write_stdin" | "clock.curr_time" | "clock.sleep" => {
                 Admission::Independent
             }
@@ -473,17 +482,18 @@ impl ToolRuntime {
                 }
                 let permit = tokio::select! {
                     biased;
-                    () = cancel.cancelled() => None,
-                    permit = admission.wait() => Some(permit),
-                };
-                let output = if let Some(_permit) = permit {
-                    destination.start(&origin).map_err(|error| format!("无法保存工具启动记录：{error}"))?;
-                    run(invocation, cancel, destination.clone()).await
-                } else {
-                    ToolResult {
+                    () = cancel.cancelled() => Err(ToolResult {
                         execution: TaskExecution::Cancelled, resources: TaskResources::None,
                         text: "工具已在启动前取消。".to_owned(), attachments: Vec::new(),
+                    }),
+                    permit = admission.acquire() => permit,
+                };
+                let output = match permit {
+                    Ok(_permit) => {
+                        destination.start(&origin).map_err(|error| format!("无法保存工具启动记录：{error}"))?;
+                        run(invocation, cancel, destination.clone()).await
                     }
+                    Err(rejection) => rejection,
                 };
                 tracing::debug!(session = %origin.session, task_id = %origin.task, ?output.execution, "工具任务已结束");
                 destination.finish(ToolCompletion {

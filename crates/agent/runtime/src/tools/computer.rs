@@ -10,6 +10,7 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
+pub(super) const NAME: &str = "computer_execute";
 const EXECUTION_LIMIT: Duration = Duration::from_secs(30);
 const OUTPUT_LIMIT: usize = 16 * 1024;
 const TRUNCATION: &str = "\n[Output truncated]";
@@ -18,6 +19,51 @@ const TRUNCATION: &str = "\n[Output truncated]";
 #[serde(deny_unknown_fields)]
 struct Arguments {
     script: String,
+}
+
+#[derive(Default)]
+pub(super) struct DesktopAccess(Mutex<Option<Instant>>);
+
+impl DesktopAccess {
+    fn acquired_at(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|_| panic!("Desktop permit lock was poisoned"))
+    }
+
+    pub(super) fn try_acquire(self: Arc<Self>) -> Option<DesktopPermit> {
+        let mut acquired_at = self.acquired_at();
+        if acquired_at.is_some() {
+            return None;
+        }
+        *acquired_at = Some(Instant::now());
+        drop(acquired_at);
+        Some(DesktopPermit(self))
+    }
+
+    fn deadline(&self) -> Instant {
+        self.acquired_at()
+            .unwrap_or_else(|| panic!("Computer Use started without the desktop permit"))
+            + EXECUTION_LIMIT
+    }
+}
+
+pub(super) struct DesktopPermit(Arc<DesktopAccess>);
+
+impl Drop for DesktopPermit {
+    fn drop(&mut self) {
+        assert!(
+            self.0.acquired_at().take().is_some(),
+            "Desktop permit was already released"
+        );
+    }
+}
+
+pub(super) fn busy() -> ToolResult {
+    ExecutionOutput::default().finish(
+        TaskExecution::Failed,
+        Some("computer_busy: The desktop is in use. This script did not run. Make a new call after the desktop is free."),
+    )
 }
 
 #[derive(Default)]
@@ -40,19 +86,23 @@ impl SessionEnvironments {
     }
 }
 
-pub(super) fn definition(environments: &Arc<SessionEnvironments>) -> ToolDefinition {
+pub(super) fn definition(
+    environments: &Arc<SessionEnvironments>,
+    desktop: &Arc<DesktopAccess>,
+) -> ToolDefinition {
     let environments = Arc::clone(environments);
+    let desktop = Arc::clone(desktop);
     ToolDefinition {
         declaration: json!({
-            "type": "function", "name": "computer_execute", "strict": true,
-            "description": "Run a Rhai script and receive its print lines followed by its non-unit return value. Use print(value) for intermediate output. Variables and successfully defined functions are available to later calls in the same running chat. An execution error includes its reason. The script has 30 seconds and the text result is limited to 16 KiB.",
+            "type": "function", "name": NAME, "strict": true,
+            "description": "Run a Rhai script and receive its print lines followed by its non-unit return value. Use print(value) for intermediate output. Variables and successfully defined functions are available to later calls in the same running chat. An execution error includes its reason. The script has 30 seconds starting when it acquires the desktop, and the text result is limited to 16 KiB. If the desktop is busy, the script does not run and a new call is needed.",
             "parameters": {
                 "type": "object", "required": ["script"], "additionalProperties": false,
                 "properties": {"script": {"type": "string"}}
             }
         }),
         run: Arc::new(move |invocation, cancel, _| {
-            let deadline = Instant::now() + EXECUTION_LIMIT;
+            let deadline = desktop.deadline();
             let environments = Arc::clone(&environments);
             Box::pin(async move {
                 let arguments: Arguments = match serde_json::from_str(&invocation.arguments) {
