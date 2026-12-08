@@ -85,7 +85,9 @@ impl Collaborations {
         for (&id, control) in self.entries().iter() {
             let state = control.state();
             if state.is_busy() {
-                sessions.retain(|session| !state.active.contains_key(session));
+                sessions.retain(|session| {
+                    !state.active.contains_key(session) && !state.unconfirmed.contains_key(session)
+                });
                 sessions.insert(id);
             }
         }
@@ -123,15 +125,27 @@ impl Collaboration {
 
 #[derive(Default)]
 struct CollaborationState {
-    active: HashMap<SessionId, TaskId>,
+    active: HashMap<SessionId, ActiveDelegation>,
     queued: VecDeque<ScheduledTask>,
     unsaved: HashMap<TaskId, UnsavedResult>,
+    unconfirmed: HashMap<SessionId, String>,
 }
 
 impl CollaborationState {
     fn is_busy(&self) -> bool {
-        !self.active.is_empty() || !self.queued.is_empty() || !self.unsaved.is_empty()
+        self.used_slots() != 0 || !self.queued.is_empty() || !self.unsaved.is_empty()
     }
+
+    fn used_slots(&self) -> usize {
+        self.active.len() + self.unconfirmed.len()
+    }
+}
+
+#[derive(Clone)]
+struct ActiveDelegation {
+    task: TaskId,
+    cancel: CancellationToken,
+    settled: CancellationToken,
 }
 
 struct UnsavedResult {
@@ -194,6 +208,12 @@ struct FollowUpArguments {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct InterruptArguments {
+    agent_id: SessionId,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct WaitArguments {
     timeout_seconds: Option<u64>,
 }
@@ -232,7 +252,10 @@ impl ToolDispatcher for SessionTools {
                 declaration("followup_task",
                     "Assign a new task to an existing child in this session. It runs with that child's own history when the previous turn and its tools have finished and a slot is available.",
                     json!({"agent_id": {"type": "string"}, "name": {"type": "string"}, "task": {"type": "string"}}),
-                    &["agent_id", "name", "task"])
+                    &["agent_id", "name", "task"]),
+                declaration("interrupt_agent",
+                    "Cancel the specified child's active turn and pending follow-ups. Waits for the child's tools to finish cleanup.",
+                    json!({"agent_id": {"type": "string"}}), &["agent_id"])
             ]);
         }
         tools.items.push(json!({
@@ -329,6 +352,9 @@ impl ToolDispatcher for SessionTools {
                         Some("send_message") => tools.send(&call, &cancel, &destination),
                         Some("followup_task") => tools.follow_up(&call, &cancel, &destination),
                         Some("wait_for_activity") => tools.wait(&call, &cancel, &destination).await,
+                        Some("interrupt_agent") => {
+                            tools.interrupt(&call, &cancel, &destination).await
+                        }
                         _ => panic!("Unknown collaboration tool {}", call.task.name),
                     };
                     tool_result(result)
@@ -343,6 +369,51 @@ impl ToolDispatcher for SessionTools {
 }
 
 impl SessionTools {
+    async fn interrupt(
+        &self,
+        call: &ToolInvocation,
+        cancel: &CancellationToken,
+        destination: &ToolDestination,
+    ) -> Result<Value, String> {
+        let source = self.main_source(call, destination)?;
+        let arguments: InterruptArguments = serde_json::from_str(&call.arguments)
+            .map_err(|error| format!("中断子 Agent 的参数无效：{error}"))?;
+        let agent = arguments.agent_id;
+        if !source.knows_collaborator(Collaborator::Child(agent)) {
+            return Err(format!("当前会话找不到子 Agent {agent}。"));
+        }
+        let (active, queued) = {
+            let mut state = self.control.state();
+            let active = state.active.get(&agent).cloned();
+            if let Some(active) = &active {
+                active.cancel.cancel();
+            }
+            let queued = self.cancel_queued(
+                &mut state,
+                Some(agent),
+                "主助手中断了此子 Agent，追加任务未启动。",
+            );
+            (active, queued)
+        };
+        if let Some(active) = &active {
+            tokio::select! {
+                biased;
+                () = cancel.cancelled() => return Err("主助手已停止等待中断确认。".to_owned()),
+                () = active.settled.cancelled() => {}
+            }
+        }
+        let state = self.control.state();
+        if let Some(reason) = state.unconfirmed.get(&agent) {
+            return Err(reason.clone());
+        }
+        if let Some(result) = state.unsaved.values().find(|result| result.agent == agent) {
+            return Err(result.reason.clone());
+        }
+        Ok(
+            json!({"agent_id": agent, "active_task": active.map(|active| active.task), "cancelled_queue": queued}),
+        )
+    }
+
     async fn wait(
         &self,
         call: &ToolInvocation,
@@ -535,7 +606,7 @@ impl SessionTools {
                 "会话已达到累计创建上限（{MAX_AGENTS} 个子 Agent）。"
             ));
         }
-        if state.active.len() >= MAX_ACTIVE_AGENTS {
+        if state.used_slots() >= MAX_ACTIVE_AGENTS {
             return Err(format!(
                 "会话已达到并发执行上限（{MAX_ACTIVE_AGENTS} 个子 Agent）。"
             ));
@@ -593,6 +664,16 @@ impl SessionTools {
         {
             return Err(format!("当前会话找不到子 Agent {agent}。"));
         }
+        if let Some(reason) = state.unconfirmed.get(&agent) {
+            return Err(reason.clone());
+        }
+        if state
+            .active
+            .get(&agent)
+            .is_some_and(|active| active.cancel.is_cancelled())
+        {
+            return Err(format!("子 Agent {agent} 正在停止，暂时不能接纳追加任务。"));
+        }
         let task = DelegatedTask {
             id: TaskId::new_v4(),
             agent,
@@ -619,16 +700,21 @@ impl SessionTools {
 
     fn start_waiting(&self, state: &mut CollaborationState) {
         if self.control.shutdown.is_cancelled() {
-            while let Some(job) = state.queued.pop_front() {
-                let status =
-                    DelegationStatus::Interrupted("应用已关闭，追加任务未启动。".to_owned());
-                self.finish_task(state, &job.parent, &job.task, status);
-            }
+            drop(self.cancel_queued(state, None, "应用已关闭，追加任务未启动。"));
             return;
         }
-        while state.active.len() < MAX_ACTIVE_AGENTS {
+        if state.unconfirmed.len() >= MAX_ACTIVE_AGENTS {
+            drop(self.cancel_queued(
+                state,
+                None,
+                "子 Agent 执行名额均有未确认的工具收尾，追加任务未启动。",
+            ));
+            return;
+        }
+        while state.used_slots() < MAX_ACTIVE_AGENTS {
             let Some(index) = state.queued.iter().position(|job| {
                 !state.active.contains_key(&job.task.agent)
+                    && !state.unconfirmed.contains_key(&job.task.agent)
                     && !state
                         .unsaved
                         .values()
@@ -650,6 +736,26 @@ impl SessionTools {
             );
             self.launch(state, job);
         }
+    }
+
+    fn cancel_queued(
+        &self,
+        state: &mut CollaborationState,
+        target: Option<SessionId>,
+        reason: &str,
+    ) -> Vec<TaskId> {
+        let mut cancelled = Vec::new();
+        let mut queue = std::mem::take(&mut state.queued);
+        while let Some(job) = queue.pop_front() {
+            if target.is_none_or(|target| target == job.task.agent) {
+                cancelled.push(job.task.id);
+                let status = DelegationStatus::Interrupted(reason.to_owned());
+                self.finish_task(state, &job.parent, &job.task, status);
+            } else {
+                state.queued.push_back(job);
+            }
+        }
+        cancelled
     }
 
     fn retry_results(
@@ -707,7 +813,10 @@ impl SessionTools {
             .iter()
             .filter(|task| !task.status.is_terminal())
         {
-            if state.active.get(&task.agent) == Some(&task.id)
+            if state
+                .active
+                .get(&task.agent)
+                .is_some_and(|active| active.task == task.id)
                 || state.queued.iter().any(|queued| queued.task.id == task.id)
             {
                 continue;
@@ -723,8 +832,13 @@ impl SessionTools {
 
     fn launch(&self, state: &mut CollaborationState, job: ScheduledTask) {
         let agent = job.task.agent;
+        let active = ActiveDelegation {
+            task: job.task.id,
+            cancel: self.control.shutdown.child_token(),
+            settled: CancellationToken::new(),
+        };
         assert!(
-            state.active.insert(agent, job.task.id).is_none(),
+            state.active.insert(agent, active.clone()).is_none(),
             "Duplicate active delegated agent {agent}"
         );
         let tools = Self {
@@ -737,11 +851,11 @@ impl SessionTools {
             }),
         };
         self.runtime.spawn_delegated(async move {
-            tools.run_child(job).await;
+            tools.run_child(job, active).await;
         });
     }
 
-    async fn run_child(&self, job: ScheduledTask) {
+    async fn run_child(&self, job: ScheduledTask, active: ActiveDelegation) {
         let ScheduledTask {
             parent,
             task,
@@ -778,14 +892,24 @@ impl SessionTools {
             &self.control.client,
             &store,
             target,
-            &self.control.shutdown,
+            &active.cancel,
             self,
             user,
             history,
         )
         .await;
-        let status = match self.runtime.finish_delegated(child.agent).await {
-            Err(reason) => DelegationStatus::Failed(format!("无法确认子任务工具收尾：{reason}")),
+        let cleanup = self.runtime.finish_delegated(child.agent).await;
+        let mut state = self.control.state();
+        let status = match cleanup {
+            Err(reason) => {
+                let reason = format!("无法确认子 Agent {} 的工具收尾：{reason}", child.agent);
+                state.unconfirmed.insert(child.agent, reason.clone());
+                drop(self.cancel_queued(&mut state, Some(child.agent), &reason));
+                DelegationStatus::Failed(reason)
+            }
+            Ok(()) if active.cancel.is_cancelled() => {
+                DelegationStatus::Interrupted("子轮次已取消并完成收尾。".to_owned())
+            }
             Ok(()) => match outcome {
                 Some((session, ReplyStatus::Completed)) => {
                     let reply = session
@@ -817,13 +941,16 @@ impl SessionTools {
                 }
             },
         };
-        let mut state = self.control.state();
         self.finish_task(&mut state, &parent, &task, status);
         assert!(
-            state.active.remove(&child.agent) == Some(task.id),
+            state
+                .active
+                .remove(&child.agent)
+                .is_some_and(|entry| entry.task == task.id),
             "Delegated agent {} lost its slot",
             child.agent
         );
+        active.settled.cancel();
         self.start_waiting(&mut state);
     }
 }
