@@ -23,7 +23,9 @@ mod summary;
 mod tools;
 pub use attachments::AttachmentCopy;
 pub use checkpoint::{ContextEvent, ContextSource};
-pub use collaboration::{CollaborationInput, Collaborator, DelegatedTask, DelegationStatus};
+pub use collaboration::{
+    CollaborationInput, Collaborator, DelegatedTask, DelegationKind, DelegationStatus,
+};
 use journal::Entry;
 pub use summary::SessionSummary;
 pub use tools::{

@@ -34,12 +34,23 @@ pub struct DelegatedTask {
     pub parent_turn: TurnId,
     pub name: String,
     pub instructions: String,
+    #[serde(default)]
+    pub kind: DelegationKind,
     pub status: DelegationStatus,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DelegationKind {
+    #[default]
+    Initial,
+    FollowUp,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", content = "detail", rename_all = "snake_case")]
 pub enum DelegationStatus {
+    Queued,
     Running,
     Completed(String),
     Failed(String),
@@ -49,6 +60,7 @@ pub enum DelegationStatus {
 impl DelegationStatus {
     pub fn name(&self) -> &'static str {
         match self {
+            Self::Queued => "queued",
             Self::Running => "running",
             Self::Completed(_) => "completed",
             Self::Failed(_) => "failed",
@@ -57,7 +69,7 @@ impl DelegationStatus {
     }
 
     pub fn is_terminal(&self) -> bool {
-        *self != Self::Running
+        !matches!(self, Self::Queued | Self::Running)
     }
 }
 
@@ -114,6 +126,11 @@ impl Session {
 }
 
 impl SessionStore {
+    pub fn start_delegation(&self, session: &mut Session, task: TaskId) -> io::Result<()> {
+        let _guard = self.lock();
+        self.commit_entry(session, Entry::DelegationStarted { task })
+    }
+
     pub fn delegated_histories(&self, parent: SessionId) -> Self {
         Self::new(self.session_dir(parent).join("agents"))
     }

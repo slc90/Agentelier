@@ -516,6 +516,20 @@ impl SessionManager {
             (target, None) => target,
             (SessionTarget::Existing(_), Some(_)) => panic!("Cannot reseed delegated history {id}"),
         };
+        if matches!(target, SessionTarget::Existing(_))
+            && let Some(reason) = sessions::expect_execution(
+                id,
+                "delegated_send_restriction",
+                store.persisted_send_restriction(id),
+            )
+        {
+            let session = Arc::new(sessions::expect_execution(
+                id,
+                "restricted_delegated_history",
+                store.load(id),
+            ));
+            return Some((session, ReplyStatus::Failed(reason.message().to_owned())));
+        }
         manager.sessions().insert(
             id,
             SessionRuntime {

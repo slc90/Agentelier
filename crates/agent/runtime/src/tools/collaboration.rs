@@ -2,8 +2,8 @@ use super::{Handler, ToolResult, ToolRuntime};
 use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_models::ModelSelection;
 use agentelier_agent_session_store::{
-    CollaborationInput, Collaborator, DelegatedTask, DelegationStatus, MessageId, ReplyStatus,
-    Session, SessionId, TaskExecution, TaskId, TaskResources, TurnId, UserMessage,
+    CollaborationInput, Collaborator, DelegatedTask, DelegationKind, DelegationStatus, MessageId,
+    ReplyStatus, Session, SessionId, TaskExecution, TaskId, TaskResources, TurnId, UserMessage,
 };
 use agentelier_agent_turns::{
     QueuedUser, SessionManager, SessionTarget, ToolDeclarations, ToolDestination, ToolDispatcher,
@@ -12,7 +12,7 @@ use agentelier_agent_turns::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Mutex, MutexGuard, Weak},
 };
 use tokio::sync::oneshot;
@@ -61,7 +61,7 @@ impl Collaborations {
                     session,
                     client,
                     shutdown: shutdown.clone(),
-                    active: Mutex::default(),
+                    state: Mutex::default(),
                 });
                 entries.insert(session, Arc::downgrade(&control));
                 control
@@ -77,15 +77,15 @@ impl Collaborations {
         self.entries()
             .get(&id)
             .and_then(Weak::upgrade)
-            .is_some_and(|control| !control.active().is_empty())
+            .is_some_and(|control| control.state().is_busy())
     }
 
     pub(super) fn add_busy_sessions(&self, sessions: &mut HashSet<SessionId>) {
         for (&id, control) in self.entries().iter() {
             if let Some(control) = control.upgrade() {
-                let active = control.active();
-                if !active.is_empty() {
-                    sessions.retain(|session| !active.contains(session));
+                let state = control.state();
+                if state.is_busy() {
+                    sessions.retain(|session| !state.active.contains_key(session));
                     sessions.insert(id);
                 }
             }
@@ -97,15 +97,35 @@ struct Collaboration {
     session: SessionId,
     client: Arc<CodexClient>,
     shutdown: CancellationToken,
-    active: Mutex<HashSet<SessionId>>,
+    state: Mutex<CollaborationState>,
 }
 
 impl Collaboration {
-    fn active(&self) -> MutexGuard<'_, HashSet<SessionId>> {
-        self.active
+    fn state(&self) -> MutexGuard<'_, CollaborationState> {
+        self.state
             .lock()
             .unwrap_or_else(|_| panic!("Collaboration lock was poisoned"))
     }
+}
+
+#[derive(Default)]
+struct CollaborationState {
+    active: HashMap<SessionId, TaskId>,
+    queued: VecDeque<ScheduledTask>,
+}
+
+impl CollaborationState {
+    fn is_busy(&self) -> bool {
+        !self.active.is_empty() || !self.queued.is_empty()
+    }
+}
+
+struct ScheduledTask {
+    task: DelegatedTask,
+    parent: TurnDestination,
+    authorized: Arc<ToolDeclarations>,
+    target: SessionTarget,
+    history: Option<Vec<Value>>,
 }
 
 #[derive(Clone)]
@@ -144,6 +164,14 @@ struct SendArguments {
     message: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FollowUpArguments {
+    agent_id: SessionId,
+    name: String,
+    task: String,
+}
+
 impl ToolDispatcher for SessionTools {
     fn declarations(&self, model: &str) -> ToolDeclarations {
         let mut tools = self.child.as_ref().map_or_else(
@@ -166,7 +194,11 @@ impl ToolDispatcher for SessionTools {
                     }), &["name", "task"]),
                 declaration("agent_status",
                     "Read the names and execution states of tasks for a child agent. Omit agent_id to list tasks in this session.",
-                    json!({"agent_id": {"type": "string"}}), &[])
+                    json!({"agent_id": {"type": "string"}}), &[]),
+                declaration("followup_task",
+                    "Assign a new task to an existing child in this session. It runs with that child's own history when the previous turn and its tools have finished and a slot is available.",
+                    json!({"agent_id": {"type": "string"}, "name": {"type": "string"}, "task": {"type": "string"}}),
+                    &["agent_id", "name", "task"])
             ]);
         }
         tools.items.push(json!({
@@ -200,9 +232,12 @@ impl ToolDispatcher for SessionTools {
         destination: &TurnDestination,
         turn: TurnId,
     ) -> Result<bool, String> {
-        let _state = self.control.active();
+        let state = self.control.state();
         let recipient = self.identity();
         let parent = self.parent(destination);
+        if recipient == Collaborator::Main {
+            self.recover_delegations(&state, parent)?;
+        }
         let inputs: Vec<_> = parent
             .snapshot()
             .pending_collaboration(recipient)
@@ -234,6 +269,7 @@ impl ToolDispatcher for SessionTools {
                     Some("spawn_agent") => tools.spawn(&call, &cancel, destination),
                     Some("agent_status") => tools.status(&call, &destination),
                     Some("send_message") => tools.send(&call, &cancel, &destination),
+                    Some("followup_task") => tools.follow_up(&call, &cancel, &destination),
                     _ => panic!("Unknown collaboration tool {}", call.task.name),
                 };
                 Box::pin(async move { tool_result(result) })
@@ -295,7 +331,7 @@ impl SessionTools {
         if recipient == sender || text.is_empty() {
             return Err("请指定其他 Agent 为接收者，并提供消息内容。".to_owned());
         }
-        let _state = self.control.active();
+        let _state = self.control.state();
         if self.control.shutdown.is_cancelled() || cancel.is_cancelled() {
             return Err("会话已停止接纳协作消息。".to_owned());
         }
@@ -380,17 +416,23 @@ impl SessionTools {
             .inherit_history
             .then(|| replayable_history(destination.request_history()))
             .transpose()?;
-        let mut active = self.control.active();
+        let mut state = self.control.state();
         if self.control.shutdown.is_cancelled() || cancel.is_cancelled() {
             return Err("会话已停止接纳子任务。".to_owned());
         }
         let source = destination.snapshot();
-        if source.delegations().len() >= MAX_AGENTS {
+        if source
+            .delegations()
+            .iter()
+            .filter(|task| task.kind == DelegationKind::Initial)
+            .count()
+            >= MAX_AGENTS
+        {
             return Err(format!(
                 "会话已达到累计创建上限（{MAX_AGENTS} 个子 Agent）。"
             ));
         }
-        if active.len() >= MAX_ACTIVE_AGENTS {
+        if state.active.len() >= MAX_ACTIVE_AGENTS {
             return Err(format!(
                 "会话已达到并发执行上限（{MAX_ACTIVE_AGENTS} 个子 Agent）。"
             ));
@@ -402,45 +444,185 @@ impl SessionTools {
             parent_turn: origin.turn,
             name: name.to_owned(),
             instructions: instructions.to_owned(),
+            kind: DelegationKind::Initial,
             status: DelegationStatus::Running,
         };
         let target = SessionTarget::New(Arc::new(source.delegated(agent, name)));
-        let mut authorized = destination.request_tools().clone();
-        authorized
-            .items
-            .retain(|tool| tool["type"] != "namespace" || tool["name"] != NAMESPACE);
         destination
             .commit(|store, session| store.register_delegation(session, task.clone()))
             .map_err(|error| format!("无法登记子 Agent：{error}"))?;
-        assert!(active.insert(agent), "Duplicate delegated agent {agent}");
         let accepted = json!({"agent_id": agent, "task_id": task.id});
+        self.launch(
+            &mut state,
+            ScheduledTask {
+                task,
+                parent: destination.turn_destination(),
+                authorized: child_tools(&destination),
+                target,
+                history,
+            },
+        );
+        Ok(accepted)
+    }
+
+    fn follow_up(
+        &self,
+        call: &ToolInvocation,
+        cancel: &CancellationToken,
+        destination: &ToolDestination,
+    ) -> Result<Value, String> {
+        self.main_source(call, destination)?;
+        let arguments: FollowUpArguments = serde_json::from_str(&call.arguments)
+            .map_err(|error| format!("追加子任务的参数无效：{error}"))?;
+        let name = arguments.name.trim();
+        let instructions = arguments.task.trim();
+        if name.is_empty() || instructions.is_empty() {
+            return Err("子任务的名称和内容不能为空。".to_owned());
+        }
+        let mut state = self.control.state();
+        if self.control.shutdown.is_cancelled() || cancel.is_cancelled() {
+            return Err("会话已停止接纳子任务。".to_owned());
+        }
+        let agent = arguments.agent_id;
+        if !destination
+            .snapshot()
+            .knows_collaborator(Collaborator::Child(agent))
+        {
+            return Err(format!("当前会话找不到子 Agent {agent}。"));
+        }
+        let task = DelegatedTask {
+            id: TaskId::new_v4(),
+            agent,
+            parent_turn: call.task.origin.turn,
+            name: name.to_owned(),
+            instructions: instructions.to_owned(),
+            kind: DelegationKind::FollowUp,
+            status: DelegationStatus::Queued,
+        };
+        destination
+            .commit(|store, session| store.register_delegation(session, task.clone()))
+            .map_err(|error| format!("无法登记追加子任务：{error}"))?;
+        let accepted = json!({"agent_id": agent, "task_id": task.id});
+        state.queued.push_back(ScheduledTask {
+            task,
+            parent: destination.turn_destination(),
+            authorized: child_tools(destination),
+            target: SessionTarget::Existing(agent),
+            history: None,
+        });
+        self.start_waiting(&mut state);
+        Ok(accepted)
+    }
+
+    fn start_waiting(&self, state: &mut CollaborationState) {
+        if self.control.shutdown.is_cancelled() {
+            for job in state.queued.drain(..) {
+                let status =
+                    DelegationStatus::Interrupted("应用已关闭，追加任务未启动。".to_owned());
+                let saved = job
+                    .parent
+                    .commit(|store, session| store.finish_delegation(session, job.task.id, status));
+                agentelier_agent_session_store::expect_execution(
+                    self.control.session,
+                    "cancel_queued_delegation",
+                    saved,
+                );
+            }
+            return;
+        }
+        while state.active.len() < MAX_ACTIVE_AGENTS {
+            let Some(index) = state
+                .queued
+                .iter()
+                .position(|job| !state.active.contains_key(&job.task.agent))
+            else {
+                break;
+            };
+            let job = state
+                .queued
+                .remove(index)
+                .unwrap_or_else(|| panic!("Queued delegation disappeared"));
+            let result = job
+                .parent
+                .commit(|store, session| store.start_delegation(session, job.task.id));
+            agentelier_agent_session_store::expect_execution(
+                self.control.session,
+                "delegation_started",
+                result,
+            );
+            self.launch(state, job);
+        }
+    }
+
+    fn recover_delegations(
+        &self,
+        state: &CollaborationState,
+        parent: &TurnDestination,
+    ) -> Result<(), String> {
+        for task in parent
+            .snapshot()
+            .delegations()
+            .iter()
+            .filter(|task| !task.status.is_terminal())
+        {
+            if state.active.get(&task.agent) == Some(&task.id)
+                || state.queued.iter().any(|queued| queued.task.id == task.id)
+            {
+                continue;
+            }
+            let status =
+                DelegationStatus::Interrupted("上次应用运行中断，子任务没有完成。".to_owned());
+            parent
+                .commit(|store, session| store.finish_delegation(session, task.id, status))
+                .map_err(|error| format!("无法保存恢复后的子任务状态：{error}"))?;
+        }
+        Ok(())
+    }
+
+    fn launch(&self, state: &mut CollaborationState, job: ScheduledTask) {
+        let agent = job.task.agent;
+        assert!(
+            state.active.insert(agent, job.task.id).is_none(),
+            "Duplicate active delegated agent {agent}"
+        );
         let tools = Self {
             runtime: Arc::clone(&self.runtime),
             control: Arc::clone(&self.control),
             child: Some(ChildTools {
                 agent,
-                authorized: Arc::new(authorized),
-                parent: destination.turn_destination(),
+                authorized: Arc::clone(&job.authorized),
+                parent: job.parent.clone(),
             }),
         };
         self.runtime.spawn_delegated(async move {
-            tools.run_child(destination, target, task, history).await;
+            tools.run_child(job).await;
         });
-        Ok(accepted)
     }
 
-    async fn run_child(
-        &self,
-        parent: ToolDestination,
-        target: SessionTarget,
-        task: DelegatedTask,
-        history: Option<Vec<Value>>,
-    ) {
+    async fn run_child(&self, job: ScheduledTask) {
+        let ScheduledTask {
+            parent,
+            task,
+            mut target,
+            history,
+            ..
+        } = job;
         let child = self
             .child
             .as_ref()
             .unwrap_or_else(|| panic!("Delegated turn has no child identity"));
         let store = Arc::new(parent.delegated_histories());
+        if matches!(target, SessionTarget::Existing(_))
+            && !agentelier_agent_session_store::expect_execution(
+                child.agent,
+                "delegated_history_exists",
+                store.contains(child.agent),
+            )
+        {
+            target = SessionTarget::New(Arc::new(
+                parent.snapshot().delegated(child.agent, &task.name),
+            ));
+        }
         let user = QueuedUser::new(
             UserMessage {
                 id: MessageId::new_v4(),
@@ -483,7 +665,7 @@ impl SessionTools {
                 }
             },
         };
-        let mut active = self.control.active();
+        let mut state = self.control.state();
         let saved =
             parent.commit(|store, session| store.finish_delegation(session, task.id, status));
         agentelier_agent_session_store::expect_execution(
@@ -493,11 +675,20 @@ impl SessionTools {
         );
         tracing::debug!(session = %self.control.session, agent = %child.agent, task = %task.id, "子任务已保存终态");
         assert!(
-            active.remove(&child.agent),
+            state.active.remove(&child.agent) == Some(task.id),
             "Delegated agent {} lost its slot",
             child.agent
         );
+        self.start_waiting(&mut state);
     }
+}
+
+fn child_tools(destination: &ToolDestination) -> Arc<ToolDeclarations> {
+    let mut authorized = destination.request_tools().clone();
+    authorized
+        .items
+        .retain(|tool| tool["type"] != "namespace" || tool["name"] != NAMESPACE);
+    Arc::new(authorized)
 }
 
 fn replayable_history(history: Option<&[Value]>) -> Result<Vec<Value>, String> {

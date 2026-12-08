@@ -1,8 +1,9 @@
 use super::{
-    CollaborationInput, Collaborator, ContextEvent, DelegatedTask, DelegationStatus,
-    FILE_SHARE_READ, HistoryMessage, MessageId, Reply, ReplyStatus, RequestDelivery,
-    ResultPersistence, Session, SessionId, SessionName, SessionStore, TaskExecution, TaskId,
-    TaskOrigin, TaskResources, ToolResult, ToolTask, Turn, TurnId, UserMessage, removal,
+    CollaborationInput, Collaborator, ContextEvent, DelegatedTask, DelegationKind,
+    DelegationStatus, FILE_SHARE_READ, HistoryMessage, MessageId, Reply, ReplyStatus,
+    RequestDelivery, ResultPersistence, Session, SessionId, SessionName, SessionStore,
+    TaskExecution, TaskId, TaskOrigin, TaskResources, ToolResult, ToolTask, Turn, TurnId,
+    UserMessage, removal,
 };
 use agentelier_agent_projects::ProjectInstructions;
 use serde::{Deserialize, Serialize};
@@ -79,6 +80,9 @@ pub(super) enum Entry {
     },
     DelegationRegistered {
         task: DelegatedTask,
+    },
+    DelegationStarted {
+        task: TaskId,
     },
     DelegationFinished {
         task: TaskId,
@@ -158,16 +162,34 @@ impl Entry {
             }
             Self::ToolTaskRegistered { task } => session.check_tool_registration(task),
             Self::DelegationRegistered { task } => {
-                if task.status != DelegationStatus::Running
+                let known = session.knows_collaborator(Collaborator::Child(task.agent));
+                let valid_start = match task.kind {
+                    DelegationKind::Initial => !known && task.status == DelegationStatus::Running,
+                    DelegationKind::FollowUp => known && task.status == DelegationStatus::Queued,
+                };
+                if !valid_start
                     || !session.turns.last().is_some_and(|turn| {
                         turn.id == task.parent_turn && turn.status == ReplyStatus::Pending
                     })
                     || session
                         .delegations()
                         .iter()
-                        .any(|existing| existing.id == task.id || existing.agent == task.agent)
+                        .any(|existing| existing.id == task.id)
                 {
                     return Err(invalid(format!("无法接纳子任务 {}", task.id)));
+                }
+                Ok(true)
+            }
+            Self::DelegationStarted { task } => {
+                let queued = session
+                    .delegations()
+                    .iter()
+                    .find(|entry| entry.id == *task && entry.status == DelegationStatus::Queued)
+                    .ok_or_else(|| invalid(format!("找不到排队的子任务 {task}")))?;
+                if session.delegations().iter().any(|entry| {
+                    entry.agent == queued.agent && entry.status == DelegationStatus::Running
+                }) {
+                    return Err(invalid(format!("子 Agent {} 已有活动任务", queued.agent)));
                 }
                 Ok(true)
             }
@@ -315,6 +337,13 @@ impl Entry {
             Self::ToolTaskRegistered { task } => session.apply_tool_registration(task),
             Self::DelegationRegistered { task } => {
                 Arc::make_mut(&mut session.delegations).push(task)
+            }
+            Self::DelegationStarted { task } => {
+                Arc::make_mut(&mut session.delegations)
+                    .iter_mut()
+                    .find(|entry| entry.id == task)
+                    .unwrap_or_else(|| panic!("Unknown queued delegation {task}"))
+                    .status = DelegationStatus::Running;
             }
             Self::DelegationFinished { task, status } => {
                 Arc::make_mut(&mut session.delegations)
