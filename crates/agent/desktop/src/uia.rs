@@ -8,6 +8,8 @@ use uuid::Uuid;
 
 mod worker;
 use worker::Worker;
+pub use worker::list::ListAction;
+use worker::list::ListData;
 
 type Request = Box<dyn FnOnce(&mut Worker) + Send>;
 
@@ -172,6 +174,15 @@ impl Automation {
         interrupted: impl Fn() -> bool + Send + 'static,
     ) -> DesktopResult<Node> {
         self.call(move |worker| worker.properties(reference, &interrupted))
+    }
+
+    pub fn list(
+        &self,
+        reference: Uuid,
+        action: ListAction,
+        interrupted: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<ListData> {
+        self.call(move |worker| worker.list(reference, action, &interrupted))
     }
 }
 

@@ -10,7 +10,7 @@ pub use capture::{CaptureSource, ScreenCapture, capture_desktop, display_bounds}
 pub use input::{
     InputState, Key, MouseButton, double_click_interval, mouse_position, move_cursor, scroll,
 };
-pub use uia::{Automation, FindQuery, TreeOptions};
+pub use uia::{Automation, FindQuery, ListAction, TreeOptions};
 pub use window::{Bounds, WindowDetails, WindowIdentity, Windows};
 
 pub struct DesktopError {

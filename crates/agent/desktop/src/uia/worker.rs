@@ -20,6 +20,7 @@ use windows::{
     core::{Error, Interface},
 };
 
+pub(super) mod list;
 mod search;
 use search::control_type_name;
 
@@ -43,7 +44,13 @@ struct Binding {
 #[derive(Clone)]
 struct Locator {
     scope: Uuid,
-    query: FindQuery,
+    query: LocatorQuery,
+}
+
+#[derive(Clone)]
+enum LocatorQuery {
+    Tree(FindQuery),
+    ItemName(String),
 }
 
 struct Cursor {
@@ -181,14 +188,7 @@ impl Worker {
         interrupted: &impl Fn() -> bool,
     ) -> DesktopResult<Binding> {
         check_interruption(interrupted)?;
-        let mut binding = self
-            .elements
-            .get(&reference)
-            .cloned()
-            .ok_or_else(reference_unavailable)?;
-        if let Some(window) = binding.window {
-            window.current()?;
-        }
+        let mut binding = self.bound(reference)?;
         if let Err(error) = unsafe { binding.element.CurrentProcessId() } {
             if error.code().0 as u32 != UIA_E_ELEMENTNOTAVAILABLE {
                 return Err(provider_error(error));
@@ -196,14 +196,33 @@ impl Worker {
             let locator = binding.locator.as_ref().ok_or_else(reference_unavailable)?;
             let window = binding.window.ok_or_else(reference_unavailable)?;
             let scope = self.resolve(locator.scope, interrupted)?;
-            let matched = self
-                .locate(&scope, &locator.query, Some(window), interrupted)?
-                .ok_or_else(reference_unavailable)?;
-            binding.element = matched.element;
+            let element = match &locator.query {
+                LocatorQuery::Tree(query) => self
+                    .locate(&scope, query, Some(window), interrupted)?
+                    .map(|matched| matched.element),
+                LocatorQuery::ItemName(name) => {
+                    if scope.window != Some(window) {
+                        return Err(reference_unavailable());
+                    }
+                    list::lookup_item(&scope, name, interrupted)?
+                }
+            };
+            binding.element = element.ok_or_else(reference_unavailable)?;
             self.elements.insert(reference, binding.clone());
             tracing::debug!(%reference, "UI Automation 已在原范围内重新绑定失效引用");
         }
         Ok(binding)
+    }
+
+    fn bound(&self, reference: Uuid) -> DesktopResult<Binding> {
+        let binding = self
+            .elements
+            .get(&reference)
+            .ok_or_else(reference_unavailable)?;
+        if let Some(window) = binding.window {
+            window.current()?;
+        }
+        Ok(binding.clone())
     }
 
     pub(super) fn properties(
@@ -350,6 +369,17 @@ fn provider_error(error: Error) -> DesktopError {
         reference_unavailable()
     } else {
         DesktopError::new("uia_provider_error", error.to_string())
+    }
+}
+
+fn optional_interface<T: Interface>(
+    outcome: windows::core::Result<T>,
+) -> windows::core::Result<Option<T>> {
+    match outcome {
+        Ok(value) => Ok(Some(value)),
+        // The generated binding represents a successful null interface as an empty Error.
+        Err(error) if error.code().is_ok() => Ok(None),
+        Err(error) => Err(error),
     }
 }
 

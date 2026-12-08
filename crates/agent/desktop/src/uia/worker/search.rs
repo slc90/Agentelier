@@ -1,5 +1,5 @@
 use super::{
-    Binding, Cursor, Direction, Locator, Visit, Worker, check_interruption, neighbor,
+    Binding, Cursor, Direction, Locator, LocatorQuery, Visit, Worker, check_interruption, neighbor,
     provider_error, read_node,
 };
 use crate::uia::{ControlType, FindQuery, Node, View};
@@ -32,7 +32,10 @@ impl Worker {
             })?;
         let id = Uuid::new_v4();
         let node = read_node(&binding.element, id, None, 0)?;
-        binding.locator = Some(Locator { scope, query });
+        binding.locator = Some(Locator {
+            scope,
+            query: LocatorQuery::Tree(query),
+        });
         self.elements.insert(id, binding);
         Ok(node)
     }
