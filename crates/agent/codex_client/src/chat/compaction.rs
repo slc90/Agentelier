@@ -14,6 +14,7 @@ impl CodexClient {
         let mut items = context.items.to_vec();
         items.push(json!({"type": "compaction_trigger"}));
         let mut payload = request_payload(
+            self,
             selection,
             RequestInput {
                 items: &items,

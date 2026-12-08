@@ -177,7 +177,11 @@ pub struct RequestInput<'a> {
     pub items: &'a [Value],
 }
 
-fn request_payload(selected: &ModelSelection, input: RequestInput<'_>) -> Value {
+fn request_payload(
+    client: &CodexClient,
+    selected: &ModelSelection,
+    input: RequestInput<'_>,
+) -> Value {
     let developer = json!({
         "type": "message",
         "role": "developer",
@@ -185,7 +189,7 @@ fn request_payload(selected: &ModelSelection, input: RequestInput<'_>) -> Value 
     });
     let items: Vec<_> = std::iter::once(&developer).chain(input.items).collect();
     json!({
-        "model":selected.model, "reasoning":{"effort":selected.effort},
+        "model":selected.model, "reasoning":{"effort":client.inference_effort(selected)},
         "service_tier": if selected.fast {"priority"} else {"default"},
         "tools":input.tools, "input":items, "stream":true, "store":false,
         "include":["reasoning.encrypted_content"],
@@ -200,7 +204,7 @@ impl CodexClient {
         output: &mut ReplyOutput,
         report: impl FnMut(&ReplyOutput),
     ) -> Result<Completion, String> {
-        let payload = request_payload(selected, input);
+        let payload = request_payload(self, selected, input);
         self.stream_response(&payload, output, report).await
     }
 

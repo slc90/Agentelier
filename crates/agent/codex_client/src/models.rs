@@ -1,5 +1,5 @@
 use crate::{client::CodexClient, service};
-use agentelier_agent_models::{Model, ModelCapacity};
+use agentelier_agent_models::{Model, ModelCapacity, ModelSelection};
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;
@@ -10,6 +10,28 @@ struct Directory {
 }
 
 impl CodexClient {
+    pub(crate) fn inference_effort(&self, selection: &ModelSelection) -> String {
+        if selection.effort != "ultra" {
+            return selection.effort.clone();
+        }
+        let catalog = self
+            .model_catalog
+            .lock()
+            .unwrap_or_else(|_| panic!("Model catalog lock was poisoned"));
+        let model = catalog
+            .iter()
+            .find(|model| model.id == selection.model)
+            .unwrap_or_else(|| {
+                panic!(
+                    "Selected Ultra model {} is missing from the catalog",
+                    selection.model
+                )
+            });
+        let effort = model.ultra_inference_effort();
+        tracing::debug!(model = %selection.model, selected_effort = %selection.effort, inference_effort = effort, "已解析 Ultra 的推理请求档位");
+        effort.to_owned()
+    }
+
     pub fn model_capacity(&self, id: &str) -> ModelCapacity {
         self.find_model_capacity(id).unwrap_or_else(|| {
             tracing::error!(model = id, "已选模型未出现在模型目录中");

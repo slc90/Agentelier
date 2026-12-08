@@ -7,6 +7,7 @@ pub struct Model {
     pub efforts: Vec<String>,
     pub fast: bool,
     capacity: ModelCapacity,
+    multi_agent_reasoning_effort: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,17 +124,37 @@ impl ModelSelection {
 
 impl Model {
     pub fn from_catalog(id: String, efforts: Vec<String>, fast: bool, record: Value) -> Self {
+        let multi_agent_reasoning_effort = record["multi_agent_reasoning_effort"]
+            .as_str()
+            .map(str::to_owned);
         let capacity = ModelCapacity::from_catalog(&id, record);
         Self {
             id,
             efforts,
             fast,
             capacity,
+            multi_agent_reasoning_effort,
         }
     }
 
     pub fn capacity(&self) -> ModelCapacity {
         self.capacity
+    }
+
+    pub fn ultra_inference_effort(&self) -> &str {
+        if let Some(effort) = self.multi_agent_reasoning_effort.as_deref()
+            && effort != "ultra"
+            && self.efforts.iter().any(|supported| supported == effort)
+        {
+            return effort;
+        }
+        if self.efforts.iter().any(|effort| effort == "max") {
+            return "max";
+        }
+        self.efforts
+            .iter()
+            .rfind(|effort| *effort != "ultra")
+            .map_or("medium", String::as_str)
     }
 
     fn selection(&self, previous: Option<&ModelSelection>) -> ModelSelection {
