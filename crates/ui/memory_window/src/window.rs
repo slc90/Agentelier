@@ -34,7 +34,11 @@ const PADDING: f32 = 20.0;
 const NAVIGATION_PADDING: f32 = 12.0;
 const ARTICLE_GAP: f32 = 18.0;
 const TEXT_GAP: f32 = 8.0;
+const CARD_GAP: f32 = 16.0;
+const CARD_PADDING: f32 = 12.0;
+const CARD_TEXT_GAP: f32 = 4.0;
 const TOPIC_SIZE: f32 = 24.0;
+const CARD_TITLE_SIZE: f32 = 19.0;
 const ENTRY_SIZE: f32 = 17.0;
 
 #[derive(Component)]
@@ -339,14 +343,14 @@ fn topic_article(topic: &MemoryTopic) -> impl Scene + use<> {
     let title = topic.title.clone();
     let summary = topic.summary.clone();
     #[cfg(feature = "brp")]
-    let rows = topic.entries.iter().map(|(id, entry)| {
+    let cards = topic.entries.iter().map(|(id, entry)| {
         let address = brp::entry_address(id.to_string());
-        let row = entry_row(entry);
-        bsn! { @{row} template(move |_| Ok(address.clone())) }
+        let card = entry_card(entry);
+        bsn! { @{card} template(move |_| Ok(address.clone())) }
     });
     #[cfg(not(feature = "brp"))]
-    let rows = topic.entries.values().map(entry_row);
-    let items: Vec<_> = rows.map(|row| Box::new(row) as Box<dyn Scene>).collect();
+    let cards = topic.entries.values().map(entry_card);
+    let items: Vec<_> = cards.map(|card| Box::new(card) as Box<dyn Scene>).collect();
     bsn! {
         Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column,
             row_gap: px(ARTICLE_GAP) }
@@ -357,22 +361,25 @@ fn topic_article(topic: &MemoryTopic) -> impl Scene + use<> {
                 Name("MemoryTopicSummary") @line(summary, ENTRY_SIZE, FontWeight::NORMAL, false)
             ]--
             Name("MemoryEntries")
-            Node { width: percent(100), flex_direction: FlexDirection::Column, row_gap: px(ARTICLE_GAP) }
+            Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column,
+                row_gap: px(CARD_GAP), flex_shrink: 0.0 }
             Children [{items}]
         ]
     }
 }
 
-fn entry_row(entry: &MemoryEntry) -> impl Scene + use<> {
+fn entry_card(entry: &MemoryEntry) -> impl Scene + use<> {
     let title = entry.content.title.clone();
     let body = entry.content.body.clone();
     let situation = format!("适用情境　{}", entry.content.situation);
     bsn! {
-        Node { width: percent(100), flex_direction: FlexDirection::Column, row_gap: px(TEXT_GAP),
-            padding: UiRect::top(px(NAVIGATION_PADDING)), border: UiRect::top(px(1)) }
+        Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column,
+            row_gap: px(CARD_TEXT_GAP), flex_shrink: 0.0,
+            padding: UiRect::all(px(CARD_PADDING)), border: UiRect::all(px(1)),
+            border_radius: BorderRadius::all(px(6)) }
         template(|_| Ok(BorderColor::all(DIVIDER)))
         Children [
-            @line(title, ENTRY_SIZE, FontWeight::SEMIBOLD, false)--
+            @line(title, CARD_TITLE_SIZE, FontWeight::SEMIBOLD, false)--
             @line(body, ENTRY_SIZE, FontWeight::NORMAL, false)--
             @line(situation, ENTRY_SIZE, FontWeight::NORMAL, false)
         ]
