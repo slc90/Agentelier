@@ -16,6 +16,9 @@ use windows::Win32::{
 const FIRST_RELEASE_RETRY: Duration = Duration::from_millis(50);
 const SECOND_RELEASE_RETRY: Duration = Duration::from_millis(100);
 
+mod keyboard;
+pub use keyboard::Key;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseButton {
     Left,
@@ -49,26 +52,66 @@ impl MouseButton {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeldInput {
+    Mouse(MouseButton),
+    Key(Key),
+    Unicode(u16),
+}
+
+impl HeldInput {
+    fn virtual_key(self) -> Option<VIRTUAL_KEY> {
+        match self {
+            Self::Mouse(button) => Some(button.key()),
+            Self::Key(key) => Some(key.virtual_key()),
+            Self::Unicode(_) => None,
+        }
+    }
+
+    fn event(self, release: bool) -> INPUT {
+        match self {
+            Self::Mouse(button) => mouse_event(
+                if release {
+                    button.release_flag()
+                } else {
+                    button.press_flag()
+                },
+                0,
+            ),
+            Self::Key(key) => key.event(release),
+            Self::Unicode(unit) => keyboard::unicode_event(unit, release),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct InputState {
-    held: Vec<MouseButton>,
+    held: Vec<HeldInput>,
 }
 
 impl InputState {
     pub fn press(&mut self, button: MouseButton) -> DesktopResult<bool> {
-        if self.held.contains(&button) || is_down(button.key()) {
-            return Ok(false);
-        }
-        send(&[mouse_event(button.press_flag(), 0)])?;
-        self.held.push(button);
-        Ok(true)
+        self.press_input(HeldInput::Mouse(button))
     }
 
     pub fn release(&mut self, button: MouseButton) -> DesktopResult<bool> {
-        let Some(index) = self.held.iter().position(|held| *held == button) else {
+        self.release_input(HeldInput::Mouse(button))
+    }
+
+    fn press_input(&mut self, input: HeldInput) -> DesktopResult<bool> {
+        if self.held.contains(&input) || input.virtual_key().is_some_and(is_down) {
+            return Ok(false);
+        }
+        send(&[input.event(false)])?;
+        self.held.push(input);
+        Ok(true)
+    }
+
+    fn release_input(&mut self, input: HeldInput) -> DesktopResult<bool> {
+        let Some(index) = self.held.iter().position(|held| *held == input) else {
             return Ok(false);
         };
-        send(&[mouse_event(button.release_flag(), 0)])?;
+        send(&[input.event(true)])?;
         self.held.remove(index);
         Ok(true)
     }
@@ -106,7 +149,7 @@ impl InputState {
     fn release_pending(&mut self) {
         self.held.reverse();
         self.held
-            .retain(|button| send(&[mouse_event(button.release_flag(), 0)]).is_err());
+            .retain(|input| send(&[input.event(true)]).is_err());
         self.held.reverse();
     }
 }
@@ -172,17 +215,22 @@ fn mouse_event(flags: MOUSE_EVENT_FLAGS, delta: i32) -> INPUT {
     }
 }
 
-#[allow(unsafe_code)]
 fn send(events: &[INPUT]) -> DesktopResult<()> {
-    let sent = unsafe { SendInput(events, size_of::<INPUT>() as i32) };
-    if sent as usize == events.len() {
+    let sent = send_events(events);
+    if sent == events.len() {
         Ok(())
     } else {
-        Err(input_error(format!(
-            "Windows sent {sent} of {} input events.",
-            events.len()
-        )))
+        Err(incomplete_input(sent, events.len()))
     }
+}
+
+#[allow(unsafe_code)]
+fn send_events(events: &[INPUT]) -> usize {
+    unsafe { SendInput(events, size_of::<INPUT>() as i32) as usize }
+}
+
+fn incomplete_input(sent: usize, expected: usize) -> DesktopError {
+    input_error(format!("Windows sent {sent} of {expected} input events."))
 }
 
 fn input_error(message: impl Into<String>) -> DesktopError {

@@ -14,6 +14,7 @@ use std::{
 use tokio_util::sync::CancellationToken;
 
 mod capture;
+mod keyboard;
 mod mouse;
 mod native;
 
@@ -158,6 +159,8 @@ pub(super) fn definition(
                 "scroll(horizontal, vertical) takes Windows wheel deltas (120 per notch), positive right and up. Held inputs are released before the call ends. ",
                 "drag(button, x1, y1, x2, y2) moves between two screen points while holding one button. drag(id, button, x1, y1, x2, y2) uses window-local points. ",
                 "drag_path(button, points, interval_ms) holds a button through all [[x,y], ...] screen points in order. An initial id argument uses window-local points. ",
+                "key_down(key), key_up(key), key_press(key), key_combo([key, ...]) and type_text(text) target the actual foreground application. ",
+                "Use key names such as Ctrl, Shift, Alt, Left, Enter, A, 0 and F1. Use type_text for Unicode. Combinations press in order and release in reverse. ",
                 "Only the last successful capture of this call is attached, including on script error or timeout, if this model accepts images. ",
                 "Catch desktop errors with try/catch to read code and message. The script has 30 seconds from desktop acquisition and 16 KiB of text output. ",
                 "If the desktop is busy the script does not run and a new call is needed."
@@ -333,6 +336,7 @@ impl Default for Interpreter {
         engine.on_debug(|_, _, _| {});
         native::register(&mut engine);
         mouse::register(&mut engine);
+        keyboard::register(&mut engine);
         Self {
             engine,
             scope: Scope::new(),
