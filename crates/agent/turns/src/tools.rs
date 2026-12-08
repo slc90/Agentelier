@@ -47,6 +47,7 @@ pub struct ToolDestination {
     pub(crate) turn: TurnDestination,
     pub(crate) request_tools: Arc<ToolDeclarations>,
     pub(crate) request_history: Option<Arc<[Value]>>,
+    pub(crate) image_input: bool,
 }
 
 #[derive(Clone)]
@@ -66,6 +67,10 @@ impl Deref for ToolDestination {
 }
 
 impl ToolDestination {
+    pub fn supports_image_input(&self) -> bool {
+        self.image_input
+    }
+
     pub fn turn_destination(&self) -> TurnDestination {
         self.turn.clone()
     }

@@ -10,7 +10,10 @@ use windows::{
         Foundation::{HWND, LPARAM, RECT},
         Graphics::Dwm::{DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute},
         UI::{
-            HiDpi::{DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetThreadDpiAwarenessContext},
+            HiDpi::{
+                DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+                SetThreadDpiAwarenessContext,
+            },
             WindowsAndMessaging::{
                 EnumWindows, GetForegroundWindow, GetWindowRect, GetWindowTextLengthW,
                 GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
@@ -210,12 +213,7 @@ fn window_bounds(hwnd: HWND) -> Option<Bounds> {
             size_of::<RECT>() as u32,
         );
         if dwm.is_err() || rect.right <= rect.left || rect.bottom <= rect.top {
-            let previous = SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-            let fallback = GetWindowRect(hwnd, &raw mut rect);
-            if !previous.0.is_null() {
-                let _restored = SetThreadDpiAwarenessContext(previous);
-            }
-            fallback.ok()?;
+            physical_pixels(|| GetWindowRect(hwnd, &raw mut rect)).ok()?;
         }
     }
     Some(Bounds {
@@ -229,6 +227,25 @@ fn window_bounds(hwnd: HWND) -> Option<Bounds> {
 #[allow(unsafe_code)]
 fn is_minimized(hwnd: HWND) -> bool {
     unsafe { IsIconic(hwnd).as_bool() }
+}
+
+#[allow(unsafe_code)]
+pub(crate) fn physical_pixels<T>(action: impl FnOnce() -> T) -> T {
+    struct PreviousDpi(DPI_AWARENESS_CONTEXT);
+
+    impl Drop for PreviousDpi {
+        fn drop(&mut self) {
+            let Self(previous) = *self;
+            if !previous.0.is_null() {
+                let _restored = unsafe { SetThreadDpiAwarenessContext(previous) };
+            }
+        }
+    }
+
+    let _dpi = PreviousDpi(unsafe {
+        SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2)
+    });
+    action()
 }
 
 #[allow(unsafe_code)]

@@ -900,6 +900,7 @@ impl SessionManager {
             });
             let mut output = ReplyOutput::default();
             let selected = &session.selection;
+            let image_input = client.supports_image_input(&selected.model);
             let developer_message = instructions.developer_message();
             let guidance = tools.developer_guidance(selected);
             let collaboration_guidance = if gate_final {
@@ -1116,6 +1117,7 @@ impl SessionManager {
                         turn: destination.clone(),
                         request_tools: Arc::clone(&request_tools),
                         request_history: request_history.clone(),
+                        image_input,
                     },
                     cancel,
                 );

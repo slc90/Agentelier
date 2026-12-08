@@ -1,16 +1,17 @@
 use super::{ToolDefinition, ToolResult};
 use agentelier_agent_desktop::Windows;
-use agentelier_agent_session_store::{SessionId, TaskExecution, TaskResources};
+use agentelier_agent_session_store::{SessionId, TaskExecution, TaskResources, ToolAttachment};
 use rhai::{AST, Dynamic, Engine, Scope};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, atomic::AtomicUsize},
     time::{Duration, Instant},
 };
 use tokio_util::sync::CancellationToken;
 
+mod capture;
 mod native;
 
 pub(super) const NAME: &str = "computer_execute";
@@ -103,6 +104,8 @@ pub(super) fn definition(
                 "Variables and successfully defined functions are available to later calls in the same running chat. ",
                 "windows() returns top-level application windows with id, title, bounds {x,y,width,height} in physical pixels, foreground and minimized. ",
                 "activate(id) requests foreground for an available, visible and unminimized window and returns whether it is actually foreground. ",
+                "capture_desktop() captures the virtual desktop in native physical pixels and returns width, height, area, monitors and the native action number. ",
+                "Only the last successful capture of this call is attached, including on script error or timeout, if this model accepts images. ",
                 "Catch desktop errors with try/catch to read code and message. The script has 30 seconds from desktop acquisition and 16 KiB of text output. ",
                 "If the desktop is busy the script does not run and a new call is needed."
             ),
@@ -111,9 +114,10 @@ pub(super) fn definition(
                 "properties": {"script": {"type": "string"}}
             }
         }),
-        run: Arc::new(move |invocation, cancel, _| {
+        run: Arc::new(move |invocation, cancel, destination| {
             let deadline = desktop.deadline();
             let environments = Arc::clone(&environments);
+            let image_input = destination.supports_image_input();
             Box::pin(async move {
                 let arguments: Arguments = match serde_json::from_str(&invocation.arguments) {
                     Ok(arguments) => arguments,
@@ -130,7 +134,7 @@ pub(super) fn definition(
                         .environment(session)
                         .lock()
                         .unwrap_or_else(|_| panic!("Computer Use interpreter was poisoned"))
-                        .execute(&arguments.script, cancel, deadline)
+                        .execute(&arguments.script, cancel, deadline, image_input)
                 })
                 .await
                 .unwrap_or_else(|error| panic!("Computer Use worker failed: {error}"))
@@ -144,6 +148,8 @@ struct Execution {
     deadline: Instant,
     output: Mutex<ExecutionOutput>,
     windows: Arc<Mutex<Windows>>,
+    native_steps: AtomicUsize,
+    frame: Mutex<Option<capture::Frame>>,
 }
 
 impl Execution {
@@ -168,6 +174,37 @@ impl Execution {
         self.output
             .lock()
             .unwrap_or_else(|_| panic!("Computer Use output lock was poisoned"))
+    }
+
+    fn frame(&self) -> MutexGuard<'_, Option<capture::Frame>> {
+        self.frame
+            .lock()
+            .unwrap_or_else(|_| panic!("Computer Use screenshot lock was poisoned"))
+    }
+
+    fn finish(
+        &self,
+        execution: TaskExecution,
+        error: Option<&str>,
+        image_input: bool,
+    ) -> ToolResult {
+        let output = std::mem::take(&mut *self.output());
+        let Some(frame) = self.frame().take() else {
+            return output.finish(execution, error);
+        };
+        let mut summary = frame.description(image_input);
+        if let Some(error) = error {
+            summary.push('\n');
+            summary.push_str(error);
+        }
+        let mut result = output.finish(execution, Some(&summary));
+        if image_input {
+            result.attachments.push(ToolAttachment {
+                mime: "image/png".to_owned(),
+                bytes: frame.png,
+            });
+        }
+        result
     }
 }
 
@@ -198,12 +235,15 @@ impl Interpreter {
         script: &str,
         cancel: CancellationToken,
         deadline: Instant,
+        image_input: bool,
     ) -> ToolResult {
         let run = Arc::new(Execution {
             cancel,
             deadline,
             output: Mutex::default(),
             windows: Arc::clone(&self.windows),
+            native_steps: AtomicUsize::new(0),
+            frame: Mutex::default(),
         });
         self.engine.set_default_tag(Dynamic::from(Arc::clone(&run)));
         let printing = Arc::clone(&run);
@@ -216,19 +256,18 @@ impl Interpreter {
             .set_default_tag(Dynamic::UNIT)
             .on_print(|_| {})
             .on_progress(|_| None);
-        let mut output = std::mem::take(&mut *run.output());
         if let Some((status, reason)) = run.interruption() {
-            return output.finish(status, Some(reason));
+            return run.finish(status, Some(reason), image_input);
         }
         match evaluated {
             Ok((value, ast)) => {
                 self.functions = ast.clone_functions_only();
                 if !value.is_unit() {
-                    output.line(&value.to_string());
+                    run.print(&value.to_string());
                 }
-                output.finish(TaskExecution::Succeeded, None)
+                run.finish(TaskExecution::Succeeded, None, image_input)
             }
-            Err(error) => output.finish(TaskExecution::Failed, Some(&error)),
+            Err(error) => run.finish(TaskExecution::Failed, Some(&error), image_input),
         }
     }
 

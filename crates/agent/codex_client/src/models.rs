@@ -50,6 +50,16 @@ impl CodexClient {
             .map(Model::capacity)
     }
 
+    pub fn supports_image_input(&self, id: &str) -> bool {
+        self.model_catalog
+            .lock()
+            .unwrap_or_else(|_| panic!("Model catalog lock was poisoned"))
+            .iter()
+            .find(|model| model.id == id)
+            .unwrap_or_else(|| panic!("Model catalog has no input capabilities for {id}"))
+            .supports_image_input()
+    }
+
     pub async fn load_models(&self) -> Result<Vec<Model>, String> {
         let client = service::client()?;
         let directory: Directory = self
@@ -107,7 +117,7 @@ impl CodexClient {
                     .is_some_and(|tiers| tiers.iter().any(|tier| tier == "fast")),
             };
             let model = Model::from_catalog(id, efforts, fast, item);
-            tracing::debug!(id = %model.id, efforts = ?model.efforts, fast, capacity = ?model.capacity(), "已读取可选模型");
+            tracing::debug!(id = %model.id, efforts = ?model.efforts, fast, capacity = ?model.capacity(), image_input = model.supports_image_input(), "已读取可选模型");
             models.push(model);
         }
         if models.is_empty() {

@@ -1,8 +1,10 @@
 #[cfg(not(all(target_os = "windows", target_pointer_width = "64")))]
 compile_error!("This application supports Windows x64 only");
 
+mod capture;
 mod window;
 
+pub use capture::{ScreenCapture, capture_desktop};
 pub use window::{Bounds, WindowDetails, Windows};
 
 pub struct DesktopError {

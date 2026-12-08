@@ -6,6 +6,7 @@ pub struct Model {
     pub id: String,
     pub efforts: Vec<String>,
     pub fast: bool,
+    image_input: bool,
     capacity: ModelCapacity,
     multi_agent_reasoning_effort: Option<String>,
 }
@@ -124,6 +125,9 @@ impl ModelSelection {
 
 impl Model {
     pub fn from_catalog(id: String, efforts: Vec<String>, fast: bool, record: Value) -> Self {
+        let image_input = record["input_modalities"]
+            .as_array()
+            .is_some_and(|values| values.iter().any(|value| value == "image"));
         let multi_agent_reasoning_effort = record["multi_agent_reasoning_effort"]
             .as_str()
             .map(str::to_owned);
@@ -132,6 +136,7 @@ impl Model {
             id,
             efforts,
             fast,
+            image_input,
             capacity,
             multi_agent_reasoning_effort,
         }
@@ -139,6 +144,10 @@ impl Model {
 
     pub fn capacity(&self) -> ModelCapacity {
         self.capacity
+    }
+
+    pub fn supports_image_input(&self) -> bool {
+        self.image_input
     }
 
     pub fn ultra_inference_effort(&self) -> &str {
