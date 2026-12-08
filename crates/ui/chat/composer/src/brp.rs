@@ -1,6 +1,6 @@
 use crate::{
     completion::{ReferenceCompletion, ReferenceKind},
-    composer::{composer_entity, send_draft, stop as stop_reply},
+    composer::{composer_entity, send_draft, send_draft_with, stop as stop_reply},
 };
 use agentelier_bridge_connection::{AssistantMessage, ProjectId, ReplyStatus};
 use agentelier_ui_agent_host::{AgentHost, brp::SelectionView};
@@ -39,6 +39,12 @@ pub(crate) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "chat_compact",
+        "Submit the current draft in an idle existing session, forcing its saved context to compact before accepting the draft.",
+        compact_and_send,
+    );
+    register_method(
+        app,
         "chat_stop",
         "Stop the foreground reply and background work in the open session.",
         stop,
@@ -64,6 +70,14 @@ fn new_chat(In(params): Request<PrepareParams>, world: &mut World) -> Result<boo
 fn send(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
     params?;
     Ok(send_draft(world))
+}
+
+fn compact_and_send(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
+    params?;
+    if world.resource::<Chat>().session().is_none() {
+        return Ok(false);
+    }
+    Ok(send_draft_with(world, AgentHost::submit_compacting_chat))
 }
 
 #[derive(Serialize, JsonSchema)]

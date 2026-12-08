@@ -8,7 +8,12 @@ edition.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [features]
-brp = ["agentelier_ui_runtime/brp", "dep:schemars", "dep:serde"]
+brp = [
+  "agentelier_bridge_connection/brp",
+  "agentelier_ui_runtime/brp",
+  "dep:schemars",
+  "dep:serde",
+]
 dev = ["agentelier_bridge_connection/dev"]
 
 [dependencies]

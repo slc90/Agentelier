@@ -4,7 +4,7 @@ use crate::{
     SessionId, SessionStore, SessionTarget, SkillCatalog, SkillReferenceError, SubmitChatError,
     SubmitError, UserMessage, WakeFailed,
 };
-use agentelier_agent_runtime::worker::{Worker, WorkerCommand};
+use agentelier_agent_runtime::worker::{RequestCompaction, Worker, WorkerCommand};
 use agentelier_bridge_delivery::ResultQueue;
 use std::{
     collections::HashMap,
@@ -126,7 +126,22 @@ impl Connection {
         user: UserMessage,
     ) -> Result<(), SubmitChatError> {
         let operation_id = self.allocate_operation();
-        self.worker().submit_chat(operation_id, target, user)
+        self.worker()
+            .submit_chat(operation_id, target, user, RequestCompaction::Automatic)
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn submit_compacting_chat(
+        &self,
+        target: SessionTarget,
+        user: UserMessage,
+    ) -> Result<(), SubmitChatError> {
+        self.worker().submit_chat(
+            self.allocate_operation(),
+            target,
+            user,
+            RequestCompaction::Requested,
+        )
     }
 
     pub fn name_session(

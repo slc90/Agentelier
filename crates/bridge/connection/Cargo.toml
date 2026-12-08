@@ -8,6 +8,7 @@ edition.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [features]
+brp = ["agentelier_agent_runtime/brp"]
 dev = [
   "agentelier_agent_runtime/dev",
   "agentelier_agent_models/dev",

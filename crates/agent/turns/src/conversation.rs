@@ -38,6 +38,24 @@ impl SessionTarget {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub enum RequestCompaction {
+    #[default]
+    Automatic,
+    #[cfg(feature = "brp")]
+    Requested,
+}
+
+impl RequestCompaction {
+    pub fn is_requested(self) -> bool {
+        match self {
+            Self::Automatic => false,
+            #[cfg(feature = "brp")]
+            Self::Requested => true,
+        }
+    }
+}
+
 pub enum ChatEvent {
     SessionUpdated {
         session: Arc<Session>,
@@ -102,6 +120,7 @@ struct SessionRuntime {
     queued_users: watch::Sender<bool>,
     phase: ContextPhase,
     current_tokens: Option<u64>,
+    compaction: RequestCompaction,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -355,6 +374,7 @@ impl SessionManager {
         target: SessionTarget,
         operation_id: u64,
         user: QueuedUser,
+        compaction: RequestCompaction,
         wake: impl FnOnce(SessionTarget) -> bool,
     ) -> Result<(), EnqueueError> {
         let id = target.id();
@@ -386,6 +406,7 @@ impl SessionManager {
                     queued_users: watch::channel(true).0,
                     phase: ContextPhase::Preparing,
                     current_tokens: None,
+                    compaction,
                 });
                 Ok(())
             }
@@ -586,6 +607,7 @@ impl SessionManager {
                 queued_users: watch::channel(true).0,
                 phase: ContextPhase::Preparing,
                 current_tokens: None,
+                compaction: RequestCompaction::Automatic,
             },
         );
         manager
@@ -616,7 +638,7 @@ impl SessionManager {
             self.discard_unstarted(id);
             return None;
         }
-        let (operation_id, stop, queued_users) = {
+        let (operation_id, stop, queued_users, mut compaction) = {
             let sessions = self.sessions();
             let runtime = sessions
                 .get(&id)
@@ -625,6 +647,7 @@ impl SessionManager {
                 runtime.operation_id,
                 runtime.stop.clone(),
                 runtime.queued_users.subscribe(),
+                runtime.compaction,
             )
         };
         let conversation = self.conversation(store, target);
@@ -704,20 +727,27 @@ impl SessionManager {
             }
             tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
                 projected_tokens = prepared.usage.projected, "已估算普通请求上下文");
-            if prepared.usage.projected >= capacity.auto_compact
+            let requested = std::mem::take(&mut compaction).is_requested();
+            let can_compact = (requested || prepared.usage.projected >= capacity.auto_compact)
                 && session
                     .tool_tasks()
                     .values()
-                    .all(|task| task.output_id.is_some())
-            {
+                    .all(|task| task.output_id.is_some());
+            if requested && !can_compact {
+                break self.end(
+                    &active,
+                    ReplyStatus::Failed("工具结果仍在交付，无法压缩上下文。".to_owned()),
+                );
+            }
+            if can_compact {
                 if !self.begin_compaction(id) {
                     break self.stop_and_end(&active, &destination, tools).await;
                 }
                 let compaction = MessageId::new_v4();
                 let before = prepared.usage.current;
-                tracing::info!(session = %id, %turn, %compaction, current_tokens = before,
+                tracing::info!(session = %id, %turn, %compaction, requested, current_tokens = before,
                     projected_tokens = prepared.usage.projected, threshold = capacity.auto_compact,
-                    "预计占用达到阈值，开始压缩会话上下文");
+                    "开始压缩会话上下文");
                 deliver(ChatEvent::CompactionStarted {
                     session: id,
                     turn,

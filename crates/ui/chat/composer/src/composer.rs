@@ -1,4 +1,5 @@
 use crate::{completion::ReferenceCompletion, directory};
+use agentelier_bridge_connection::{SessionTarget, SubmitChatError, UserMessage};
 use agentelier_ui_agent_host::{AgentHost, ModelDirectory};
 use agentelier_ui_chat_session::{Chat, ReadingPosition, ReadingView, submit};
 use bevy::{
@@ -119,6 +120,13 @@ pub(crate) fn composer_entity(world: &mut World) -> Option<Entity> {
 }
 
 pub(crate) fn send_draft(world: &mut World) -> bool {
+    send_draft_with(world, AgentHost::submit_chat)
+}
+
+pub(crate) fn send_draft_with(
+    world: &mut World,
+    send: impl FnOnce(&AgentHost, SessionTarget, UserMessage) -> Result<(), SubmitChatError>,
+) -> bool {
     if directory::picking(world)
         || world.resource::<AgentHost>().is_closing()
         || !matches!(world.resource::<ModelDirectory>(), ModelDirectory::Ready(_))
@@ -135,7 +143,7 @@ pub(crate) fn send_draft(world: &mut World) -> bool {
     }
 
     if !submit(world, text, |world, target, user| {
-        world.resource::<AgentHost>().submit_chat(target, user)
+        send(world.resource::<AgentHost>(), target, user)
     }) {
         return false;
     }

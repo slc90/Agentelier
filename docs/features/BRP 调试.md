@@ -50,6 +50,8 @@
 
 `agentelier/chat_session_context` 接收会话 `id`。它返回固定模型及上下文容量、执行阶段和持久发送限制。只有 Agent 已为当次执行恢复上下文时，`current_tokens` 才返回数值。查询无需切换到该会话。
 
+`agentelier/chat_compact` 提交当前输入框的草稿。在当前打开的已有会话空闲时，Agent 先压缩已保存的上下文，再接纳草稿并发出普通请求。返回 `true` 表示提交已受理，可以通过 `chat_session_context` 和 `chat_compaction_motion` 查看后续进度。空草稿、新会话和忙碌会话会返回 `false`。
+
 `agentelier/chat_compaction_motion` 返回当前聊天区可见的压缩动作、角色帧及其 Session、Turn 和压缩请求标识。压缩失败时，`scatter_frame` 返回气泡图层的帧。在 `chat` 作用域中可用 `session/<会话标识>/compaction/<请求标识>` 定位提示行。普通回复继续使用 `agentelier/chat_reply_motion`。
 
 在设置窗口点击 `archives.manage` 打开归档管理。也可调用 `agentelier/settings_archive_open` 打开，再用 `agentelier/settings_archive_state` 查看当前筛选条件和可见会话。

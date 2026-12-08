@@ -7,6 +7,9 @@ edition.workspace = true
 [lib]
 crate-type = ["rlib", "dylib"]
 
+[features]
+brp = []
+
 [dependencies]
 agentelier_agent_codex_client = { path = "../codex_client" }
 agentelier_agent_context = { path = "../context" }

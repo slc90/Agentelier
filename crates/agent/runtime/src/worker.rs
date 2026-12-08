@@ -32,7 +32,9 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
-pub use agentelier_agent_turns::{ChatEvent, ContextPhase, ContextStatus, SessionTarget};
+pub use agentelier_agent_turns::{
+    ChatEvent, ContextPhase, ContextStatus, RequestCompaction, SessionTarget,
+};
 
 pub enum WorkerCommand {
     SubmitChat(SessionTarget),
@@ -91,6 +93,8 @@ pub enum SubmitError {
     DuplicateOperation,
     SessionRestricted(SendRestriction),
     SessionStopping,
+    #[cfg(feature = "brp")]
+    CompactionUnavailable,
 }
 
 impl fmt::Display for SubmitError {
@@ -100,6 +104,8 @@ impl fmt::Display for SubmitError {
             Self::DuplicateOperation => "Agent 已接收相同编号的操作",
             Self::SessionRestricted(reason) => reason.message(),
             Self::SessionStopping => "会话正在停止后台工作。",
+            #[cfg(feature = "brp")]
+            Self::CompactionUnavailable => "只有空闲的已有会话可以主动压缩。",
         })
     }
 }
@@ -342,12 +348,20 @@ impl Worker {
         operation_id: u64,
         target: SessionTarget,
         user: UserMessage,
+        compaction: RequestCompaction,
     ) -> Result<(), SubmitChatError> {
         let _submissions = self.shared.logins();
         if self.shared.shutdown.is_cancelled() {
             return Err(SubmitChatError::Worker(SubmitError::Closed));
         }
         let id = target.id();
+        #[cfg(feature = "brp")]
+        if compaction.is_requested()
+            && (!matches!(target, SessionTarget::Existing(_))
+                || self.check_session_idle(id).is_err())
+        {
+            return Err(SubmitChatError::Worker(SubmitError::CompactionUnavailable));
+        }
         let foreground = self.shared.sessions.context_state(id).0 != ContextPhase::Idle;
         if !self.shared.tools.allow_new_turn(id, foreground) {
             return Err(SubmitChatError::Worker(SubmitError::SessionStopping));
@@ -363,6 +377,7 @@ impl Worker {
                 target,
                 operation_id,
                 QueuedUser::new(user, skills, mcp_references),
+                compaction,
                 |target| self.sender.send(WorkerCommand::SubmitChat(target)).is_ok(),
             )
             .map_err(|error| {

@@ -165,6 +165,18 @@ impl AgentHost {
         self.connection().submit_chat(target, user)
     }
 
+    #[cfg(feature = "brp")]
+    pub fn submit_compacting_chat(
+        &self,
+        target: SessionTarget,
+        user: UserMessage,
+    ) -> Result<(), SubmitChatError> {
+        if !matches!(self.lifecycle, Lifecycle::Running) {
+            return Err(SubmitChatError::Worker(SubmitError::Closed));
+        }
+        self.connection().submit_compacting_chat(target, user)
+    }
+
     pub fn stop_reply(&self, id: SessionId) -> bool {
         matches!(self.lifecycle, Lifecycle::Running) && self.connection().stop_reply(id)
     }
