@@ -502,9 +502,19 @@ impl SessionManager {
         stop: &CancellationToken,
         tools: &impl ToolDispatcher,
         user: QueuedUser,
+        history: Option<Vec<serde_json::Value>>,
     ) -> Option<(Arc<Session>, ReplyStatus)> {
         let manager = Self::default();
         let id = target.id();
+        let target = match (target, history) {
+            (SessionTarget::New(mut session), Some(history)) => {
+                store.create_session(&session);
+                store.save_checkpoint(Arc::make_mut(&mut session), &history, None);
+                SessionTarget::Existing(id)
+            }
+            (target, None) => target,
+            (SessionTarget::Existing(_), Some(_)) => panic!("Cannot reseed delegated history {id}"),
+        };
         manager.sessions().insert(
             id,
             SessionRuntime {
@@ -841,6 +851,10 @@ impl SessionManager {
                             && !message.text.is_empty()
                     })
             });
+            let request_history: Option<Arc<[serde_json::Value]>> = calls
+                .iter()
+                .any(|call| tools.captures_history(call))
+                .then(|| Arc::from(context.checkpoint_items()));
             let usage = reply.usage();
             tracing::debug!(session = %id, %turn, %response, ?end_turn, ?usage, "模型请求已结束");
             session = conversation
@@ -902,6 +916,7 @@ impl SessionManager {
                         store: Arc::clone(store),
                         deliver: Arc::clone(&deliver),
                         request_tools: Arc::clone(&request_tools),
+                        request_history: request_history.clone(),
                     },
                     cancel,
                 );

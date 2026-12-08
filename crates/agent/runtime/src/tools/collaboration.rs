@@ -122,6 +122,8 @@ struct ChildTools {
 struct SpawnArguments {
     name: String,
     task: String,
+    #[serde(default)]
+    inherit_history: bool,
 }
 
 impl ToolDispatcher for SessionTools {
@@ -140,7 +142,11 @@ impl ToolDispatcher for SessionTools {
                 "description": "Delegate a concrete independent task. Returns agent and task IDs after admission while the child works in parallel.",
                 "parameters": {
                     "type": "object",
-                    "properties": {"name": {"type": "string"}, "task": {"type": "string"}},
+                    "properties": {
+                        "name": {"type": "string"},
+                        "task": {"type": "string"},
+                        "inherit_history": {"type": "boolean", "description": "Start with the conversation seen by this request. Defaults to false."}
+                    },
                     "required": ["name", "task"],
                     "additionalProperties": false
                 }
@@ -158,6 +164,12 @@ impl ToolDispatcher for SessionTools {
         } else {
             EXPLICIT_DELEGATION
         }
+    }
+
+    fn captures_history(&self, invocation: &ToolInvocation) -> bool {
+        is_tool(&invocation.task.name)
+            && serde_json::from_str::<SpawnArguments>(&invocation.arguments)
+                .is_ok_and(|arguments| arguments.inherit_history)
     }
 
     fn dispatch(
@@ -201,6 +213,10 @@ impl SessionTools {
         if name.is_empty() || instructions.is_empty() {
             return Err("子任务的名称和内容不能为空。".to_owned());
         }
+        let history = arguments
+            .inherit_history
+            .then(|| replayable_history(destination.request_history()))
+            .transpose()?;
         let mut active = self.control.active();
         if self.control.shutdown.is_cancelled() || cancel.is_cancelled() {
             return Err("会话已停止接纳子任务。".to_owned());
@@ -243,12 +259,19 @@ impl SessionTools {
                 authorized: Arc::new(authorized),
             }),
         };
-        self.runtime
-            .spawn_delegated(async move { tools.run_child(destination, target, task).await });
+        self.runtime.spawn_delegated(async move {
+            tools.run_child(destination, target, task, history).await;
+        });
         Ok(accepted)
     }
 
-    async fn run_child(&self, parent: ToolDestination, target: SessionTarget, task: DelegatedTask) {
+    async fn run_child(
+        &self,
+        parent: ToolDestination,
+        target: SessionTarget,
+        task: DelegatedTask,
+        history: Option<Vec<Value>>,
+    ) {
         let child = self
             .child
             .as_ref()
@@ -270,6 +293,7 @@ impl SessionTools {
             &self.control.shutdown,
             self,
             user,
+            history,
         )
         .await;
         let status = match self.runtime.finish_delegated(child.agent).await {
@@ -310,6 +334,31 @@ impl SessionTools {
             child.agent
         );
     }
+}
+
+fn replayable_history(history: Option<&[Value]>) -> Result<Vec<Value>, String> {
+    let history = history.ok_or("这次委派请求没有可重放的历史快照。")?;
+    let mut pending = HashSet::new();
+    for item in history {
+        match item["type"].as_str() {
+            Some("function_call")
+                if item["call_id"]
+                    .as_str()
+                    .is_some_and(|id| pending.insert(id)) => {}
+            Some("function_call_output")
+                if item["call_id"]
+                    .as_str()
+                    .is_some_and(|id| pending.remove(id)) => {}
+            Some("function_call" | "function_call_output" | "item_reference") | None => {
+                return Err("委派请求包含无法重放的工具调用或历史引用。".to_owned());
+            }
+            Some(_) => {}
+        }
+    }
+    if !pending.is_empty() {
+        return Err("委派请求历史仍有未交付结果的工具调用。".to_owned());
+    }
+    Ok(history.to_vec())
 }
 
 fn tool_result(result: Result<Value, String>) -> ToolResult {

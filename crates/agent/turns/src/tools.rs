@@ -39,11 +39,16 @@ pub struct ToolDestination {
     pub(crate) store: Arc<SessionStore>,
     pub(crate) deliver: Arc<dyn Fn(ChatEvent) + Send + Sync>,
     pub(crate) request_tools: Arc<ToolDeclarations>,
+    pub(crate) request_history: Option<Arc<[Value]>>,
 }
 
 impl ToolDestination {
     pub fn request_tools(&self) -> &ToolDeclarations {
         &self.request_tools
+    }
+
+    pub fn request_history(&self) -> Option<&[Value]> {
+        self.request_history.as_deref()
     }
 
     pub fn commit<R>(&self, update: impl FnOnce(&SessionStore, &mut Session) -> R) -> R {
@@ -106,6 +111,10 @@ pub trait ToolDispatcher {
 
     fn developer_guidance(&self, _selection: &ModelSelection) -> &'static str {
         ""
+    }
+
+    fn captures_history(&self, _invocation: &ToolInvocation) -> bool {
+        false
     }
 
     fn dispatch(
