@@ -29,6 +29,7 @@ mod memory;
 mod patch;
 mod process;
 mod skills;
+mod sliders;
 mod view_image;
 
 fn resolve_path(base: Option<&Path>, path: &Path) -> Option<PathBuf> {
@@ -207,6 +208,7 @@ impl ToolRuntime {
             memory::inspect(memory),
             memory::change(memory),
         ];
+        definitions.push(sliders::definition());
         definitions.extend(mcp::definitions(servers));
         Self {
             definitions,
