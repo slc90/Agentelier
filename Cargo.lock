@@ -297,6 +297,7 @@ dependencies = [
 name = "agentelier_markdown"
 version = "0.1.0"
 dependencies = [
+ "agentelier_ui_assets",
  "bevy",
  "bevy_widgetry",
  "image",

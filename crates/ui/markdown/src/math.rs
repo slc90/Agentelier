@@ -46,7 +46,7 @@ pub(super) fn render(latex: &str, size: f32, style: MathStyle) -> Option<Picture
     }
     static FONT: OnceLock<Option<MathFont>> = OnceLock::new();
     let font = FONT
-        .get_or_init(|| MathFont::stix_two_math().ok())
+        .get_or_init(|| MathFont::from_bytes(agentelier_ui_assets::REPLY_MATH_FONT).ok())
         .as_ref()?;
     let points = Dim::ratio((size * 3.0) as i64, 4);
     let tree = latex_rust::parse(latex).ok()?;

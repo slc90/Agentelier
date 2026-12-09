@@ -20,6 +20,7 @@ use bevy_widgetry_window::WindowFailure;
 
 pub const SYSTEM_TRAY_ICON: &[u8] = include_bytes!("assets/system-tray/tray-icon.ico");
 pub const POWER_OFF_ICON: &[u8] = include_bytes!("assets/system-tray/power-off.png");
+pub const REPLY_MATH_FONT: &[u8] = include_bytes!("assets/fonts/LeteSansMath.otf");
 
 pub fn main_window_icon() -> Result<impl Plugin, WindowFailure> {
     bevy_widgetry_window::taskbar_icon!("src/assets/system-tray/window-taskbar-icon.png")

@@ -8,6 +8,7 @@ edition.workspace = true
 brp = []
 
 [dependencies]
+agentelier_ui_assets = { path = "../assets" }
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = ["button", "scroll_area"] }
 pulldown-cmark.workspace = true

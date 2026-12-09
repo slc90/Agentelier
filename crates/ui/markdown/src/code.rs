@@ -9,14 +9,14 @@ use bevy::{
 };
 use bevy_widgetry::scroll_area::{ScrollAxis, WidgetryScrollArea};
 
-const CODE_SIZE: f32 = 16.0;
-const CODE_LINE_HEIGHT: f32 = 22.0;
+const CODE_SIZE: f32 = 20.0;
+const CODE_LINE_HEIGHT: f32 = 28.0;
 const SCROLLBAR_HEIGHT: f32 = 12.0;
 
-pub(super) fn scene(text: String) -> impl Scene {
+pub(super) fn scene(text: String, font: &Handle<Font>) -> impl Scene + use<> {
     let height = text.split('\n').count() as f32 * CODE_LINE_HEIGHT + SCROLLBAR_HEIGHT;
     let font = TextFont {
-        font: FontSource::monospace(),
+        font: FontSource::Handle(font.clone()),
         font_size: CODE_SIZE.into(),
         ..default()
     };

@@ -86,7 +86,7 @@ fn block_scene(block: Block, font: &Handle<Font>) -> Box<dyn Scene> {
             math::render(&latex, DISPLAY_FORMULA_SIZE, MathStyle::Display)
                 .map_or_else(|| literal(original, font), math::display)
         }
-        Block::Code(text) => Box::new(crate::code::scene(text)),
+        Block::Code(text) => Box::new(crate::code::scene(text, font)),
         Block::Mermaid(text) => Box::new(crate::diagram::scene(text, font)),
         Block::Table(table) => table_scene(table, font),
         Block::Rule => Box::new(bsn! {
