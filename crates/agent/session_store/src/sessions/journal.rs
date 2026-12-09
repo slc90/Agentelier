@@ -2,8 +2,8 @@ use super::{
     CollaborationInput, Collaborator, ContextEvent, DelegatedTask, DelegationKind,
     DelegationStatus, FILE_SHARE_READ, HistoryMessage, MessageId, Reply, ReplyStatus,
     RequestDelivery, ResultPersistence, Session, SessionId, SessionName, SessionStore,
-    SliderArtifact, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolResult, ToolTask, Turn,
-    TurnId, UserMessage, removal,
+    SliderArtifact, SliderVersion, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolResult,
+    ToolTask, Turn, TurnId, UserMessage, removal,
 };
 use agentelier_agent_projects::ProjectInstructions;
 use serde::{Deserialize, Serialize};
@@ -105,6 +105,10 @@ pub(super) enum Entry {
     },
     SliderDefined {
         artifact: SliderArtifact,
+    },
+    SliderValueSaved {
+        version: SliderVersion,
+        value: f64,
     },
     Name {
         name: SessionName,
@@ -312,6 +316,17 @@ impl Entry {
                 }
                 Ok(true)
             }
+            Self::SliderValueSaved { version, value } => {
+                let artifact = session
+                    .slider(version.artifact)
+                    .filter(|artifact| {
+                        version.session == session.id && artifact.version == version.version
+                    })
+                    .ok_or_else(|| {
+                        invalid(format!("滑块 {} 的当前值记录版本无效", version.artifact))
+                    })?;
+                Ok(artifact.saved_value != Some(*value))
+            }
             Self::Name { name } => Ok(session.name.as_ref() != Some(name)),
             Self::Archive { archived } => Ok(session.archived != *archived),
         }
@@ -461,6 +476,14 @@ impl Entry {
             }
             Self::SliderDefined { artifact } => {
                 Arc::make_mut(&mut session.sliders).insert(artifact.id, artifact);
+            }
+            Self::SliderValueSaved { version, value } => {
+                Arc::make_mut(&mut session.sliders)
+                    .get_mut(&version.artifact)
+                    .unwrap_or_else(|| {
+                        panic!("Missing slider {} after validation", version.artifact)
+                    })
+                    .saved_value = Some(value);
             }
             Self::Name { name } => session.name = Some(name),
             Self::Archive { archived } => session.archived = archived,

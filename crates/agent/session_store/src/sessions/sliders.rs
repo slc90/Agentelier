@@ -83,11 +83,20 @@ impl SliderDefinition {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub struct SliderVersion {
+    pub session: SessionId,
+    pub artifact: ArtifactId,
+    pub version: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct SliderArtifact {
     pub id: ArtifactId,
     pub origin: TaskOrigin,
     pub version: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_value: Option<f64>,
     // Decode the definition at its reference so malformed appearance remains a local error.
     definition: serde_json::Value,
     script: Uuid,
@@ -125,6 +134,7 @@ impl SessionStore {
             id: ArtifactId::new(),
             origin,
             version: 1,
+            saved_value: None,
             definition: serde_json::to_value(definition)?,
             script: Uuid::new_v4(),
         };
@@ -153,11 +163,7 @@ impl SessionStore {
             .slider(id)
             .cloned()
             .map(|artifact| {
-                let definition: SliderDefinition =
-                    serde_json::from_value(artifact.definition.clone()).map_err(|error| {
-                        io::Error::new(io::ErrorKind::InvalidData, format!("滑块定义无效：{error}"))
-                    })?;
-                definition.validate()?;
+                let definition = artifact.definition()?;
                 let source =
                     fs::read_to_string(self.slider_script_path(&artifact)).map_err(|error| {
                         io::Error::new(error.kind(), format!("无法读取 Rhai 附件：{error}"))
@@ -169,6 +175,33 @@ impl SessionStore {
                 })
             })
             .transpose()
+    }
+
+    pub fn save_slider_value(
+        &self,
+        version: SliderVersion,
+        value: f64,
+    ) -> io::Result<Option<Session>> {
+        let _guard = self.lock();
+        let mut session = match self.load_unlocked(version.session) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            result => result?,
+        };
+        let Some(artifact) = session
+            .slider(version.artifact)
+            .filter(|artifact| artifact.version == version.version)
+        else {
+            return Ok(None);
+        };
+        if artifact.saved_value == Some(value) {
+            return Ok(None);
+        }
+        let definition = artifact.definition()?;
+        if !definition.input.contains(value) {
+            return Err(invalid_input("待保存的滑块值超出当前定义"));
+        }
+        self.commit_entry(&mut session, Entry::SliderValueSaved { version, value })?;
+        Ok(Some(session))
     }
 
     fn save_slider_script(&self, artifact: &SliderArtifact, source: &str) -> io::Result<()> {
@@ -192,4 +225,15 @@ impl SessionStore {
 
 fn invalid_input(error: impl ToString) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, error.to_string())
+}
+
+impl SliderArtifact {
+    fn definition(&self) -> io::Result<SliderDefinition> {
+        let definition: SliderDefinition = serde_json::from_value(self.definition.clone())
+            .map_err(|error| {
+                io::Error::new(io::ErrorKind::InvalidData, format!("滑块定义无效：{error}"))
+            })?;
+        definition.validate()?;
+        Ok(definition)
+    }
 }

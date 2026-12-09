@@ -12,6 +12,7 @@ mod record_editor;
 mod records;
 mod replies;
 mod selection;
+mod slider_values;
 mod titles;
 mod view;
 
@@ -31,6 +32,7 @@ pub use record_editor::{
 };
 pub use records::Records;
 pub use selection::{Chat, ChatState, archive as archive_session, open, prepare, rename, submit};
+pub use slider_values::SliderValueWrites;
 pub use titles::NamingRequests;
 pub use view::{DraftView, ReadingPosition, ReadingView};
 
@@ -63,6 +65,7 @@ impl Plugin for SessionDirectoryPlugin {
             .init_resource::<Chat>()
             .init_resource::<view::SessionViews>()
             .init_resource::<NamingRequests>()
+            .init_resource::<SliderValueWrites>()
             .add_message::<ProjectRemoved>()
             .add_systems(PostStartup, selection::restore_feedback)
             .add_systems(
@@ -72,6 +75,7 @@ impl Plugin for SessionDirectoryPlugin {
                     replies::refresh_background,
                     titles::receive,
                     selection::set_default_selection,
+                    slider_values::submit,
                 )
                     .chain()
                     .in_set(SessionSystems)

@@ -1,8 +1,8 @@
 use crate::{artifacts::address_scene, transcript};
 use agentelier_bridge_connection::{
-    ArtifactId, SessionId, SliderDefinition, SliderScript, SliderTick,
+    ArtifactId, SessionId, SliderDefinition, SliderScript, SliderTick, SliderVersion,
 };
-use agentelier_ui_chat_session::{Chat, Records};
+use agentelier_ui_chat_session::{Chat, Records, SliderValueWrites};
 use bevy::{
     input_focus::{InputFocus, InputFocusVisible, tab_navigation::TabIndex},
     prelude::*,
@@ -126,7 +126,10 @@ fn start(
             if loaded.artifact.version != reference.version {
                 return Err("滑块定义已更新，正在等待会话刷新".to_owned());
             }
-            let value = loaded.definition.input.initial;
+            let value = loaded
+                .artifact
+                .saved_value
+                .unwrap_or(loaded.definition.input.initial);
             let script = SliderScript::compile(loaded.definition.input.clone(), &loaded.source)
                 .map_err(|error| error.to_string())?;
             let result = script.evaluate(value).map_err(|error| error.to_string())?;
@@ -297,6 +300,7 @@ fn change_value(
     mut sliders: Query<(&mut SliderRun, &SliderParts)>,
     mut texts: Query<&mut Text>,
     mut nodes: Query<&mut Node>,
+    mut writes: ResMut<SliderValueWrites>,
 ) {
     let (mut run, parts) = sliders
         .get_mut(event.source)
@@ -330,6 +334,14 @@ fn change_value(
             error_node.display = Display::None;
             if run.effective_value != value {
                 run.effective_value = value;
+                writes.schedule(
+                    SliderVersion {
+                        session: run.reference.session,
+                        artifact: run.reference.artifact,
+                        version: run.reference.version,
+                    },
+                    value,
+                );
             }
         }
         Err(reason) => {
