@@ -26,6 +26,12 @@ use uuid::Uuid;
 #[serde(transparent)]
 pub struct ArtifactId(Uuid);
 
+impl ArtifactId {
+    pub(super) fn new() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
+
 impl fmt::Display for ArtifactId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "art_{}", self.0.simple())
@@ -111,7 +117,7 @@ impl SessionStore {
     ) -> io::Result<Artifact> {
         let bytes: Arc<[u8]> = bytes.into();
         let artifact = Artifact {
-            id: ArtifactId(Uuid::new_v4()),
+            id: ArtifactId::new(),
             origin,
             media: inspect(&bytes)?,
             name: name.filter(|name| !name.trim().is_empty()),

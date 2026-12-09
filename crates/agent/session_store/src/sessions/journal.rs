@@ -2,8 +2,8 @@ use super::{
     CollaborationInput, Collaborator, ContextEvent, DelegatedTask, DelegationKind,
     DelegationStatus, FILE_SHARE_READ, HistoryMessage, MessageId, Reply, ReplyStatus,
     RequestDelivery, ResultPersistence, Session, SessionId, SessionName, SessionStore,
-    TaskExecution, TaskId, TaskOrigin, TaskResources, ToolResult, ToolTask, Turn, TurnId,
-    UserMessage, removal,
+    SliderArtifact, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolResult, ToolTask, Turn,
+    TurnId, UserMessage, removal,
 };
 use agentelier_agent_projects::ProjectInstructions;
 use serde::{Deserialize, Serialize};
@@ -102,6 +102,9 @@ pub(super) enum Entry {
     CollaborationDelivered {
         recipient: Collaborator,
         inputs: Vec<MessageId>,
+    },
+    SliderDefined {
+        artifact: SliderArtifact,
     },
     Name {
         name: SessionName,
@@ -300,6 +303,15 @@ impl Entry {
                 }
                 Ok(true)
             }
+            Self::SliderDefined { artifact } => {
+                if artifact.origin.session != session.id
+                    || artifact.version != 1
+                    || session.slider(artifact.id).is_some()
+                {
+                    return Err(invalid(format!("滑块 {} 的初始定义记录无效", artifact.id)));
+                }
+                Ok(true)
+            }
             Self::Name { name } => Ok(session.name.as_ref() != Some(name)),
             Self::Archive { archived } => Ok(session.archived != *archived),
         }
@@ -446,6 +458,9 @@ impl Entry {
                     .find(|item| item.id == turn)
                     .unwrap_or_else(|| panic!("End event has no turn {turn}"));
                 Arc::make_mut(target).status = status;
+            }
+            Self::SliderDefined { artifact } => {
+                Arc::make_mut(&mut session.sliders).insert(artifact.id, artifact);
             }
             Self::Name { name } => session.name = Some(name),
             Self::Archive { archived } => session.archived = archived,
@@ -622,11 +637,22 @@ impl SessionStore {
             if len != end {
                 writer.set_len(end)?;
             }
-            writer.seek(SeekFrom::Start(end))?;
-            writer.write_all(&bytes)?;
+            if let Err(error) = writer
+                .seek(SeekFrom::Start(end))
+                .and_then(|_| writer.write_all(&bytes))
+                .and_then(|()| writer.flush())
+                .and_then(|()| writer.sync_all())
+            {
+                writer
+                    .set_len(end)
+                    .and_then(|()| writer.sync_all())
+                    .map_err(|rollback| {
+                        io::Error::other(format!("{error}（回退未确认的日志记录失败：{rollback}）"))
+                    })?;
+                return Err(error);
+            }
             end += bytes.len() as u64;
-        }
-        if let Some(mut file) = file {
+        } else if let Some(mut file) = file {
             file.flush()?;
             file.sync_all()?;
         }

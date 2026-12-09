@@ -21,6 +21,7 @@ mod collaboration;
 mod journal;
 pub use journal::memory::{SavedExchange, SavedTurn, SavedTurnRange};
 mod removal;
+mod sliders;
 mod summary;
 mod tools;
 pub use artifacts::{Artifact, ArtifactId, ArtifactMedia, AudioFormat, ImageFormat};
@@ -31,6 +32,7 @@ pub use collaboration::{
     DelegationStatus,
 };
 use journal::Entry;
+pub use sliders::{LoadedSlider, SliderAppearance, SliderArtifact, SliderDefinition, SliderTick};
 pub use summary::SessionSummary;
 pub use tools::{
     ExecutionId, ProcessExit, RequestDelivery, ResultPersistence, TaskExecution, TaskId,
@@ -68,6 +70,8 @@ pub struct Session {
     tool_outputs: Arc<Vec<ToolOutput>>,
     #[serde(skip)]
     artifacts: Arc<HashMap<ArtifactId, Artifact>>,
+    #[serde(skip)]
+    sliders: Arc<HashMap<ArtifactId, SliderArtifact>>,
     #[serde(skip)]
     delegations: Arc<Vec<DelegatedTask>>,
     #[serde(skip)]
@@ -111,6 +115,7 @@ impl Session {
             tool_tasks: Arc::default(),
             tool_outputs: Arc::default(),
             artifacts: Arc::default(),
+            sliders: Arc::default(),
             delegations: Arc::default(),
             inbox: Arc::default(),
         })
