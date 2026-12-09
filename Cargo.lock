@@ -197,6 +197,7 @@ dependencies = [
  "agentelier_agent_codex_client",
  "agentelier_agent_desktop",
  "agentelier_agent_models",
+ "agentelier_agent_projects",
  "agentelier_agent_records",
  "agentelier_agent_session_store",
  "agentelier_agent_turns",

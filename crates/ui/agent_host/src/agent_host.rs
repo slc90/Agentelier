@@ -1,7 +1,7 @@
 use agentelier_bridge_connection::{
-    AccountState, Connection, ConnectionEvent, DeliveryError, McpCatalog, MemoryWiki, Model,
-    SessionId, SessionStore, SessionTarget, SkillCatalog, SubmitChatError, SubmitError,
-    UserMessage, WakeFailed,
+    AccountState, ChatFileScope, Connection, ConnectionEvent, DeliveryError, McpCatalog,
+    MemoryWiki, Model, ProjectStore, SessionId, SessionStore, SessionTarget, SkillCatalog,
+    SubmitChatError, SubmitError, UserMessage, WakeFailed,
 };
 use agentelier_ui_config::{AppConfig, ConfirmedLoginDirectory};
 use agentelier_ui_runtime::diagnostics;
@@ -22,11 +22,16 @@ const JOB_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 pub struct AgentHostPlugin {
     gpt_space: PathBuf,
     store: Arc<SessionStore>,
+    projects: Arc<ProjectStore>,
 }
 
 impl AgentHostPlugin {
-    pub fn new(gpt_space: PathBuf, store: Arc<SessionStore>) -> Self {
-        Self { gpt_space, store }
+    pub fn new(gpt_space: PathBuf, store: Arc<SessionStore>, projects: Arc<ProjectStore>) -> Self {
+        Self {
+            gpt_space,
+            store,
+            projects,
+        }
     }
 }
 
@@ -56,6 +61,7 @@ pub enum AppShutdownRequested {
 pub struct AgentHost {
     gpt_space: PathBuf,
     store: Arc<SessionStore>,
+    projects: Arc<ProjectStore>,
     connection: Option<Connection>,
     lifecycle: Lifecycle,
 }
@@ -77,6 +83,7 @@ impl Plugin for AgentHostPlugin {
         app.insert_resource(AgentHost {
             gpt_space: self.gpt_space.clone(),
             store: Arc::clone(&self.store),
+            projects: Arc::clone(&self.projects),
             connection: None,
             lifecycle: Lifecycle::WaitingForWindow,
         })
@@ -156,6 +163,13 @@ impl AgentHost {
 
     pub fn cancel_login(&self, operation_id: u64) -> bool {
         matches!(self.lifecycle, Lifecycle::Running) && self.connection().cancel_login(operation_id)
+    }
+
+    pub fn query_chat_files(&self, scope: ChatFileScope) -> Result<u64, SubmitError> {
+        if !matches!(self.lifecycle, Lifecycle::Running) {
+            return Err(SubmitError::Closed);
+        }
+        self.connection().query_chat_files(scope)
     }
 
     pub fn submit_chat(
@@ -274,11 +288,16 @@ fn start_after_window(
         return Ok(());
     }
     let proxy = (**proxy).clone();
-    let connection = Connection::start(&host.gpt_space, Arc::clone(&host.store), move || {
-        proxy
-            .send_event(WinitUserEvent::WakeUp)
-            .map_err(|_| WakeFailed)
-    })
+    let connection = Connection::start(
+        &host.gpt_space,
+        Arc::clone(&host.store),
+        Arc::clone(&host.projects),
+        move || {
+            proxy
+                .send_event(WinitUserEvent::WakeUp)
+                .map_err(|_| WakeFailed)
+        },
+    )
     .map_err(diagnostics::operation)?;
     connection
         .restore(config.login_directory().map(ToOwned::to_owned))

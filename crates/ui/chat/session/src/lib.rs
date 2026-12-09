@@ -16,13 +16,10 @@ mod slider_values;
 mod titles;
 mod view;
 
-use agentelier_bridge_connection::SessionStore;
+use agentelier_bridge_connection::{ProjectStore, SessionStore};
 use agentelier_ui_agent_host::AgentHostSystems;
 use bevy::prelude::*;
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-};
+use std::{path::Path, sync::Arc};
 
 pub use history::History;
 pub use projects::Projects;
@@ -40,16 +37,20 @@ pub use view::{DraftView, ReadingPosition, ReadingView};
 pub struct SessionSystems;
 
 pub struct SessionDirectoryPlugin {
-    root: PathBuf,
+    projects: Arc<ProjectStore>,
     sessions: Arc<SessionStore>,
 }
 
 impl SessionDirectoryPlugin {
     pub fn new(root: &Path) -> Self {
         Self {
-            root: root.to_path_buf(),
+            projects: Arc::new(ProjectStore::new(root.join("projects"))),
             sessions: Arc::new(SessionStore::new(root.join("sessions"))),
         }
+    }
+
+    pub fn project_store(&self) -> Arc<ProjectStore> {
+        Arc::clone(&self.projects)
     }
 
     pub fn session_store(&self) -> Arc<SessionStore> {
@@ -59,7 +60,7 @@ impl SessionDirectoryPlugin {
 
 impl Plugin for SessionDirectoryPlugin {
     fn build(&self, app: &mut App) {
-        app.insert_resource(Records::new(&self.root, self.session_store()))
+        app.insert_resource(Records::new(self.session_store(), self.project_store()))
             .init_resource::<History>()
             .init_resource::<Projects>()
             .init_resource::<Chat>()

@@ -1,6 +1,7 @@
 #[cfg(not(all(target_os = "windows", target_pointer_width = "64")))]
 compile_error!("This application supports Windows x64 only");
 
+mod chat_files;
 mod mcp;
 mod memory;
 mod skills;
@@ -8,6 +9,7 @@ mod tools;
 pub mod worker;
 
 pub use agentelier_agent_turns::SelectedSkill;
+pub use chat_files::ChatFileScope;
 pub use mcp::{
     McpCatalog, McpConnection, McpDirectory, McpEntry, McpServer, McpTransport,
     is_mcp_name_character, is_mcp_reference_start,

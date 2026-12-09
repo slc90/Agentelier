@@ -18,6 +18,7 @@ agentelier_agent_desktop = { path = "../desktop" }
 agentelier_agent_account = { path = "../account" }
 agentelier_agent_session_store = { path = "../session_store" }
 agentelier_agent_models = { path = "../models" }
+agentelier_agent_projects = { path = "../projects" }
 agentelier_agent_records = { path = "../records" }
 image.workspace = true
 process-wrap.workspace = true
@@ -40,7 +41,10 @@ tokio-util.workspace = true
 tracing.workspace = true
 url = { workspace = true, features = ["serde"] }
 uuid.workspace = true
-windows = { workspace = true, features = ["Win32_System_Threading"] }
+windows = { workspace = true, features = [
+  "Win32_Storage_FileSystem",
+  "Win32_System_Threading",
+] }
 win32job.workspace = true
 yaml-rust2.workspace = true
 

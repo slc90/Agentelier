@@ -1,8 +1,8 @@
 use crate::{
-    ChatEvent, ConnectionEvent, ContextStatus, DeliveryError, McpCatalog, MemoryEdit,
-    MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryWiki, MessageId, SelectedSkill,
-    SessionId, SessionStore, SessionTarget, SkillCatalog, SkillReferenceError, SubmitChatError,
-    SubmitError, UserMessage, WakeFailed,
+    ChatEvent, ChatFileScope, ConnectionEvent, ContextStatus, DeliveryError, McpCatalog,
+    MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryWiki, MessageId,
+    ProjectStore, SelectedSkill, SessionId, SessionStore, SessionTarget, SkillCatalog,
+    SkillReferenceError, SubmitChatError, SubmitError, UserMessage, WakeFailed,
 };
 use agentelier_agent_runtime::worker::{RequestCompaction, Worker, WorkerCommand};
 use agentelier_bridge_delivery::ResultQueue;
@@ -32,12 +32,13 @@ impl Connection {
     pub fn start(
         gpt_space: &Path,
         store: Arc<SessionStore>,
+        projects: Arc<ProjectStore>,
         wake: impl Fn() -> Result<(), WakeFailed> + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let (results, deliver) = ResultQueue::channel(wake);
         let progress = Arc::new(Mutex::new(HashMap::new()));
         let pending = Arc::clone(&progress);
-        let worker = Worker::spawn(gpt_space, store, move |event| {
+        let worker = Worker::spawn(gpt_space, store, projects, move |event| {
             if let ConnectionEvent::Chat(ChatEvent::Progress { response, .. }) = &event {
                 let id = *response;
                 let previous = pending
@@ -118,6 +119,15 @@ impl Connection {
         self.next_operation
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
             .unwrap_or_else(|_| panic!("Bridge operation identifiers exhausted"))
+    }
+
+    pub fn query_chat_files(&self, scope: ChatFileScope) -> Result<u64, SubmitError> {
+        let operation_id = self.allocate_operation();
+        self.worker().submit(WorkerCommand::QueryChatFiles {
+            operation_id,
+            scope,
+        })?;
+        Ok(operation_id)
     }
 
     pub fn submit_chat(

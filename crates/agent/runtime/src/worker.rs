@@ -1,6 +1,6 @@
 use crate::{
-    McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryWiki,
-    SelectedSkill, SkillCatalog, SkillReferenceError,
+    ChatFileScope, McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus,
+    MemoryWiki, SelectedSkill, SkillCatalog, SkillReferenceError, chat_files,
     mcp::McpServers,
     memory::Memory,
     memory::{
@@ -16,6 +16,7 @@ use agentelier_agent_account::{
     AccessCredential, AccessError, AccountHandle, AccountState, LoginError,
 };
 use agentelier_agent_codex_client::CodexClient;
+use agentelier_agent_projects::ProjectStore;
 use agentelier_agent_session_store::{SendRestriction, SessionId, SessionStore, UserMessage};
 use agentelier_agent_turns::{EnqueueError, QueuedUser, SessionManager, SkillSuggestion};
 use std::{
@@ -39,6 +40,10 @@ pub use agentelier_agent_turns::{
 
 pub enum WorkerCommand {
     SubmitChat(SessionTarget),
+    QueryChatFiles {
+        operation_id: u64,
+        scope: ChatFileScope,
+    },
     ExtractMemory {
         started_at: u64,
     },
@@ -62,6 +67,10 @@ pub enum WorkerCommand {
 
 pub enum WorkerEvent {
     Chat(ChatEvent),
+    ChatFilesQueried {
+        operation_id: u64,
+        paths: Vec<String>,
+    },
     WorldRequested(WorldRequest),
     SessionNamed {
         session_id: SessionId,
@@ -142,6 +151,7 @@ struct Shared {
     logins: Mutex<HashMap<u64, LoginSignal>>,
     sessions: SessionManager,
     store: Arc<SessionStore>,
+    projects: Arc<ProjectStore>,
     skills: Arc<SkillLibrary>,
     memory: Arc<Memory>,
     memory_jobs: MemoryJobs,
@@ -152,7 +162,12 @@ struct Shared {
 }
 
 impl Shared {
-    fn new(gpt_space: &Path, store: Arc<SessionStore>, deliver: Deliver) -> io::Result<Self> {
+    fn new(
+        gpt_space: &Path,
+        store: Arc<SessionStore>,
+        projects: Arc<ProjectStore>,
+        deliver: Deliver,
+    ) -> io::Result<Self> {
         let account = AccountHandle::default();
         let memory_events = Arc::clone(&deliver);
         let memory = Arc::new(Memory::open(gpt_space, move || {
@@ -179,6 +194,7 @@ impl Shared {
             logins: Mutex::default(),
             sessions: SessionManager::default(),
             store,
+            projects,
             tools,
             mcp,
             skills,
@@ -225,10 +241,16 @@ impl Worker {
     pub fn spawn(
         gpt_space: &Path,
         store: Arc<SessionStore>,
+        projects: Arc<ProjectStore>,
         deliver: impl Fn(WorkerEvent) + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let deliver: Deliver = Arc::new(deliver);
-        let shared = Arc::new(Shared::new(gpt_space, store, Arc::clone(&deliver))?);
+        let shared = Arc::new(Shared::new(
+            gpt_space,
+            store,
+            projects,
+            Arc::clone(&deliver),
+        )?);
         let (sender, receiver) = mpsc::unbounded_channel();
         let thread_shared = Arc::clone(&shared);
         let thread = thread::Builder::new()
@@ -573,6 +595,19 @@ fn dispatch(
 ) {
     let deliver = Arc::clone(deliver);
     match command {
+        WorkerCommand::QueryChatFiles {
+            operation_id,
+            scope,
+        } => {
+            let projects = Arc::clone(&shared.projects);
+            tasks.spawn_blocking(move || {
+                let paths = chat_files::candidates(&scope, &projects);
+                deliver(WorkerEvent::ChatFilesQueried {
+                    operation_id,
+                    paths,
+                });
+            });
+        }
         WorkerCommand::ExtractMemory { started_at } => {
             let shared = Arc::clone(shared);
             tasks.spawn_local(async move {

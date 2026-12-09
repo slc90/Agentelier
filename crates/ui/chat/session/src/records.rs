@@ -1,19 +1,16 @@
 use agentelier_bridge_connection::{ProjectStore, SessionStore};
 use bevy::prelude::*;
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 #[derive(Resource)]
 pub struct Records {
     sessions: Arc<SessionStore>,
-    projects: ProjectStore,
+    projects: Arc<ProjectStore>,
 }
 
 impl Records {
-    pub(crate) fn new(root: &Path, sessions: Arc<SessionStore>) -> Self {
-        Self {
-            sessions,
-            projects: ProjectStore::new(root.join("projects")),
-        }
+    pub(crate) fn new(sessions: Arc<SessionStore>, projects: Arc<ProjectStore>) -> Self {
+        Self { sessions, projects }
     }
 
     pub fn sessions(&self) -> &Arc<SessionStore> {

@@ -163,7 +163,11 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         assets::POWER_OFF_ICON,
     ));
     let sessions = agentelier_ui_chat_session::SessionDirectoryPlugin::new(&data_root);
-    let agent_host = AgentHostPlugin::new(gpt_space, sessions.session_store());
+    let agent_host = AgentHostPlugin::new(
+        gpt_space,
+        sessions.session_store(),
+        sessions.project_store(),
+    );
     app.insert_resource(loaded.config)
         .insert_resource(loaded.file)
         .add_plugins((

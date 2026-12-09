@@ -100,7 +100,7 @@ impl ProjectStore {
         Ok(project)
     }
 
-    fn load(&self, id: ProjectId) -> io::Result<Project> {
+    pub fn load(&self, id: ProjectId) -> io::Result<Project> {
         let project: Project = self.files.read(id.0)?;
         if project.id != id || project.name.trim().is_empty() {
             return Err(io::Error::new(

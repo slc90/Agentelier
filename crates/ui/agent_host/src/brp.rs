@@ -1,7 +1,7 @@
-use crate::{AgentHost, AppShutdownRequested};
+use crate::{AgentHost, AgentHostSystems, AgentMessage, AppShutdownRequested};
 use agentelier_bridge_connection::{
-    McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryWiki,
-    SkillCatalog, SkillLookupError,
+    ChatFileScope, ConnectionEvent, McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange,
+    MemoryScheduleStatus, MemoryWiki, ProjectId, SkillCatalog, SkillLookupError,
 };
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method};
 use bevy::prelude::*;
@@ -10,6 +10,20 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 pub(crate) fn install(app: &mut App) {
+    app.init_resource::<DebugFileQuery>()
+        .add_systems(Update, receive_file_query.after(AgentHostSystems));
+    register_method(
+        app,
+        "chat_files_query",
+        "Start a background file query for the given chat directory and project.",
+        chat_files_query,
+    );
+    register_method(
+        app,
+        "chat_files_result",
+        "Read the latest debugger file query and its paths when ready.",
+        chat_files_result,
+    );
     register_method(
         app,
         "model_defaults",
@@ -94,6 +108,69 @@ pub(crate) fn install(app: &mut App) {
         "Request normal application shutdown, including background cleanup.",
         close_app,
     );
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct FileQueryParams {
+    directory: Option<PathBuf>,
+    #[schemars(with = "Option<String>")]
+    project_id: Option<ProjectId>,
+}
+
+#[derive(Clone, Default, Resource, Serialize, JsonSchema)]
+struct DebugFileQuery {
+    operation_id: Option<u64>,
+    paths: Option<Vec<String>>,
+}
+
+fn chat_files_query(
+    In(params): Request<FileQueryParams>,
+    host: Res<AgentHost>,
+    mut result: ResMut<DebugFileQuery>,
+) -> Result<Option<u64>, BrpError> {
+    let params = params?;
+    let Some(directory) = params.directory else {
+        *result = DebugFileQuery {
+            operation_id: None,
+            paths: Some(Vec::new()),
+        };
+        return Ok(None);
+    };
+    let operation_id = host
+        .query_chat_files(ChatFileScope {
+            directory,
+            project_id: params.project_id,
+        })
+        .map_err(BrpError::internal)?;
+    *result = DebugFileQuery {
+        operation_id: Some(operation_id),
+        paths: None,
+    };
+    Ok(Some(operation_id))
+}
+
+fn receive_file_query(
+    mut messages: MessageReader<AgentMessage>,
+    mut result: ResMut<DebugFileQuery>,
+) {
+    for message in messages.read() {
+        if let ConnectionEvent::ChatFilesQueried {
+            operation_id,
+            paths,
+        } = &message.0
+            && result.operation_id == Some(*operation_id)
+        {
+            result.paths = Some(paths.clone());
+        }
+    }
+}
+
+fn chat_files_result(
+    In(params): Request,
+    result: Res<DebugFileQuery>,
+) -> Result<DebugFileQuery, BrpError> {
+    params?;
+    Ok(result.clone())
 }
 
 fn memory_schedule(
