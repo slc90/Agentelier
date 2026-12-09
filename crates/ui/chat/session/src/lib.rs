@@ -70,6 +70,10 @@ impl Plugin for SessionDirectoryPlugin {
             .add_systems(PostStartup, selection::restore_feedback)
             .add_systems(
                 Update,
+                slider_values::before_shutdown.before(AgentHostSystems),
+            )
+            .add_systems(
+                Update,
                 (
                     replies::receive,
                     replies::refresh_background,

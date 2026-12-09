@@ -1,8 +1,9 @@
 use crate::{Records, selection};
-use agentelier_bridge_connection::{Session, SessionStore, SliderVersion};
+use agentelier_bridge_connection::{Session, SessionId, SessionStore, SliderVersion};
+use agentelier_ui_agent_host::AppShutdownRequested;
 use bevy::{
     prelude::*,
-    tasks::{IoTaskPool, Task, futures::check_ready},
+    tasks::{IoTaskPool, Task, block_on, futures::check_ready},
     window::RequestRedraw,
 };
 use std::{collections::HashMap, sync::Arc};
@@ -11,11 +12,50 @@ use std::{collections::HashMap, sync::Arc};
 pub struct SliderValueWrites {
     pending: HashMap<SliderVersion, f64>,
     active: Option<Task<Vec<Session>>>,
+    closing: bool,
 }
 
 impl SliderValueWrites {
     pub fn schedule(&mut self, version: SliderVersion, value: f64) {
-        self.pending.insert(version, value);
+        if !self.closing {
+            self.pending.insert(version, value);
+        }
+    }
+}
+
+pub(super) fn before_shutdown(
+    mut requests: MessageReader<AppShutdownRequested>,
+    mut commands: Commands,
+) {
+    let closing = requests.read().next().is_some();
+    requests.clear();
+    if closing {
+        commands.queue(|world: &mut World| {
+            world.resource_mut::<SliderValueWrites>().closing = true;
+            flush(world, None);
+        });
+    }
+}
+
+pub(super) fn flush(world: &mut World, session: Option<SessionId>) {
+    let store = Arc::clone(world.resource::<Records>().sessions());
+    let (active, pending) = {
+        let mut writes = world.resource_mut::<SliderValueWrites>();
+        let pending = if let Some(id) = session {
+            writes
+                .pending
+                .extract_if(|version, _| version.session == id)
+                .collect()
+        } else {
+            std::mem::take(&mut writes.pending)
+        };
+        (writes.active.take(), pending)
+    };
+    if let Some(active) = active {
+        apply(world, block_on(active));
+    }
+    if !pending.is_empty() {
+        apply(world, save(&store, pending));
     }
 }
 

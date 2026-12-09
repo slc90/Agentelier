@@ -190,6 +190,7 @@ pub(crate) fn reset(world: &mut World) {
 
 fn remember_view(world: &mut World, field: Entity) {
     if let Some(id) = world.resource::<Chat>().session().map(|session| session.id) {
+        crate::slider_values::flush(world, Some(id));
         SessionViews::save(world, id, field);
     }
 }
