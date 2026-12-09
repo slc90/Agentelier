@@ -14,6 +14,7 @@ use std::{
 };
 pub use uuid::Uuid as SessionId;
 
+mod artifacts;
 mod attachments;
 mod checkpoint;
 mod collaboration;
@@ -22,6 +23,7 @@ pub use journal::memory::{SavedExchange, SavedTurn, SavedTurnRange};
 mod removal;
 mod summary;
 mod tools;
+pub use artifacts::{Artifact, ArtifactId, ArtifactMedia, AudioFormat, ImageFormat};
 pub use attachments::AttachmentCopy;
 pub use checkpoint::{ContextEvent, ContextSource};
 pub use collaboration::{

@@ -14,8 +14,10 @@ dev = ["agentelier_agent_records/dev"]
 agentelier_agent_models = { path = "../models" }
 agentelier_agent_projects = { path = "../projects" }
 agentelier_agent_records = { path = "../records" }
+image = { workspace = true, features = ["bmp", "gif", "webp"] }
 serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
+symphonia.workspace = true
 tempfile.workspace = true
 tracing.workspace = true
 uuid.workspace = true

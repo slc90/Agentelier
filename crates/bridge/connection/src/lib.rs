@@ -8,8 +8,9 @@ use std::path::Path;
 
 pub use agentelier_agent_projects::{Project, ProjectId, ProjectStore};
 pub use agentelier_agent_session_store::{
-    AttachmentCopy, HistoryMessage, MessageId, NameSource, Reply, ReplyStatus, ResponseResult,
-    SendRestriction, Session, SessionId, SessionStore, SessionSummary, Turn, TurnId, UserMessage,
+    Artifact, ArtifactId, ArtifactMedia, AttachmentCopy, AudioFormat, HistoryMessage, ImageFormat,
+    MessageId, NameSource, Reply, ReplyStatus, ResponseResult, SendRestriction, Session, SessionId,
+    SessionStore, SessionSummary, Turn, TurnId, UserMessage,
 };
 pub use connection::Connection;
 

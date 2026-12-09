@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const ATTACHMENTS: &str = "attachments";
+pub(super) const ATTACHMENTS: &str = "attachments";
 const INDEX: &str = "index.json";
 
 pub enum AttachmentCopy {

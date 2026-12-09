@@ -1,0 +1,227 @@
+use super::{SessionId, SessionStore, TaskOrigin, attachments::ATTACHMENTS};
+use agentelier_agent_records::{read_record, temporary_record, temporary_write};
+use serde::{Deserialize, Serialize};
+use std::{
+    fmt,
+    fs::{self, File},
+    io::{self, Cursor, Write},
+    path::PathBuf,
+    str::FromStr,
+    time::Duration,
+};
+use symphonia::core::{
+    codecs::{CODEC_TYPE_FLAC, CODEC_TYPE_MP3, DecoderOptions},
+    errors::Error as DecodeError,
+    formats::FormatOptions,
+    io::MediaSourceStream,
+    meta::MetadataOptions,
+    probe::Hint,
+};
+use uuid::Uuid;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(transparent)]
+pub struct ArtifactId(Uuid);
+
+impl fmt::Display for ArtifactId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "art_{}", self.0.simple())
+    }
+}
+
+impl FromStr for ArtifactId {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        value
+            .strip_prefix("art_")
+            .and_then(|id| Uuid::try_parse(id).ok())
+            .map(Self)
+            .ok_or("无效的产物标识")
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageFormat {
+    Jpeg,
+    Png,
+    Webp,
+    Gif,
+    Bmp,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioFormat {
+    Wav,
+    Mp3,
+    Flac,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArtifactMedia {
+    Image {
+        format: ImageFormat,
+    },
+    Audio {
+        format: AudioFormat,
+        duration: Duration,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub struct Artifact {
+    pub id: ArtifactId,
+    pub origin: TaskOrigin,
+    pub media: ArtifactMedia,
+    pub name: Option<String>,
+}
+
+impl Artifact {
+    pub fn marker(&self) -> String {
+        format!("::artifact[{}]", self.id)
+    }
+}
+
+impl SessionStore {
+    pub fn submit_artifact(
+        &self,
+        origin: TaskOrigin,
+        name: Option<String>,
+        bytes: Vec<u8>,
+    ) -> io::Result<Artifact> {
+        let artifact = Artifact {
+            id: ArtifactId(Uuid::new_v4()),
+            origin,
+            media: inspect(&bytes)?,
+            name: name.filter(|name| !name.trim().is_empty()),
+        };
+        let _guard = self.lock();
+        let _session = self.base_for_write(artifact.origin.session)?;
+        let directory = artifact_directory(self, artifact.origin.session);
+        fs::create_dir_all(&directory)?;
+        let catalog = temporary_record(&directory, &artifact)?;
+        let original = directory.join(format!("{}.original", artifact.id));
+        temporary_write(&directory, |file| file.write_all(&bytes))?
+            .persist_noclobber(&original)
+            .map_err(|error| error.error)?;
+        if let Err(error) =
+            catalog.persist_noclobber(directory.join(format!("{}.json", artifact.id)))
+        {
+            return match fs::remove_file(original) {
+                Ok(()) => Err(error.error),
+                Err(cleanup) => Err(io::Error::other(format!(
+                    "{}（清理未发布原件失败：{cleanup}）",
+                    error.error
+                ))),
+            };
+        }
+        Ok(artifact)
+    }
+
+    pub fn artifact(&self, session: SessionId, id: ArtifactId) -> io::Result<Option<Artifact>> {
+        let _guard = self.lock();
+        self.read_artifact(session, id)
+    }
+
+    pub fn open_artifact(&self, session: SessionId, id: ArtifactId) -> io::Result<File> {
+        let _guard = self.lock();
+        self.read_artifact(session, id)?
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "会话产物不存在。"))?;
+        File::open(artifact_directory(self, session).join(format!("{id}.original")))
+    }
+
+    fn read_artifact(&self, session: SessionId, id: ArtifactId) -> io::Result<Option<Artifact>> {
+        if !self.base_path(session).try_exists()? {
+            return Ok(None);
+        }
+        let path = artifact_directory(self, session).join(format!("{id}.json"));
+        let artifact: Artifact = match read_record(&path) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            result => result?,
+        };
+        if artifact.id != id || artifact.origin.session != session {
+            return Err(invalid("会话产物记录与请求的标识不符。"));
+        }
+        Ok(Some(artifact))
+    }
+}
+
+fn artifact_directory(store: &SessionStore, session: SessionId) -> PathBuf {
+    store
+        .session_dir(session)
+        .join(ATTACHMENTS)
+        .join("artifacts")
+}
+
+fn inspect(bytes: &[u8]) -> io::Result<ArtifactMedia> {
+    if let Ok(format) = image::guess_format(bytes) {
+        let media_format = match format {
+            image::ImageFormat::Jpeg => ImageFormat::Jpeg,
+            image::ImageFormat::Png => ImageFormat::Png,
+            image::ImageFormat::WebP => ImageFormat::Webp,
+            image::ImageFormat::Gif => ImageFormat::Gif,
+            image::ImageFormat::Bmp => ImageFormat::Bmp,
+            _ => return Err(invalid("不支持该图片格式。")),
+        };
+        image::load_from_memory_with_format(bytes, format).map_err(invalid)?;
+        return Ok(ArtifactMedia::Image {
+            format: media_format,
+        });
+    }
+    inspect_audio(bytes)
+}
+
+fn inspect_audio(bytes: &[u8]) -> io::Result<ArtifactMedia> {
+    let wav = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE");
+    let input = MediaSourceStream::new(Box::new(Cursor::new(bytes.to_vec())), Default::default());
+    let mut reader = symphonia::default::get_probe()
+        .format(
+            &Hint::new(),
+            input,
+            &FormatOptions {
+                enable_gapless: true,
+                ..Default::default()
+            },
+            &MetadataOptions::default(),
+        )
+        .map_err(|error| invalid(format!("无法识别媒体格式：{error}")))?
+        .format;
+    let track = reader
+        .default_track()
+        .ok_or_else(|| invalid("音频没有可解码的轨道。"))?;
+    let format = match track.codec_params.codec {
+        _ if wav => AudioFormat::Wav,
+        CODEC_TYPE_MP3 => AudioFormat::Mp3,
+        CODEC_TYPE_FLAC => AudioFormat::Flac,
+        _ => return Err(invalid("不支持该音频格式。")),
+    };
+    let track_id = track.id;
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+        .map_err(invalid)?;
+    let mut seconds = 0.0;
+    loop {
+        let packet = match reader.next_packet() {
+            Err(DecodeError::IoError(error)) if error.kind() == io::ErrorKind::UnexpectedEof => {
+                break;
+            }
+            result => result.map_err(invalid)?,
+        };
+        if packet.track_id() == track_id {
+            let decoded = decoder.decode(&packet).map_err(invalid)?;
+            seconds += decoded.frames() as f64 / f64::from(decoded.spec().rate);
+        }
+    }
+    if seconds <= 0.0 {
+        return Err(invalid("音频没有可播放的采样。"));
+    }
+    let duration = Duration::try_from_secs_f64(seconds).map_err(invalid)?;
+    Ok(ArtifactMedia::Audio { format, duration })
+}
+
+fn invalid(reason: impl fmt::Display) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason.to_string())
+}
