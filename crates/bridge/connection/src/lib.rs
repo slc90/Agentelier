@@ -26,7 +26,7 @@ pub use agentelier_agent_runtime::MemoryJobState;
 pub use agentelier_agent_runtime::MemoryScheduleStatus;
 pub use agentelier_agent_runtime::worker::{
     ChatEvent, ContextPhase, ContextStatus, SessionTarget, SubmitChatError, SubmitError,
-    WorkerEvent as ConnectionEvent,
+    WorkerEvent as ConnectionEvent, WorldQuery, WorldRequest,
 };
 pub use agentelier_agent_runtime::{
     McpCatalog, McpConnection, McpDirectory, McpEntry, McpServer, McpTransport, MemoryEdit,

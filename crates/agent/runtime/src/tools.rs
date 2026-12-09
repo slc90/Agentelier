@@ -31,6 +31,7 @@ mod process;
 mod skills;
 mod sliders;
 mod view_image;
+pub(crate) mod world;
 
 fn resolve_path(base: Option<&Path>, path: &Path) -> Option<PathBuf> {
     let resolved = base.map_or_else(|| path.to_owned(), |base| base.join(path));
@@ -182,6 +183,7 @@ impl ToolRuntime {
         memory: &Arc<Memory>,
         gpt_space: &Path,
         client: &Arc<CodexClient>,
+        world_requests: world::Dispatch,
     ) -> Self {
         let completed = Arc::new(Notify::new());
         let processes = Arc::new(process::Processes::new(Arc::clone(&completed)));
@@ -209,6 +211,7 @@ impl ToolRuntime {
             memory::change(memory),
         ];
         definitions.push(sliders::definition());
+        definitions.push(world::definition(world_requests));
         definitions.extend(mcp::definitions(servers));
         Self {
             definitions,

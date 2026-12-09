@@ -21,9 +21,11 @@ agentelier_ui_config = { path = "../config" }
 agentelier_bridge_connection = { path = "../../bridge/connection" }
 agentelier_ui_runtime = { path = "../runtime" }
 bevy.workspace = true
+bevy_remote.workspace = true
 bevy_widgetry = { workspace = true, features = ["job"] }
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
+serde_json.workspace = true
 tracing.workspace = true
 
 [lints]

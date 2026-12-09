@@ -1,0 +1,152 @@
+use super::{ToolDefinition, ToolResult};
+use agentelier_agent_session_store::{TaskExecution, TaskOrigin, TaskResources};
+use rhai::{Dynamic, Engine, EvalAltResult, ImmutableString, Map, Position};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use tokio::{runtime::Handle, sync::oneshot};
+use tokio_util::sync::CancellationToken;
+
+pub enum WorldQuery {
+    Entities(Value),
+    Component { entity: u64, path: String },
+    Resource(String),
+    ComponentTypes,
+    ResourceTypes,
+}
+
+pub struct WorldRequest {
+    pub origin: TaskOrigin,
+    pub query: WorldQuery,
+    pub reply: oneshot::Sender<Result<Value, String>>,
+}
+
+pub(super) type Dispatch = Arc<dyn Fn(WorldRequest) + Send + Sync>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Arguments {
+    script: String,
+}
+
+pub(super) fn definition(dispatch: Dispatch) -> ToolDefinition {
+    ToolDefinition {
+        declaration: json!({
+            "type": "function", "name": "world_execute", "async": true, "strict": false,
+            "description": "Run a Rhai script with read-only access to the current Agentelier ECS World. component_types() and resource_types() list registered reflected types by full path. entities(#{components: [path], with: [], without: []}) returns rows containing entity IDs and a components map. The fields in the query map may be omitted. component(entity, path) and resource(path) return individual values. Results are Rhai arrays, maps, scalars or (). Each read runs on the app thread at the time of the request. Example: let path = \"bevy_ecs::name::Name\"; let rows = entities(#{components: [path]}); if rows.is_empty() { () } else { component(rows[0].entity, path) }",
+            "parameters": {"type": "object", "required": ["script"], "additionalProperties": false,
+                "properties": {"script": {"type": "string", "description": "Rhai source returning the value to include in this turn's tool result."}}}
+        }),
+        run: Arc::new(move |invocation, cancel, _destination| {
+            let dispatch = Arc::clone(&dispatch);
+            Box::pin(async move {
+                tokio::task::spawn_blocking(move || {
+                    let outcome = serde_json::from_str::<Arguments>(&invocation.arguments)
+                        .map_err(|error| error.to_string())
+                        .and_then(|args| {
+                            evaluate(&args.script, invocation.task.origin, dispatch, &cancel)
+                        });
+                    let (execution, text) = match outcome {
+                        Ok(result) => (TaskExecution::Succeeded, json!({"result": result})),
+                        Err(_) if cancel.is_cancelled() => (
+                            TaskExecution::Cancelled,
+                            json!({"error": "World 查询已取消。"}),
+                        ),
+                        Err(error) => (TaskExecution::Failed, json!({"error": error})),
+                    };
+                    ToolResult {
+                        execution,
+                        text: text.to_string(),
+                        resources: TaskResources::None,
+                        attachments: Vec::new(),
+                    }
+                })
+                .await
+                .unwrap_or_else(|error| panic!("World script worker failed: {error}"))
+            })
+        }),
+    }
+}
+
+fn evaluate(
+    source: &str,
+    origin: TaskOrigin,
+    dispatch: Dispatch,
+    cancel: &CancellationToken,
+) -> Result<Value, String> {
+    let handle = Handle::current();
+    let cancellation = cancel.clone();
+    let request =
+        Arc::new(move |query| {
+            if cancellation.is_cancelled() {
+                return Err(script_error("World 查询已取消"));
+            }
+            let (reply, result) = oneshot::channel();
+            dispatch(WorldRequest {
+                origin: origin.clone(),
+                query,
+                reply,
+            });
+            let result = handle.block_on(async {
+            tokio::select! {
+                biased;
+                () = cancellation.cancelled() => Err("World 查询已取消".to_owned()),
+                result = result => result.map_err(|_| "应用已关闭 World 查询入口".to_owned())?,
+            }
+        }).map_err(script_error)?;
+            rhai::serde::to_dynamic(result).map_err(|error| script_error(error.to_string()))
+        });
+    let mut engine = Engine::new();
+    let max_operations = 100_000;
+    let cancellation = cancel.clone();
+    engine
+        .set_max_operations(max_operations)
+        .on_progress(move |_| {
+            cancellation
+                .is_cancelled()
+                .then(|| "World 查询已取消".into())
+        });
+
+    let entities = Arc::clone(&request);
+    engine.register_fn("entities", move |spec: Map| {
+        let spec = rhai::serde::from_dynamic(&Dynamic::from(spec))
+            .map_err(|error| script_error(error.to_string()))?;
+        entities(WorldQuery::Entities(spec))
+    });
+    let component = Arc::clone(&request);
+    engine.register_fn(
+        "component",
+        move |entity: rhai::INT, path: ImmutableString| {
+            let entity = u64::try_from(entity).map_err(|error| script_error(error.to_string()))?;
+            component(WorldQuery::Component {
+                entity,
+                path: path.into_owned(),
+            })
+        },
+    );
+    let resource = Arc::clone(&request);
+    engine.register_fn("resource", move |path: ImmutableString| {
+        resource(WorldQuery::Resource(path.into_owned()))
+    });
+    let component_types = Arc::clone(&request);
+    engine.register_fn("component_types", move || {
+        component_types(WorldQuery::ComponentTypes)
+    });
+    engine.register_fn("resource_types", move || request(WorldQuery::ResourceTypes));
+
+    let ast = engine
+        .compile(source)
+        .map_err(|error| format!("Rhai 语法错误：{error}"))?;
+    let output = engine
+        .eval_ast::<Dynamic>(&ast)
+        .map_err(|error| format!("Rhai World 脚本执行失败：{error}"))?;
+    rhai::serde::from_dynamic(&output)
+        .map_err(|error| format!("脚本结果无法转换为工具数据：{error}"))
+}
+
+fn script_error(reason: impl Into<String>) -> Box<EvalAltResult> {
+    Box::new(EvalAltResult::ErrorRuntime(
+        reason.into().into(),
+        Position::NONE,
+    ))
+}

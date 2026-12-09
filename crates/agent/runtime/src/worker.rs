@@ -32,6 +32,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
+pub use crate::tools::world::{WorldQuery, WorldRequest};
 pub use agentelier_agent_turns::{
     ChatEvent, ContextPhase, ContextStatus, RequestCompaction, SessionTarget,
 };
@@ -61,6 +62,7 @@ pub enum WorkerCommand {
 
 pub enum WorkerEvent {
     Chat(ChatEvent),
+    WorldRequested(WorldRequest),
     SessionNamed {
         session_id: SessionId,
         operation_id: u64,
@@ -158,11 +160,19 @@ impl Shared {
         })?);
         let memory_schedule = MemorySchedule::open(gpt_space)?;
         let skills = Arc::new(SkillLibrary::new(gpt_space));
+        let world_events = Arc::clone(&deliver);
         let mcp = Arc::new(McpServers::new(gpt_space, move || {
             deliver(WorkerEvent::McpCatalogChanged)
         }));
         let client = Arc::new(CodexClient::new(account.clone()));
-        let tools = Arc::new(ToolRuntime::new(&skills, &mcp, &memory, gpt_space, &client));
+        let tools = Arc::new(ToolRuntime::new(
+            &skills,
+            &mcp,
+            &memory,
+            gpt_space,
+            &client,
+            Arc::new(move |request| world_events(WorkerEvent::WorldRequested(request))),
+        ));
         Ok(Self {
             client,
             account,

@@ -5,6 +5,7 @@ mod agent_host;
 #[cfg(feature = "brp")]
 pub mod brp;
 mod model_defaults;
+mod world;
 
 pub use agent_host::{
     AgentHost, AgentHostPlugin, AgentHostSystems, AgentMessage, AppShutdownRequested,

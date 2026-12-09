@@ -67,7 +67,7 @@ bevy_brp_runtime = { git = "https://github.com/slc90/bevy_brp" }
 bevy_app = "0.20.1"
 bevy_asset = "0.20.1"
 bevy_dylib = "0.20.1"
-bevy_remote = "0.20.1"
+bevy_remote = { version = "0.20.1", default-features = false }
 base64 = "0.23"
 futures-channel = "0.3"
 http-body-util = "0.1"

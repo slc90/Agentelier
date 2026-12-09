@@ -315,9 +315,11 @@ dependencies = [
  "agentelier_ui_config",
  "agentelier_ui_runtime",
  "bevy",
+ "bevy_remote",
  "bevy_widgetry",
  "schemars",
  "serde",
+ "serde_json",
  "tracing",
 ]
 

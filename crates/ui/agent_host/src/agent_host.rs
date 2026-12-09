@@ -290,10 +290,18 @@ fn receive(
     mut directory: ResMut<ModelDirectory>,
     proxy: Res<EventLoopProxyWrapper>,
     mut messages: MessageWriter<AgentMessage>,
+    mut commands: Commands,
 ) -> Result {
     let mut wake_failed = false;
     host.drain_batch(
         |event| {
+            let event = match event {
+                ConnectionEvent::WorldRequested(request) => {
+                    commands.queue(move |world: &mut World| crate::world::receive(request, world));
+                    return;
+                }
+                event => event,
+            };
             match &event {
                 ConnectionEvent::Restored(AccountState::SignedIn(_))
                 | ConnectionEvent::AccountChanged(AccountState::SignedIn(_))
