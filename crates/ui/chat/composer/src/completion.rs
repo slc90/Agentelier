@@ -19,10 +19,13 @@ use bevy::{
     picking::pointer::PointerButton,
     prelude::*,
     text::{EditableText, EditableTextSystems, FontCx, LayoutCx, LineBreak},
+    ui_widgets::ScrollbarThumb,
     window::RequestRedraw,
 };
 use bevy_widgetry::{
-    scene::WidgetrySceneCommandsExt, scroll_area::WidgetryScrollArea, text::WidgetryText,
+    scene::WidgetrySceneCommandsExt,
+    scroll_area::{ScrollbarPolicy, ScrollbarVisibility, WidgetryScrollArea},
+    text::WidgetryText,
     text_field::WidgetryTextFieldHeadless,
 };
 use std::{ops::Range, sync::Arc};
@@ -496,7 +499,12 @@ pub(super) fn popup() -> impl Scene {
         }
         BackgroundColor(SIDEBAR) template(|_| Ok(BorderColor::all(DIVIDER)))
         Children [
-            @WidgetryScrollArea { @children: bsn_list! {
+            @WidgetryScrollArea {
+                @scrollbar_visibility: {ScrollbarVisibility {
+                    vertical: ScrollbarPolicy::Always,
+                    ..default()
+                }},
+                @children: bsn_list! {
                 template(|_| Ok(Rows))
                 on(keep_editor_focus)
                 Node {
@@ -504,7 +512,10 @@ pub(super) fn popup() -> impl Scene {
                     flex_direction: FlexDirection::Column, row_gap: px(ROW_GAP),
                 }
             } }
-            Node { width: percent(100), height: percent(100) }
+            Node {
+                width: percent(100), height: percent(100),
+                grid_template_columns: vec![RepeatedGridTrack::flex(1, 1.0), RepeatedGridTrack::px(1, 0.0)],
+            }
         ]
     }
 }
@@ -517,7 +528,10 @@ fn sync_popup(
     completion: Res<ReferenceCompletion>,
     mut popups: Query<(Entity, &mut Popup, &mut Node), Without<Rows>>,
     mut rows: Query<(Entity, &ChildOf, &mut Node), With<Rows>>,
+    mut scroll_nodes: Query<(&mut Node, &mut Visibility), (Without<Popup>, Without<Rows>)>,
     parents: Query<&ChildOf>,
+    children: Query<&Children>,
+    thumbs: Query<(), With<ScrollbarThumb>>,
     mut scroll: Query<&mut ScrollPosition>,
     mut redraw: MessageWriter<RequestRedraw>,
     mut commands: Commands,
@@ -527,6 +541,9 @@ fn sync_popup(
     else {
         return;
     };
+    if popup.count == 0 && completion.choices.is_empty() {
+        return;
+    }
     let viewport = parents
         .get(parent.parent())
         .unwrap_or_else(|error| panic!("Missing completion viewport: {error}"))
@@ -537,11 +554,55 @@ fn sync_popup(
     let stride = ROW_HEIGHT + ROW_GAP;
     let count = completion.choices.len();
     let visible_rows = count.min(VISIBLE_ROWS);
-    let scrollbar_gap = if count > VISIBLE_ROWS {
-        SCROLLBAR_GAP
+    let overflows = count > VISIBLE_ROWS;
+    let scanning = completion
+        .files
+        .as_ref()
+        .is_some_and(|files| matches!(files.paths, FilePaths::Scanning(_)));
+    let scroll_area = parents
+        .get(viewport)
+        .unwrap_or_else(|error| panic!("Missing completion scroll area: {error}"))
+        .parent();
+    let scroll_children = children
+        .get(scroll_area)
+        .unwrap_or_else(|error| panic!("Missing completion scroll area children: {error}"));
+    // Widgetry can detach the scrollbar component while the thumb and track stay in the tree.
+    let track = scroll_children
+        .iter()
+        .find(|&child| {
+            children
+                .get(child)
+                .is_ok_and(|parts| parts.iter().any(|part| thumbs.contains(part)))
+        })
+        .unwrap_or_else(|| panic!("Missing completion scrollbar"));
+    let (mut bar, mut bar_visibility) = scroll_nodes
+        .get_mut(track)
+        .unwrap_or_else(|error| panic!("Missing completion scrollbar node: {error}"));
+    // The viewport can scroll while results stream in. Draw the thumb once the result count settles.
+    let visibility = if overflows && !scanning {
+        Visibility::Inherited
     } else {
-        0.0
+        Visibility::Hidden
     };
+    let max_width = if overflows { Val::Auto } else { px(0) };
+    let bar_changed = bar.max_width != max_width || *bar_visibility != visibility;
+    if bar_changed {
+        bar.max_width = max_width;
+        *bar_visibility = visibility;
+    }
+
+    let overflow_changed = (popup.count > VISIBLE_ROWS) != overflows;
+    if overflow_changed {
+        let (mut area, _) = scroll_nodes
+            .get_mut(scroll_area)
+            .unwrap_or_else(|error| panic!("Missing completion scroll area node: {error}"));
+        area.grid_template_columns[1] = if overflows {
+            RepeatedGridTrack::auto(1)
+        } else {
+            RepeatedGridTrack::px(1, 0.0)
+        };
+    }
+    let scrollbar_gap = if overflows { SCROLLBAR_GAP } else { 0.0 };
     let panel_height = stride * visible_rows as f32 - if count == 0 { 0.0 } else { ROW_GAP };
     let total_height = stride * count as f32 - if count == 0 { 0.0 } else { ROW_GAP };
     let selected = completion
@@ -563,10 +624,8 @@ fn sync_popup(
     let first = (offset / stride).floor() as usize;
     let visible = first.min(count)..(first + VISIBLE_ROWS + 1).min(count);
     let shown = &completion.choices[visible.clone()];
-    let replace_rows = visible != popup.visible
-        || shown != popup.rows
-        || (popup.count > VISIBLE_ROWS) != (count > VISIBLE_ROWS);
-    if !replace_rows && popup.count == count {
+    let replace_rows = visible != popup.visible || shown != popup.rows || overflow_changed;
+    if !replace_rows && !bar_changed && popup.count == count {
         return;
     }
     popup.count = count;

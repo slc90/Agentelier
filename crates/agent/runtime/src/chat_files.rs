@@ -1,4 +1,5 @@
 use agentelier_agent_projects::{ProjectId, ProjectStore};
+use ignore::{DirEntry, WalkBuilder};
 use std::{
     collections::{HashMap, VecDeque},
     fmt, fs, io,
@@ -203,11 +204,14 @@ impl FileCatalogs {
         if shutdown.is_cancelled() || listener.cancellation.is_cancelled() {
             return;
         }
-        let root = scope.roots(projects).ok().flatten().and_then(|roots| {
-            let entries = fs::read_dir(&roots.search).ok()?;
-            Some((roots, entries))
+        let roots = scope.roots(projects).ok().flatten().filter(|roots| {
+            !roots
+                .search
+                .components()
+                .any(|part| part.as_os_str().eq_ignore_ascii_case(".git"))
+                && fs::read_dir(&roots.search).is_ok()
         });
-        let Some((roots, entries)) = root else {
+        let Some(roots) = roots else {
             deliver(listener.id, ChatFileUpdate::Finished(Arc::default()));
             return;
         };
@@ -250,7 +254,7 @@ impl FileCatalogs {
                 },
             );
         }
-        let remaining = scan_paths(&roots.directory, entries, shutdown, |batch| {
+        let remaining = scan_paths(&roots, shutdown, |batch| {
             let mut state = self.lock();
             let scan = state
                 .active
@@ -298,56 +302,52 @@ impl Scan {
 }
 
 fn scan_paths(
-    chat_directory: &Path,
-    first_directory: fs::ReadDir,
+    roots: &SearchRoots,
     shutdown: &CancellationToken,
     mut flush: impl FnMut(Vec<ChatFileCandidate>),
 ) -> Option<Vec<ChatFileCandidate>> {
-    let mut pending = VecDeque::<PathBuf>::new();
-    let mut entries = Some(first_directory);
+    let mut builder = WalkBuilder::new(&roots.search);
+    builder
+        .current_dir(&roots.search)
+        .hidden(false)
+        .require_git(true)
+        .follow_links(false)
+        .filter_entry(searchable_entry);
     let mut batch = Vec::new();
     let mut next_batch = Instant::now();
-    while let Some(directory) = entries.take().or_else(|| {
-        std::iter::from_fn(|| pending.pop_front())
-            .find_map(|directory| fs::read_dir(directory).ok())
-    }) {
+    for entry in builder.build() {
         if shutdown.is_cancelled() {
             return None;
         }
-        for entry in directory {
-            if shutdown.is_cancelled() {
-                return None;
-            }
-            let Ok(entry) = entry else {
-                continue;
-            };
-            let Ok(metadata) = entry.metadata() else {
-                continue;
-            };
-            // Reparse points can lead outside the search root or back into an ancestor.
-            if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 {
-                continue;
-            }
-            let path = entry.path();
-            if metadata.is_dir() {
-                pending.push_back(path);
-            } else if metadata.is_file() {
-                let relative = path
-                    .strip_prefix(chat_directory)
-                    .unwrap_or_else(|_| panic!("Chat file escaped its enumeration root: {path:?}"));
-                if let Some(path) = relative.to_str() {
-                    let path = path.replace('\\', "/");
-                    batch.push(ChatFileCandidate {
-                        folded_path: path.to_lowercase().into(),
-                        path: path.into(),
-                    });
-                }
-            }
-            if !batch.is_empty() && Instant::now() >= next_batch {
-                flush(std::mem::take(&mut batch));
-                next_batch = Instant::now() + BATCH_INTERVAL;
-            }
+        let Ok(entry) = entry else {
+            continue;
+        };
+        if !entry.file_type().is_some_and(|kind| kind.is_file()) {
+            continue;
+        }
+        let path = entry.path();
+        let relative = path
+            .strip_prefix(&roots.directory)
+            .unwrap_or_else(|_| panic!("Chat file escaped its enumeration root: {path:?}"));
+        if let Some(relative) = relative.to_str() {
+            let path = relative.replace('\\', "/");
+            batch.push(ChatFileCandidate {
+                folded_path: path.to_lowercase().into(),
+                path: path.into(),
+            });
+        }
+        if !batch.is_empty() && Instant::now() >= next_batch {
+            flush(std::mem::take(&mut batch));
+            next_batch = Instant::now() + BATCH_INTERVAL;
         }
     }
     Some(batch)
+}
+
+fn searchable_entry(entry: &DirEntry) -> bool {
+    // Reparse points can lead outside the search root or back into an ancestor.
+    !entry.file_name().eq_ignore_ascii_case(".git")
+        && entry
+            .metadata()
+            .is_ok_and(|metadata| metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 == 0)
 }
