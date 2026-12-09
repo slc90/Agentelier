@@ -233,10 +233,14 @@ fn query_at(text: &str, caret: usize, kind: ReferenceKind) -> Option<ReferenceQu
         return None;
     }
     let suffix = &text[caret..];
-    let end = caret
-        + suffix
-            .find(|ch| !kind.name_character(ch))
-            .unwrap_or(suffix.len());
+    let end = if kind == ReferenceKind::File {
+        caret
+    } else {
+        caret
+            + suffix
+                .find(|ch| !kind.name_character(ch))
+                .unwrap_or(suffix.len())
+    };
     Some(ReferenceQuery {
         kind,
         range: offset..end,

@@ -10,6 +10,7 @@ use crate::{
         observation,
         schedule::{self, MemorySchedule},
     },
+    reference_text::ReferenceText,
     skills::{library::SkillLibrary, references},
     tools::ToolRuntime,
 };
@@ -354,7 +355,7 @@ impl Worker {
         &self,
         text: &str,
     ) -> Result<Vec<SelectedSkill>, SkillReferenceError> {
-        references::resolve(text, || self.skill_catalog())
+        references::resolve(ReferenceText::new(text, &[]), || self.skill_catalog())
     }
 
     pub fn submit(&self, command: WorkerCommand) -> Result<(), SubmitError> {
@@ -427,10 +428,10 @@ impl Worker {
             chat_files::validate(scope, &self.shared.projects, &user.text, files)
                 .map_err(SubmitChatError::FileReference)?;
         }
-        let skills = self
-            .resolve_skill_references(&user.text)
+        let references = ReferenceText::new(&user.text, files);
+        let skills = references::resolve(references, || self.skill_catalog())
             .map_err(SubmitChatError::SkillReference)?;
-        let mcp_references = self.shared.mcp.resolve_references(&user.text);
+        let mcp_references = self.shared.mcp.resolve_references(references);
         self.shared
             .sessions
             .enqueue(

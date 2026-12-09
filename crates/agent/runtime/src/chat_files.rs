@@ -96,7 +96,12 @@ pub(crate) fn validate(
         .roots(projects)
         .map_err(|error| first.error(format!("无法确定目标会话的查询范围：{error}")))?
         .ok_or_else(|| first.error("工作目录与项目目录没有重叠，所选文件已不在可访问范围内。"))?;
+    let mut previous_end = 0;
     for reference in references {
+        if reference.range.start < previous_end {
+            return Err(reference.error("草稿中的文件引用区间重叠，请重新选择文件。"));
+        }
+        previous_end = reference.range.end;
         if text.get(reference.range.clone()) != Some(reference.relative_path.as_str()) {
             return Err(reference.error("路径与当前草稿不一致，请重新选择文件。"));
         }

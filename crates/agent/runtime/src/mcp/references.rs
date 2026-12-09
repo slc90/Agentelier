@@ -1,4 +1,5 @@
 use super::McpServers;
+use crate::reference_text::ReferenceText;
 use agentelier_agent_turns::SelectedMcpServer;
 use std::collections::HashSet;
 
@@ -14,7 +15,8 @@ pub fn is_mcp_reference_start(text: &str, offset: usize) -> bool {
 }
 
 impl McpServers {
-    pub(crate) fn resolve_references(&self, text: &str) -> Vec<SelectedMcpServer> {
+    pub(crate) fn resolve_references(&self, message: ReferenceText<'_>) -> Vec<SelectedMcpServer> {
+        let text = message.text;
         if !text.contains('#') {
             return Vec::new();
         }
@@ -22,7 +24,7 @@ impl McpServers {
             .match_indices('#')
             .filter(|(offset, _)| is_mcp_reference_start(text, *offset))
             .filter_map(|(offset, _)| {
-                let suffix = &text[offset + 1..];
+                let suffix = message.suffix_after(offset)?;
                 let end = suffix
                     .find(|ch| !super::is_mcp_name_character(ch))
                     .unwrap_or(suffix.len());

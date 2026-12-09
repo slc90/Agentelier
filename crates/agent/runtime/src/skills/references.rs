@@ -2,6 +2,7 @@ use super::{
     BUILTIN_CREATOR_INSTRUCTIONS, SkillCatalog, SkillDiagnostic, SkillLookupError,
     is_skill_name_character,
 };
+use crate::reference_text::ReferenceText;
 use agentelier_agent_turns::SelectedSkill;
 use pulldown_cmark::{Event, Options, Parser, TagEnd};
 use std::{collections::HashSet, fmt, io, ops::Range};
@@ -21,10 +22,11 @@ impl fmt::Display for SkillReferenceError {
 impl std::error::Error for SkillReferenceError {}
 
 pub(crate) fn resolve(
-    text: &str,
+    message: ReferenceText<'_>,
     catalog: impl FnOnce() -> io::Result<SkillCatalog>,
 ) -> Result<Vec<SelectedSkill>, SkillReferenceError> {
-    let mut math = math_ranges(text).into_iter().peekable();
+    let text = message.text;
+    let mut math = math_ranges(&message.math_source()).into_iter().peekable();
     let mut seen = HashSet::new();
     let names: Vec<_> = text
         .match_indices('$')
@@ -32,7 +34,7 @@ pub(crate) fn resolve(
             while math.next_if(|range| range.end <= offset).is_some() {}
             !escaped(text, offset) && !math.peek().is_some_and(|range| range.contains(&offset))
         })
-        .filter_map(|(offset, _)| name_prefix(&text[offset + 1..]))
+        .filter_map(|(offset, _)| name_prefix(message.suffix_after(offset)?))
         .filter(|name| seen.insert(*name))
         .collect();
     let catalog =
