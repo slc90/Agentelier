@@ -23,8 +23,8 @@ pub fn scene() -> impl Scene {
     bsn! {
     Name("ChatInputArea") Node {
         flex_direction: FlexDirection::Column, flex_shrink: 0.0, padding: UiRect::all(px(12)),
-        row_gap: px(8), border: UiRect::top(px(1)),
-    } template(|_| Ok(BorderColor::all(Color::srgb_u8(65, 65, 65))))
+        row_gap: px(8),
+    }
     Children [
         @crate::completion::popup()--
         Name("ChatFeedback") template(|_| Ok(Feedback { skill_error: false }))
