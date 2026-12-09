@@ -10,7 +10,7 @@ mod draft_files;
 mod panel;
 mod readout;
 
-use agentelier_ui_chat_session::DraftView;
+use agentelier_ui_chat_session::{ChatDraft, DraftView};
 use bevy::prelude::*;
 use bevy_widgetry::text_field::{WidgetryTextFieldHeadless, WidgetryTextFieldPlugin};
 
@@ -26,16 +26,17 @@ impl Plugin for ComposerPlugin {
         app.insert_resource(DraftView {
             editor: composer::composer_entity,
             picking: directory::picking,
-            text: |world, field| {
-                WidgetryTextFieldHeadless::text(world, field)
-                    .unwrap_or_else(|error| panic!("Cannot read chat draft: {error}"))
+            capture: |world, field| ChatDraft {
+                text: WidgetryTextFieldHeadless::text(world, field)
+                    .unwrap_or_else(|error| panic!("Cannot read chat draft: {error}")),
+                files: world.resource::<draft_files::DraftFiles>().0.clone(),
             },
             restore: |world, field, draft| {
                 world
                     .resource_mut::<completion::ReferenceCompletion>()
                     .reset();
-                world.resource_mut::<draft_files::DraftFiles>().0.clear();
-                WidgetryTextFieldHeadless::set_text_in_world(world, field, draft)
+                world.resource_mut::<draft_files::DraftFiles>().0 = draft.files;
+                WidgetryTextFieldHeadless::set_text_in_world(world, field, draft.text)
                     .unwrap_or_else(|error| panic!("Cannot restore chat draft: {error}"));
             },
         });
