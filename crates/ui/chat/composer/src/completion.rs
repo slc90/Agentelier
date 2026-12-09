@@ -1,7 +1,10 @@
-use crate::composer::{Composer, composer_entity};
+use crate::{
+    composer::{Composer, composer_entity},
+    draft_files::DraftFiles,
+};
 use agentelier_bridge_connection::{
-    ChatFileScope, ConnectionEvent, McpCatalog, is_mcp_name_character, is_mcp_reference_start,
-    is_skill_name_character,
+    ChatFileScope, ConnectionEvent, FileReference, McpCatalog, is_mcp_name_character,
+    is_mcp_reference_start, is_skill_name_character,
 };
 use agentelier_ui_agent_host::{AgentHost, AgentMessage};
 use agentelier_ui_chat_session::Chat;
@@ -67,6 +70,7 @@ pub(crate) struct ReferenceCompletion {
     dismissed: bool,
     catalog: Option<Arc<McpCatalog>>,
     files: Option<FileSearch>,
+    confirmation: Option<(ReferenceQuery, Choice)>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -125,7 +129,7 @@ struct Candidate {
 pub(super) fn install(app: &mut App) {
     app.init_resource::<ReferenceCompletion>().add_systems(
         PostUpdate,
-        (update_query, sync_popup, highlight)
+        (confirm_pending, update_query, sync_popup, highlight)
             .chain()
             .after(EditableTextSystems),
     );
@@ -136,7 +140,7 @@ impl ReferenceCompletion {
         *self = Self::default();
     }
 
-    pub(crate) fn shortcut(&mut self, event: &mut KeyboardInput, commands: &mut Commands) -> bool {
+    pub(crate) fn shortcut(&mut self, event: &mut KeyboardInput) -> bool {
         let key = event.key_code;
         let waiting = self
             .files
@@ -169,15 +173,24 @@ impl ReferenceCompletion {
                     self.dismissed = true;
                     self.choices = Arc::default();
                     self.files = None;
+                    self.confirmation = None;
                 }
                 KeyCode::Tab | KeyCode::Enter | KeyCode::NumpadEnter if !event.repeat => {
                     let choice = self.choices[self.selected].clone();
-                    commands.queue(move |world: &mut World| confirm(world, &choice));
+                    self.queue_confirmation(choice);
                 }
                 _ => {}
             }
         }
         true
+    }
+
+    fn queue_confirmation(&mut self, choice: Choice) {
+        if let Some(query) = &self.query
+            && self.choices.contains(&choice)
+        {
+            self.confirmation = Some((query.clone(), choice));
+        }
     }
 
     #[cfg(feature = "brp")]
@@ -231,7 +244,11 @@ fn query_at(text: &str, caret: usize, kind: ReferenceKind) -> Option<ReferenceQu
     })
 }
 
-fn editor_query(editor: &EditableText, allow_files: bool) -> Option<ReferenceQuery> {
+fn editor_query(
+    editor: &EditableText,
+    allow_files: bool,
+    files: &DraftFiles,
+) -> Option<ReferenceQuery> {
     let selection = editor.editor().raw_selection();
     if editor.is_composing() || !selection.text_range().is_empty() {
         return None;
@@ -243,6 +260,12 @@ fn editor_query(editor: &EditableText, allow_files: bool) -> Option<ReferenceQue
         .flatten()
         .or_else(|| query_at(&text, caret, ReferenceKind::Skill))
         .or_else(|| query_at(&text, caret, ReferenceKind::Mcp))
+        .filter(|query| {
+            !files
+                .0
+                .iter()
+                .any(|file| file.range.contains(&query.range.start))
+        })
 }
 
 fn update_query(
@@ -251,6 +274,7 @@ fn update_query(
     focus: Res<InputFocus>,
     host: Res<AgentHost>,
     chat: Res<Chat>,
+    files: Res<DraftFiles>,
     mut messages: MessageReader<AgentMessage>,
     mut completion: ResMut<ReferenceCompletion>,
 ) {
@@ -263,7 +287,7 @@ fn update_query(
             let editor = editors
                 .get(field.editor)
                 .unwrap_or_else(|error| panic!("Missing composer editor: {error}"));
-            editor_query(editor, scope.is_some())
+            editor_query(editor, scope.is_some(), &files)
         });
     let file_query = query
         .as_ref()
@@ -535,34 +559,59 @@ fn highlight(
     }
 }
 
-fn click(event: On<PointerClick>, rows: Query<&Candidate>, mut commands: Commands) {
+fn click(
+    event: On<PointerClick>,
+    rows: Query<&Candidate>,
+    mut completion: ResMut<ReferenceCompletion>,
+) {
     if event.button == PointerButton::Primary {
         let choice = rows
             .get(event.entity)
             .unwrap_or_else(|error| panic!("Missing reference candidate: {error}"))
             .choice
             .clone();
-        commands.queue(move |world: &mut World| confirm(world, &choice));
+        completion.queue_confirmation(choice);
     }
 }
 
-fn confirm(world: &mut World, choice: &Choice) {
+fn confirm_pending(world: &mut World) {
+    let Some((queued_query, choice)) = world
+        .resource_mut::<ReferenceCompletion>()
+        .confirmation
+        .take()
+    else {
+        return;
+    };
     let Some(field) = composer_entity(world) else {
         return;
     };
     let editor = WidgetryTextFieldHeadless::editor(world, field)
         .unwrap_or_else(|error| panic!("Missing composer editor: {error}"));
-    let Some(query) = editor_query(editor, world.resource::<Chat>().file_scope().is_some()) else {
+    let scope = world.resource::<Chat>().file_scope();
+    let Some(query) = editor_query(editor, scope.is_some(), world.resource::<DraftFiles>()) else {
         return;
     };
     let completion = world.resource::<ReferenceCompletion>();
-    if completion.query.as_ref() != Some(&query) || !completion.choices.contains(choice) {
+    if query != queued_query
+        || completion.query.as_ref() != Some(&query)
+        || !completion.choices.contains(&choice)
+    {
         return;
     }
+    let directory = if let ChoiceTarget::File(operation) = choice.target {
+        let Some(search) = &completion.files else {
+            return;
+        };
+        let Some(scope) =
+            scope.filter(|scope| *scope == search.scope && operation == search.operation)
+        else {
+            return;
+        };
+        Some(scope.directory)
+    } else {
+        None
+    };
     let mut text = editor.value().to_string();
-    if matches!(choice.target, ChoiceTarget::File(_)) {
-        return;
-    }
     if let ChoiceTarget::Mcp(id) = choice.target
         && !world
             .resource::<AgentHost>()
@@ -576,11 +625,17 @@ fn confirm(world: &mut World, choice: &Choice) {
     {
         return;
     }
-    let replacement = format!("{}{}", query.kind.marker(), choice.name);
-    let name_end = query.range.start + replacement.len();
-    text.replace_range(query.range, &replacement);
+    let replacement = if directory.is_some() {
+        choice.name.clone()
+    } else {
+        format!("{}{}", query.kind.marker(), choice.name)
+    };
+    let start = query.range.start;
+    let name_end = start + replacement.len();
+    text.replace_range(query.range.clone(), &replacement);
     let separator = ' ';
-    if !text[name_end..].starts_with(separator) {
+    let insert_separator = !text[name_end..].starts_with(separator);
+    if insert_separator {
         text.insert(name_end, separator);
     }
     let caret = name_end + separator.len_utf8();
@@ -601,7 +656,23 @@ fn confirm(world: &mut World, choice: &Choice) {
     });
     WidgetryTextFieldHeadless::focus_in_world(world, field)
         .unwrap_or_else(|error| panic!("Cannot focus composer: {error}"));
-    let mut completion = world.resource_mut::<ReferenceCompletion>();
-    completion.query = None;
-    completion.choices = Arc::default();
+    let mut files = world.resource_mut::<DraftFiles>();
+    files.replace(
+        query.range,
+        replacement.len()
+            + if insert_separator {
+                separator.len_utf8()
+            } else {
+                0
+            },
+    );
+    if let Some(directory) = directory {
+        files.0.push(FileReference {
+            relative_path: choice.name,
+            directory,
+            range: start..name_end,
+        });
+        files.0.sort_unstable_by_key(|file| file.range.start);
+    }
+    world.resource_mut::<ReferenceCompletion>().reset();
 }

@@ -98,10 +98,19 @@ struct View {
     selection: Option<SelectionView>,
     draft: String,
     caret_byte: Option<usize>,
+    file_references: Vec<FileReferenceView>,
     skill_completion: Option<CompletionView>,
     mcp_completion: Option<CompletionView>,
     file_completion: Option<CompletionView>,
     feedback: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct FileReferenceView {
+    relative_path: String,
+    directory: std::path::PathBuf,
+    start_byte: usize,
+    end_byte: usize,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -241,6 +250,17 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         selection: chat.selection().map(SelectionView::from),
         draft,
         caret_byte,
+        file_references: world
+            .resource::<crate::draft_files::DraftFiles>()
+            .0
+            .iter()
+            .map(|file| FileReferenceView {
+                relative_path: file.relative_path.clone(),
+                directory: file.directory.clone(),
+                start_byte: file.range.start,
+                end_byte: file.range.end,
+            })
+            .collect(),
         skill_completion,
         mcp_completion,
         file_completion,

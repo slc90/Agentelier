@@ -1,11 +1,18 @@
 use agentelier_agent_projects::{ProjectId, ProjectStore};
-use std::{fs, io, os::windows::fs::MetadataExt, path::PathBuf};
+use std::{fs, io, ops::Range, os::windows::fs::MetadataExt, path::PathBuf};
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChatFileScope {
     pub directory: PathBuf,
     pub project_id: Option<ProjectId>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FileReference {
+    pub relative_path: String,
+    pub directory: PathBuf,
+    pub range: Range<usize>,
 }
 
 pub(crate) struct SearchRoots {

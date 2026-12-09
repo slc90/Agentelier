@@ -1,4 +1,4 @@
-use crate::{completion::ReferenceCompletion, directory};
+use crate::{completion::ReferenceCompletion, directory, draft_files::DraftFiles};
 use agentelier_bridge_connection::{SessionTarget, SubmitChatError, UserMessage};
 use agentelier_ui_agent_host::{AgentHost, ModelDirectory};
 use agentelier_ui_chat_session::{Chat, ReadingPosition, ReadingView, submit};
@@ -40,7 +40,6 @@ fn capture_shortcuts(
     editors: Query<&EditableText>,
     mut send: MessageWriter<Send>,
     mut completion: ResMut<ReferenceCompletion>,
-    mut commands: Commands,
     chat: Res<Chat>,
     host: Res<AgentHost>,
 ) {
@@ -78,7 +77,7 @@ fn capture_shortcuts(
             }
             continue;
         }
-        if event.window == window && !shift && completion.shortcut(event, &mut commands) {
+        if event.window == window && !shift && completion.shortcut(event) {
             continue;
         }
         if event.window != window
@@ -150,6 +149,7 @@ pub(crate) fn send_draft_with(
 
     WidgetryTextFieldHeadless::set_text_in_world(world, field, "")
         .unwrap_or_else(|error| panic!("Cannot clear submitted chat draft: {error}"));
+    world.resource_mut::<DraftFiles>().0.clear();
     let reading = *world.resource::<ReadingView>();
     (reading.restore)(world, ReadingPosition::Bottom);
     true

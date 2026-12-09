@@ -6,6 +6,7 @@ mod brp;
 mod completion;
 mod composer;
 mod directory;
+mod draft_files;
 mod panel;
 mod readout;
 
@@ -33,6 +34,7 @@ impl Plugin for ComposerPlugin {
                 world
                     .resource_mut::<completion::ReferenceCompletion>()
                     .reset();
+                world.resource_mut::<draft_files::DraftFiles>().0.clear();
                 WidgetryTextFieldHeadless::set_text_in_world(world, field, draft)
                     .unwrap_or_else(|error| panic!("Cannot restore chat draft: {error}"));
             },
@@ -40,6 +42,7 @@ impl Plugin for ComposerPlugin {
         composer::install(app);
         completion::install(app);
         directory::install(app);
+        draft_files::install(app);
         panel::install(app);
         #[cfg(feature = "brp")]
         brp::install(app);
