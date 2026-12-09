@@ -10,7 +10,10 @@ mod tools;
 pub mod worker;
 
 pub use agentelier_agent_turns::SelectedSkill;
-pub use chat_files::{ChatFileScope, FileReference, FileReferenceError};
+pub use chat_files::{
+    ChatFileCandidate, ChatFileQuery, ChatFileScope, ChatFileUpdate, FileReference,
+    FileReferenceError,
+};
 pub use mcp::{
     McpCatalog, McpConnection, McpDirectory, McpEntry, McpServer, McpTransport,
     is_mcp_name_character, is_mcp_reference_start,

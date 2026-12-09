@@ -1,7 +1,7 @@
 use agentelier_bridge_connection::{
-    AccountState, ChatFileScope, Connection, ConnectionEvent, DeliveryError, FileReference,
-    McpCatalog, MemoryWiki, Model, ProjectStore, SessionId, SessionStore, SessionTarget,
-    SkillCatalog, SubmitChatError, SubmitError, UserMessage, WakeFailed,
+    AccountState, ChatFileQuery, ChatFileScope, Connection, ConnectionEvent, DeliveryError,
+    FileReference, McpCatalog, MemoryWiki, Model, ProjectStore, SessionId, SessionStore,
+    SessionTarget, SkillCatalog, SubmitChatError, SubmitError, UserMessage, WakeFailed,
 };
 use agentelier_ui_config::{AppConfig, ConfirmedLoginDirectory};
 use agentelier_ui_runtime::diagnostics;
@@ -165,7 +165,7 @@ impl AgentHost {
         matches!(self.lifecycle, Lifecycle::Running) && self.connection().cancel_login(operation_id)
     }
 
-    pub fn query_chat_files(&self, scope: ChatFileScope) -> Result<u64, SubmitError> {
+    pub fn query_chat_files(&self, scope: ChatFileScope) -> Result<ChatFileQuery, SubmitError> {
         if !matches!(self.lifecycle, Lifecycle::Running) {
             return Err(SubmitError::Closed);
         }

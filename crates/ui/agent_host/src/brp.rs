@@ -1,7 +1,8 @@
 use crate::{AgentHost, AgentHostSystems, AgentMessage, AppShutdownRequested};
 use agentelier_bridge_connection::{
-    ChatFileScope, ConnectionEvent, McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange,
-    MemoryScheduleStatus, MemoryWiki, ProjectId, SkillCatalog, SkillLookupError,
+    ChatFileQuery, ChatFileScope, ChatFileUpdate, ConnectionEvent, McpCatalog, MemoryEdit,
+    MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryWiki, ProjectId, SkillCatalog,
+    SkillLookupError,
 };
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method};
 use bevy::prelude::*;
@@ -21,7 +22,7 @@ pub(crate) fn install(app: &mut App) {
     register_method(
         app,
         "chat_files_result",
-        "Read the latest debugger file query and its paths when ready.",
+        "Read the latest debugger file query, available paths, and whether the cache or scan supplied them.",
         chat_files_result,
     );
     register_method(
@@ -117,10 +118,19 @@ struct FileQueryParams {
     project_id: Option<ProjectId>,
 }
 
-#[derive(Clone, Default, Resource, Serialize, JsonSchema)]
+#[derive(Default, Resource)]
 struct DebugFileQuery {
+    query: Option<ChatFileQuery>,
+    view: DebugFileView,
+}
+
+#[derive(Clone, Default, Serialize, JsonSchema)]
+struct DebugFileView {
     operation_id: Option<u64>,
     paths: Option<Vec<String>>,
+    cached: bool,
+    batches: usize,
+    complete: bool,
 }
 
 fn chat_files_query(
@@ -131,22 +141,30 @@ fn chat_files_query(
     let params = params?;
     let Some(directory) = params.directory else {
         *result = DebugFileQuery {
-            operation_id: None,
-            paths: Some(Vec::new()),
+            query: None,
+            view: DebugFileView {
+                paths: Some(Vec::new()),
+                complete: true,
+                ..default()
+            },
         };
         return Ok(None);
     };
-    let operation_id = host
+    let query = host
         .query_chat_files(ChatFileScope {
             directory,
             project_id: params.project_id,
         })
         .map_err(BrpError::internal)?;
+    let id = query.id();
     *result = DebugFileQuery {
-        operation_id: Some(operation_id),
-        paths: None,
+        query: Some(query),
+        view: DebugFileView {
+            operation_id: Some(id),
+            ..default()
+        },
     };
-    Ok(Some(operation_id))
+    Ok(Some(id))
 }
 
 fn receive_file_query(
@@ -154,13 +172,36 @@ fn receive_file_query(
     mut result: ResMut<DebugFileQuery>,
 ) {
     for message in messages.read() {
-        if let ConnectionEvent::ChatFilesQueried {
+        if let ConnectionEvent::ChatFilesUpdated {
             operation_id,
-            paths,
+            update,
         } = &message.0
-            && result.operation_id == Some(*operation_id)
+            && result
+                .query
+                .as_ref()
+                .is_some_and(|query| query.id() == *operation_id)
         {
-            result.paths = Some(paths.clone());
+            match update {
+                ChatFileUpdate::Cached(paths) => {
+                    result.view.cached = true;
+                    result.view.paths =
+                        Some(paths.iter().map(|file| file.path.to_string()).collect());
+                }
+                ChatFileUpdate::Batch(paths) => {
+                    result.view.batches += 1;
+                    result
+                        .view
+                        .paths
+                        .get_or_insert_default()
+                        .extend(paths.iter().map(|file| file.path.to_string()));
+                }
+                ChatFileUpdate::Finished(paths) => {
+                    result.view.complete = true;
+                    result.view.paths =
+                        Some(paths.iter().map(|file| file.path.to_string()).collect());
+                    result.query = None;
+                }
+            }
         }
     }
 }
@@ -168,9 +209,9 @@ fn receive_file_query(
 fn chat_files_result(
     In(params): Request,
     result: Res<DebugFileQuery>,
-) -> Result<DebugFileQuery, BrpError> {
+) -> Result<DebugFileView, BrpError> {
     params?;
-    Ok(result.clone())
+    Ok(result.view.clone())
 }
 
 fn memory_schedule(

@@ -1,8 +1,8 @@
 use crate::{
-    ChatEvent, ChatFileScope, ConnectionEvent, ContextStatus, DeliveryError, FileReference,
-    McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryWiki,
-    MessageId, ProjectStore, SelectedSkill, SessionId, SessionStore, SessionTarget, SkillCatalog,
-    SkillReferenceError, SubmitChatError, SubmitError, UserMessage, WakeFailed,
+    ChatEvent, ChatFileQuery, ChatFileScope, ConnectionEvent, ContextStatus, DeliveryError,
+    FileReference, McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus,
+    MemoryWiki, MessageId, ProjectStore, SelectedSkill, SessionId, SessionStore, SessionTarget,
+    SkillCatalog, SkillReferenceError, SubmitChatError, SubmitError, UserMessage, WakeFailed,
 };
 use agentelier_agent_runtime::worker::{RequestCompaction, Worker, WorkerCommand};
 use agentelier_bridge_delivery::ResultQueue;
@@ -121,13 +121,9 @@ impl Connection {
             .unwrap_or_else(|_| panic!("Bridge operation identifiers exhausted"))
     }
 
-    pub fn query_chat_files(&self, scope: ChatFileScope) -> Result<u64, SubmitError> {
-        let operation_id = self.allocate_operation();
-        self.worker().submit(WorkerCommand::QueryChatFiles {
-            operation_id,
-            scope,
-        })?;
-        Ok(operation_id)
+    pub fn query_chat_files(&self, scope: ChatFileScope) -> Result<ChatFileQuery, SubmitError> {
+        self.worker()
+            .query_chat_files(self.allocate_operation(), scope)
     }
 
     pub fn submit_chat(

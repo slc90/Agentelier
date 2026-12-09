@@ -102,6 +102,7 @@ struct View {
     skill_completion: Option<CompletionView>,
     mcp_completion: Option<CompletionView>,
     file_completion: Option<CompletionView>,
+    file_search: Option<FileSearchView>,
     feedback: String,
 }
 
@@ -111,6 +112,12 @@ struct FileReferenceView {
     directory: std::path::PathBuf,
     start_byte: usize,
     end_byte: usize,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct FileSearchView {
+    showing_cache: bool,
+    complete: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -264,6 +271,13 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         skill_completion,
         mcp_completion,
         file_completion,
+        file_search: world
+            .resource::<ReferenceCompletion>()
+            .file_search_state()
+            .map(|(showing_cache, complete)| FileSearchView {
+                showing_cache,
+                complete,
+            }),
         feedback: chat.feedback().to_owned(),
     })
 }

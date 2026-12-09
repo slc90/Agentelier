@@ -3,8 +3,9 @@ use crate::{
     draft_files::DraftFiles,
 };
 use agentelier_bridge_connection::{
-    ChatFileScope, ConnectionEvent, FileReference, McpCatalog, is_mcp_name_character,
-    is_mcp_reference_start, is_skill_name_character,
+    ChatFileCandidate, ChatFileQuery, ChatFileScope, ChatFileUpdate, ConnectionEvent,
+    FileReference, McpCatalog, is_mcp_name_character, is_mcp_reference_start,
+    is_skill_name_character,
 };
 use agentelier_ui_agent_host::{AgentHost, AgentMessage};
 use agentelier_ui_chat_session::Chat;
@@ -67,7 +68,7 @@ impl ReferenceKind {
 #[derive(Resource, Default)]
 pub(crate) struct ReferenceCompletion {
     query: Option<ReferenceQuery>,
-    choices: Arc<[Choice]>,
+    choices: Vec<Choice>,
     selected: usize,
     dismissed: bool,
     catalog: Option<Arc<McpCatalog>>,
@@ -84,7 +85,7 @@ struct ReferenceQuery {
 
 #[derive(Clone, PartialEq, Eq)]
 struct Choice {
-    name: String,
+    name: Arc<str>,
     target: ChoiceTarget,
 }
 
@@ -108,15 +109,31 @@ impl ChoiceTarget {
 
 struct FileSearch {
     scope: ChatFileScope,
-    operation: u64,
-    paths: Option<Vec<(String, String)>>,
+    query: ChatFileQuery,
+    paths: FilePaths,
+}
+
+enum FilePaths {
+    Scanning(Vec<ChatFileCandidate>),
+    Cached(Arc<[ChatFileCandidate]>),
+    Finished(Arc<[ChatFileCandidate]>),
+}
+
+impl FilePaths {
+    fn paths(&self) -> &[ChatFileCandidate] {
+        match self {
+            Self::Scanning(paths) => paths,
+            Self::Cached(paths) | Self::Finished(paths) => paths,
+        }
+    }
 }
 
 #[derive(Component, Default)]
 struct Popup {
-    choices: Arc<[Choice]>,
+    rows: Vec<Choice>,
     visible: Range<usize>,
-    selected: usize,
+    selected: Option<(usize, Choice)>,
+    count: usize,
 }
 
 #[derive(Component)]
@@ -147,7 +164,7 @@ impl ReferenceCompletion {
         let waiting = self
             .files
             .as_ref()
-            .is_some_and(|search| search.paths.is_none());
+            .is_some_and(|search| !matches!(search.paths, FilePaths::Finished(_)));
         if (self.choices.is_empty() && (!waiting || key != KeyCode::Escape))
             || !matches!(
                 key,
@@ -173,7 +190,7 @@ impl ReferenceCompletion {
                 }
                 KeyCode::Escape => {
                     self.dismissed = true;
-                    self.choices = Arc::default();
+                    self.choices.clear();
                     self.files = None;
                     self.confirmation = None;
                 }
@@ -196,6 +213,15 @@ impl ReferenceCompletion {
     }
 
     #[cfg(feature = "brp")]
+    pub(super) fn file_search_state(&self) -> Option<(bool, bool)> {
+        let files = self.files.as_ref()?;
+        Some((
+            matches!(files.paths, FilePaths::Cached(_)),
+            matches!(files.paths, FilePaths::Finished(_)),
+        ))
+    }
+
+    #[cfg(feature = "brp")]
     pub(super) fn choices(&self) -> Option<(ReferenceKind, &str, Vec<String>, &str)> {
         let query = self.query.as_ref()?;
         Some((
@@ -203,7 +229,7 @@ impl ReferenceCompletion {
             &query.prefix,
             self.choices
                 .iter()
-                .map(|choice| choice.name.clone())
+                .map(|choice| choice.name.to_string())
                 .collect(),
             &self.choices.get(self.selected)?.name,
         ))
@@ -318,7 +344,7 @@ fn update_query(
     let changed = query != completion.query || scope_changed;
     if changed {
         completion.query = query;
-        completion.choices = Arc::default();
+        completion.choices.clear();
         completion.selected = 0;
         completion.dismissed = false;
         completion.catalog = None;
@@ -336,7 +362,7 @@ fn update_query(
                     .complete(&query.prefix)
                     .into_iter()
                     .map(|name| Choice {
-                        name,
+                        name: name.into(),
                         target: ChoiceTarget::Skill,
                     })
                     .collect();
@@ -362,7 +388,7 @@ fn update_query(
                 .flat_map(|catalog| &catalog.servers)
                 .filter(|server| server.name.to_lowercase().contains(&fragment))
                 .map(|server| Choice {
-                    name: server.name.clone(),
+                    name: server.name.as_str().into(),
                     target: ChoiceTarget::Mcp(server.id),
                 })
                 .collect();
@@ -379,50 +405,79 @@ fn update_query(
         ReferenceKind::File => {
             let (_, scope) =
                 file_query.unwrap_or_else(|| panic!("File query has no chat directory"));
-            let results = if completion.files.is_none() {
-                if let Ok(operation) = host.query_chat_files(scope.clone()) {
-                    completion.files = Some(FileSearch {
-                        scope,
-                        operation,
-                        paths: None,
-                    });
-                }
-                false
-            } else {
-                let search = completion
-                    .files
-                    .as_mut()
-                    .unwrap_or_else(|| panic!("Missing requested file search"));
-                let result = messages.read().find_map(|event| match &event.0 {
-                    ConnectionEvent::ChatFilesQueried {
-                        operation_id,
-                        paths,
-                    } if *operation_id == search.operation => Some(paths),
-                    _ => None,
-                });
-                if let Some(paths) = result {
-                    search.paths = Some(
-                        paths
-                            .iter()
-                            .map(|name| (name.clone(), name.to_lowercase()))
-                            .collect(),
-                    );
-                }
-                result.is_some()
-            };
-            if (changed || results)
-                && let Some(search) = &completion.files
-                && let Some(paths) = &search.paths
+            if completion.files.is_none()
+                && let Ok(query) = host.query_chat_files(scope.clone())
             {
-                let fragment = query.prefix.replace('\\', "/").to_lowercase();
-                completion.choices = paths
-                    .iter()
-                    .filter(|(_, normalized)| normalized.contains(&fragment))
-                    .map(|(name, _)| Choice {
-                        name: name.clone(),
-                        target: ChoiceTarget::File(search.operation),
+                completion.files = Some(FileSearch {
+                    scope,
+                    query,
+                    paths: FilePaths::Scanning(Vec::new()),
+                });
+            }
+            update_file_choices(&mut completion, &query.prefix, changed, messages.read());
+        }
+    }
+}
+
+fn update_file_choices<'a>(
+    completion: &mut ReferenceCompletion,
+    prefix: &str,
+    changed: bool,
+    messages: impl Iterator<Item = &'a AgentMessage>,
+) {
+    let Some(search) = &mut completion.files else {
+        return;
+    };
+    let operation = search.query.id();
+    let fragment = prefix.replace('\\', "/").to_lowercase();
+    let matches = |paths: &[ChatFileCandidate]| -> Vec<Choice> {
+        paths
+            .iter()
+            .filter(|file| file.folded_path.contains(&fragment))
+            .map(|file| Choice {
+                name: Arc::clone(&file.path),
+                target: ChoiceTarget::File(operation),
+            })
+            .collect()
+    };
+    if changed {
+        completion.choices = matches(search.paths.paths());
+    }
+    for message in messages {
+        let ConnectionEvent::ChatFilesUpdated {
+            operation_id,
+            update,
+        } = &message.0
+        else {
+            continue;
+        };
+        if *operation_id != operation {
+            continue;
+        }
+        match update {
+            ChatFileUpdate::Batch(batch) => {
+                let FilePaths::Scanning(paths) = &mut search.paths else {
+                    panic!("File batch arrived after a catalog snapshot");
+                };
+                completion.choices.extend(matches(batch));
+                paths.extend_from_slice(batch);
+            }
+            ChatFileUpdate::Cached(paths) | ChatFileUpdate::Finished(paths) => {
+                let selected = completion.choices.get(completion.selected).cloned();
+                completion.choices = matches(paths);
+                completion.selected = selected
+                    .and_then(|choice| {
+                        completion
+                            .choices
+                            .iter()
+                            .position(|candidate| *candidate == choice)
                     })
-                    .collect();
+                    .unwrap_or(0);
+                search.paths = match update {
+                    ChatFileUpdate::Cached(_) => FilePaths::Cached(Arc::clone(paths)),
+                    ChatFileUpdate::Finished(_) => FilePaths::Finished(Arc::clone(paths)),
+                    ChatFileUpdate::Batch(_) => unreachable!("Batch handled above"),
+                };
             }
         }
     }
@@ -479,7 +534,6 @@ fn sync_popup(
     let mut position = scroll
         .get_mut(viewport)
         .unwrap_or_else(|error| panic!("Missing completion scroll position: {error}"));
-    let changed = !Arc::ptr_eq(&popup.choices, &completion.choices);
     let stride = ROW_HEIGHT + ROW_GAP;
     let count = completion.choices.len();
     let visible_rows = count.min(VISIBLE_ROWS);
@@ -490,23 +544,34 @@ fn sync_popup(
     };
     let panel_height = stride * visible_rows as f32 - if count == 0 { 0.0 } else { ROW_GAP };
     let total_height = stride * count as f32 - if count == 0 { 0.0 } else { ROW_GAP };
-    if changed || popup.selected != completion.selected {
-        let top = stride * completion.selected as f32;
-        let offset = position
-            .y
-            .clamp(top + ROW_HEIGHT - panel_height.max(ROW_HEIGHT), top);
-        position.y = offset.clamp(0.0, total_height - panel_height);
-        popup.selected = completion.selected;
+    let selected = completion
+        .choices
+        .get(completion.selected)
+        .cloned()
+        .map(|choice| (completion.selected, choice));
+    if popup.selected != selected {
+        if let Some((index, _)) = &selected {
+            let top = stride * *index as f32;
+            position.y = position.y.clamp(top + ROW_HEIGHT - panel_height, top);
+        }
+        popup.selected = selected;
     }
-    let first = (position.y / stride).floor() as usize;
+    let offset = position.y.clamp(0.0, total_height - panel_height);
+    if position.y != offset {
+        position.y = offset;
+    }
+    let first = (offset / stride).floor() as usize;
     let visible = first.min(count)..(first + VISIBLE_ROWS + 1).min(count);
-    if !changed && visible == popup.visible {
+    let shown = &completion.choices[visible.clone()];
+    let replace_rows = visible != popup.visible
+        || shown != popup.rows
+        || (popup.count > VISIBLE_ROWS) != (count > VISIBLE_ROWS);
+    if !replace_rows && popup.count == count {
         return;
     }
-    popup.visible = visible.clone();
-    popup.choices.clone_from(&completion.choices);
+    popup.count = count;
     rows_node.height = px(total_height);
-    node.display = if popup.choices.is_empty() {
+    node.display = if count == 0 {
         Display::None
     } else {
         Display::Flex
@@ -514,7 +579,7 @@ fn sync_popup(
     #[cfg(feature = "brp")]
     {
         use agentelier_ui_runtime::brp::BrpEntity;
-        if let Some(choice) = popup.choices.first() {
+        if let Some(choice) = completion.choices.first() {
             let key = choice.target.key();
             commands
                 .entity(popup_entity)
@@ -528,11 +593,16 @@ fn sync_popup(
     node.height = px(panel_height + 2.0 * (POPUP_PADDING + POPUP_BORDER));
     // Completion changes happen after UI layout and need another frame in reactive mode.
     redraw.write(RequestRedraw);
+    if !replace_rows {
+        return;
+    }
+    popup.visible = visible.clone();
+    popup.rows = shown.to_vec();
     commands.entity(rows).despawn_children();
     for index in visible {
-        let choice = popup.choices[index].clone();
+        let choice = completion.choices[index].clone();
         let top = stride * index as f32;
-        let name = choice.name.clone();
+        let name = choice.name.to_string();
         let candidate = Candidate { index, choice };
         #[cfg(feature = "brp")]
         let address = match candidate.choice.target {
@@ -617,7 +687,7 @@ fn confirm_pending(world: &mut World) {
             return;
         };
         let Some(scope) =
-            scope.filter(|scope| *scope == search.scope && operation == search.operation)
+            scope.filter(|scope| *scope == search.scope && operation == search.query.id())
         else {
             return;
         };
@@ -634,13 +704,13 @@ fn confirm_pending(world: &mut World) {
                 catalog
                     .servers
                     .iter()
-                    .any(|server| server.id == id && server.name == choice.name)
+                    .any(|server| server.id == id && server.name == choice.name.as_ref())
             })
     {
         return;
     }
     let replacement = if directory.is_some() {
-        choice.name.clone()
+        choice.name.to_string()
     } else {
         format!("{}{}", query.kind.marker(), choice.name)
     };
@@ -682,7 +752,7 @@ fn confirm_pending(world: &mut World) {
     );
     if let Some(directory) = directory {
         files.0.push(FileReference {
-            relative_path: choice.name,
+            relative_path: choice.name.to_string(),
             directory,
             range: start..name_end,
         });

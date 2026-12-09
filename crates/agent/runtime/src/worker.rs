@@ -1,7 +1,8 @@
 use crate::{
-    ChatFileScope, McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus,
-    MemoryWiki, SelectedSkill, SkillCatalog, SkillReferenceError,
-    chat_files::{self, FileReference, FileReferenceError},
+    ChatFileQuery, ChatFileScope, ChatFileUpdate, McpCatalog, MemoryEdit, MemoryJobState,
+    MemoryScanRange, MemoryScheduleStatus, MemoryWiki, SelectedSkill, SkillCatalog,
+    SkillReferenceError,
+    chat_files::{self, FileCatalogs, FileQueryListener, FileReference, FileReferenceError},
     mcp::McpServers,
     memory::Memory,
     memory::{
@@ -45,6 +46,7 @@ pub enum WorkerCommand {
     QueryChatFiles {
         operation_id: u64,
         scope: ChatFileScope,
+        cancellation: CancellationToken,
     },
     ExtractMemory {
         started_at: u64,
@@ -69,9 +71,9 @@ pub enum WorkerCommand {
 
 pub enum WorkerEvent {
     Chat(ChatEvent),
-    ChatFilesQueried {
+    ChatFilesUpdated {
         operation_id: u64,
-        paths: Vec<String>,
+        update: ChatFileUpdate,
     },
     WorldRequested(WorldRequest),
     SessionNamed {
@@ -156,6 +158,7 @@ struct Shared {
     sessions: SessionManager,
     store: Arc<SessionStore>,
     projects: Arc<ProjectStore>,
+    chat_files: FileCatalogs,
     skills: Arc<SkillLibrary>,
     memory: Arc<Memory>,
     memory_jobs: MemoryJobs,
@@ -199,6 +202,7 @@ impl Shared {
             sessions: SessionManager::default(),
             store,
             projects,
+            chat_files: FileCatalogs::default(),
             tools,
             mcp,
             skills,
@@ -379,6 +383,20 @@ impl Worker {
             return Ok(());
         }
         self.sender.send(command).map_err(|_| SubmitError::Closed)
+    }
+
+    pub fn query_chat_files(
+        &self,
+        operation_id: u64,
+        scope: ChatFileScope,
+    ) -> Result<ChatFileQuery, SubmitError> {
+        let cancellation = CancellationToken::new();
+        self.submit(WorkerCommand::QueryChatFiles {
+            operation_id,
+            scope,
+            cancellation: cancellation.clone(),
+        })?;
+        Ok(ChatFileQuery::new(operation_id, cancellation))
     }
 
     pub fn submit_chat(
@@ -626,14 +644,25 @@ fn dispatch(
         WorkerCommand::QueryChatFiles {
             operation_id,
             scope,
+            cancellation,
         } => {
-            let projects = Arc::clone(&shared.projects);
+            let shared = Arc::clone(shared);
             tasks.spawn_blocking(move || {
-                let paths = chat_files::candidates(&scope, &projects);
-                deliver(WorkerEvent::ChatFilesQueried {
-                    operation_id,
-                    paths,
-                });
+                shared.chat_files.query(
+                    &scope,
+                    &shared.projects,
+                    FileQueryListener {
+                        id: operation_id,
+                        cancellation,
+                    },
+                    &shared.shutdown,
+                    |operation_id, update| {
+                        deliver(WorkerEvent::ChatFilesUpdated {
+                            operation_id,
+                            update,
+                        })
+                    },
+                );
             });
         }
         WorkerCommand::ExtractMemory { started_at } => {

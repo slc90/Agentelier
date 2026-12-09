@@ -1,10 +1,14 @@
 use agentelier_agent_projects::{ProjectId, ProjectStore};
 use std::{
+    collections::{HashMap, VecDeque},
     fmt, fs, io,
     ops::Range,
     os::windows::fs::MetadataExt,
     path::{Component, Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard},
+    time::{Duration, Instant},
 };
+use tokio_util::sync::{CancellationToken, DropGuard};
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,13 +51,14 @@ impl FileReference {
     }
 }
 
-pub(crate) struct SearchRoots {
-    pub(crate) directory: PathBuf,
-    pub(crate) search: PathBuf,
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct SearchRoots {
+    directory: PathBuf,
+    search: PathBuf,
 }
 
 impl ChatFileScope {
-    pub(crate) fn roots(&self, projects: &ProjectStore) -> io::Result<Option<SearchRoots>> {
+    fn roots(&self, projects: &ProjectStore) -> io::Result<Option<SearchRoots>> {
         let directory = self.directory.canonicalize()?;
         let project = self
             .project_id
@@ -132,17 +137,190 @@ pub(crate) fn validate(
     Ok(())
 }
 
-pub(crate) fn candidates(scope: &ChatFileScope, projects: &ProjectStore) -> Vec<String> {
-    let Ok(Some(roots)) = scope.roots(projects) else {
-        return Vec::new();
-    };
-    let mut pending = vec![roots.search];
-    let mut paths = Vec::new();
-    while let Some(directory) = pending.pop() {
-        let Ok(entries) = fs::read_dir(directory) else {
-            continue;
+const CACHED_SCOPES: usize = 4;
+const BATCH_INTERVAL: Duration = Duration::from_millis(50);
+
+#[derive(Clone)]
+pub struct ChatFileCandidate {
+    pub path: Arc<str>,
+    pub folded_path: Arc<str>,
+}
+
+#[derive(Clone)]
+pub enum ChatFileUpdate {
+    Cached(Arc<[ChatFileCandidate]>),
+    Batch(Arc<[ChatFileCandidate]>),
+    Finished(Arc<[ChatFileCandidate]>),
+}
+
+pub struct ChatFileQuery {
+    id: u64,
+    _cancel: DropGuard,
+}
+
+impl ChatFileQuery {
+    pub(crate) fn new(id: u64, cancellation: CancellationToken) -> Self {
+        Self {
+            id,
+            _cancel: cancellation.drop_guard(),
+        }
+    }
+
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+}
+
+pub(crate) struct FileQueryListener {
+    pub(crate) id: u64,
+    pub(crate) cancellation: CancellationToken,
+}
+
+#[derive(Default)]
+pub(crate) struct FileCatalogs(Mutex<CatalogState>);
+
+#[derive(Default)]
+struct CatalogState {
+    recent: VecDeque<(SearchRoots, Arc<[ChatFileCandidate]>)>,
+    active: HashMap<SearchRoots, Scan>,
+}
+
+struct Scan {
+    listeners: Vec<FileQueryListener>,
+    paths: Vec<ChatFileCandidate>,
+    snapshot: Option<Arc<[ChatFileCandidate]>>,
+}
+
+impl FileCatalogs {
+    pub(crate) fn query(
+        &self,
+        scope: &ChatFileScope,
+        projects: &ProjectStore,
+        listener: FileQueryListener,
+        shutdown: &CancellationToken,
+        deliver: impl Fn(u64, ChatFileUpdate),
+    ) {
+        if shutdown.is_cancelled() || listener.cancellation.is_cancelled() {
+            return;
+        }
+        let root = scope.roots(projects).ok().flatten().and_then(|roots| {
+            let entries = fs::read_dir(&roots.search).ok()?;
+            Some((roots, entries))
+        });
+        let Some((roots, entries)) = root else {
+            deliver(listener.id, ChatFileUpdate::Finished(Arc::default()));
+            return;
         };
-        for entry in entries.flatten() {
+        {
+            // Joining a scan and publishing its snapshots are ordered under the same lock.
+            let mut state = self.lock();
+            if let Some(scan) = state.active.get_mut(&roots) {
+                scan.listeners
+                    .retain(|listener| !listener.cancellation.is_cancelled());
+                if let Some(paths) = &scan.snapshot {
+                    deliver(listener.id, ChatFileUpdate::Cached(Arc::clone(paths)));
+                } else if !scan.paths.is_empty() {
+                    deliver(
+                        listener.id,
+                        ChatFileUpdate::Batch(Arc::from(scan.paths.as_slice())),
+                    );
+                }
+                scan.listeners.push(listener);
+                return;
+            }
+            let snapshot = state
+                .recent
+                .iter()
+                .position(|(key, _)| *key == roots)
+                .and_then(|index| state.recent.remove(index))
+                .map(|entry| {
+                    let paths = Arc::clone(&entry.1);
+                    state.recent.push_front(entry);
+                    paths
+                });
+            if let Some(paths) = &snapshot {
+                deliver(listener.id, ChatFileUpdate::Cached(Arc::clone(paths)));
+            }
+            state.active.insert(
+                roots.clone(),
+                Scan {
+                    listeners: vec![listener],
+                    paths: Vec::new(),
+                    snapshot,
+                },
+            );
+        }
+        let remaining = scan_paths(&roots.directory, entries, shutdown, |batch| {
+            let mut state = self.lock();
+            let scan = state
+                .active
+                .get_mut(&roots)
+                .unwrap_or_else(|| panic!("File query lost its active scan"));
+            if scan.snapshot.is_none() {
+                let update = ChatFileUpdate::Batch(Arc::from(batch.as_slice()));
+                scan.publish(update, &deliver);
+            }
+            scan.paths.extend(batch);
+        });
+        let mut state = self.lock();
+        let mut scan = state
+            .active
+            .remove(&roots)
+            .unwrap_or_else(|| panic!("File query lost its completed scan"));
+        let Some(remaining) = remaining else {
+            return;
+        };
+        scan.paths.extend(remaining);
+        scan.paths
+            .sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        let paths = Arc::from(std::mem::take(&mut scan.paths));
+        state.recent.retain(|(key, _)| *key != roots);
+        state.recent.push_front((roots, Arc::clone(&paths)));
+        state.recent.truncate(CACHED_SCOPES);
+        scan.publish(ChatFileUpdate::Finished(paths), &deliver);
+    }
+
+    fn lock(&self) -> MutexGuard<'_, CatalogState> {
+        self.0
+            .lock()
+            .unwrap_or_else(|_| panic!("Chat file catalog lock was poisoned"))
+    }
+}
+
+impl Scan {
+    fn publish(&mut self, update: ChatFileUpdate, deliver: &impl Fn(u64, ChatFileUpdate)) {
+        self.listeners
+            .retain(|listener| !listener.cancellation.is_cancelled());
+        for listener in &self.listeners {
+            deliver(listener.id, update.clone());
+        }
+    }
+}
+
+fn scan_paths(
+    chat_directory: &Path,
+    first_directory: fs::ReadDir,
+    shutdown: &CancellationToken,
+    mut flush: impl FnMut(Vec<ChatFileCandidate>),
+) -> Option<Vec<ChatFileCandidate>> {
+    let mut pending = VecDeque::<PathBuf>::new();
+    let mut entries = Some(first_directory);
+    let mut batch = Vec::new();
+    let mut next_batch = Instant::now();
+    while let Some(directory) = entries.take().or_else(|| {
+        std::iter::from_fn(|| pending.pop_front())
+            .find_map(|directory| fs::read_dir(directory).ok())
+    }) {
+        if shutdown.is_cancelled() {
+            return None;
+        }
+        for entry in directory {
+            if shutdown.is_cancelled() {
+                return None;
+            }
+            let Ok(entry) = entry else {
+                continue;
+            };
             let Ok(metadata) = entry.metadata() else {
                 continue;
             };
@@ -152,17 +330,24 @@ pub(crate) fn candidates(scope: &ChatFileScope, projects: &ProjectStore) -> Vec<
             }
             let path = entry.path();
             if metadata.is_dir() {
-                pending.push(path);
+                pending.push_back(path);
             } else if metadata.is_file() {
                 let relative = path
-                    .strip_prefix(&roots.directory)
+                    .strip_prefix(chat_directory)
                     .unwrap_or_else(|_| panic!("Chat file escaped its enumeration root: {path:?}"));
                 if let Some(path) = relative.to_str() {
-                    paths.push(path.replace('\\', "/"));
+                    let path = path.replace('\\', "/");
+                    batch.push(ChatFileCandidate {
+                        folded_path: path.to_lowercase().into(),
+                        path: path.into(),
+                    });
                 }
+            }
+            if !batch.is_empty() && Instant::now() >= next_batch {
+                flush(std::mem::take(&mut batch));
+                next_batch = Instant::now() + BATCH_INTERVAL;
             }
         }
     }
-    paths.sort_unstable();
-    paths
+    Some(batch)
 }
