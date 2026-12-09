@@ -18,6 +18,7 @@ use bevy::{
     picking::pointer::PointerButton,
     prelude::*,
     text::{EditableText, EditableTextSystems, FontCx, LayoutCx, LineBreak},
+    window::RequestRedraw,
 };
 use bevy_widgetry::{
     scene::WidgetrySceneCommandsExt, scroll_area::WidgetryScrollArea, text::WidgetryText,
@@ -28,6 +29,7 @@ use uuid::Uuid;
 
 const ROW_HEIGHT: f32 = 30.0;
 const ROW_GAP: f32 = 2.0;
+const SCROLLBAR_GAP: f32 = 4.0;
 const VISIBLE_ROWS: usize = 5;
 const POPUP_PADDING: f32 = 4.0;
 const POPUP_BORDER: f32 = 1.0;
@@ -462,6 +464,7 @@ fn sync_popup(
     mut rows: Query<(Entity, &ChildOf, &mut Node), With<Rows>>,
     parents: Query<&ChildOf>,
     mut scroll: Query<&mut ScrollPosition>,
+    mut redraw: MessageWriter<RequestRedraw>,
     mut commands: Commands,
 ) {
     let (Ok((popup_entity, mut popup, mut node)), Ok((rows, parent, mut rows_node))) =
@@ -480,6 +483,11 @@ fn sync_popup(
     let stride = ROW_HEIGHT + ROW_GAP;
     let count = completion.choices.len();
     let visible_rows = count.min(VISIBLE_ROWS);
+    let scrollbar_gap = if count > VISIBLE_ROWS {
+        SCROLLBAR_GAP
+    } else {
+        0.0
+    };
     let panel_height = stride * visible_rows as f32 - if count == 0 { 0.0 } else { ROW_GAP };
     let total_height = stride * count as f32 - if count == 0 { 0.0 } else { ROW_GAP };
     if changed || popup.selected != completion.selected {
@@ -518,6 +526,8 @@ fn sync_popup(
     #[cfg(not(feature = "brp"))]
     let _ = popup_entity;
     node.height = px(panel_height + 2.0 * (POPUP_PADDING + POPUP_BORDER));
+    // Completion changes happen after UI layout and need another frame in reactive mode.
+    redraw.write(RequestRedraw);
     commands.entity(rows).despawn_children();
     for index in visible {
         let choice = popup.choices[index].clone();
@@ -534,7 +544,7 @@ fn sync_popup(
             template(move |_| Ok(candidate.clone()))
             Node {
                 position_type: PositionType::Absolute, top: px(top),
-                width: percent(100), height: px(ROW_HEIGHT), flex_shrink: 0.0,
+                left: px(0), right: px(scrollbar_gap), height: px(ROW_HEIGHT), flex_shrink: 0.0,
                 padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center,
                 border_radius: BorderRadius::all(px(4)),
             }
