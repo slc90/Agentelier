@@ -56,6 +56,42 @@ impl SliderInput {
             from_max
         }
     }
+
+    pub fn selection_from_widget(&self, value: f32) -> f64 {
+        if value == self.min as f32 {
+            return self.min;
+        }
+        if value == self.max as f32 {
+            return self.max;
+        }
+        let parse = |display: String| {
+            display.parse::<f64>().unwrap_or_else(|error| {
+                panic!("Could not parse formatted slider input {display}: {error}")
+            })
+        };
+        let decimal = parse(value.to_string());
+        if self.contains(decimal) {
+            return decimal;
+        }
+        // Widgetry calculates with f32 bounds. Recover the decimal grid of the saved definition.
+        let nearest = self.nearest(f64::from(value));
+        let places = [self.min, self.max, self.step]
+            .into_iter()
+            .map(|number| {
+                number
+                    .to_string()
+                    .split_once('.')
+                    .map_or(0, |(_, scale)| scale.len())
+            })
+            .max()
+            .unwrap_or_default();
+        let rounded = parse(format!("{nearest:.places$}"));
+        if self.contains(rounded) {
+            rounded
+        } else {
+            nearest
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -86,6 +122,10 @@ pub struct SliderScript {
 }
 
 impl SliderScript {
+    pub fn input(&self) -> &SliderInput {
+        &self.input
+    }
+
     pub fn compile(input: SliderInput, source: &str) -> Result<Self, SliderScriptError> {
         input.validate()?;
         let mut engine = Engine::new();

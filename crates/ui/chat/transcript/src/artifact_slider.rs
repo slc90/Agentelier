@@ -2,19 +2,28 @@ use crate::{artifacts::address_scene, transcript};
 use agentelier_bridge_connection::{
     ArtifactId, SessionId, SliderDefinition, SliderScript, SliderTick,
 };
-use agentelier_ui_chat_session::Records;
+use agentelier_ui_chat_session::{Chat, Records};
 use bevy::{
+    input_focus::{InputFocus, InputFocusVisible, tab_navigation::TabIndex},
     prelude::*,
     tasks::{IoTaskPool, Task, futures::check_ready},
-    ui::{UiTransform, Val2},
+    ui::{Pressed, UiTransform, Val2},
+    ui_widgets::ValueChange,
     window::RequestRedraw,
 };
-use bevy_widgetry::{scene::WidgetrySceneCommandsExt, slider::WidgetrySliderHeadless};
+use bevy_widgetry::{
+    scene::WidgetrySceneCommandsExt,
+    slider::{WidgetrySliderHeadless, WidgetrySliderLinear, WidgetrySliderOrientation},
+};
 use std::sync::Arc;
 
 const MAX_WIDTH: f32 = 360.0;
 const MIN_TRACK_HIT_HEIGHT: f32 = 24.0;
 const THUMB_BORDER: f32 = 1.0;
+const DRAG_BORDER: f32 = 2.0;
+const FOCUS_GAP: f32 = 3.0;
+const FOCUS_RING: Color = Color::srgb_u8(0x74, 0xDE, 0xAF);
+const ERROR_COLOR: Color = Color::srgb_u8(0x93, 0x37, 0x32);
 const MAJOR_TICK_HEIGHT: f32 = 7.0;
 const MINOR_TICK_HEIGHT: f32 = 4.0;
 const TICK_LABEL_SIZE: f32 = 11.0;
@@ -34,12 +43,41 @@ struct PreparedSlider {
     definition: SliderDefinition,
     value: f64,
     result: String,
+    script: SliderScript,
+}
+
+#[derive(Component, Clone)]
+struct SliderRun {
+    reference: SliderReference,
+    script: Arc<SliderScript>,
+    selected_value: f64,
+    effective_value: f64,
+    result: Entity,
+    error: Entity,
+}
+
+#[derive(Component, FromTemplate)]
+struct SliderParts {
+    value: Entity,
+    fill: Entity,
+    thumb: Entity,
 }
 
 pub(super) fn install(app: &mut App) {
     app.add_systems(
         Update,
         (start, finish).chain().after(transcript::show_progress),
+    );
+    app.add_systems(
+        PostUpdate,
+        sync_indicator.before(bevy::ui::UiSystems::Content),
+    );
+    #[cfg(feature = "brp")]
+    agentelier_ui_runtime::brp::register_method(
+        app,
+        "chat_artifact_sliders",
+        "Read the controls, displayed results, current input and valid values in the transcript.",
+        slider_states,
     );
 }
 
@@ -49,14 +87,19 @@ pub(super) fn scene(reference: SliderReference, address: String) -> impl Scene {
     bsn! {
         Name("ChatArtifactSlider")
         template(move |_| Ok(reference))
-        SliderContent { entity: #SliderContent }
+        SliderContent { entity: #SliderContent, result: #SliderResult, error: #SliderError }
         @address_scene(address)
         Node { width: percent(100), max_width: px(MAX_WIDTH), min_width: px(0),
             flex_direction: FlexDirection::Column, align_self: AlignSelf::Start }
         Children [
             #SliderContent Name("ChatArtifactSliderContent")
             Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column, row_gap: px(4) }
-            Children [@result_scene("正在加载滑块…".to_owned(), result_address)]
+            Children [
+                #SliderResult @result_scene("正在加载滑块…".to_owned(), result_address)--
+                #SliderError Text("") TextColor(ERROR_COLOR)
+                TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
+                Node { display: Display::None, width: percent(100), min_width: px(0) }
+            ]
         ]
     }
 }
@@ -64,6 +107,8 @@ pub(super) fn scene(reference: SliderReference, address: String) -> impl Scene {
 #[derive(Component, FromTemplate)]
 struct SliderContent {
     entity: Entity,
+    result: Entity,
+    error: Entity,
 }
 
 fn start(
@@ -89,6 +134,7 @@ fn start(
                 definition: loaded.definition,
                 value,
                 result,
+                script,
             })
         });
         commands.entity(entity).insert(SliderLoading(task));
@@ -96,28 +142,32 @@ fn start(
 }
 
 fn finish(
-    mut loading: Query<(Entity, &SliderContent, &mut SliderLoading)>,
-    contents: Query<&Children>,
+    mut loading: Query<(Entity, &SliderReference, &SliderContent, &mut SliderLoading)>,
     mut labels: Query<&mut Text>,
     mut commands: Commands,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    for (entity, content, mut task) in &mut loading {
+    for (entity, &reference, content, mut task) in &mut loading {
         redraw.write(RequestRedraw);
         let Some(result) = check_ready(&mut task.0) else {
             continue;
         };
-        let result_entity = contents
-            .get(content.entity)
-            .unwrap_or_else(|error| panic!("Missing slider content: {error}"))[0];
         let mut label = labels
-            .get_mut(result_entity)
+            .get_mut(content.result)
             .unwrap_or_else(|error| panic!("Missing slider result: {error}"));
         match result {
             Ok(ready) => {
                 label.0 = ready.result;
+                let run = SliderRun {
+                    reference,
+                    script: Arc::new(ready.script),
+                    selected_value: ready.value,
+                    effective_value: ready.value,
+                    result: content.result,
+                    error: content.error,
+                };
                 let control = commands
-                    .spawn_scene_with_error_handler(control(ready.definition, ready.value))
+                    .spawn_scene_with_error_handler(control(ready.definition, run))
                     .id();
                 commands
                     .entity(content.entity)
@@ -148,7 +198,8 @@ fn color(value: &str) -> Color {
         .into()
 }
 
-fn control(definition: SliderDefinition, value: f64) -> impl Scene {
+fn control(definition: SliderDefinition, run: SliderRun) -> impl Scene {
+    let value = run.selected_value;
     let SliderDefinition { input, appearance } = definition;
     let value_text = value.to_string();
     let position = ratio(value, input.min, input.max);
@@ -185,25 +236,31 @@ fn control(definition: SliderDefinition, value: f64) -> impl Scene {
                 Text(label) @transcript::message_ink()
                 TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
                 Node { min_width: px(0), flex_grow: 1.0 }--
-                Name("ChatArtifactSliderValue") Text(value_text) @transcript::message_ink()
+                #SliderValue Name("ChatArtifactSliderValue") Text(value_text) @transcript::message_ink()
             ]--
             Name("ChatArtifactSliderInput")
             @WidgetrySliderHeadless { @min: min, @max: max, @step: {Some(step)}, @value: {Some(value as f32)} }
+            WidgetrySliderLinear { track: #SliderTrack, thumb: #SliderThumb, orientation: WidgetrySliderOrientation::Horizontal }
+            SliderParts { value: #SliderValue, fill: #SliderFill, thumb: #SliderThumb }
+            template(move |_| Ok(run.clone()))
+            TabIndex(0)
+            on(change_value)
             Node { width: percent(100), height: px(hit_height), align_items: AlignItems::Center,
                 padding: {UiRect::horizontal(px(inset))} }
             Children [
-                Name("ChatArtifactSliderTrack") Pickable::IGNORE
+                #SliderTrack Name("ChatArtifactSliderTrack") Pickable::IGNORE
                 Node { width: percent(100), height: px(track_height), border_radius: BorderRadius::MAX }
                 BackgroundColor(track_color)
                 Children [
-                    Name("ChatArtifactSliderFill") Pickable::IGNORE
+                    #SliderFill Name("ChatArtifactSliderFill") Pickable::IGNORE
                     Node { position_type: PositionType::Absolute, width: percent(position), height: percent(100), border_radius: BorderRadius::MAX }
                     BackgroundColor(fill_color)--
-                    Name("ChatArtifactSliderThumb") Pickable::IGNORE
+                    #SliderThumb Name("ChatArtifactSliderThumb") Pickable::IGNORE
                     Node { position_type: PositionType::Absolute, width: px(diameter), height: px(diameter),
                         left: percent(position), top: percent(50), border: UiRect::all(px(THUMB_BORDER)), border_radius: BorderRadius::MAX }
                     UiTransform { translation: {Val2::percent(-50, -50)} }
                     BackgroundColor(thumb_color) template(move |_| Ok(BorderColor::all(border_color)))
+                    Outline { width: px(1), offset: px(FOCUS_GAP), color: Color::NONE }
                 ]
             ]--
             Node { display: show_ticks, width: percent(100), padding: {UiRect::horizontal(px(inset))} }
@@ -232,4 +289,131 @@ fn tick_scene(tick: SliderTick, position: f32) -> impl Scene {
             align_items: AlignItems::Center, flex_direction: FlexDirection::Column, row_gap: px(1) }
         Children [Node { width: px(1), height: px(height) } BackgroundColor(TICK_COLOR)-- @{text}]
     }
+}
+
+fn change_value(
+    event: On<ValueChange<f32>>,
+    chat: Res<Chat>,
+    mut sliders: Query<(&mut SliderRun, &SliderParts)>,
+    mut texts: Query<&mut Text>,
+    mut nodes: Query<&mut Node>,
+) {
+    let (mut run, parts) = sliders
+        .get_mut(event.source)
+        .unwrap_or_else(|error| panic!("Missing active slider: {error}"));
+    if chat
+        .session()
+        .is_none_or(|session| session.id != run.reference.session)
+    {
+        return;
+    }
+    let input = run.script.input();
+    let value = input.selection_from_widget(event.value);
+    let position = ratio(value, input.min, input.max);
+    if run.selected_value == value {
+        return;
+    }
+    run.selected_value = value;
+    let [mut number, mut result, mut error] = texts
+        .get_many_mut([parts.value, run.result, run.error])
+        .unwrap_or_else(|error| panic!("Missing slider text: {error}"));
+    number.0 = value.to_string();
+    let [mut fill, mut thumb, mut error_node] = nodes
+        .get_many_mut([parts.fill, parts.thumb, run.error])
+        .unwrap_or_else(|error| panic!("Missing slider node: {error}"));
+    fill.width = percent(position);
+    thumb.left = percent(position);
+    match run.script.evaluate(value) {
+        Ok(text) => {
+            result.0 = text;
+            error.0.clear();
+            error_node.display = Display::None;
+            if run.effective_value != value {
+                run.effective_value = value;
+            }
+        }
+        Err(reason) => {
+            error.0 = reason.to_string();
+            error_node.display = Display::Flex;
+        }
+    }
+}
+
+fn sync_indicator(
+    focus: Res<InputFocus>,
+    visible: Res<InputFocusVisible>,
+    controls: Query<(Entity, &SliderParts, Has<Pressed>)>,
+    mut thumbs: Query<(&mut Node, &mut Outline)>,
+) {
+    for (entity, parts, pressed) in &controls {
+        let (mut thumb, mut outline) = thumbs
+            .get_mut(parts.thumb)
+            .unwrap_or_else(|error| panic!("Missing slider thumb: {error}"));
+        let border = if pressed { DRAG_BORDER } else { THUMB_BORDER };
+        thumb
+            .reborrow()
+            .map_unchanged(|node| &mut node.border)
+            .set_if_neq(UiRect::all(px(border)));
+        let color = if visible.0 && focus.get() == Some(entity) {
+            FOCUS_RING
+        } else {
+            Color::NONE
+        };
+        outline
+            .reborrow()
+            .map_unchanged(|outline| &mut outline.color)
+            .set_if_neq(color);
+    }
+}
+
+#[cfg(feature = "brp")]
+#[derive(serde::Serialize, schemars::JsonSchema)]
+struct SliderState {
+    input: u64,
+    track: u64,
+    thumb: u64,
+    result: u64,
+    session: String,
+    artifact: String,
+    version: u32,
+    selected_value: f64,
+    effective_value: f64,
+    text: String,
+    error: String,
+    pressed: bool,
+}
+
+#[cfg(feature = "brp")]
+fn slider_states(
+    In(params): agentelier_ui_runtime::brp::Request,
+    sliders: Query<(Entity, &SliderRun, &WidgetrySliderLinear, Has<Pressed>)>,
+    labels: Query<&Text>,
+) -> Result<Vec<SliderState>, agentelier_ui_runtime::brp::BrpError> {
+    params?;
+    Ok(sliders
+        .iter()
+        .map(|(entity, run, linear, pressed)| {
+            let text = |entity| {
+                labels
+                    .get(entity)
+                    .unwrap_or_else(|error| panic!("Missing slider text: {error}"))
+                    .0
+                    .clone()
+            };
+            SliderState {
+                input: entity.to_bits(),
+                track: linear.track.to_bits(),
+                thumb: linear.thumb.to_bits(),
+                result: run.result.to_bits(),
+                session: run.reference.session.to_string(),
+                artifact: run.reference.artifact.to_string(),
+                version: run.reference.version,
+                selected_value: run.selected_value,
+                effective_value: run.effective_value,
+                text: text(run.result),
+                error: text(run.error),
+                pressed,
+            }
+        })
+        .collect())
 }
