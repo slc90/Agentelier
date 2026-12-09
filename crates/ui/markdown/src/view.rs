@@ -32,7 +32,15 @@ const CELL_INSET_Y: f32 = 4.0;
 const DISPLAY_FORMULA_SIZE: f32 = 24.0;
 
 pub fn scene(source: &str, font: &Handle<Font>) -> impl Scene + use<> {
-    let blocks = block_scenes(parse::document(source), font);
+    scene_range(source, 0..source.len(), font)
+}
+
+pub fn scene_range(
+    source: &str,
+    range: std::ops::Range<usize>,
+    font: &Handle<Font>,
+) -> impl Scene + use<> {
+    let blocks = block_scenes(parse::document(source, range), font);
     bsn! {
         Name("ChatMarkdown")
         @column()

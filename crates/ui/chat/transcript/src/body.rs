@@ -73,7 +73,9 @@ impl ReplyBody {
                 let entity = children[index];
                 match (previous, part) {
                     (Part::Markdown(old), Part::Markdown(new)) if self.formatted == formatted => {
-                        if self.raw[old.clone()] == raw[new.clone()] {
+                        if self.raw[old.clone()] == raw[new.clone()]
+                            && (!formatted || self.raw == raw)
+                        {
                             ordered.push(entity);
                             continue;
                         }
@@ -133,11 +135,10 @@ fn content(
             ));
         }
     };
-    let raw = &raw[range.clone()];
     if formatted {
-        Box::new(agentelier_markdown::scene(raw, font))
+        Box::new(agentelier_markdown::scene_range(raw, range.clone(), font))
     } else {
-        let raw = raw.to_owned();
+        let raw = raw[range.clone()].to_owned();
         Box::new(bsn! {
             Name("ChatReplyRaw") Text(raw) @crate::transcript::message_ink()
             TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)

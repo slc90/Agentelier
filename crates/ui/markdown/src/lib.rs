@@ -12,9 +12,10 @@ mod selection;
 mod view;
 
 pub use image_reference::ImageReference;
+pub use parse::top_level_paragraphs;
 #[cfg(feature = "brp")]
 pub use selection::selected_text;
-pub use view::scene;
+pub use view::{scene, scene_range};
 
 pub fn install(app: &mut bevy::prelude::App) {
     selection::install(app);

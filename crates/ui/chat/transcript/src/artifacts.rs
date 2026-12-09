@@ -1,6 +1,5 @@
 use agentelier_bridge_connection::{Artifact, ArtifactMedia, Session};
 use bevy::prelude::*;
-use pulldown_cmark::{Event, Options, Parser, Tag};
 use std::ops::Range;
 
 const PREFIX: &str = "::artifact[";
@@ -22,39 +21,28 @@ pub(super) fn parts(raw: &str, complete: bool, session: &Session) -> Vec<Part> {
     let mut parts = Vec::new();
     let mut offset = 0;
     if raw.contains(PREFIX) {
-        let mut depth = 0;
-        let options = Options::ENABLE_MATH
-            | Options::ENABLE_TABLES
-            | Options::ENABLE_TASKLISTS
-            | Options::ENABLE_STRIKETHROUGH;
-        for (event, range) in Parser::new_ext(raw, options).into_offset_iter() {
-            if depth == 0 && matches!(event, Event::Start(Tag::Paragraph)) {
-                let source = &raw[range.clone()];
-                let paragraph = source.trim();
-                if let Some(id) = marker_id(paragraph) {
-                    let start = range.start + source.len() - source.trim_start().len();
-                    let end = start + paragraph.len();
-                    let rest = &raw[end..];
-                    if complete
-                        || !rest.trim().is_empty()
-                        || rest.bytes().filter(|&byte| byte == b'\n').take(2).count() == 2
-                    {
-                        if start != offset {
-                            parts.push(Part::Markdown(offset..start));
-                        }
-                        parts.push(Part::Media {
-                            range: start..end,
-                            artifact: id.parse().ok().and_then(|id| session.artifact(id)).cloned(),
-                        });
-                        offset = end;
-                    }
-                }
+        for range in agentelier_markdown::top_level_paragraphs(raw) {
+            let source = &raw[range.clone()];
+            let Some(id) = marker_id(source.trim()) else {
+                continue;
+            };
+            let start = range.start;
+            let end = start + source.trim_end_matches(['\r', '\n']).len();
+            let rest = &raw[end..];
+            if !complete
+                && rest.trim().is_empty()
+                && rest.bytes().filter(|&byte| byte == b'\n').take(2).count() < 2
+            {
+                continue;
             }
-            match event {
-                Event::Start(_) => depth += 1,
-                Event::End(_) => depth -= 1,
-                _ => {}
+            if start != offset {
+                parts.push(Part::Markdown(offset..start));
             }
+            parts.push(Part::Media {
+                range: start..end,
+                artifact: id.parse().ok().and_then(|id| session.artifact(id)).cloned(),
+            });
+            offset = end;
         }
     }
     if offset < raw.len() || parts.is_empty() {

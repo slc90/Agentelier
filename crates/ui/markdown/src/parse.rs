@@ -59,7 +59,7 @@ struct Element<'a> {
     children: Vec<Element<'a>>,
 }
 
-pub(super) fn document(source: &str) -> Vec<Block> {
+pub(super) fn document(source: &str, visible: Range<usize>) -> Vec<Block> {
     let input = bracket_math(source);
     let mut stack = Vec::<Element<'_>>::new();
     let mut roots = Vec::new();
@@ -99,7 +99,27 @@ pub(super) fn document(source: &str) -> Vec<Block> {
         }
     }
     assert!(stack.is_empty(), "Markdown parser left unclosed elements");
+    roots.retain(|root| root.range.start >= visible.start && root.range.end <= visible.end);
     blocks(&roots, source)
+}
+
+pub fn top_level_paragraphs(source: &str) -> Vec<Range<usize>> {
+    let input = bracket_math(source);
+    let mut depth = 0;
+    let mut paragraphs = Vec::new();
+    for (event, range) in Parser::new_ext(&input, OPTIONS).into_offset_iter() {
+        match event {
+            Event::Start(tag) => {
+                if depth == 0 && matches!(tag, Tag::Paragraph) {
+                    paragraphs.push(range);
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth -= 1,
+            _ => {}
+        }
+    }
+    paragraphs
 }
 
 fn blocks(mut elements: &[Element<'_>], source: &str) -> Vec<Block> {

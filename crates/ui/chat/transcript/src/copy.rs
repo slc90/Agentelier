@@ -1,8 +1,9 @@
 use crate::{
+    artifacts::{Part, UNAVAILABLE},
     body::{HORIZONTAL_PADDING, ReplyBody},
     projection::{EntryKey, ReplyLine},
 };
-use agentelier_bridge_connection::AssistantPhase;
+use agentelier_bridge_connection::{ArtifactMedia, AssistantPhase};
 use bevy::{clipboard::Clipboard, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{
     button::{WidgetryButton, WidgetryButtonColorOverrides, WidgetryButtonStateColorOverrides},
@@ -100,9 +101,42 @@ fn copy(
         .unwrap_or_else(|error| panic!("Missing source for the final answer: {error}"));
     if rows.get(parent.parent()).is_ok_and(copyable) {
         clipboard
-            .set_text(&body.raw)
+            .set_text(clipboard_text(body))
             .unwrap_or_else(|error| panic!("Could not copy the final answer: {error}"));
     }
+}
+
+fn clipboard_text(body: &ReplyBody) -> String {
+    let mut result = String::with_capacity(body.raw.len());
+    for part in &body.parts {
+        match part {
+            Part::Markdown(range) => result.push_str(&body.raw[range.clone()]),
+            Part::Media { artifact: None, .. } => result.push_str(UNAVAILABLE),
+            Part::Media {
+                artifact: Some(artifact),
+                ..
+            } => {
+                let label = match artifact.media {
+                    ArtifactMedia::Image { .. } => "图片",
+                    ArtifactMedia::Audio { .. } => "音频",
+                };
+                result.push('［');
+                result.push_str(label);
+                if let Some(name) = &artifact.name {
+                    result.push('：');
+                    let line = name
+                        .lines()
+                        .map(str::trim)
+                        .filter(|line| !line.is_empty())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    result.push_str(&line);
+                }
+                result.push('］');
+            }
+        }
+    }
+    result
 }
 
 fn button_address(_address: String) -> impl Scene {
