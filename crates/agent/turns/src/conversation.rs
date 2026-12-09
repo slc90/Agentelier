@@ -951,6 +951,10 @@ impl SessionManager {
             } else {
                 completion
             };
+            let account = completion
+                .as_ref()
+                .and_then(|result| result.as_ref().ok())
+                .map(|completion| completion.account);
             let text = output.text();
             let messages = output.messages().cloned().collect();
             let (mut reply, mut status, end_turn) = match completion {
@@ -1118,6 +1122,9 @@ impl SessionManager {
                         request_tools: Arc::clone(&request_tools),
                         request_history: request_history.clone(),
                         image_input,
+                        account: account.unwrap_or_else(|| {
+                            panic!("Admitted tool call has no originating request authorization")
+                        }),
                     },
                     cancel,
                 );

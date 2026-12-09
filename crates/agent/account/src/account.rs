@@ -13,7 +13,7 @@ pub use login::{LoginAttempt, LoginError};
 mod model;
 pub use model::{ModelRequestError, ModelSendError, OutputBoundary};
 mod renewal;
-pub use renewal::{AccessCredential, AccessError};
+pub use renewal::{AccessCredential, AccessError, AccountBinding};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccountUnavailable {

@@ -180,6 +180,7 @@ impl ToolRuntime {
         servers: &Arc<McpServers>,
         memory: &Arc<Memory>,
         gpt_space: &Path,
+        client: &Arc<CodexClient>,
     ) -> Self {
         let completed = Arc::new(Notify::new());
         let processes = Arc::new(process::Processes::new(Arc::clone(&completed)));
@@ -193,6 +194,7 @@ impl ToolRuntime {
             view_image::definition(),
             artifacts::local_definition(gpt_space),
             artifacts::web_definition(),
+            artifacts::generation_definition(client),
             computer::definition(&computer, &desktop),
             clock::current_definition(),
             clock::sleep_definition(),
@@ -322,7 +324,8 @@ impl ToolRuntime {
             | "clock.curr_time"
             | "clock.sleep"
             | artifacts::LOCAL
-            | artifacts::WEB => Admission::Independent,
+            | artifacts::WEB
+            | artifacts::GENERATE => Admission::Independent,
             "list_async_tasks" | "wait_for_tasks" | "cancel_async_tasks" => Admission::Control,
             name if collaboration::is_tool(name) => Admission::Control,
             _ => {

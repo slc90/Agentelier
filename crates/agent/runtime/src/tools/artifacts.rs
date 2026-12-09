@@ -1,4 +1,5 @@
 use super::{ToolDefinition, ToolResult, resolve_path};
+use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_session_store::{Artifact, TaskExecution, TaskOrigin, TaskResources};
 use agentelier_agent_turns::{ToolDestination, ToolInvocation};
 use reqwest::Client;
@@ -16,6 +17,7 @@ use url::Url;
 
 pub(super) const LOCAL: &str = "deliver_media";
 pub(super) const WEB: &str = "deliver_web_media";
+pub(super) const GENERATE: &str = "generate_image";
 const DOWNLOAD_IDLE: Duration = Duration::from_secs(30);
 
 pub(super) fn local_definition(gpt_space: &Path) -> ToolDefinition {
@@ -60,26 +62,90 @@ pub(super) fn web_definition() -> ToolDefinition {
         }),
         run: Arc::new(|invocation, cancel, destination| {
             Box::pin(async move {
-                let downloaded = tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => Err("下载已取消。".to_owned()),
-                    result = download(&invocation.arguments) => result,
-                };
-                let result = match downloaded {
-                    Ok((bytes, name)) => {
-                        let cancel = cancel.clone();
-                        tokio::task::spawn_blocking(move || {
-                            submit(&destination, invocation.task.origin, name, bytes, &cancel)
-                        })
-                        .await
-                        .unwrap_or_else(|error| panic!("Downloaded media worker failed: {error}"))
-                    }
-                    Err(error) => Err(error),
-                };
-                outcome(result, &cancel)
+                let source = download(&invocation.arguments);
+                remote(invocation.task.origin, destination, cancel, source).await
             })
         }),
     }
+}
+
+pub(super) fn generation_definition(client: &Arc<CodexClient>) -> ToolDefinition {
+    let client = Arc::clone(client);
+    ToolDefinition {
+        declaration: json!({
+            "type": "function", "name": GENERATE, "async": true, "strict": false,
+            "description": "Generate an original image from a text prompt and deliver it to this chat. Insert the returned marker verbatim in its own ordinary Markdown paragraph. If generation or delivery fails, explain the returned reason.",
+            "parameters": {
+                "type": "object", "required": ["prompt"], "additionalProperties": false,
+                "properties": {
+                    "prompt": {"type": "string", "description": "Description of the image to generate."},
+                    "name": {"type": "string", "description": "Optional display name for the generated image."}
+                }
+            }
+        }),
+        run: Arc::new(move |invocation, cancel, destination| {
+            let client = Arc::clone(&client);
+            Box::pin(async move {
+                let turn = invocation.task.origin.turn.to_string();
+                let source = generate(&client, destination.account(), &turn, &invocation.arguments);
+                remote(invocation.task.origin, destination, cancel, source).await
+            })
+        }),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GenerateArguments {
+    prompt: String,
+    name: Option<String>,
+}
+
+async fn generate(
+    client: &CodexClient,
+    account: agentelier_agent_codex_client::AccountBinding,
+    turn: &str,
+    raw: &str,
+) -> Result<(Vec<u8>, Option<String>), String> {
+    let arguments: GenerateArguments =
+        serde_json::from_str(raw).map_err(|error| error.to_string())?;
+    if arguments.prompt.trim().is_empty() {
+        return Err("图片生成描述不能为空。".to_owned());
+    }
+    let bytes = client
+        .generate_image(account, turn, &arguments.prompt)
+        .await
+        .map_err(|error| format!("图片生成失败：{error}"))?;
+    if !matches!(
+        image::guess_format(&bytes),
+        Ok(image::ImageFormat::Png | image::ImageFormat::Jpeg)
+    ) {
+        return Err("图片生成服务未返回 PNG 或 JPEG 原件。".to_owned());
+    }
+    Ok((bytes, arguments.name))
+}
+
+async fn remote(
+    origin: TaskOrigin,
+    destination: ToolDestination,
+    cancel: CancellationToken,
+    source: impl Future<Output = Result<(Vec<u8>, Option<String>), String>>,
+) -> ToolResult {
+    let acquired = tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err("媒体获取已取消。".to_owned()),
+        result = source => result,
+    };
+    let result = match acquired {
+        Ok((bytes, name)) => {
+            let cancel = cancel.clone();
+            tokio::task::spawn_blocking(move || submit(&destination, origin, name, bytes, &cancel))
+                .await
+                .unwrap_or_else(|error| panic!("Remote media worker failed: {error}"))
+        }
+        Err(error) => Err(error),
+    };
+    outcome(result, &cancel)
 }
 
 #[derive(Deserialize)]

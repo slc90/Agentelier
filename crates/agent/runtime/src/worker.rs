@@ -161,13 +161,15 @@ impl Shared {
         let mcp = Arc::new(McpServers::new(gpt_space, move || {
             deliver(WorkerEvent::McpCatalogChanged)
         }));
+        let client = Arc::new(CodexClient::new(account.clone()));
+        let tools = Arc::new(ToolRuntime::new(&skills, &mcp, &memory, gpt_space, &client));
         Ok(Self {
-            client: Arc::new(CodexClient::new(account.clone())),
+            client,
             account,
             logins: Mutex::default(),
             sessions: SessionManager::default(),
             store,
-            tools: Arc::new(ToolRuntime::new(&skills, &mcp, &memory, gpt_space)),
+            tools,
             mcp,
             skills,
             memory,

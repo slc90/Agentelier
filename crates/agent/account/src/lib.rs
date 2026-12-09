@@ -4,6 +4,6 @@ compile_error!("This application supports Windows x64 only");
 mod account;
 
 pub use account::{
-    AccessCredential, AccessError, AccountHandle, AccountState, AccountUnavailable, LoginAttempt,
-    LoginError, ModelRequestError, ModelSendError, OutputBoundary,
+    AccessCredential, AccessError, AccountBinding, AccountHandle, AccountState, AccountUnavailable,
+    LoginAttempt, LoginError, ModelRequestError, ModelSendError, OutputBoundary,
 };

@@ -1,4 +1,5 @@
 use crate::{ChatEvent, Conversation};
+use agentelier_agent_codex_client::AccountBinding;
 use agentelier_agent_models::ModelSelection;
 use agentelier_agent_session_store::{
     Artifact, ExecutionId, Reply, ResponseResult, Session, SessionStore, TaskId, TaskOrigin,
@@ -48,6 +49,7 @@ pub struct ToolDestination {
     pub(crate) request_tools: Arc<ToolDeclarations>,
     pub(crate) request_history: Option<Arc<[Value]>>,
     pub(crate) image_input: bool,
+    pub(crate) account: AccountBinding,
 }
 
 #[derive(Clone)]
@@ -67,6 +69,10 @@ impl Deref for ToolDestination {
 }
 
 impl ToolDestination {
+    pub fn account(&self) -> AccountBinding {
+        self.account
+    }
+
     pub fn supports_image_input(&self) -> bool {
         self.image_input
     }

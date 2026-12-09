@@ -2,7 +2,7 @@ use crate::{
     client::CodexClient,
     service::{self, protocol_error as protocol},
 };
-use agentelier_agent_account::{ModelSendError, OutputBoundary};
+use agentelier_agent_account::{AccountBinding, ModelSendError, OutputBoundary};
 use agentelier_agent_models::{AssistantMessage, ModelSelection, ResponseUsage};
 use reqwest::Response;
 use serde::de::DeserializeOwned;
@@ -54,6 +54,7 @@ impl ReplyOutput {
 }
 
 pub struct Completion {
+    pub account: AccountBinding,
     pub items: Vec<Value>,
     pub end_turn: Option<bool>,
     pub usage: Option<ResponseUsage>,
@@ -65,6 +66,7 @@ impl Completion {
         event: &Value,
         streamed: &mut ReplyOutput,
         includes_reasoning: bool,
+        account: AccountBinding,
     ) -> Result<Self, ModelSendError<String>> {
         let final_output = event
             .pointer("/response/output")
@@ -166,6 +168,7 @@ impl Completion {
             streamed.messages = messages;
         }
         Ok(Self {
+            account,
             items,
             end_turn,
             usage,
@@ -289,7 +292,14 @@ impl CodexClient {
             .send_model_request(payload, async |body, credential, boundary| {
                 let response = service::send_responses(&client, body, credential).await?;
                 *output = ReplyOutput::default();
-                read_reply(response, boundary, output, &mut report).await
+                read_reply(
+                    response,
+                    boundary,
+                    output,
+                    &mut report,
+                    credential.binding(),
+                )
+                .await
             })
             .await
             .map_err(service::request_error)
@@ -301,6 +311,7 @@ async fn read_reply(
     boundary: &mut OutputBoundary,
     output: &mut ReplyOutput,
     report: &mut impl FnMut(&ReplyOutput),
+    account: AccountBinding,
 ) -> Result<Completion, ModelSendError<String>> {
     let includes_reasoning = response.headers().contains_key("x-reasoning-included");
     service::read_events(response, |mut event| {
@@ -332,7 +343,8 @@ async fn read_reply(
                     .insert(event_index(&event, "output_index")?, event["item"].take());
             }
             Some("response.completed") => {
-                return Completion::from_event(&event, output, includes_reasoning).map(Some);
+                return Completion::from_event(&event, output, includes_reasoning, account)
+                    .map(Some);
             }
             _ => {}
         }

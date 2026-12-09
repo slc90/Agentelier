@@ -10,6 +10,7 @@ crate-type = ["rlib", "dylib"]
 [dependencies]
 agentelier_agent_account = { path = "../account" }
 agentelier_agent_models = { path = "../models" }
+base64.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

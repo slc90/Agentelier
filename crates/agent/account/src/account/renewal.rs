@@ -12,7 +12,14 @@ pub struct AccessCredential {
     token: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct AccountBinding(u64);
+
 impl AccessCredential {
+    pub fn binding(&self) -> AccountBinding {
+        AccountBinding(self.revision)
+    }
+
     pub fn identity(&self) -> &CodexIdentity {
         &self.identity
     }
@@ -69,17 +76,22 @@ struct Renewal {
 
 impl AccountHandle {
     pub async fn access_credential(&self) -> Result<AccessCredential, AccessError> {
-        self.usable_credential(None).await
+        self.usable_credential(None, None).await
     }
 
     pub(super) async fn recover_credential(&self, rejected: &AccessCredential) -> RenewalResult {
-        self.usable_credential(Some(rejected)).await
+        self.usable_credential(Some(rejected.binding()), Some(rejected))
+            .await
     }
 
-    async fn usable_credential(&self, rejected: Option<&AccessCredential>) -> RenewalResult {
+    pub(super) async fn usable_credential(
+        &self,
+        binding: Option<AccountBinding>,
+        rejected: Option<&AccessCredential>,
+    ) -> RenewalResult {
         let mut receiver = {
             let mut state = self.state();
-            if rejected.is_some_and(|rejected| rejected.revision != state.revision) {
+            if binding.is_some_and(|binding| binding.0 != state.revision) {
                 return Err(AccessError::AccountChanged);
             }
             let credentials = match &state.account {

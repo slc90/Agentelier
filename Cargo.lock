@@ -110,6 +110,7 @@ version = "0.1.0"
 dependencies = [
  "agentelier_agent_account",
  "agentelier_agent_models",
+ "base64",
  "reqwest",
  "serde",
  "serde_json",

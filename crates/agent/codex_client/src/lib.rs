@@ -3,8 +3,10 @@ compile_error!("This application supports Windows x64 only");
 
 mod chat;
 mod client;
+mod images;
 mod models;
 mod service;
 
+pub use agentelier_agent_account::AccountBinding;
 pub use chat::{Completion, ReplyOutput, RequestInput};
 pub use client::CodexClient;
