@@ -90,7 +90,7 @@ impl ReplyBody {
                             continue;
                         }
                     }
-                    (Part::Media { .. }, Part::Media { .. }) if previous == part => {
+                    (Part::Media { .. } | Part::Slider { .. }, _) if previous == part => {
                         ordered.push(entity);
                         continue;
                     }
@@ -131,6 +131,12 @@ fn content(
         Part::Media { artifact, .. } => {
             return Box::new(artifacts::scene(
                 artifact.clone(),
+                format!("{address}/artifact/{index}"),
+            ));
+        }
+        Part::Slider { reference, .. } => {
+            return Box::new(crate::artifact_slider::scene(
+                *reference,
                 format!("{address}/artifact/{index}"),
             ));
         }

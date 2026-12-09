@@ -1,4 +1,5 @@
-use agentelier_bridge_connection::{Artifact, ArtifactMedia, Session};
+use crate::artifact_slider::SliderReference;
+use agentelier_bridge_connection::{Artifact, ArtifactId, ArtifactMedia, Session};
 use bevy::prelude::*;
 use std::ops::Range;
 
@@ -11,6 +12,10 @@ pub(super) enum Part {
     Media {
         range: Range<usize>,
         artifact: Option<Artifact>,
+    },
+    Slider {
+        range: Range<usize>,
+        reference: SliderReference,
     },
 }
 
@@ -38,10 +43,23 @@ pub(super) fn parts(raw: &str, complete: bool, session: &Session) -> Vec<Part> {
             if start != offset {
                 parts.push(Part::Markdown(offset..start));
             }
-            parts.push(Part::Media {
-                range: start..end,
-                artifact: id.parse().ok().and_then(|id| session.artifact(id)).cloned(),
-            });
+            let id = id.parse::<ArtifactId>().ok();
+            let range = start..end;
+            if let Some(slider) = id.and_then(|id| session.slider(id)) {
+                parts.push(Part::Slider {
+                    range,
+                    reference: SliderReference {
+                        session: session.id,
+                        artifact: slider.id,
+                        version: slider.version,
+                    },
+                });
+            } else {
+                parts.push(Part::Media {
+                    range,
+                    artifact: id.and_then(|id| session.artifact(id)).cloned(),
+                });
+            }
             offset = end;
         }
     }

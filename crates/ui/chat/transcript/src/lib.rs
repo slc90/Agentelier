@@ -6,6 +6,7 @@ mod artifact_audio;
 mod artifact_export;
 mod artifact_image;
 mod artifact_playback;
+mod artifact_slider;
 mod artifacts;
 mod assistant;
 mod attachments;
@@ -41,6 +42,7 @@ impl Plugin for TranscriptPlugin {
         attachments::install(app);
         artifact_image::install(app);
         artifact_audio::install(app);
+        artifact_slider::install(app);
         artifact_export::install(app);
         reading::install(app);
         #[cfg(feature = "brp")]

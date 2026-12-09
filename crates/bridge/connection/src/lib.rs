@@ -12,6 +12,7 @@ pub use agentelier_agent_session_store::{
     MessageId, NameSource, Reply, ReplyStatus, ResponseResult, SendRestriction, Session, SessionId,
     SessionStore, SessionSummary, Turn, TurnId, UserMessage,
 };
+pub use agentelier_agent_session_store::{SliderDefinition, SliderScript, SliderTick};
 pub use connection::Connection;
 
 pub use agentelier_agent_account::{AccountState, AccountUnavailable, LoginError};

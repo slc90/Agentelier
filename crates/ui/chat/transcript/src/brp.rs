@@ -317,6 +317,11 @@ fn transcript(
                             text: raw[range.clone()].to_owned(),
                             artifact: artifact.as_ref().map(|artifact| artifact.id.to_string()),
                         },
+                        Part::Slider { range, reference } => ReplyPart {
+                            kind: "slider",
+                            text: raw[range.clone()].to_owned(),
+                            artifact: Some(reference.artifact.to_string()),
+                        },
                     })
                     .collect(),
             }
