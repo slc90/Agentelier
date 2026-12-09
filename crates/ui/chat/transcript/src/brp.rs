@@ -1,4 +1,9 @@
-use crate::{artifacts::Part, attachments::AttachmentLoad, body::ReplyBody};
+use crate::{
+    artifact_image::ImageLoad,
+    artifacts::{MediaBlock, Part},
+    attachments::AttachmentLoad,
+    body::ReplyBody,
+};
 use agentelier_bridge_connection::ArtifactMedia;
 use agentelier_markdown::ImageReference;
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method, track_named_entities};
@@ -27,6 +32,43 @@ pub(crate) fn install(app: &mut App) {
         reply_images,
     );
     install_reply_motion(app);
+    register_method(
+        app,
+        "chat_artifact_images",
+        "Read the visible reply artifact images and their loading state.",
+        artifact_images,
+    );
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ArtifactImage {
+    entity: u64,
+    artifact: String,
+    state: &'static str,
+}
+
+fn artifact_images(
+    In(params): Request,
+    images: Query<(Entity, &MediaBlock, &ImageLoad)>,
+) -> Result<Vec<ArtifactImage>, BrpError> {
+    params?;
+    Ok(images
+        .iter()
+        .map(|(entity, block, state)| ArtifactImage {
+            entity: entity.to_bits(),
+            artifact: block
+                .0
+                .as_ref()
+                .unwrap_or_else(|| panic!("An image load has no artifact record"))
+                .id
+                .to_string(),
+            state: match state {
+                ImageLoad::Loading(_) => "loading",
+                ImageLoad::Ready => "ready",
+                ImageLoad::Failed => "failed",
+            },
+        })
+        .collect())
 }
 
 fn reply_selection(In(params): Request, world: &mut World) -> Result<Option<String>, BrpError> {

@@ -75,7 +75,7 @@ fn marker_id(paragraph: &str) -> Option<&str> {
 pub(super) fn scene(artifact: Option<Artifact>, address: String) -> impl Scene {
     let block = MediaBlock(artifact);
     let (kind, label) = match block.0.as_ref().map(|artifact| artifact.media) {
-        Some(ArtifactMedia::Image { .. }) => ("ChatArtifactImage", "［图片］"),
+        Some(ArtifactMedia::Image { .. }) => ("ChatArtifactImage", "正在加载图片…"),
         Some(ArtifactMedia::Audio { .. }) => ("ChatArtifactAudio", "［音频］"),
         None => ("ChatArtifactUnavailable", UNAVAILABLE),
     };
@@ -83,7 +83,7 @@ pub(super) fn scene(artifact: Option<Artifact>, address: String) -> impl Scene {
         Name(kind)
         template(move |_| Ok(block.clone()))
         @address_scene(address)
-        Node { min_width: px(0), max_width: percent(100) }
+        Node { min_width: px(0), max_width: percent(100), flex_direction: FlexDirection::Column, align_self: AlignSelf::Start }
         Children [Text(label) @crate::transcript::message_ink()]
     }
 }
