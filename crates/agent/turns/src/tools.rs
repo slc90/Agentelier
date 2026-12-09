@@ -1,8 +1,8 @@
 use crate::{ChatEvent, Conversation};
 use agentelier_agent_models::ModelSelection;
 use agentelier_agent_session_store::{
-    ExecutionId, Reply, ResponseResult, Session, SessionStore, TaskId, TaskOrigin, ToolCompletion,
-    ToolTask, TurnId,
+    Artifact, ExecutionId, Reply, ResponseResult, Session, SessionStore, TaskId, TaskOrigin,
+    ToolCompletion, ToolTask, TurnId,
 };
 use serde_json::Value;
 use std::{
@@ -85,6 +85,20 @@ impl ToolDestination {
 }
 
 impl TurnDestination {
+    pub fn submit_artifact(
+        &self,
+        origin: TaskOrigin,
+        name: Option<String>,
+        bytes: Vec<u8>,
+    ) -> io::Result<Artifact> {
+        assert_eq!(
+            origin.session,
+            self.snapshot().id,
+            "Artifact task belongs to another conversation"
+        );
+        self.store.submit_artifact(origin, name, bytes)
+    }
+
     pub fn report_background_stop_failure(&self, reason: String) {
         (self.deliver)(ChatEvent::BackgroundStopUnconfirmed {
             session: self.snapshot().id,

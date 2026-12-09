@@ -167,7 +167,7 @@ impl Shared {
             logins: Mutex::default(),
             sessions: SessionManager::default(),
             store,
-            tools: Arc::new(ToolRuntime::new(&skills, &mcp, &memory)),
+            tools: Arc::new(ToolRuntime::new(&skills, &mcp, &memory, gpt_space)),
             mcp,
             skills,
             memory,

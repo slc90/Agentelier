@@ -18,6 +18,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod artifacts;
 mod clock;
 mod collaboration;
 pub(crate) use collaboration::SessionTools;
@@ -178,6 +179,7 @@ impl ToolRuntime {
         skills: &Arc<SkillLibrary>,
         servers: &Arc<McpServers>,
         memory: &Arc<Memory>,
+        gpt_space: &Path,
     ) -> Self {
         let completed = Arc::new(Notify::new());
         let processes = Arc::new(process::Processes::new(Arc::clone(&completed)));
@@ -189,6 +191,7 @@ impl ToolRuntime {
             process::stdin_definition(&processes),
             patch::definition(),
             view_image::definition(),
+            artifacts::local_definition(gpt_space),
             computer::definition(&computer, &desktop),
             clock::current_definition(),
             clock::sleep_definition(),
@@ -313,9 +316,11 @@ impl ToolRuntime {
     fn admission(&self, session: SessionId, name: &str) -> Admission {
         match name {
             computer::NAME => Admission::Desktop(Arc::clone(&self.desktop)),
-            "exec_command" | "write_stdin" | "clock.curr_time" | "clock.sleep" => {
-                Admission::Independent
-            }
+            "exec_command"
+            | "write_stdin"
+            | "clock.curr_time"
+            | "clock.sleep"
+            | artifacts::LOCAL => Admission::Independent,
             "list_async_tasks" | "wait_for_tasks" | "cancel_async_tasks" => Admission::Control,
             name if collaboration::is_tool(name) => Admission::Control,
             _ => {
