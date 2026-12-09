@@ -466,6 +466,7 @@ version = "0.1.0"
 dependencies = [
  "agentelier_bridge_connection",
  "agentelier_markdown",
+ "agentelier_ui_agent_host",
  "agentelier_ui_assets",
  "agentelier_ui_assistant_animation",
  "agentelier_ui_avatar",

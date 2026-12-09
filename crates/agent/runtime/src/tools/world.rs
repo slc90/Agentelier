@@ -1,5 +1,7 @@
 use super::{ToolDefinition, ToolResult};
-use agentelier_agent_session_store::{TaskExecution, TaskOrigin, TaskResources};
+use agentelier_agent_session_store::{
+    ArtifactId, SessionId, TaskExecution, TaskOrigin, TaskResources,
+};
 use rhai::{Dynamic, Engine, EvalAltResult, ImmutableString, Map, Position};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -8,8 +10,15 @@ use tokio::{runtime::Handle, sync::oneshot};
 use tokio_util::sync::CancellationToken;
 
 pub enum WorldQuery {
+    SliderValue {
+        session: Option<SessionId>,
+        artifact: ArtifactId,
+    },
     Entities(Value),
-    Component { entity: u64, path: String },
+    Component {
+        entity: u64,
+        path: String,
+    },
     Resource(String),
     ComponentTypes,
     ResourceTypes,
@@ -33,7 +42,15 @@ pub(super) fn definition(dispatch: Dispatch) -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": "world_execute", "async": true, "strict": false,
-            "description": "Run a Rhai script with read-only access to the current Agentelier ECS World. component_types() and resource_types() list registered reflected types by full path. entities(#{components: [path], with: [], without: []}) returns rows containing entity IDs and a components map. The fields in the query map may be omitted. component(entity, path) and resource(path) return individual values. Results are Rhai arrays, maps, scalars or (). Each read runs on the app thread at the time of the request. Example: let path = \"bevy_ecs::name::Name\"; let rows = entities(#{components: [path]}); if rows.is_empty() { () } else { component(rows[0].entity, path) }",
+            "description": concat!(
+                "Run a Rhai script with read-only access to the current Agentelier ECS World. ",
+                "component_types() and resource_types() list registered reflected types by full path. ",
+                "entities(#{components: [path], with: [], without: []}) returns rows containing entity IDs and a components map. Query fields may be omitted. ",
+                "component(entity, path) and resource(path) return individual values. Results are Rhai arrays, maps, scalars or (). Each read runs on the app thread at the time of the request. ",
+                "When the user asks about the value of a slider already in the conversation, call slider_value(artifact_id) using the art_... ID in the original marker. ",
+                "Pass slider_value(artifact_id, session_id) for a different owning session. The result includes version, effective value, selected_value and source (live or saved). Saved uses the initial value before the first save. ",
+                "Entity example: let path = \"bevy_ecs::name::Name\"; let rows = entities(#{components: [path]}); if rows.is_empty() { () } else { component(rows[0].entity, path) }"
+            ),
             "parameters": {"type": "object", "required": ["script"], "additionalProperties": false,
                 "properties": {"script": {"type": "string", "description": "Rhai source returning the value to include in this turn's tool result."}}}
         }),
@@ -132,7 +149,31 @@ fn evaluate(
     engine.register_fn("component_types", move || {
         component_types(WorldQuery::ComponentTypes)
     });
-    engine.register_fn("resource_types", move || request(WorldQuery::ResourceTypes));
+    let resource_types = Arc::clone(&request);
+    engine.register_fn("resource_types", move || {
+        resource_types(WorldQuery::ResourceTypes)
+    });
+    let session_slider = Arc::clone(&request);
+    engine.register_fn("slider_value", move |id: ImmutableString| {
+        let artifact = id.parse().map_err(script_error)?;
+        session_slider(WorldQuery::SliderValue {
+            session: None,
+            artifact,
+        })
+    });
+    engine.register_fn(
+        "slider_value",
+        move |id: ImmutableString, session: ImmutableString| {
+            let artifact = id.parse().map_err(script_error)?;
+            let session = session
+                .parse::<SessionId>()
+                .map_err(|error| script_error(error.to_string()))?;
+            request(WorldQuery::SliderValue {
+                session: Some(session),
+                artifact,
+            })
+        },
+    );
 
     let ast = engine
         .compile(source)

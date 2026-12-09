@@ -177,6 +177,28 @@ impl SessionStore {
             .transpose()
     }
 
+    pub fn slider_value(
+        &self,
+        session: SessionId,
+        id: ArtifactId,
+    ) -> io::Result<Option<(u32, f64)>> {
+        let _guard = self.lock();
+        let mut session = self.read_base(session)?;
+        self.replay_log(&mut session)?;
+        let Some(artifact) = session.slider(id) else {
+            return Ok(None);
+        };
+        let definition = artifact.definition()?;
+        let value = artifact.saved_value.unwrap_or(definition.input.initial);
+        if !definition.input.contains(value) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "已保存的滑块值超出当前定义",
+            ));
+        }
+        Ok(Some((artifact.version, value)))
+    }
+
     pub fn save_slider_value(
         &self,
         version: SliderVersion,

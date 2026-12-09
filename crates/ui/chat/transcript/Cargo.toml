@@ -18,6 +18,7 @@ brp = [
 [dependencies]
 agentelier_markdown = { path = "../../markdown" }
 agentelier_ui_assets = { path = "../../assets" }
+agentelier_ui_agent_host = { path = "../../agent_host" }
 agentelier_ui_assistant_animation = { path = "../../assistant_animation" }
 agentelier_ui_avatar = { path = "../../avatar" }
 agentelier_ui_sprite_animation = { path = "../../sprite_animation" }

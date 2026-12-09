@@ -2,6 +2,7 @@ use crate::{artifacts::address_scene, transcript};
 use agentelier_bridge_connection::{
     ArtifactId, SessionId, SliderDefinition, SliderScript, SliderTick, SliderVersion,
 };
+use agentelier_ui_agent_host::MountedSlider;
 use agentelier_ui_chat_session::{Chat, Records, SliderValueWrites};
 use bevy::{
     input_focus::{InputFocus, InputFocusVisible, tab_navigation::TabIndex},
@@ -48,10 +49,7 @@ struct PreparedSlider {
 
 #[derive(Component, Clone)]
 struct SliderRun {
-    reference: SliderReference,
     script: Arc<SliderScript>,
-    selected_value: f64,
-    effective_value: f64,
     result: Entity,
     error: Entity,
 }
@@ -162,15 +160,21 @@ fn finish(
             Ok(ready) => {
                 label.0 = ready.result;
                 let run = SliderRun {
-                    reference,
                     script: Arc::new(ready.script),
-                    selected_value: ready.value,
-                    effective_value: ready.value,
                     result: content.result,
                     error: content.error,
                 };
+                let mounted = MountedSlider {
+                    key: SliderVersion {
+                        session: reference.session,
+                        artifact: reference.artifact,
+                        version: reference.version,
+                    },
+                    selected_value: ready.value,
+                    effective_value: ready.value,
+                };
                 let control = commands
-                    .spawn_scene_with_error_handler(control(ready.definition, run))
+                    .spawn_scene_with_error_handler(control(ready.definition, run, mounted))
                     .id();
                 commands
                     .entity(content.entity)
@@ -201,8 +205,8 @@ fn color(value: &str) -> Color {
         .into()
 }
 
-fn control(definition: SliderDefinition, run: SliderRun) -> impl Scene {
-    let value = run.selected_value;
+fn control(definition: SliderDefinition, run: SliderRun, mounted: MountedSlider) -> impl Scene {
+    let value = mounted.selected_value;
     let SliderDefinition { input, appearance } = definition;
     let value_text = value.to_string();
     let position = ratio(value, input.min, input.max);
@@ -246,6 +250,7 @@ fn control(definition: SliderDefinition, run: SliderRun) -> impl Scene {
             WidgetrySliderLinear { track: #SliderTrack, thumb: #SliderThumb, orientation: WidgetrySliderOrientation::Horizontal }
             SliderParts { value: #SliderValue, fill: #SliderFill, thumb: #SliderThumb }
             template(move |_| Ok(run.clone()))
+            template(move |_| Ok(mounted))
             TabIndex(0)
             on(change_value)
             Node { width: percent(100), height: px(hit_height), align_items: AlignItems::Center,
@@ -297,27 +302,27 @@ fn tick_scene(tick: SliderTick, position: f32) -> impl Scene {
 fn change_value(
     event: On<ValueChange<f32>>,
     chat: Res<Chat>,
-    mut sliders: Query<(&mut SliderRun, &SliderParts)>,
+    mut sliders: Query<(&SliderRun, &mut MountedSlider, &SliderParts)>,
     mut texts: Query<&mut Text>,
     mut nodes: Query<&mut Node>,
     mut writes: ResMut<SliderValueWrites>,
 ) {
-    let (mut run, parts) = sliders
+    let (run, mut mounted, parts) = sliders
         .get_mut(event.source)
         .unwrap_or_else(|error| panic!("Missing active slider: {error}"));
     if chat
         .session()
-        .is_none_or(|session| session.id != run.reference.session)
+        .is_none_or(|session| session.id != mounted.key.session)
     {
         return;
     }
     let input = run.script.input();
     let value = input.selection_from_widget(event.value);
     let position = ratio(value, input.min, input.max);
-    if run.selected_value == value {
+    if mounted.selected_value == value {
         return;
     }
-    run.selected_value = value;
+    mounted.selected_value = value;
     let [mut number, mut result, mut error] = texts
         .get_many_mut([parts.value, run.result, run.error])
         .unwrap_or_else(|error| panic!("Missing slider text: {error}"));
@@ -332,16 +337,9 @@ fn change_value(
             result.0 = text;
             error.0.clear();
             error_node.display = Display::None;
-            if run.effective_value != value {
-                run.effective_value = value;
-                writes.schedule(
-                    SliderVersion {
-                        session: run.reference.session,
-                        artifact: run.reference.artifact,
-                        version: run.reference.version,
-                    },
-                    value,
-                );
+            if mounted.effective_value != value {
+                mounted.effective_value = value;
+                writes.schedule(mounted.key, value);
             }
         }
         Err(reason) => {
@@ -398,13 +396,19 @@ struct SliderState {
 #[cfg(feature = "brp")]
 fn slider_states(
     In(params): agentelier_ui_runtime::brp::Request,
-    sliders: Query<(Entity, &SliderRun, &WidgetrySliderLinear, Has<Pressed>)>,
+    sliders: Query<(
+        Entity,
+        &SliderRun,
+        &WidgetrySliderLinear,
+        &MountedSlider,
+        Has<Pressed>,
+    )>,
     labels: Query<&Text>,
 ) -> Result<Vec<SliderState>, agentelier_ui_runtime::brp::BrpError> {
     params?;
     Ok(sliders
         .iter()
-        .map(|(entity, run, linear, pressed)| {
+        .map(|(entity, run, linear, mounted, pressed)| {
             let text = |entity| {
                 labels
                     .get(entity)
@@ -417,11 +421,11 @@ fn slider_states(
                 track: linear.track.to_bits(),
                 thumb: linear.thumb.to_bits(),
                 result: run.result.to_bits(),
-                session: run.reference.session.to_string(),
-                artifact: run.reference.artifact.to_string(),
-                version: run.reference.version,
-                selected_value: run.selected_value,
-                effective_value: run.effective_value,
+                session: mounted.key.session.to_string(),
+                artifact: mounted.key.artifact.to_string(),
+                version: mounted.key.version,
+                selected_value: mounted.selected_value,
+                effective_value: mounted.effective_value,
                 text: text(run.result),
                 error: text(run.error),
                 pressed,

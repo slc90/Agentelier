@@ -6,6 +6,7 @@ mod agent_host;
 pub mod brp;
 mod model_defaults;
 mod world;
+pub use world::MountedSlider;
 
 pub use agent_host::{
     AgentHost, AgentHostPlugin, AgentHostSystems, AgentMessage, AppShutdownRequested,

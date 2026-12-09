@@ -100,6 +100,10 @@ impl Plugin for AgentHostPlugin {
 }
 
 impl AgentHost {
+    pub(crate) fn session_store(&self) -> &SessionStore {
+        &self.store
+    }
+
     #[cfg(feature = "brp")]
     pub(crate) fn brp_lifecycle(&self) -> &'static str {
         match self.lifecycle {
