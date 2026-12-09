@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="440" height="248" viewBox="0 0 440 248" role="img" aria-labelledby="title description">
+  <title id="title">带刻度的平方值滑块</title>
+  <desc id="description">上方展示数值为 1.7 的滑块和平方结果 2.89。下方对照拖动状态与键盘焦点。</desc>
+  <rect width="440" height="248" rx="16" fill="#222925"/>
+  <g font-family="Segoe UI, Microsoft YaHei, sans-serif">
+    <g fill="#F0F3EE" font-size="16">
+      <text x="40" y="43" font-weight="600">a</text>
+      <text x="400" y="43" text-anchor="end" font-weight="600">1.7</text>
+      <text x="40" y="133">a² = 2.89</text>
+    </g>
+    <rect x="40" y="68" width="360" height="4" rx="2" fill="#56625C"/>
+    <rect x="40" y="68" width="306" height="4" rx="2" fill="#A7C5A5"/>
+    <circle cx="346" cy="70" r="7" fill="#F0F3EE" stroke="#385F49" stroke-width="2"/>
+    <g stroke="#839288" stroke-width="1" stroke-linecap="round">
+      <path d="M40 82v7 M220 82v7 M400 82v7"/>
+      <path d="M130 82v4 M310 82v4"/>
+    </g>
+    <g fill="#B8C7BD" font-size="12" text-anchor="middle">
+      <text x="40" y="107">0</text>
+      <text x="220" y="107">1</text>
+      <text x="400" y="107">2</text>
+    </g>
+    <path d="M40 155H400" stroke="#45514A" stroke-width="1"/>
+    <g fill="#B8C7BD" font-size="12">
+      <text x="40" y="184">拖动中</text>
+      <text x="240" y="184">键盘焦点</text>
+    </g>
+    <g fill="#56625C">
+      <rect x="40" y="209" width="160" height="4" rx="2"/>
+      <rect x="240" y="209" width="160" height="4" rx="2"/>
+    </g>
+    <g fill="#A7C5A5">
+      <rect x="40" y="209" width="136" height="4" rx="2"/>
+      <rect x="240" y="209" width="136" height="4" rx="2"/>
+    </g>
+    <circle cx="176" cy="211" r="6.5" fill="#F0F3EE" stroke="#385F49" stroke-width="3"/>
+    <circle cx="376" cy="211" r="7" fill="#F0F3EE" stroke="#385F49" stroke-width="2"/>
+    <circle cx="376" cy="211" r="12" fill="none" stroke="#88C9B0" stroke-width="2"/>
+  </g>
+</svg>
