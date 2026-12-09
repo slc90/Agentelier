@@ -115,6 +115,7 @@ pub enum ChatEvent {
 }
 
 struct SessionRuntime {
+    new_session: Option<Arc<Session>>,
     operation_id: u64,
     stop: CancellationToken,
     queue: VecDeque<QueuedUser>,
@@ -369,6 +370,10 @@ impl SessionManager {
         owner
     }
 
+    pub fn pending_new_session(&self, id: SessionId) -> Option<Arc<Session>> {
+        self.sessions().get(&id)?.new_session.clone()
+    }
+
     pub fn enqueue(
         &self,
         store: &SessionStore,
@@ -397,10 +402,15 @@ impl SessionManager {
                 Ok(())
             }
             Entry::Vacant(slot) => {
+                let new_session = match &target {
+                    SessionTarget::New(session) => Some(Arc::clone(session)),
+                    SessionTarget::Existing(_) => None,
+                };
                 if !wake(target) {
                     return Err(EnqueueError::WorkerUnavailable);
                 }
                 slot.insert(SessionRuntime {
+                    new_session,
                     operation_id,
                     stop: CancellationToken::new(),
                     queue: VecDeque::from([user]),
@@ -602,6 +612,7 @@ impl SessionManager {
         manager.sessions().insert(
             id,
             SessionRuntime {
+                new_session: None,
                 operation_id: 0,
                 stop: stop.clone(),
                 queue: VecDeque::from([user]),

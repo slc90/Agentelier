@@ -1,11 +1,11 @@
 use crate::cache::SessionCache;
 use crate::{
     History, Records,
-    view::{self, DraftView, SessionView, SessionViews},
+    view::{self, ChatDraft, DraftView, SessionView, SessionViews},
 };
 use agentelier_bridge_connection::{
-    ChatFileScope, MessageId, ProjectId, Session, SessionId, SessionSummary, SessionTarget,
-    SubmitChatError, UserMessage,
+    ChatFileScope, FileReference, FileReferenceError, MessageId, ProjectId, Session, SessionId,
+    SessionPrepareError, SessionSummary, SessionTarget, SubmitChatError, UserMessage,
 };
 use agentelier_ui_agent_host::{AgentHost, ModelDefaults, ModelSelection};
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
@@ -17,11 +17,11 @@ pub struct Chat {
     state: ChatState,
     cache: SessionCache,
     feedback: String,
-    skill_feedback: Option<SkillFeedback>,
+    draft_feedback: Option<DraftFeedback>,
     session_open_revision: u64,
 }
 
-struct SkillFeedback {
+struct DraftFeedback {
     draft: String,
     message: String,
 }
@@ -81,7 +81,7 @@ impl Chat {
         self.state = ChatState::Open(session.id);
         self.session_open_revision += 1;
         self.cache.opened(session);
-        self.skill_feedback = None;
+        self.draft_feedback = None;
     }
 
     pub fn session_open_revision(&self) -> u64 {
@@ -130,26 +130,26 @@ impl Chat {
         if let Some(restriction) = self.session().and_then(Session::send_restriction) {
             return restriction.message();
         }
-        self.skill_feedback
+        self.draft_feedback
             .as_ref()
             .map_or(&self.feedback, |error| &error.message)
     }
 
-    pub fn has_skill_feedback(&self) -> bool {
-        self.skill_feedback.is_some()
+    pub fn has_draft_feedback(&self) -> bool {
+        self.draft_feedback.is_some()
     }
 
-    pub fn showing_skill_feedback(&self) -> bool {
-        self.has_skill_feedback() && self.session().and_then(Session::send_restriction).is_none()
+    pub fn showing_draft_feedback(&self) -> bool {
+        self.has_draft_feedback() && self.session().and_then(Session::send_restriction).is_none()
     }
 
-    pub fn dismiss_edited_skill_feedback(&mut self, draft: &str) {
+    pub fn dismiss_edited_draft_feedback(&mut self, draft: &str) {
         if self
-            .skill_feedback
+            .draft_feedback
             .as_ref()
             .is_some_and(|error| error.draft != draft)
         {
-            self.skill_feedback = None;
+            self.draft_feedback = None;
         }
     }
 }
@@ -195,7 +195,7 @@ fn show_draft(
         selection: defaults,
     };
     chat.feedback.clear();
-    chat.skill_feedback = None;
+    chat.draft_feedback = None;
     view::restore(world, field, SessionView::default());
 }
 
@@ -230,8 +230,13 @@ pub(crate) fn set_default_selection(defaults: Res<ModelDefaults>, mut chat: ResM
 
 pub fn submit(
     world: &mut World,
-    text: String,
-    dispatch: impl FnOnce(&World, SessionTarget, UserMessage) -> Result<(), SubmitChatError>,
+    draft: ChatDraft,
+    dispatch: impl FnOnce(
+        &World,
+        SessionTarget,
+        UserMessage,
+        &[FileReference],
+    ) -> Result<(), SubmitChatError>,
 ) -> bool {
     let chat = world.resource::<Chat>();
     if chat.selection().is_none() || chat.session().and_then(Session::send_restriction).is_some() {
@@ -270,7 +275,21 @@ pub fn submit(
             ) {
                 Ok(session) => Some(Arc::new(session)),
                 Err(reason) => {
-                    world.resource_mut::<Chat>().feedback = format!("无法接纳消息：{reason}");
+                    let mut chat = world.resource_mut::<Chat>();
+                    if matches!(reason, SessionPrepareError::Directory { .. })
+                        && let Some(file) = draft.files.first()
+                    {
+                        let error = FileReferenceError {
+                            relative_path: file.relative_path.clone(),
+                            reason: reason.to_string(),
+                        };
+                        chat.draft_feedback = Some(DraftFeedback {
+                            draft: draft.text,
+                            message: error.to_string(),
+                        });
+                    } else {
+                        chat.feedback = format!("无法接纳消息：{reason}");
+                    }
                     return false;
                 }
             }
@@ -292,21 +311,28 @@ pub fn submit(
         .id;
     let user = UserMessage {
         id: MessageId::new_v4(),
-        text,
+        text: draft.text,
     };
-    if let Err(reason) = dispatch(world, target, user.clone()) {
+    if let Err(reason) = dispatch(world, target, user.clone(), &draft.files) {
         let mut chat = world.resource_mut::<Chat>();
         match reason {
             SubmitChatError::SkillReference(error) => {
                 tracing::info!(session = %id, skill = %error.name, "消息中的 Skill 引用未通过校验");
-                chat.skill_feedback = Some(SkillFeedback {
+                chat.draft_feedback = Some(DraftFeedback {
+                    draft: user.text,
+                    message: error.to_string(),
+                });
+            }
+            SubmitChatError::FileReference(error) => {
+                tracing::info!(session = %id, path = %error.relative_path, reason = %error.reason, "消息中的文件引用未通过校验");
+                chat.draft_feedback = Some(DraftFeedback {
                     draft: user.text,
                     message: error.to_string(),
                 });
             }
             SubmitChatError::Worker(reason) => {
                 tracing::error!(session = %id, error = %reason, "无法提交聊天消息");
-                chat.skill_feedback = None;
+                chat.draft_feedback = None;
                 chat.feedback = format!("无法接纳消息：{reason}");
             }
         }
@@ -318,7 +344,7 @@ pub fn submit(
     }
     let mut chat = world.resource_mut::<Chat>();
     chat.feedback.clear();
-    chat.skill_feedback = None;
+    chat.draft_feedback = None;
     true
 }
 

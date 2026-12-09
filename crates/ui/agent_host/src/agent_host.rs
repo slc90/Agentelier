@@ -1,7 +1,7 @@
 use agentelier_bridge_connection::{
-    AccountState, ChatFileScope, Connection, ConnectionEvent, DeliveryError, McpCatalog,
-    MemoryWiki, Model, ProjectStore, SessionId, SessionStore, SessionTarget, SkillCatalog,
-    SubmitChatError, SubmitError, UserMessage, WakeFailed,
+    AccountState, ChatFileScope, Connection, ConnectionEvent, DeliveryError, FileReference,
+    McpCatalog, MemoryWiki, Model, ProjectStore, SessionId, SessionStore, SessionTarget,
+    SkillCatalog, SubmitChatError, SubmitError, UserMessage, WakeFailed,
 };
 use agentelier_ui_config::{AppConfig, ConfirmedLoginDirectory};
 use agentelier_ui_runtime::diagnostics;
@@ -176,11 +176,12 @@ impl AgentHost {
         &self,
         target: SessionTarget,
         user: UserMessage,
+        files: &[FileReference],
     ) -> Result<(), SubmitChatError> {
         if !matches!(self.lifecycle, Lifecycle::Running) {
             return Err(SubmitChatError::Worker(SubmitError::Closed));
         }
-        self.connection().submit_chat(target, user)
+        self.connection().submit_chat(target, user, files)
     }
 
     #[cfg(feature = "brp")]
@@ -188,11 +189,13 @@ impl AgentHost {
         &self,
         target: SessionTarget,
         user: UserMessage,
+        files: &[FileReference],
     ) -> Result<(), SubmitChatError> {
         if !matches!(self.lifecycle, Lifecycle::Running) {
             return Err(SubmitChatError::Worker(SubmitError::Closed));
         }
-        self.connection().submit_compacting_chat(target, user)
+        self.connection()
+            .submit_compacting_chat(target, user, files)
     }
 
     pub fn stop_reply(&self, id: SessionId) -> bool {

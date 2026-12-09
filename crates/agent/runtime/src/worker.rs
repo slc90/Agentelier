@@ -1,6 +1,7 @@
 use crate::{
     ChatFileScope, McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus,
-    MemoryWiki, SelectedSkill, SkillCatalog, SkillReferenceError, chat_files,
+    MemoryWiki, SelectedSkill, SkillCatalog, SkillReferenceError,
+    chat_files::{self, FileReference, FileReferenceError},
     mcp::McpServers,
     memory::Memory,
     memory::{
@@ -127,6 +128,7 @@ impl std::error::Error for SubmitError {}
 pub enum SubmitChatError {
     Worker(SubmitError),
     SkillReference(SkillReferenceError),
+    FileReference(FileReferenceError),
 }
 
 impl fmt::Display for SubmitChatError {
@@ -134,6 +136,7 @@ impl fmt::Display for SubmitChatError {
         match self {
             Self::Worker(error) => error.fmt(f),
             Self::SkillReference(error) => error.fmt(f),
+            Self::FileReference(error) => error.fmt(f),
         }
     }
 }
@@ -382,6 +385,7 @@ impl Worker {
         operation_id: u64,
         target: SessionTarget,
         user: UserMessage,
+        files: &[FileReference],
         compaction: RequestCompaction,
     ) -> Result<(), SubmitChatError> {
         let _submissions = self.shared.logins();
@@ -399,6 +403,29 @@ impl Worker {
         let foreground = self.shared.sessions.context_state(id).0 != ContextPhase::Idle;
         if !self.shared.tools.allow_new_turn(id, foreground) {
             return Err(SubmitChatError::Worker(SubmitError::SessionStopping));
+        }
+        if let Some(first) = files.first() {
+            let (directory, project_id) = match &target {
+                SessionTarget::New(session) => (session.directory.clone(), session.project_id),
+                SessionTarget::Existing(id) => {
+                    if let Some(session) = self.shared.sessions.pending_new_session(*id) {
+                        (session.directory.clone(), session.project_id)
+                    } else {
+                        self.shared.store.chat_location(*id).map_err(|error| {
+                            SubmitChatError::FileReference(FileReferenceError {
+                                relative_path: first.relative_path.clone(),
+                                reason: format!("无法读取目标会话的工作目录：{error}"),
+                            })
+                        })?
+                    }
+                }
+            };
+            let scope = directory.map(|directory| ChatFileScope {
+                directory,
+                project_id,
+            });
+            chat_files::validate(scope, &self.shared.projects, &user.text, files)
+                .map_err(SubmitChatError::FileReference)?;
         }
         let skills = self
             .resolve_skill_references(&user.text)

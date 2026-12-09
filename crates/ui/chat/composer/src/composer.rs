@@ -1,7 +1,7 @@
 use crate::{completion::ReferenceCompletion, directory, draft_files::DraftFiles};
-use agentelier_bridge_connection::{SessionTarget, SubmitChatError, UserMessage};
+use agentelier_bridge_connection::{FileReference, SessionTarget, SubmitChatError, UserMessage};
 use agentelier_ui_agent_host::{AgentHost, ModelDirectory};
-use agentelier_ui_chat_session::{Chat, ReadingPosition, ReadingView, submit};
+use agentelier_ui_chat_session::{Chat, DraftView, ReadingPosition, ReadingView, submit};
 use bevy::{
     input::{
         ButtonState, InputSystems,
@@ -9,7 +9,7 @@ use bevy::{
     },
     input_focus::{InputFocus, InputFocusSystems},
     prelude::*,
-    text::EditableText,
+    text::{EditableText, EditableTextSystems},
     window::PrimaryWindow,
 };
 use bevy_widgetry::text_field::WidgetryTextFieldHeadless;
@@ -28,7 +28,7 @@ pub(super) fn install(app: &mut App) {
                 .after(InputSystems)
                 .before(InputFocusSystems::Dispatch),
         )
-        .add_systems(Update, dispatch_send);
+        .add_systems(PostUpdate, dispatch_send.after(EditableTextSystems));
 }
 
 fn capture_shortcuts(
@@ -124,7 +124,12 @@ pub(crate) fn send_draft(world: &mut World) -> bool {
 
 pub(crate) fn send_draft_with(
     world: &mut World,
-    send: impl FnOnce(&AgentHost, SessionTarget, UserMessage) -> Result<(), SubmitChatError>,
+    send: impl FnOnce(
+        &AgentHost,
+        SessionTarget,
+        UserMessage,
+        &[FileReference],
+    ) -> Result<(), SubmitChatError>,
 ) -> bool {
     if directory::picking(world)
         || world.resource::<AgentHost>().is_closing()
@@ -135,14 +140,13 @@ pub(crate) fn send_draft_with(
     let Some(field) = composer_entity(world) else {
         return false;
     };
-    let text = WidgetryTextFieldHeadless::text(world, field)
-        .unwrap_or_else(|error| panic!("Cannot read chat input: {error}"));
-    if text.trim().is_empty() {
+    let draft = (world.resource::<DraftView>().capture)(world, field);
+    if draft.text.trim().is_empty() {
         return false;
     }
 
-    if !submit(world, text, |world, target, user| {
-        send(world.resource::<AgentHost>(), target, user)
+    if !submit(world, draft, |world, target, user, files| {
+        send(world.resource::<AgentHost>(), target, user, files)
     }) {
         return false;
     }

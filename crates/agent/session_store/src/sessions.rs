@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry as HashEntry},
-    fs, io,
+    fmt, fs, io,
     os::windows::fs::OpenOptionsExt,
     path::PathBuf,
     sync::{Arc, Mutex, MutexGuard},
@@ -81,25 +81,43 @@ pub struct Session {
     inbox: Arc<Vec<collaboration::InboxEntry>>,
 }
 
+#[derive(Debug)]
+pub enum SessionPrepareError {
+    Directory { path: PathBuf, reason: io::Error },
+    Instructions(InstructionLoadError),
+}
+
+impl fmt::Display for SessionPrepareError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Directory { path, reason } => write!(
+                f,
+                "工作目录不可用，请重新选择或清除（{}）：{reason}",
+                path.display()
+            ),
+            Self::Instructions(error) => error.fmt(f),
+        }
+    }
+}
+
+impl std::error::Error for SessionPrepareError {}
+
 impl Session {
     pub fn prepare(
         project_id: Option<ProjectId>,
         directory: Option<PathBuf>,
         selection: ModelSelection,
-    ) -> io::Result<Self> {
+    ) -> Result<Self, SessionPrepareError> {
         if let Some(path) = &directory {
             ProjectStore::check_directory(path).map_err(|reason| {
-                io::Error::new(
-                    reason.kind(),
-                    format!(
-                        "工作目录不可用，请重新选择或清除（{}）：{reason}",
-                        path.display()
-                    ),
-                )
+                SessionPrepareError::Directory {
+                    path: path.clone(),
+                    reason,
+                }
             })?;
         }
-        let project_instructions =
-            ProjectInstructions::load(directory.as_deref()).map_err(io::Error::other)?;
+        let project_instructions = ProjectInstructions::load(directory.as_deref())
+            .map_err(SessionPrepareError::Instructions)?;
         let created_at = now();
         Ok(Self {
             id: SessionId::new_v4(),
@@ -437,6 +455,12 @@ impl SessionStore {
             opened.insert(id);
         }
         Ok(session)
+    }
+
+    pub fn chat_location(&self, id: SessionId) -> io::Result<(Option<PathBuf>, Option<ProjectId>)> {
+        let _guard = self.lock();
+        let session = self.read_base(id)?;
+        Ok((session.directory, session.project_id))
     }
 
     pub fn context_metadata(

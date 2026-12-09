@@ -16,7 +16,7 @@ struct Footer;
 
 #[derive(Component)]
 struct Feedback {
-    skill_error: bool,
+    draft_error: bool,
 }
 
 pub fn scene() -> impl Scene {
@@ -27,7 +27,7 @@ pub fn scene() -> impl Scene {
     }
     Children [
         @crate::completion::popup()--
-        Name("ChatFeedback") template(|_| Ok(Feedback { skill_error: false }))
+        Name("ChatFeedback") template(|_| Ok(Feedback { draft_error: false }))
         Text("") WidgetryText TextLayout { linebreak: LineBreak::WordOrCharacter }
         Node { display: Display::None, min_width: px(0) }--
         Name("ChatComposer") template(|_| Ok(Composer))
@@ -88,13 +88,13 @@ fn dismiss_edited_feedback(
     fields: Query<&WidgetryTextFieldHeadless, With<Composer>>,
     editors: Query<&EditableText>,
 ) {
-    if chat.has_skill_feedback()
+    if chat.has_draft_feedback()
         && let Ok(field) = fields.single()
     {
         let editor = editors
             .get(field.editor)
             .unwrap_or_else(|error| panic!("Missing composer editor: {error}"));
-        chat.dismiss_edited_skill_feedback(&editor.value().to_string());
+        chat.dismiss_edited_draft_feedback(&editor.value().to_string());
     }
 }
 
@@ -104,10 +104,10 @@ fn show_feedback(
     mut commands: Commands,
 ) {
     for (entity, mut state, mut text, mut node) in &mut feedback {
-        let skill_error = chat.showing_skill_feedback();
-        if state.skill_error != skill_error {
-            state.skill_error = skill_error;
-            let colors = if skill_error {
+        let draft_error = chat.showing_draft_feedback();
+        if state.draft_error != draft_error {
+            state.draft_error = draft_error;
+            let colors = if draft_error {
                 danger_text_colors()
             } else {
                 default()

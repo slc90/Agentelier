@@ -1,7 +1,7 @@
 use crate::{
-    ChatEvent, ChatFileScope, ConnectionEvent, ContextStatus, DeliveryError, McpCatalog,
-    MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryWiki, MessageId,
-    ProjectStore, SelectedSkill, SessionId, SessionStore, SessionTarget, SkillCatalog,
+    ChatEvent, ChatFileScope, ConnectionEvent, ContextStatus, DeliveryError, FileReference,
+    McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryWiki,
+    MessageId, ProjectStore, SelectedSkill, SessionId, SessionStore, SessionTarget, SkillCatalog,
     SkillReferenceError, SubmitChatError, SubmitError, UserMessage, WakeFailed,
 };
 use agentelier_agent_runtime::worker::{RequestCompaction, Worker, WorkerCommand};
@@ -134,10 +134,16 @@ impl Connection {
         &self,
         target: SessionTarget,
         user: UserMessage,
+        files: &[FileReference],
     ) -> Result<(), SubmitChatError> {
         let operation_id = self.allocate_operation();
-        self.worker()
-            .submit_chat(operation_id, target, user, RequestCompaction::Automatic)
+        self.worker().submit_chat(
+            operation_id,
+            target,
+            user,
+            files,
+            RequestCompaction::Automatic,
+        )
     }
 
     #[cfg(feature = "brp")]
@@ -145,11 +151,13 @@ impl Connection {
         &self,
         target: SessionTarget,
         user: UserMessage,
+        files: &[FileReference],
     ) -> Result<(), SubmitChatError> {
         self.worker().submit_chat(
             self.allocate_operation(),
             target,
             user,
+            files,
             RequestCompaction::Requested,
         )
     }

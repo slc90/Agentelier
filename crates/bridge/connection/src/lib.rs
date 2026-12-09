@@ -11,7 +11,7 @@ pub use agentelier_agent_session_store::SliderUpdate;
 pub use agentelier_agent_session_store::{
     Artifact, ArtifactId, ArtifactMedia, AttachmentCopy, AudioFormat, HistoryMessage, ImageFormat,
     MessageId, NameSource, Reply, ReplyStatus, ResponseResult, SendRestriction, Session, SessionId,
-    SessionStore, SessionSummary, Turn, TurnId, UserMessage,
+    SessionPrepareError, SessionStore, SessionSummary, Turn, TurnId, UserMessage,
 };
 pub use agentelier_agent_session_store::{
     SliderDefinition, SliderScript, SliderTick, SliderVersion,
@@ -30,10 +30,10 @@ pub use agentelier_agent_runtime::worker::{
     WorkerEvent as ConnectionEvent, WorldOperation, WorldRequest,
 };
 pub use agentelier_agent_runtime::{
-    ChatFileScope, FileReference, McpCatalog, McpConnection, McpDirectory, McpEntry, McpServer,
-    McpTransport, MemoryEdit, MemoryEntry, MemoryScanRange, MemoryTopic, MemoryWiki, SelectedSkill,
-    Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError, SkillReferenceError,
-    is_mcp_name_character, is_mcp_reference_start, is_skill_name_character,
+    ChatFileScope, FileReference, FileReferenceError, McpCatalog, McpConnection, McpDirectory,
+    McpEntry, McpServer, McpTransport, MemoryEdit, MemoryEntry, MemoryScanRange, MemoryTopic,
+    MemoryWiki, SelectedSkill, Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError,
+    SkillReferenceError, is_mcp_name_character, is_mcp_reference_start, is_skill_name_character,
 };
 pub use agentelier_bridge_delivery::{DeliveryError, WakeFailed};
 
