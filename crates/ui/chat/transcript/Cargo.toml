@@ -26,7 +26,11 @@ agentelier_ui_chat_activity = { path = "../activity" }
 agentelier_ui_chat_session = { path = "../session" }
 agentelier_ui_runtime = { path = "../../runtime" }
 bevy.workspace = true
-bevy_widgetry = { workspace = true, features = ["button", "scroll_area"] }
+bevy_widgetry = { workspace = true, features = [
+  "button",
+  "file_dialog",
+  "scroll_area",
+] }
 bevy_widgetry_asset.workspace = true
 image.workspace = true
 gif.workspace = true

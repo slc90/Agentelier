@@ -84,8 +84,9 @@ pub(super) fn scene(artifact: Option<Artifact>, address: String) -> impl Scene {
         Name(kind)
         template(move |_| Ok(block.clone()))
         @address_scene(address)
+        @crate::artifact_export::interaction()
         Node { width, min_width: px(0), max_width: percent(100), flex_direction: FlexDirection::Column, align_self: AlignSelf::Start }
-        Children [@{content}]
+        Children [@{content}-- @crate::artifact_export::status()]
     }
 }
 

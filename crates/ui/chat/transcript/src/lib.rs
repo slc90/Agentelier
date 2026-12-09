@@ -3,6 +3,7 @@ compile_error!("This application supports Windows x64 only");
 
 mod artifact_animation;
 mod artifact_audio;
+mod artifact_export;
 mod artifact_image;
 mod artifact_playback;
 mod artifacts;
@@ -40,6 +41,7 @@ impl Plugin for TranscriptPlugin {
         attachments::install(app);
         artifact_image::install(app);
         artifact_audio::install(app);
+        artifact_export::install(app);
         reading::install(app);
         #[cfg(feature = "brp")]
         brp::install(app);

@@ -107,7 +107,7 @@ fn finish(
                         template(move |_| Ok(image.clone()))
                     })
                     .id();
-                commands.entity(entity).add_child(surface);
+                commands.entity(entity).insert_children(1, &[surface]);
                 if let Some(animation) = animation {
                     commands.entity(surface).insert(animation);
                 }

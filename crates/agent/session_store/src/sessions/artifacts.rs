@@ -6,7 +6,7 @@ use std::{
     fmt,
     fs::{self, File},
     io::{self, Cursor, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     str::FromStr,
     sync::Arc,
     time::Duration,
@@ -149,6 +149,24 @@ impl SessionStore {
         self.read_artifact(session, id)?
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "会话产物不存在。"))?;
         File::open(artifact_directory(self, session).join(format!("{id}.original")))
+    }
+
+    pub fn export_artifact(
+        &self,
+        session: SessionId,
+        id: ArtifactId,
+        target: &Path,
+    ) -> io::Result<()> {
+        let mut original = self
+            .open_artifact(session, id)
+            .map_err(|error| io::Error::new(error.kind(), format!("无法读取产物原件：{error}")))?;
+        let parent = target
+            .parent()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "保存路径没有目标目录。"))?;
+        temporary_write(parent, |file| io::copy(&mut original, file).map(|_| ()))?
+            .persist(target)
+            .map_err(|error| error.error)?;
+        Ok(())
     }
 
     pub fn artifact_waveform(&self, artifact: &Artifact, bars: usize) -> io::Result<Vec<f32>> {

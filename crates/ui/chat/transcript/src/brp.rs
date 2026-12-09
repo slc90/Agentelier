@@ -1,6 +1,7 @@
 use crate::{
     artifact_animation::Animation,
     artifact_audio::{AudioCard, PLAY, WAVEFORM, Waveform},
+    artifact_export::{DIALOG_NAME, open_dialog},
     artifact_image::ImageLoad,
     artifact_playback::Playback,
     artifacts::{MediaBlock, Part},
@@ -9,10 +10,12 @@ use crate::{
 };
 use agentelier_bridge_connection::ArtifactMedia;
 use agentelier_markdown::ImageReference;
-use agentelier_ui_runtime::brp::{BrpError, Request, register_method, track_named_entities};
+use agentelier_ui_runtime::brp::{
+    BrpError, Request, register_method, track_file_picker, track_named_entities,
+};
 use bevy::prelude::*;
 use schemars::JsonSchema;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 pub(crate) fn install(app: &mut App) {
     track_named_entities(app, "chat", &[("ChatTranscript", "transcript")]);
@@ -47,6 +50,34 @@ pub(crate) fn install(app: &mut App) {
         "Read the audio cards, duration and waveform in the current transcript.",
         artifact_audio,
     );
+    track_named_entities(
+        app,
+        "chat.artifact.save",
+        &[
+            ("ChatArtifactSaveMenu", "menu"),
+            ("ChatSaveArtifact", "save.as"),
+        ],
+    );
+    track_file_picker(app, "chat.artifact.save.picker", DIALOG_NAME);
+    register_method(
+        app,
+        "chat_artifact_save_as",
+        "Open the save-file dialog for the selected chat media block entity.",
+        save_artifact,
+    );
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SaveArtifactParams {
+    entity: u64,
+}
+
+fn save_artifact(
+    In(params): Request<SaveArtifactParams>,
+    world: &mut World,
+) -> Result<bool, BrpError> {
+    Ok(Entity::try_from_bits(params?.entity).is_some_and(|entity| open_dialog(world, entity)))
 }
 
 #[derive(Serialize, JsonSchema)]
