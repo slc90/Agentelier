@@ -106,6 +106,9 @@ pub(super) enum Entry {
     SliderDefined {
         artifact: SliderArtifact,
     },
+    SliderRevised {
+        artifact: SliderArtifact,
+    },
     SliderValueSaved {
         version: SliderVersion,
         value: f64,
@@ -316,6 +319,17 @@ impl Entry {
                 }
                 Ok(true)
             }
+            Self::SliderRevised { artifact } => {
+                let accepted = session.slider(artifact.id).is_some_and(|previous| {
+                    previous.origin == artifact.origin
+                        && previous.version.checked_add(1) == Some(artifact.version)
+                        && artifact.saved_value.is_some()
+                });
+                if !accepted {
+                    return Err(invalid(format!("滑块 {} 的定义更新记录无效", artifact.id)));
+                }
+                Ok(true)
+            }
             Self::SliderValueSaved { version, value } => {
                 let artifact = session
                     .slider(version.artifact)
@@ -474,7 +488,7 @@ impl Entry {
                     .unwrap_or_else(|| panic!("End event has no turn {turn}"));
                 Arc::make_mut(target).status = status;
             }
-            Self::SliderDefined { artifact } => {
+            Self::SliderDefined { artifact } | Self::SliderRevised { artifact } => {
                 Arc::make_mut(&mut session.sliders).insert(artifact.id, artifact);
             }
             Self::SliderValueSaved { version, value } => {

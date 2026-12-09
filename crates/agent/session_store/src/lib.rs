@@ -19,3 +19,4 @@ pub use sessions::{
     LoadedSlider, SliderAppearance, SliderArtifact, SliderDefinition, SliderTick, SliderVersion,
 };
 pub use sessions::{SavedExchange, SavedTurn, SavedTurnRange};
+pub use sessions::{SliderRevision, SliderUpdate};

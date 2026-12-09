@@ -7,6 +7,7 @@ use agentelier_agent_codex_oauth::CredentialStore;
 use std::path::Path;
 
 pub use agentelier_agent_projects::{Project, ProjectId, ProjectStore};
+pub use agentelier_agent_session_store::SliderUpdate;
 pub use agentelier_agent_session_store::{
     Artifact, ArtifactId, ArtifactMedia, AttachmentCopy, AudioFormat, HistoryMessage, ImageFormat,
     MessageId, NameSource, Reply, ReplyStatus, ResponseResult, SendRestriction, Session, SessionId,
@@ -26,7 +27,7 @@ pub use agentelier_agent_runtime::MemoryJobState;
 pub use agentelier_agent_runtime::MemoryScheduleStatus;
 pub use agentelier_agent_runtime::worker::{
     ChatEvent, ContextPhase, ContextStatus, SessionTarget, SubmitChatError, SubmitError,
-    WorkerEvent as ConnectionEvent, WorldQuery, WorldRequest,
+    WorkerEvent as ConnectionEvent, WorldOperation, WorldRequest,
 };
 pub use agentelier_agent_runtime::{
     McpCatalog, McpConnection, McpDirectory, McpEntry, McpServer, McpTransport, MemoryEdit,

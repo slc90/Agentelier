@@ -35,6 +35,7 @@ use journal::Entry;
 pub use sliders::{
     LoadedSlider, SliderAppearance, SliderArtifact, SliderDefinition, SliderTick, SliderVersion,
 };
+pub use sliders::{SliderRevision, SliderUpdate};
 pub use summary::SessionSummary;
 pub use tools::{
     ExecutionId, ProcessExit, RequestDelivery, ResultPersistence, TaskExecution, TaskId,

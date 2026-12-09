@@ -310,10 +310,11 @@ fn change_value(
     let (run, mut mounted, parts) = sliders
         .get_mut(event.source)
         .unwrap_or_else(|error| panic!("Missing active slider: {error}"));
-    if chat
+    let current = chat
         .session()
-        .is_none_or(|session| session.id != mounted.key.session)
-    {
+        .filter(|session| session.id == mounted.key.session)
+        .and_then(|session| session.slider(mounted.key.artifact));
+    if current.is_none_or(|artifact| artifact.version != mounted.key.version) {
         return;
     }
     let input = run.script.input();

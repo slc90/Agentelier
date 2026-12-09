@@ -1,6 +1,7 @@
 use crate::AgentHost;
 use agentelier_bridge_connection::{
-    ArtifactId, SessionId, SliderVersion, WorldQuery, WorldRequest,
+    ArtifactId, ChatEvent, ConnectionEvent, SessionId, SliderUpdate, SliderVersion, WorldOperation,
+    WorldRequest,
 };
 use bevy::prelude::*;
 use bevy_remote::builtin_methods::{
@@ -9,6 +10,7 @@ use bevy_remote::builtin_methods::{
     process_remote_query_request,
 };
 use serde_json::{Value, json};
+use std::sync::Arc;
 
 #[derive(Component, Clone, Copy)]
 pub struct MountedSlider {
@@ -24,17 +26,24 @@ pub(super) fn receive(request: WorldRequest, world: &mut World) {
     let result = if world.resource::<AgentHost>().is_closing() {
         Err("应用正在退出，World 查询入口已关闭".to_owned())
     } else {
-        read(world, request.origin.session, request.query)
+        execute(world, request.origin.session, request.operation)
     };
     drop(request.reply.send(result));
 }
 
-fn read(world: &mut World, origin: SessionId, query: WorldQuery) -> Result<Value, String> {
-    let result = match query {
-        WorldQuery::SliderValue { session, artifact } => {
+fn execute(
+    world: &mut World,
+    origin: SessionId,
+    operation: WorldOperation,
+) -> Result<Value, String> {
+    let result = match operation {
+        WorldOperation::SliderValue { session, artifact } => {
             return slider_value(world, session.unwrap_or(origin), artifact);
         }
-        WorldQuery::Entities(spec) => {
+        WorldOperation::UpdateSlider { target, update } => {
+            return revise_slider(world, target, *update);
+        }
+        WorldOperation::Entities(spec) => {
             let spec = spec.as_object().ok_or("实体查询需要一个参数 map")?;
             for field in spec.keys() {
                 if !matches!(field.as_str(), "components" | "with" | "without") {
@@ -51,7 +60,7 @@ fn read(world: &mut World, origin: SessionId, query: WorldQuery) -> Result<Value
                 world,
             )
         }
-        WorldQuery::Component { entity, path } => process_remote_get_components_request(
+        WorldOperation::Component { entity, path } => process_remote_get_components_request(
             In(Some(
                 json!({"entity": entity, "components": [&path], "strict": true}),
             )),
@@ -63,7 +72,7 @@ fn read(world: &mut World, origin: SessionId, query: WorldQuery) -> Result<Value
                 .and_then(|map| map.remove(&path))
                 .unwrap_or_else(|| panic!("World component response omitted {path}"))
         }),
-        WorldQuery::Resource(path) => {
+        WorldOperation::Resource(path) => {
             process_remote_get_resources_request(In(Some(json!({"resource": path}))), world).map(
                 |mut result| {
                     result
@@ -73,10 +82,33 @@ fn read(world: &mut World, origin: SessionId, query: WorldQuery) -> Result<Value
                 },
             )
         }
-        WorldQuery::ComponentTypes => process_remote_list_components_request(In(None), world),
-        WorldQuery::ResourceTypes => process_remote_list_resources_request(In(None), world),
+        WorldOperation::ComponentTypes => process_remote_list_components_request(In(None), world),
+        WorldOperation::ResourceTypes => process_remote_list_resources_request(In(None), world),
     };
     result.map_err(|error| error.message)
+}
+
+fn revise_slider(
+    world: &mut World,
+    target: SliderVersion,
+    update: SliderUpdate,
+) -> Result<Value, String> {
+    let mounted = mounted_slider(world, target.session, target.artifact)
+        .map(|slider| (slider.key.version, slider.effective_value));
+    let revision = world
+        .resource::<AgentHost>()
+        .session_store()
+        .revise_slider(target, update, mounted)
+        .map_err(|error| error.to_string())?;
+    world.write_message(crate::AgentMessage(ConnectionEvent::Chat(
+        ChatEvent::SessionUpdated {
+            session: Arc::new(revision.session),
+        },
+    )));
+    Ok(json!({
+        "session": target.session, "artifact_id": target.artifact.to_string(), "version": revision.version,
+        "value": revision.value, "result": revision.result,
+    }))
 }
 
 fn mounted_slider(

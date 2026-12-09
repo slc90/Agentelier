@@ -11,6 +11,9 @@ use std::{
 };
 use uuid::Uuid;
 
+mod update;
+pub use update::{SliderRevision, SliderUpdate};
+
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SliderAppearance {
@@ -164,10 +167,7 @@ impl SessionStore {
             .cloned()
             .map(|artifact| {
                 let definition = artifact.definition()?;
-                let source =
-                    fs::read_to_string(self.slider_script_path(&artifact)).map_err(|error| {
-                        io::Error::new(error.kind(), format!("无法读取 Rhai 附件：{error}"))
-                    })?;
+                let source = self.read_slider_script(&artifact)?;
                 Ok(LoadedSlider {
                     artifact,
                     definition,
@@ -242,6 +242,11 @@ impl SessionStore {
         self.session_dir(artifact.origin.session)
             .join(ATTACHMENTS)
             .join(format!("{}-{}.rhai", artifact.id, artifact.script))
+    }
+
+    fn read_slider_script(&self, artifact: &SliderArtifact) -> io::Result<String> {
+        fs::read_to_string(self.slider_script_path(artifact))
+            .map_err(|error| io::Error::new(error.kind(), format!("无法读取 Rhai 附件：{error}")))
     }
 }
 

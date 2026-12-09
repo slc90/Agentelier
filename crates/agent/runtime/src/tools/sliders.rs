@@ -6,6 +6,9 @@ use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
 
+mod update;
+pub(super) use update::definition as update_definition;
+
 const PUBLISH: &str = "deliver_slider";
 const SQUARE_EXAMPLE: &str = r#"let squared = (value * value * 100.0).round() / 100.0;
 let result = if squared == squared.floor() { squared.to_int().to_string() } else { squared.to_string() };
