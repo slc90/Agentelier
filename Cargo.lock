@@ -229,6 +229,7 @@ dependencies = [
  "agentelier_agent_projects",
  "agentelier_agent_records",
  "image",
+ "rhai",
  "serde",
  "serde_json",
  "symphonia",

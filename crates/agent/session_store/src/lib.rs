@@ -2,6 +2,9 @@
 compile_error!("This application supports Windows x64 only");
 
 mod sessions;
+mod slider_script;
+
+pub use slider_script::{SliderInput, SliderScript, SliderScriptError};
 
 pub use sessions::{
     Artifact, ArtifactId, ArtifactMedia, AttachmentCopy, AudioFormat, CollaborationContent,
