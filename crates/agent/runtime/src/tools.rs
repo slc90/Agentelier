@@ -192,6 +192,7 @@ impl ToolRuntime {
             patch::definition(),
             view_image::definition(),
             artifacts::local_definition(gpt_space),
+            artifacts::web_definition(),
             computer::definition(&computer, &desktop),
             clock::current_definition(),
             clock::sleep_definition(),
@@ -320,7 +321,8 @@ impl ToolRuntime {
             | "write_stdin"
             | "clock.curr_time"
             | "clock.sleep"
-            | artifacts::LOCAL => Admission::Independent,
+            | artifacts::LOCAL
+            | artifacts::WEB => Admission::Independent,
             "list_async_tasks" | "wait_for_tasks" | "cancel_async_tasks" => Admission::Control,
             name if collaboration::is_tool(name) => Admission::Control,
             _ => {

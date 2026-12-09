@@ -1,6 +1,7 @@
 use super::{ToolDefinition, ToolResult, resolve_path};
-use agentelier_agent_session_store::{Artifact, TaskExecution, TaskResources};
+use agentelier_agent_session_store::{Artifact, TaskExecution, TaskOrigin, TaskResources};
 use agentelier_agent_turns::{ToolDestination, ToolInvocation};
+use reqwest::Client;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -8,10 +9,14 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 use tokio_util::sync::CancellationToken;
+use url::Url;
 
 pub(super) const LOCAL: &str = "deliver_media";
+pub(super) const WEB: &str = "deliver_web_media";
+const DOWNLOAD_IDLE: Duration = Duration::from_secs(30);
 
 pub(super) fn local_definition(gpt_space: &Path) -> ToolDefinition {
     let gpt_space = gpt_space.to_owned();
@@ -38,6 +43,72 @@ pub(super) fn local_definition(gpt_space: &Path) -> ToolDefinition {
             })
         }),
     }
+}
+
+pub(super) fn web_definition() -> ToolDefinition {
+    ToolDefinition {
+        declaration: json!({
+            "type": "function", "name": WEB, "async": true, "strict": false,
+            "description": "After using web_search to find suitable images or audio, deliver the selected actual media file by its HTTP(S) download URL. A page containing the media will fail. Insert the returned marker verbatim in its own ordinary Markdown paragraph.",
+            "parameters": {
+                "type": "object", "required": ["url"], "additionalProperties": false,
+                "properties": {
+                    "url": {"type": "string", "description": "URL of the selected JPEG, PNG, WebP, GIF, BMP, WAV, MP3, or FLAC file."},
+                    "name": {"type": "string", "description": "Optional display name for the delivered media."}
+                }
+            }
+        }),
+        run: Arc::new(|invocation, cancel, destination| {
+            Box::pin(async move {
+                let downloaded = tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => Err("下载已取消。".to_owned()),
+                    result = download(&invocation.arguments) => result,
+                };
+                let result = match downloaded {
+                    Ok((bytes, name)) => {
+                        let cancel = cancel.clone();
+                        tokio::task::spawn_blocking(move || {
+                            submit(&destination, invocation.task.origin, name, bytes, &cancel)
+                        })
+                        .await
+                        .unwrap_or_else(|error| panic!("Downloaded media worker failed: {error}"))
+                    }
+                    Err(error) => Err(error),
+                };
+                outcome(result, &cancel)
+            })
+        }),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WebArguments {
+    url: Url,
+    name: Option<String>,
+}
+
+async fn download(raw: &str) -> Result<(Vec<u8>, Option<String>), String> {
+    let arguments: WebArguments = serde_json::from_str(raw).map_err(|error| error.to_string())?;
+    if !matches!(arguments.url.scheme(), "http" | "https") {
+        return Err("媒体下载地址必须使用 HTTP 或 HTTPS。".to_owned());
+    }
+    let client = Client::builder()
+        .connect_timeout(DOWNLOAD_IDLE)
+        .read_timeout(DOWNLOAD_IDLE)
+        .build()
+        .map_err(|error| format!("无法初始化下载：{error}"))?;
+    let bytes = client
+        .get(arguments.url)
+        .send()
+        .await
+        .and_then(reqwest::Response::error_for_status)
+        .map_err(|error| format!("媒体下载失败：{error}"))?
+        .bytes()
+        .await
+        .map_err(|error| format!("媒体下载中断：{error}"))?;
+    Ok((bytes.to_vec(), arguments.name))
 }
 
 #[derive(Deserialize)]
@@ -74,14 +145,30 @@ fn local(
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)
             .map_err(|error| format!("无法读取媒体文件：{error}"))?;
-        if cancel.is_cancelled() {
-            return Err("媒体交付已取消。".to_owned());
-        }
-        destination
-            .submit_artifact(invocation.task.origin, arguments.name, bytes)
-            .map_err(|error| format!("无法交付媒体：{error}"))
+        submit(
+            destination,
+            invocation.task.origin,
+            arguments.name,
+            bytes,
+            cancel,
+        )
     })();
     outcome(result, cancel)
+}
+
+fn submit(
+    destination: &ToolDestination,
+    origin: TaskOrigin,
+    name: Option<String>,
+    bytes: Vec<u8>,
+    cancel: &CancellationToken,
+) -> Result<Artifact, String> {
+    if cancel.is_cancelled() {
+        return Err("媒体交付已取消。".to_owned());
+    }
+    destination
+        .submit_artifact(origin, name, bytes)
+        .map_err(|error| format!("无法交付媒体：{error}"))
 }
 
 fn outcome(result: Result<Artifact, String>, cancel: &CancellationToken) -> ToolResult {

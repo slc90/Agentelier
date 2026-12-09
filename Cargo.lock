@@ -201,6 +201,7 @@ dependencies = [
  "image",
  "process-wrap",
  "pulldown-cmark",
+ "reqwest",
  "rhai",
  "rmcp",
  "schemars",
