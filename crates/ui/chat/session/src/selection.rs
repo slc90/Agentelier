@@ -4,8 +4,8 @@ use crate::{
     view::{self, DraftView, SessionView, SessionViews},
 };
 use agentelier_bridge_connection::{
-    MessageId, ProjectId, Session, SessionId, SessionSummary, SessionTarget, SubmitChatError,
-    UserMessage,
+    ChatFileScope, MessageId, ProjectId, Session, SessionId, SessionSummary, SessionTarget,
+    SubmitChatError, UserMessage,
 };
 use agentelier_ui_agent_host::{AgentHost, ModelDefaults, ModelSelection};
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
@@ -99,6 +99,24 @@ impl Chat {
             ChatState::Preparing { .. } => None,
             ChatState::Open(id) => Some(self.selected(*id)),
         }
+    }
+
+    pub fn file_scope(&self) -> Option<ChatFileScope> {
+        let (directory, project_id) = match &self.state {
+            ChatState::Preparing {
+                directory,
+                project_id,
+                ..
+            } => (directory, *project_id),
+            ChatState::Open(id) => {
+                let session = self.selected(*id);
+                (&session.directory, session.project_id)
+            }
+        };
+        Some(ChatFileScope {
+            directory: directory.as_ref()?.clone(),
+            project_id,
+        })
     }
 
     pub fn selection(&self) -> Option<&ModelSelection> {

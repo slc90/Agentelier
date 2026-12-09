@@ -1,8 +1,10 @@
 use crate::composer::{Composer, composer_entity};
 use agentelier_bridge_connection::{
-    McpCatalog, is_mcp_name_character, is_mcp_reference_start, is_skill_name_character,
+    ChatFileScope, ConnectionEvent, McpCatalog, is_mcp_name_character, is_mcp_reference_start,
+    is_skill_name_character,
 };
-use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_agent_host::{AgentHost, AgentMessage};
+use agentelier_ui_chat_session::Chat;
 use agentelier_ui_theme::{DIVIDER, SIDEBAR, WORKSPACE};
 use bevy::{
     input::{
@@ -12,12 +14,10 @@ use bevy::{
     input_focus::{AcquireFocus, InputFocus},
     picking::pointer::PointerButton,
     prelude::*,
-    text::{EditableText, FontCx, LayoutCx, LineBreak},
+    text::{EditableText, EditableTextSystems, FontCx, LayoutCx, LineBreak},
 };
 use bevy_widgetry::{
-    scene::WidgetrySceneCommandsExt,
-    scroll_area::{WidgetryScrollArea, WidgetryScrollIntoView},
-    text::WidgetryText,
+    scene::WidgetrySceneCommandsExt, scroll_area::WidgetryScrollArea, text::WidgetryText,
     text_field::WidgetryTextFieldHeadless,
 };
 use std::{ops::Range, sync::Arc};
@@ -34,6 +34,7 @@ const HIGHLIGHT: Color = Color::srgb_u8(0x4C, 0x65, 0x57);
 pub(crate) enum ReferenceKind {
     Skill,
     Mcp,
+    File,
 }
 
 impl ReferenceKind {
@@ -41,6 +42,7 @@ impl ReferenceKind {
         match self {
             Self::Skill => '$',
             Self::Mcp => '#',
+            Self::File => '@',
         }
     }
 
@@ -48,6 +50,11 @@ impl ReferenceKind {
         match self {
             Self::Skill => is_skill_name_character(ch),
             Self::Mcp => is_mcp_name_character(ch),
+            Self::File => {
+                ch != '@'
+                    && !ch.is_whitespace()
+                    && !matches!(ch, '<' | '>' | '"' | '|' | '?' | '*' | ':')
+            }
         }
     }
 }
@@ -55,10 +62,11 @@ impl ReferenceKind {
 #[derive(Resource, Default)]
 pub(crate) struct ReferenceCompletion {
     query: Option<ReferenceQuery>,
-    choices: Vec<Choice>,
+    choices: Arc<[Choice]>,
     selected: usize,
     dismissed: bool,
     catalog: Option<Arc<McpCatalog>>,
+    files: Option<FileSearch>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -71,12 +79,38 @@ struct ReferenceQuery {
 #[derive(Clone, PartialEq, Eq)]
 struct Choice {
     name: String,
-    server_id: Option<Uuid>,
+    target: ChoiceTarget,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChoiceTarget {
+    Skill,
+    Mcp(Uuid),
+    File(u64),
+}
+
+impl ChoiceTarget {
+    #[cfg(feature = "brp")]
+    fn key(self) -> &'static str {
+        match self {
+            Self::Skill => "skill_completion",
+            Self::Mcp(_) => "mcp_completion",
+            Self::File(_) => "file_completion",
+        }
+    }
+}
+
+struct FileSearch {
+    scope: ChatFileScope,
+    operation: u64,
+    paths: Option<Vec<(String, String)>>,
 }
 
 #[derive(Component, Default)]
 struct Popup {
-    choices: Vec<Choice>,
+    choices: Arc<[Choice]>,
+    visible: Range<usize>,
+    selected: usize,
 }
 
 #[derive(Component)]
@@ -89,14 +123,26 @@ struct Candidate {
 }
 
 pub(super) fn install(app: &mut App) {
-    app.init_resource::<ReferenceCompletion>()
-        .add_systems(Update, (update_query, sync_popup, highlight).chain());
+    app.init_resource::<ReferenceCompletion>().add_systems(
+        PostUpdate,
+        (update_query, sync_popup, highlight)
+            .chain()
+            .after(EditableTextSystems),
+    );
 }
 
 impl ReferenceCompletion {
+    pub(super) fn reset(&mut self) {
+        *self = Self::default();
+    }
+
     pub(crate) fn shortcut(&mut self, event: &mut KeyboardInput, commands: &mut Commands) -> bool {
         let key = event.key_code;
-        if self.choices.is_empty()
+        let waiting = self
+            .files
+            .as_ref()
+            .is_some_and(|search| search.paths.is_none());
+        if (self.choices.is_empty() && (!waiting || key != KeyCode::Escape))
             || !matches!(
                 key,
                 KeyCode::ArrowUp
@@ -121,7 +167,8 @@ impl ReferenceCompletion {
                 }
                 KeyCode::Escape => {
                     self.dismissed = true;
-                    self.choices.clear();
+                    self.choices = Arc::default();
+                    self.files = None;
                 }
                 KeyCode::Tab | KeyCode::Enter | KeyCode::NumpadEnter if !event.repeat => {
                     let choice = self.choices[self.selected].clone();
@@ -158,6 +205,10 @@ fn query_at(text: &str, caret: usize, kind: ReferenceKind) -> Option<ReferenceQu
     }
     let valid = match kind {
         ReferenceKind::Mcp => is_mcp_reference_start(text, offset),
+        ReferenceKind::File => text[..offset]
+            .chars()
+            .next_back()
+            .is_none_or(|ch| ch.is_whitespace() || matches!(ch, '(' | '[' | '{' | '"' | '\'')),
         ReferenceKind::Skill => text.as_bytes()[..offset]
             .iter()
             .rev()
@@ -180,14 +231,17 @@ fn query_at(text: &str, caret: usize, kind: ReferenceKind) -> Option<ReferenceQu
     })
 }
 
-fn editor_query(editor: &EditableText) -> Option<ReferenceQuery> {
+fn editor_query(editor: &EditableText, allow_files: bool) -> Option<ReferenceQuery> {
     let selection = editor.editor().raw_selection();
     if editor.is_composing() || !selection.text_range().is_empty() {
         return None;
     }
     let text = editor.value().to_string();
     let caret = selection.focus().index();
-    query_at(&text, caret, ReferenceKind::Skill)
+    allow_files
+        .then(|| query_at(&text, caret, ReferenceKind::File))
+        .flatten()
+        .or_else(|| query_at(&text, caret, ReferenceKind::Skill))
         .or_else(|| query_at(&text, caret, ReferenceKind::Mcp))
 }
 
@@ -196,8 +250,11 @@ fn update_query(
     editors: Query<&EditableText>,
     focus: Res<InputFocus>,
     host: Res<AgentHost>,
+    chat: Res<Chat>,
+    mut messages: MessageReader<AgentMessage>,
     mut completion: ResMut<ReferenceCompletion>,
 ) {
+    let scope = chat.file_scope();
     let query = fields
         .single()
         .ok()
@@ -206,17 +263,37 @@ fn update_query(
             let editor = editors
                 .get(field.editor)
                 .unwrap_or_else(|error| panic!("Missing composer editor: {error}"));
-            editor_query(editor)
+            editor_query(editor, scope.is_some())
         });
-    let changed = query != completion.query;
+    let file_query = query
+        .as_ref()
+        .filter(|query| query.kind == ReferenceKind::File)
+        .map(|query| query.range.start)
+        .zip(scope);
+    let keep_search = completion
+        .files
+        .as_ref()
+        .zip(file_query.as_ref())
+        .is_some_and(|(search, (start, scope))| {
+            search.scope == *scope
+                && completion
+                    .query
+                    .as_ref()
+                    .is_some_and(|old| old.range.start == *start)
+        });
+    let scope_changed = completion.files.is_some() && !keep_search;
+    if scope_changed {
+        completion.files = None;
+    }
+    let changed = query != completion.query || scope_changed;
     if changed {
         completion.query = query;
-        completion.choices.clear();
+        completion.choices = Arc::default();
         completion.selected = 0;
         completion.dismissed = false;
         completion.catalog = None;
     }
-    let Some(query) = completion.query.as_ref() else {
+    let Some(query) = completion.query.clone() else {
         return;
     };
     if completion.dismissed {
@@ -230,7 +307,7 @@ fn update_query(
                     .into_iter()
                     .map(|name| Choice {
                         name,
-                        server_id: None,
+                        target: ChoiceTarget::Skill,
                     })
                     .collect();
             }
@@ -256,7 +333,7 @@ fn update_query(
                 .filter(|server| server.name.to_lowercase().contains(&fragment))
                 .map(|server| Choice {
                     name: server.name.clone(),
-                    server_id: Some(server.id),
+                    target: ChoiceTarget::Mcp(server.id),
                 })
                 .collect();
             completion.selected = selected
@@ -268,6 +345,55 @@ fn update_query(
                 })
                 .unwrap_or(0);
             completion.catalog = catalog;
+        }
+        ReferenceKind::File => {
+            let (_, scope) =
+                file_query.unwrap_or_else(|| panic!("File query has no chat directory"));
+            let results = if completion.files.is_none() {
+                if let Ok(operation) = host.query_chat_files(scope.clone()) {
+                    completion.files = Some(FileSearch {
+                        scope,
+                        operation,
+                        paths: None,
+                    });
+                }
+                false
+            } else {
+                let search = completion
+                    .files
+                    .as_mut()
+                    .unwrap_or_else(|| panic!("Missing requested file search"));
+                let result = messages.read().find_map(|event| match &event.0 {
+                    ConnectionEvent::ChatFilesQueried {
+                        operation_id,
+                        paths,
+                    } if *operation_id == search.operation => Some(paths),
+                    _ => None,
+                });
+                if let Some(paths) = result {
+                    search.paths = Some(
+                        paths
+                            .iter()
+                            .map(|name| (name.clone(), name.to_lowercase()))
+                            .collect(),
+                    );
+                }
+                result.is_some()
+            };
+            if (changed || results)
+                && let Some(search) = &completion.files
+                && let Some(paths) = &search.paths
+            {
+                let fragment = query.prefix.replace('\\', "/").to_lowercase();
+                completion.choices = paths
+                    .iter()
+                    .filter(|(_, normalized)| normalized.contains(&fragment))
+                    .map(|(name, _)| Choice {
+                        name: name.clone(),
+                        target: ChoiceTarget::File(search.operation),
+                    })
+                    .collect();
+            }
         }
     }
 }
@@ -304,18 +430,46 @@ fn keep_editor_focus(mut event: On<AcquireFocus>) {
 
 fn sync_popup(
     completion: Res<ReferenceCompletion>,
-    mut popups: Query<(Entity, &mut Popup, &mut Node)>,
-    rows: Query<Entity, With<Rows>>,
+    mut popups: Query<(Entity, &mut Popup, &mut Node), Without<Rows>>,
+    mut rows: Query<(Entity, &ChildOf, &mut Node), With<Rows>>,
+    parents: Query<&ChildOf>,
+    mut scroll: Query<&mut ScrollPosition>,
     mut commands: Commands,
 ) {
-    let (Ok((popup_entity, mut popup, mut node)), Ok(rows)) = (popups.single_mut(), rows.single())
+    let (Ok((popup_entity, mut popup, mut node)), Ok((rows, parent, mut rows_node))) =
+        (popups.single_mut(), rows.single_mut())
     else {
         return;
     };
-    if popup.choices == completion.choices {
+    let viewport = parents
+        .get(parent.parent())
+        .unwrap_or_else(|error| panic!("Missing completion viewport: {error}"))
+        .parent();
+    let mut position = scroll
+        .get_mut(viewport)
+        .unwrap_or_else(|error| panic!("Missing completion scroll position: {error}"));
+    let changed = !Arc::ptr_eq(&popup.choices, &completion.choices);
+    let stride = ROW_HEIGHT + ROW_GAP;
+    let count = completion.choices.len();
+    let visible_rows = count.min(VISIBLE_ROWS);
+    let panel_height = stride * visible_rows as f32 - if count == 0 { 0.0 } else { ROW_GAP };
+    let total_height = stride * count as f32 - if count == 0 { 0.0 } else { ROW_GAP };
+    if changed || popup.selected != completion.selected {
+        let top = stride * completion.selected as f32;
+        let offset = position
+            .y
+            .clamp(top + ROW_HEIGHT - panel_height.max(ROW_HEIGHT), top);
+        position.y = offset.clamp(0.0, total_height - panel_height);
+        popup.selected = completion.selected;
+    }
+    let first = (position.y / stride).floor() as usize;
+    let visible = first.min(count)..(first + VISIBLE_ROWS + 1).min(count);
+    if !changed && visible == popup.visible {
         return;
     }
+    popup.visible = visible.clone();
     popup.choices.clone_from(&completion.choices);
+    rows_node.height = px(total_height);
     node.display = if popup.choices.is_empty() {
         Display::None
     } else {
@@ -325,11 +479,7 @@ fn sync_popup(
     {
         use agentelier_ui_runtime::brp::BrpEntity;
         if let Some(choice) = popup.choices.first() {
-            let key = if choice.server_id.is_some() {
-                "mcp_completion"
-            } else {
-                "skill_completion"
-            };
+            let key = choice.target.key();
             commands
                 .entity(popup_entity)
                 .insert(BrpEntity::new("chat", key));
@@ -339,25 +489,23 @@ fn sync_popup(
     }
     #[cfg(not(feature = "brp"))]
     let _ = popup_entity;
-    let visible_rows = popup.choices.len().min(VISIBLE_ROWS);
-    node.height = Val::Px(
-        ROW_HEIGHT * visible_rows as f32
-            + ROW_GAP * visible_rows.saturating_sub(1) as f32
-            + 2.0 * (POPUP_PADDING + POPUP_BORDER),
-    );
+    node.height = px(panel_height + 2.0 * (POPUP_PADDING + POPUP_BORDER));
     commands.entity(rows).despawn_children();
-    for (index, choice) in popup.choices.iter().cloned().enumerate() {
+    for index in visible {
+        let choice = popup.choices[index].clone();
+        let top = stride * index as f32;
         let name = choice.name.clone();
         let candidate = Candidate { index, choice };
         #[cfg(feature = "brp")]
-        let address = match candidate.choice.server_id {
-            Some(id) => format!("mcp_completion/{id}"),
-            None => format!("skill_completion/{}", candidate.choice.name),
+        let address = match candidate.choice.target {
+            ChoiceTarget::Mcp(id) => format!("mcp_completion/{id}"),
+            target => format!("{}/{}", target.key(), candidate.choice.name),
         };
         let row = bsn! {
             Text({name.clone()}) WidgetryText
             template(move |_| Ok(candidate.clone()))
             Node {
+                position_type: PositionType::Absolute, top: px(top),
                 width: percent(100), height: px(ROW_HEIGHT), flex_shrink: 0.0,
                 padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center,
                 border_radius: BorderRadius::all(px(4)),
@@ -378,18 +526,12 @@ fn sync_popup(
 
 fn highlight(
     completion: Res<ReferenceCompletion>,
-    mut rows: Query<(Entity, &Candidate, &mut BackgroundColor)>,
-    mut commands: Commands,
+    mut rows: Query<(&Candidate, &mut BackgroundColor)>,
 ) {
-    for (entity, candidate, mut color) in &mut rows {
+    for (candidate, mut color) in &mut rows {
         let selected = candidate.index == completion.selected;
         let background = if selected { HIGHLIGHT } else { WORKSPACE };
-        if color.0 != background {
-            color.0 = background;
-            if selected {
-                commands.trigger(WidgetryScrollIntoView { entity });
-            }
-        }
+        color.set_if_neq(BackgroundColor(background));
     }
 }
 
@@ -410,7 +552,7 @@ fn confirm(world: &mut World, choice: &Choice) {
     };
     let editor = WidgetryTextFieldHeadless::editor(world, field)
         .unwrap_or_else(|error| panic!("Missing composer editor: {error}"));
-    let Some(query) = editor_query(editor) else {
+    let Some(query) = editor_query(editor, world.resource::<Chat>().file_scope().is_some()) else {
         return;
     };
     let completion = world.resource::<ReferenceCompletion>();
@@ -418,7 +560,10 @@ fn confirm(world: &mut World, choice: &Choice) {
         return;
     }
     let mut text = editor.value().to_string();
-    if let Some(id) = choice.server_id
+    if matches!(choice.target, ChoiceTarget::File(_)) {
+        return;
+    }
+    if let ChoiceTarget::Mcp(id) = choice.target
         && !world
             .resource::<AgentHost>()
             .mcp_catalog()
@@ -458,5 +603,5 @@ fn confirm(world: &mut World, choice: &Choice) {
         .unwrap_or_else(|error| panic!("Cannot focus composer: {error}"));
     let mut completion = world.resource_mut::<ReferenceCompletion>();
     completion.query = None;
-    completion.choices.clear();
+    completion.choices = Arc::default();
 }

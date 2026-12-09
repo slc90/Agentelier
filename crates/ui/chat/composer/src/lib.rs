@@ -30,6 +30,9 @@ impl Plugin for ComposerPlugin {
                     .unwrap_or_else(|error| panic!("Cannot read chat draft: {error}"))
             },
             restore: |world, field, draft| {
+                world
+                    .resource_mut::<completion::ReferenceCompletion>()
+                    .reset();
                 WidgetryTextFieldHeadless::set_text_in_world(world, field, draft)
                     .unwrap_or_else(|error| panic!("Cannot restore chat draft: {error}"));
             },

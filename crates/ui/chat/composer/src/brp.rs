@@ -100,6 +100,7 @@ struct View {
     caret_byte: Option<usize>,
     skill_completion: Option<CompletionView>,
     mcp_completion: Option<CompletionView>,
+    file_completion: Option<CompletionView>,
     feedback: String,
 }
 
@@ -168,10 +169,11 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
                     },
                 )
             });
-    let (skill_completion, mcp_completion) = match completion {
-        Some((ReferenceKind::Skill, view)) => (Some(view), None),
-        Some((ReferenceKind::Mcp, view)) => (None, Some(view)),
-        None => (None, None),
+    let (skill_completion, mcp_completion, file_completion) = match completion {
+        Some((ReferenceKind::Skill, view)) => (Some(view), None, None),
+        Some((ReferenceKind::Mcp, view)) => (None, Some(view), None),
+        Some((ReferenceKind::File, view)) => (None, None, Some(view)),
+        None => (None, None, None),
     };
     let chat = world.resource::<Chat>();
     let session = chat.session();
@@ -241,6 +243,7 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         caret_byte,
         skill_completion,
         mcp_completion,
+        file_completion,
         feedback: chat.feedback().to_owned(),
     })
 }
