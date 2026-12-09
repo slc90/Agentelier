@@ -1,5 +1,5 @@
 use crate::{
-    artifact_audio::{AudioCard, PLAY, STATUS, TIME, UNPLAYED, WAVEFORM, Waveform, time_label},
+    artifact_audio::{AudioCard, PLAY, STATUS, TIME, TIMELINE, WAVEFORM, Waveform, time_label},
     artifacts::MediaBlock,
 };
 use agentelier_bridge_connection::{Artifact, SessionId, SessionStore};
@@ -15,10 +15,6 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-
-pub(super) const PLAY_ICON: &str = "►";
-const PAUSE_ICON: &str = "Ⅱ";
-const PLAYED: Color = Color::srgb_u8(0x24, 0x57, 0x44);
 
 #[derive(PartialEq, Eq)]
 pub(super) enum Playback {
@@ -43,8 +39,11 @@ impl Playback {
 #[derive(Resource, Default)]
 pub(super) struct ActiveAudio(Option<Active>);
 
-#[derive(Component)]
-pub(super) struct PlayIcon;
+#[derive(Clone, Copy, Component, PartialEq, Eq)]
+pub(super) enum PlaybackIcon {
+    Play,
+    Pause,
+}
 
 struct Active {
     card: Entity,
@@ -79,7 +78,7 @@ pub(super) fn toggle(
     let (mut card, root) = cards
         .get_mut(entity)
         .unwrap_or_else(|error| panic!("Missing audio card: {error}"));
-    if !matches!(card.waveform, Waveform::Ready) {
+    if !matches!(card.waveform, Waveform::Ready(_)) {
         return;
     }
     redraw.write(RequestRedraw);
@@ -220,32 +219,34 @@ pub(super) fn update(
 pub(super) fn render(
     cards: Query<(&AudioCard, &Children), Changed<AudioCard>>,
     children: Query<&Children>,
-    icons: Query<(), With<PlayIcon>>,
+    mut icons: Query<(&PlaybackIcon, &mut Visibility)>,
     mut nodes: Query<&mut Node>,
     mut texts: Query<&mut Text>,
-    mut colors: Query<&mut BackgroundColor>,
 ) {
     for (card, parts) in &cards {
-        if !matches!(card.waveform, Waveform::Ready) {
+        if !matches!(card.waveform, Waveform::Ready(_)) {
             continue;
         }
+        let timeline = children
+            .get(parts[TIMELINE])
+            .unwrap_or_else(|error| panic!("Missing audio timeline: {error}"));
         let position = card.playback.position(card.duration);
-        let icon = if matches!(card.playback, Playback::Playing(_)) {
-            PAUSE_ICON
+        let visible_icon = if matches!(card.playback, Playback::Playing(_)) {
+            PlaybackIcon::Pause
         } else {
-            PLAY_ICON
+            PlaybackIcon::Play
         };
-        let button_label = children
-            .iter_descendants(parts[PLAY])
-            .find(|&child| icons.contains(child))
-            .unwrap_or_else(|| panic!("Missing play button icon"));
+        for entity in children.iter_descendants(parts[PLAY]) {
+            if let Ok((&icon, mut visibility)) = icons.get_mut(entity) {
+                visibility.set_if_neq(if icon == visible_icon {
+                    Visibility::Inherited
+                } else {
+                    Visibility::Hidden
+                });
+            }
+        }
         texts
-            .get_mut(button_label)
-            .unwrap_or_else(|error| panic!("Missing play icon: {error}"))
-            .map_unchanged(|text| &mut text.0)
-            .set_if_neq(icon.to_owned());
-        texts
-            .get_mut(parts[TIME])
+            .get_mut(timeline[TIME])
             .unwrap_or_else(|error| panic!("Missing playback time label: {error}"))
             .map_unchanged(|text| &mut text.0)
             .set_if_neq(time_label(position, card.duration));
@@ -258,31 +259,19 @@ pub(super) fn render(
             _ => (String::new(), Display::None, Display::Flex),
         };
         texts
-            .get_mut(parts[STATUS])
+            .get_mut(timeline[STATUS])
             .unwrap_or_else(|error| panic!("Missing playback status label: {error}"))
             .map_unchanged(|text| &mut text.0)
             .set_if_neq(status);
         for (entity, display) in [
-            (parts[STATUS], status_display),
-            (parts[WAVEFORM], wave_display),
+            (timeline[STATUS], status_display),
+            (timeline[WAVEFORM], wave_display),
         ] {
             nodes
                 .get_mut(entity)
                 .unwrap_or_else(|error| panic!("Missing audio card layout: {error}"))
                 .map_unchanged(|node| &mut node.display)
                 .set_if_neq(display);
-        }
-        let bars = children
-            .get(parts[WAVEFORM])
-            .unwrap_or_else(|error| panic!("Missing playback waveform: {error}"));
-        let played = (position.as_secs_f64() / card.duration.as_secs_f64() * bars.len() as f64)
-            .floor() as usize;
-        for (index, bar) in bars.iter().enumerate() {
-            let color = if index < played { PLAYED } else { UNPLAYED };
-            colors
-                .get_mut(bar)
-                .unwrap_or_else(|error| panic!("Missing waveform bar color: {error}"))
-                .set_if_neq(BackgroundColor(color));
         }
     }
 }

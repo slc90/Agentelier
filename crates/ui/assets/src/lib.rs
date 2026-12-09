@@ -30,6 +30,8 @@ pub fn install(app: &mut App) {
     embedded_asset!(app, "assets/backgrounds/window-background.wesl");
     embedded_asset!(app, "assets/avatars/user.svg");
     embedded_asset!(app, "assets/chat/copy.svg");
+    embedded_asset!(app, "assets/chat/audio-play.svg");
+    embedded_asset!(app, "assets/chat/audio-pause.svg");
     embedded_asset!(app, "assets/navigation/add.svg");
     embedded_asset!(app, "assets/navigation/folder-open.svg");
     embedded_asset!(app, "assets/navigation/settings.svg");
@@ -58,6 +60,14 @@ pub fn user_avatar() -> AssetPath<'static> {
 
 pub fn copy_reply_icon() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/chat/copy.svg")).with_source("embedded")
+}
+
+pub fn audio_play_icon() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/chat/audio-play.svg")).with_source("embedded")
+}
+
+pub fn audio_pause_icon() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/chat/audio-pause.svg")).with_source("embedded")
 }
 
 pub fn add_icon() -> AssetPath<'static> {

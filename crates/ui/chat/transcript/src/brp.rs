@@ -1,6 +1,6 @@
 use crate::{
     artifact_animation::Animation,
-    artifact_audio::{AudioCard, PLAY, WAVEFORM, Waveform},
+    artifact_audio::{AudioCard, PLAY, TIMELINE, WAVEFORM, Waveform},
     artifact_export::{DIALOG_NAME, open_dialog},
     artifact_image::ImageLoad,
     artifact_playback::Playback,
@@ -84,10 +84,11 @@ fn save_artifact(
 struct ArtifactAudio {
     entity: u64,
     play_button: u64,
+    waveform: u64,
     artifact: String,
     duration_seconds: f64,
     state: &'static str,
-    bar_percentages: Vec<f32>,
+    peak_count: usize,
     playback: &'static str,
     position_seconds: f64,
 }
@@ -97,7 +98,6 @@ fn artifact_audio(
     cards: Query<(Entity, &ChildOf, &Children, &AudioCard)>,
     media: Query<&MediaBlock>,
     children: Query<&Children>,
-    nodes: Query<&Node>,
 ) -> Result<Vec<ArtifactAudio>, BrpError> {
     params?;
     Ok(cards
@@ -111,33 +111,23 @@ fn artifact_audio(
             let ArtifactMedia::Audio { duration, .. } = artifact.media else {
                 panic!("Audio card belongs to an image")
             };
-            let bars = children
-                .get(parts[WAVEFORM])
-                .unwrap_or_else(|error| panic!("Missing waveform: {error}"));
-            let bar_percentages = bars
-                .iter()
-                .map(|bar| {
-                    let Val::Percent(height) = nodes
-                        .get(bar)
-                        .unwrap_or_else(|error| panic!("Missing waveform bar: {error}"))
-                        .height
-                    else {
-                        panic!("Invalid waveform height")
-                    };
-                    height
-                })
-                .collect();
+            let timeline = children
+                .get(parts[TIMELINE])
+                .unwrap_or_else(|error| panic!("Missing audio timeline: {error}"));
+            let waveform = timeline[WAVEFORM];
+            let (state, peak_count) = match &card.waveform {
+                Waveform::Pending | Waveform::Loading(_) => ("loading", 0),
+                Waveform::Ready(peaks) => ("ready", peaks.len()),
+                Waveform::Failed => ("failed", 0),
+            };
             ArtifactAudio {
                 entity: entity.to_bits(),
                 play_button: parts[PLAY].to_bits(),
+                waveform: waveform.to_bits(),
                 artifact: artifact.id.to_string(),
                 duration_seconds: duration.as_secs_f64(),
-                bar_percentages,
-                state: match card.waveform {
-                    Waveform::Pending | Waveform::Loading(_) => "loading",
-                    Waveform::Ready => "ready",
-                    Waveform::Failed => "failed",
-                },
+                peak_count,
+                state,
                 playback: match card.playback {
                     Playback::Idle => "idle",
                     Playback::Opening => "opening",
