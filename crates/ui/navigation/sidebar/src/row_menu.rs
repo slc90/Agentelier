@@ -1,6 +1,6 @@
 use crate::groups::ACTION_HOVER;
 use agentelier_bridge_connection::{ProjectId, SessionId};
-use agentelier_ui_shell::flat_button::label;
+use agentelier_ui_shell::{flat_button::label, menu};
 use agentelier_ui_theme::danger_text_colors;
 use bevy::{
     input_focus::{
@@ -115,11 +115,7 @@ fn popup_menu(target: Target, nav: NavAction) -> impl Scene {
             PopoverPlacement { side: PopoverSide::Bottom, align: PopoverAlign::End, gap: 2.0 },
             PopoverPlacement { side: PopoverSide::Top, align: PopoverAlign::End, gap: 2.0 },
         ] }
-        Node { position_type: PositionType::Absolute, width: px(144), flex_direction: FlexDirection::Column,
-            padding: UiRect::all(px(4)), border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(5)) }
-        BackgroundColor(Color::srgb_u8(37, 37, 37))
-        template(|_| Ok(BorderColor::all(Color::srgb_u8(65, 65, 65))))
-        Children [ {items} ]
+        @menu::panel(items)
     }
 }
 
@@ -132,7 +128,7 @@ fn item(control: Control, title: &'static str) -> impl Scene {
     bsn! {
         MenuItem TabIndex(0) Hovered BackgroundColor
         template(move |_| Ok(control)) template(move |_| Ok(AccessibleLabel::new(title)))
-        Node { min_height: px(32), align_items: AlignItems::Center, padding: UiRect::horizontal(px(8)) }
+        Node { min_height: px(menu::ITEM_HEIGHT), align_items: AlignItems::Center, padding: UiRect::horizontal(px(menu::ITEM_INSET)) }
         Children [
             Text(title) @WidgetryText { @colors: text_colors }
             TextLayout { linebreak: bevy::text::LineBreak::NoWrap } Pickable::IGNORE

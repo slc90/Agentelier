@@ -468,6 +468,7 @@ dependencies = [
  "agentelier_ui_chat_activity",
  "agentelier_ui_chat_session",
  "agentelier_ui_runtime",
+ "agentelier_ui_shell",
  "agentelier_ui_sprite_animation",
  "bevy",
  "bevy_widgetry",

@@ -4,6 +4,10 @@ use agentelier_bridge_connection::{
 };
 use agentelier_ui_chat_session::{Chat, Records};
 use agentelier_ui_runtime::window::fixed_window;
+use agentelier_ui_shell::{
+    flat_button::{flat_button_colors, flat_button_scene, label},
+    menu,
+};
 use bevy::{
     picking::{
         events::{PointerClick, PointerPress},
@@ -16,20 +20,17 @@ use bevy::{
     window::{MonitorSelection, PrimaryWindow, RequestRedraw, WindowPosition},
 };
 use bevy_widgetry::{
-    button::WidgetryButton,
     file_dialog::{
         WidgetryFileDialog, WidgetryFileDialogFilter, WidgetryFileDialogFilterId,
         WidgetryFileDialogModality, WidgetryFileDialogMode, WidgetryFileDialogPlugin,
         WidgetryFileDialogResult, WidgetryFileDialogResultEvent, WidgetryFileDialogWindow,
     },
     scene::WidgetrySceneCommandsExt,
-    text::WidgetryText,
 };
 use std::sync::Arc;
 
-const MENU_WIDTH: f32 = 128.0;
-const MENU_HEIGHT: f32 = 42.0;
 const MENU_LAYER: i32 = 20;
+const SAVE_MENU_HOVER: Color = Color::srgb_u8(0x56, 0x6A, 0x58);
 pub(super) const DIALOG_NAME: &str = "ChatArtifactSaveDialog";
 
 #[derive(Clone, Copy, Component)]
@@ -110,12 +111,18 @@ fn context_menu(
     }
     let origin = event.pointer.position.clamp(
         Vec2::ZERO,
-        Vec2::new(window.width() - MENU_WIDTH, window.height() - MENU_HEIGHT).max(Vec2::ZERO),
+        Vec2::new(
+            window.width() - menu::WIDTH,
+            window.height() - menu::SINGLE_ITEM_HEIGHT,
+        )
+        .max(Vec2::ZERO),
     );
     commands.spawn_scene_with_error_handler(menu(entity, camera, origin));
 }
 
 fn menu(source: Entity, camera: Entity, origin: Vec2) -> impl Scene {
+    let mut colors = flat_button_colors();
+    colors.hovered.background = Some(SAVE_MENU_HOVER);
     bsn! {
         Name("ChatArtifactSaveMenuLayer") GlobalZIndex(MENU_LAYER)
         template(move |_| Ok(SaveMenu(source)))
@@ -125,15 +132,14 @@ fn menu(source: Entity, camera: Entity, origin: Vec2) -> impl Scene {
             Node { position_type: PositionType::Absolute, left: px(0), top: px(0), width: percent(100), height: percent(100) }
             on(dismiss)--
             Name("ChatArtifactSaveMenu")
-            Node { position_type: PositionType::Absolute, left: px(origin.x), top: px(origin.y),
-                width: px(MENU_WIDTH), height: px(MENU_HEIGHT), padding: UiRect::all(px(4)), border_radius: BorderRadius::all(px(5)) }
-            BackgroundColor(Color::srgb_u8(37, 37, 37))
-            Children [
+            @menu::panel(bsn_list! {
                 Name("ChatSaveArtifact")
-                @WidgetryButton { @children: bsn_list! { Text("另存为") Pickable::IGNORE WidgetryText } }
-                Node { width: percent(100), height: percent(100), padding: UiRect::ZERO }
+                @flat_button_scene(JustifyContent::Start, bsn_list! { @label("另存为") }, colors)
+                Node { height: px(menu::ITEM_HEIGHT), min_height: px(menu::ITEM_HEIGHT),
+                    padding: UiRect::horizontal(px(menu::ITEM_INSET)), border: UiRect::ZERO }
                 on(activate)
-            ]
+            })
+            Node { left: px(origin.x), top: px(origin.y) }
         ]
     }
 }

@@ -25,6 +25,7 @@ agentelier_bridge_connection = { path = "../../../bridge/connection" }
 agentelier_ui_chat_activity = { path = "../activity" }
 agentelier_ui_chat_session = { path = "../session" }
 agentelier_ui_runtime = { path = "../../runtime" }
+agentelier_ui_shell = { path = "../../shell" }
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = [
   "button",

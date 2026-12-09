@@ -4,6 +4,7 @@ compile_error!("This application supports Windows x64 only");
 mod background;
 pub mod flat_button;
 mod main_window;
+pub mod menu;
 mod workspace;
 
 use background::WindowBackground;
