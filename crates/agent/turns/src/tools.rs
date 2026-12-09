@@ -102,7 +102,9 @@ impl TurnDestination {
             self.snapshot().id,
             "Artifact task belongs to another conversation"
         );
-        self.store.submit_artifact(origin, name, bytes)
+        let artifact = self.store.submit_artifact(origin, name, bytes)?;
+        self.commit(|_, session| session.record_artifact(artifact.clone()));
+        Ok(artifact)
     }
 
     pub fn report_background_stop_failure(&self, reason: String) {

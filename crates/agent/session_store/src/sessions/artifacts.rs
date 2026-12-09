@@ -1,12 +1,14 @@
-use super::{SessionId, SessionStore, TaskOrigin, attachments::ATTACHMENTS};
+use super::{Session, SessionId, SessionStore, TaskOrigin, attachments::ATTACHMENTS};
 use agentelier_agent_records::{read_record, temporary_record, temporary_write};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     fmt,
     fs::{self, File},
     io::{self, Cursor, Write},
     path::PathBuf,
     str::FromStr,
+    sync::Arc,
     time::Duration,
 };
 use symphonia::core::{
@@ -85,6 +87,20 @@ impl Artifact {
     }
 }
 
+impl Session {
+    pub fn artifact(&self, id: ArtifactId) -> Option<&Artifact> {
+        self.artifacts.get(&id)
+    }
+
+    pub fn record_artifact(&mut self, artifact: Artifact) {
+        assert_eq!(
+            self.id, artifact.origin.session,
+            "Artifact belongs to another session"
+        );
+        Arc::make_mut(&mut self.artifacts).insert(artifact.id, artifact);
+    }
+}
+
 impl SessionStore {
     pub fn submit_artifact(
         &self,
@@ -131,6 +147,30 @@ impl SessionStore {
         self.read_artifact(session, id)?
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "会话产物不存在。"))?;
         File::open(artifact_directory(self, session).join(format!("{id}.original")))
+    }
+
+    pub(super) fn artifacts(
+        &self,
+        session: SessionId,
+    ) -> io::Result<HashMap<ArtifactId, Artifact>> {
+        let entries = match fs::read_dir(artifact_directory(self, session)) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(HashMap::new()),
+            result => result?,
+        };
+        let mut artifacts = HashMap::new();
+        for entry in entries {
+            let entry = entry?;
+            if let Some(id) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.strip_suffix(".json"))
+                .and_then(|id| id.parse().ok())
+                && let Some(artifact) = self.read_artifact(session, id)?
+            {
+                artifacts.insert(id, artifact);
+            }
+        }
+        Ok(artifacts)
     }
 
     fn read_artifact(&self, session: SessionId, id: ArtifactId) -> io::Result<Option<Artifact>> {

@@ -1,3 +1,5 @@
+use crate::artifacts::{self, Part};
+use agentelier_bridge_connection::Session;
 use bevy::prelude::*;
 use bevy_widgetry::scene::WidgetrySceneCommandsExt;
 
@@ -8,6 +10,8 @@ pub(super) const HORIZONTAL_PADDING: f32 = 12.0;
 pub(super) struct ReplyBody {
     pub raw: String,
     pub formatted: bool,
+    pub parts: Vec<Part>,
+    address: String,
 }
 
 impl ReplyBody {
@@ -16,13 +20,21 @@ impl ReplyBody {
         formatted: bool,
         font: &Handle<Font>,
         address: String,
+        session: &Session,
     ) -> impl Scene + use<> {
-        let content = content(raw, formatted, font);
-        let copy = crate::copy::scene(address);
+        let parts = artifacts::parts(raw, formatted, session);
+        let children = parts
+            .iter()
+            .enumerate()
+            .map(|(index, part)| content(part, raw, formatted, font, &address, index))
+            .collect::<Vec<_>>();
+        let copy = crate::copy::scene(address.clone());
         let display = display(raw);
         let body = Self {
             raw: raw.to_owned(),
             formatted,
+            parts,
+            address,
         };
         bsn! {
             Name("ChatReplyBody")
@@ -31,7 +43,11 @@ impl ReplyBody {
                 flex_direction: FlexDirection::Column, padding: UiRect::axes(px(HORIZONTAL_PADDING), px(8)),
                 border_radius: BorderRadius::all(px(8)) }
             BackgroundColor(BACKGROUND)
-            Children [@{content}-- @copy]
+            Children [
+                Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column, row_gap: px(6) }
+                Children [{children}]--
+                @copy
+            ]
         }
     }
 
@@ -39,43 +55,85 @@ impl ReplyBody {
         &mut self,
         raw: &str,
         formatted: bool,
+        session: &Session,
         font: &Handle<Font>,
-        entity: Entity,
+        content_root: Entity,
         children: &Children,
         node: &mut Node,
         texts: &mut Query<&mut Text>,
         commands: &mut Commands,
     ) {
-        if self.formatted == formatted && self.raw == raw {
+        let parts = artifacts::parts(raw, formatted, session);
+        if self.formatted == formatted && self.raw == raw && self.parts == parts {
             return;
         }
-        if self.formatted || formatted {
-            let replacement = content(raw, formatted, font);
-            commands.entity(children[0]).despawn();
-            let content = commands
-                .spawn_scene_with_error_handler(bsn! { @{replacement} })
-                .id();
-            commands.entity(entity).insert_children(0, &[content]);
-            self.raw = raw.to_owned();
-        } else {
-            self.update_raw(raw, children, texts);
+        let mut ordered = Vec::with_capacity(parts.len());
+        for (index, part) in parts.iter().enumerate() {
+            if let Some(previous) = self.parts.get(index) {
+                let entity = children[index];
+                match (previous, part) {
+                    (Part::Markdown(old), Part::Markdown(new)) if self.formatted == formatted => {
+                        if self.raw[old.clone()] == raw[new.clone()] {
+                            ordered.push(entity);
+                            continue;
+                        }
+                        if !formatted {
+                            texts
+                                .get_mut(entity)
+                                .unwrap_or_else(|error| {
+                                    panic!("Missing streaming reply text: {error}")
+                                })
+                                .0 = raw[new.clone()].to_owned();
+                            ordered.push(entity);
+                            continue;
+                        }
+                    }
+                    (Part::Media { .. }, Part::Media { .. }) if previous == part => {
+                        ordered.push(entity);
+                        continue;
+                    }
+                    _ => {}
+                }
+                commands.entity(entity).despawn();
+            }
+            let replacement = content(part, raw, formatted, font, &self.address, index);
+            ordered.push(
+                commands
+                    .spawn_scene_with_error_handler(bsn! { @{replacement} })
+                    .id(),
+            );
         }
+        for entity in children.iter().skip(parts.len()) {
+            commands.entity(entity).despawn();
+        }
+        if !children.iter().eq(ordered.iter().copied()) {
+            commands.entity(content_root).replace_children(&ordered);
+        }
+        self.parts = parts;
+        self.raw = raw.to_owned();
         self.formatted = formatted;
         node.display = display(raw);
     }
-
-    pub fn update_raw(&mut self, raw: &str, children: &Children, texts: &mut Query<&mut Text>) {
-        if self.raw != raw {
-            self.raw = raw.to_owned();
-            let mut text = texts
-                .get_mut(children[0])
-                .unwrap_or_else(|reason| panic!("Missing streaming reply text: {reason}"));
-            text.0.clone_from(&self.raw);
-        }
-    }
 }
 
-fn content(raw: &str, formatted: bool, font: &Handle<Font>) -> Box<dyn Scene> {
+fn content(
+    part: &Part,
+    raw: &str,
+    formatted: bool,
+    font: &Handle<Font>,
+    address: &str,
+    index: usize,
+) -> Box<dyn Scene> {
+    let range = match part {
+        Part::Markdown(range) => range,
+        Part::Media { artifact, .. } => {
+            return Box::new(artifacts::scene(
+                artifact.clone(),
+                format!("{address}/artifact/{index}"),
+            ));
+        }
+    };
+    let raw = &raw[range.clone()];
     if formatted {
         Box::new(agentelier_markdown::scene(raw, font))
     } else {

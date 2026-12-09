@@ -126,6 +126,7 @@ impl Session {
             send_restriction: None,
             tool_tasks: Arc::default(),
             tool_outputs: Arc::default(),
+            artifacts: Arc::default(),
             delegations: Arc::default(),
             inbox: Arc::default(),
         }

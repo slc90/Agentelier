@@ -56,13 +56,21 @@ const COMPACTION_MOTION: usize = 1;
 
 pub(super) fn show_progress(
     requests: Res<ChatActivity>,
+    chat: Res<Chat>,
+    asset_server: Res<AssetServer>,
     replies: Query<(&LiveReply, &ReplyLine, &Children)>,
-    mut bodies: Query<(&mut ReplyBody, &Children)>,
+    mut bodies: Query<(&mut ReplyBody, &Children, &mut Node)>,
+    content_children: Query<&Children>,
     mut texts: Query<&mut Text>,
+    mut commands: Commands,
 ) {
     if !requests.is_changed() {
         return;
     }
+    let Some(session) = chat.session() else {
+        return;
+    };
+    let font = asset_server.load(bevy_widgetry_asset::BuiltinFont::Default.path());
     for (live, line, children) in &replies {
         if let Some(messages) =
             requests.progress_messages(live.target.session, live.target.response)
@@ -77,10 +85,24 @@ pub(super) fn show_progress(
                     value.push_str(&message.text);
                 }
             }
-            let (mut body, children) = bodies
+            let (mut body, children, mut node) = bodies
                 .get_mut(children[MESSAGE_BODY])
                 .unwrap_or_else(|reason| panic!("Missing streaming reply text: {reason}"));
-            body.update_raw(&value, children, &mut texts);
+            let root = children[0];
+            let parts = content_children
+                .get(root)
+                .unwrap_or_else(|reason| panic!("Missing reply content: {reason}"));
+            body.update(
+                &value,
+                false,
+                session,
+                &font,
+                root,
+                parts,
+                &mut node,
+                &mut texts,
+                &mut commands,
+            );
         }
     }
 }
@@ -108,7 +130,8 @@ pub(super) fn render(
     requests: Res<ChatActivity>,
     mut roots: Query<(Entity, &mut Transcript, Option<&Children>)>,
     mut rows: Query<(&EntryKey, Option<&Children>, &mut Node), Without<ReplyBody>>,
-    mut bodies: Query<(Entity, &mut ReplyBody, &Children, &mut Node)>,
+    mut bodies: Query<(&mut ReplyBody, &Children, &mut Node)>,
+    content_children: Query<&Children>,
     mut texts: Query<&mut Text>,
     mut motions: Query<&mut ReplyMotion>,
     assets: Res<AssistantAssets>,
@@ -160,21 +183,27 @@ pub(super) fn render(
                     let children = children.unwrap_or_else(|| panic!("Transcript row has no body"));
                     let body_entity = children[entry.key.body_index()];
                     if matches!(entry.key, EntryKey::Assistant(..)) {
-                        let (entity, mut body, children, mut node) = bodies
+                        let (mut body, children, mut node) = bodies
                             .get_mut(body_entity)
                             .unwrap_or_else(|reason| panic!("Missing reply body: {reason}"));
-                        if body.raw != entry.text || body.formatted != formatted {
-                            body.update(
-                                &entry.text,
-                                formatted,
-                                &font,
-                                entity,
-                                children,
-                                &mut node,
-                                &mut texts,
-                                &mut commands,
-                            );
-                        }
+                        let session = chat
+                            .session()
+                            .unwrap_or_else(|| panic!("Reply row has no active session"));
+                        let root = children[0];
+                        let parts = content_children
+                            .get(root)
+                            .unwrap_or_else(|reason| panic!("Missing reply content: {reason}"));
+                        body.update(
+                            &entry.text,
+                            formatted,
+                            session,
+                            &font,
+                            root,
+                            parts,
+                            &mut node,
+                            &mut texts,
+                            &mut commands,
+                        );
                     } else {
                         let mut text = texts
                             .get_mut(body_entity)
@@ -210,7 +239,15 @@ pub(super) fn render(
                         ) => {
                             let address = assistant_address(session, source);
                             commands.spawn_scene_with_error_handler(reply_bubble(
-                                ReplyBody::scene(&entry.text, formatted, &font, address.clone()),
+                                ReplyBody::scene(
+                                    &entry.text,
+                                    formatted,
+                                    &font,
+                                    address.clone(),
+                                    chat.session().unwrap_or_else(|| {
+                                        panic!("Reply row has no active session")
+                                    }),
+                                ),
                                 stage,
                                 target,
                                 assets.avatar(),

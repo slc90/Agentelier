@@ -1,4 +1,5 @@
-use crate::{attachments::AttachmentLoad, body::ReplyBody};
+use crate::{artifacts::Part, attachments::AttachmentLoad, body::ReplyBody};
+use agentelier_bridge_connection::ArtifactMedia;
 use agentelier_markdown::ImageReference;
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method, track_named_entities};
 use bevy::prelude::*;
@@ -70,6 +71,14 @@ struct TranscriptRow {
     sources: Vec<SourceView>,
     text: String,
     formatted: bool,
+    parts: Vec<ReplyPart>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ReplyPart {
+    kind: &'static str,
+    text: String,
+    artifact: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -124,6 +133,26 @@ fn transcript(
                     .collect(),
                 text: raw.clone(),
                 formatted: body.is_some_and(|body| body.formatted),
+                parts: body
+                    .into_iter()
+                    .flat_map(|body| &body.parts)
+                    .map(|part| match part {
+                        Part::Markdown(range) => ReplyPart {
+                            kind: "markdown",
+                            text: raw[range.clone()].to_owned(),
+                            artifact: None,
+                        },
+                        Part::Media { range, artifact } => ReplyPart {
+                            kind: match artifact.as_ref().map(|artifact| artifact.media) {
+                                Some(ArtifactMedia::Image { .. }) => "image",
+                                Some(ArtifactMedia::Audio { .. }) => "audio",
+                                None => "unavailable",
+                            },
+                            text: raw[range.clone()].to_owned(),
+                            artifact: artifact.as_ref().map(|artifact| artifact.id.to_string()),
+                        },
+                    })
+                    .collect(),
             }
         })
         .collect())

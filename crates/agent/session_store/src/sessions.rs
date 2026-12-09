@@ -6,7 +6,7 @@ use agentelier_agent_records::{now, read_record, temporary_record};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::{
-    collections::{HashSet, hash_map::Entry as HashEntry},
+    collections::{HashMap, HashSet, hash_map::Entry as HashEntry},
     fs, io,
     os::windows::fs::OpenOptionsExt,
     path::PathBuf,
@@ -67,6 +67,8 @@ pub struct Session {
     #[serde(skip)]
     tool_outputs: Arc<Vec<ToolOutput>>,
     #[serde(skip)]
+    artifacts: Arc<HashMap<ArtifactId, Artifact>>,
+    #[serde(skip)]
     delegations: Arc<Vec<DelegatedTask>>,
     #[serde(skip)]
     inbox: Arc<Vec<collaboration::InboxEntry>>,
@@ -108,6 +110,7 @@ impl Session {
             send_restriction: None,
             tool_tasks: Arc::default(),
             tool_outputs: Arc::default(),
+            artifacts: Arc::default(),
             delegations: Arc::default(),
             inbox: Arc::default(),
         })
@@ -453,6 +456,7 @@ impl SessionStore {
         removal::recover(self, id)?;
         let mut session = self.read_base(id)?;
         self.replay_log(&mut session)?;
+        session.artifacts = Arc::new(self.artifacts(id)?);
         session.send_restriction = self.read_send_restriction(id)?;
         Ok(session)
     }

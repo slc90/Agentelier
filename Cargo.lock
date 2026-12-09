@@ -472,6 +472,7 @@ dependencies = [
  "bevy_widgetry",
  "bevy_widgetry_asset",
  "image",
+ "pulldown-cmark",
  "reqwest",
  "schemars",
  "serde",

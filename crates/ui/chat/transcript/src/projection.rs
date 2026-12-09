@@ -246,6 +246,7 @@ fn push_response(
                 });
             }
             line.sources.push(source);
+            line.terminal = terminal;
             entry.text.to_mut().push_str(&message.text);
             continue;
         }
