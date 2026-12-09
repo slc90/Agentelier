@@ -1,4 +1,5 @@
 use crate::{
+    artifact_animation::Animation,
     artifact_image::ImageLoad,
     artifacts::{MediaBlock, Part},
     attachments::AttachmentLoad,
@@ -45,16 +46,26 @@ struct ArtifactImage {
     entity: u64,
     artifact: String,
     state: &'static str,
+    animation: Option<ArtifactAnimation>,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ArtifactAnimation {
+    frame: usize,
+    finished: bool,
+    delays_seconds: Vec<f64>,
+    plays: Option<u32>,
 }
 
 fn artifact_images(
     In(params): Request,
-    images: Query<(Entity, &MediaBlock, &ImageLoad)>,
+    images: Query<(Entity, &MediaBlock, &ImageLoad, &Children)>,
+    animations: Query<&Animation>,
 ) -> Result<Vec<ArtifactImage>, BrpError> {
     params?;
     Ok(images
         .iter()
-        .map(|(entity, block, state)| ArtifactImage {
+        .map(|(entity, block, state, children)| ArtifactImage {
             entity: entity.to_bits(),
             artifact: block
                 .0
@@ -67,6 +78,18 @@ fn artifact_images(
                 ImageLoad::Ready => "ready",
                 ImageLoad::Failed => "failed",
             },
+            animation: children
+                .iter()
+                .find_map(|child| animations.get(child).ok())
+                .map(|animation| {
+                    let (delays_seconds, plays) = animation.timing();
+                    ArtifactAnimation {
+                        frame: animation.frame,
+                        finished: animation.finished,
+                        delays_seconds,
+                        plays,
+                    }
+                }),
         })
         .collect())
 }

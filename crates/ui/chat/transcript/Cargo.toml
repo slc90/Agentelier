@@ -29,6 +29,9 @@ bevy.workspace = true
 bevy_widgetry = { workspace = true, features = ["button", "scroll_area"] }
 bevy_widgetry_asset.workspace = true
 image.workspace = true
+gif.workspace = true
+image-webp.workspace = true
+png.workspace = true
 pulldown-cmark.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
 url.workspace = true

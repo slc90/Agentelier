@@ -75,11 +75,14 @@ hyper = "1"
 tinyvec = "1"
 typenum = "1"
 getrandom = "0.4"
+gif = "0.14"
 httparse = "1.10"
 image = { version = "0.25", default-features = false, features = [
   "jpeg",
   "png",
 ] }
+image-webp = "0.2"
+png = "0.18"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 parley = { version = "0.11", default-features = false, features = ["std"] }
 process-wrap = { version = "11.0", default-features = false, features = [
