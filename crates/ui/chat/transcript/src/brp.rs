@@ -1,5 +1,6 @@
 use crate::{
     artifact_animation::Animation,
+    artifact_audio::{AudioCard, WAVEFORM, Waveform},
     artifact_image::ImageLoad,
     artifacts::{MediaBlock, Part},
     attachments::AttachmentLoad,
@@ -39,6 +40,71 @@ pub(crate) fn install(app: &mut App) {
         "Read the visible reply artifact images and their loading state.",
         artifact_images,
     );
+    register_method(
+        app,
+        "chat_artifact_audio",
+        "Read the audio cards, duration and waveform in the current transcript.",
+        artifact_audio,
+    );
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ArtifactAudio {
+    entity: u64,
+    artifact: String,
+    duration_seconds: f64,
+    state: &'static str,
+    bar_percentages: Vec<f32>,
+}
+
+fn artifact_audio(
+    In(params): Request,
+    cards: Query<(Entity, &ChildOf, &Children, &AudioCard)>,
+    media: Query<&MediaBlock>,
+    children: Query<&Children>,
+    nodes: Query<&Node>,
+) -> Result<Vec<ArtifactAudio>, BrpError> {
+    params?;
+    Ok(cards
+        .iter()
+        .map(|(entity, parent, parts, card)| {
+            let artifact = media
+                .get(parent.parent())
+                .ok()
+                .and_then(|block| block.0.as_ref())
+                .unwrap_or_else(|| panic!("Missing audio artifact"));
+            let ArtifactMedia::Audio { duration, .. } = artifact.media else {
+                panic!("Audio card belongs to an image")
+            };
+            let bars = children
+                .get(parts[WAVEFORM])
+                .unwrap_or_else(|error| panic!("Missing waveform: {error}"));
+            let bar_percentages = bars
+                .iter()
+                .map(|bar| {
+                    let Val::Percent(height) = nodes
+                        .get(bar)
+                        .unwrap_or_else(|error| panic!("Missing waveform bar: {error}"))
+                        .height
+                    else {
+                        panic!("Invalid waveform height")
+                    };
+                    height
+                })
+                .collect();
+            ArtifactAudio {
+                entity: entity.to_bits(),
+                artifact: artifact.id.to_string(),
+                duration_seconds: duration.as_secs_f64(),
+                bar_percentages,
+                state: match card.waveform {
+                    Waveform::Pending | Waveform::Loading(_) => "loading",
+                    Waveform::Ready => "ready",
+                    Waveform::Failed => "failed",
+                },
+            }
+        })
+        .collect())
 }
 
 #[derive(Serialize, JsonSchema)]

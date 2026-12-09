@@ -12,10 +12,11 @@ use std::{
     time::Duration,
 };
 use symphonia::core::{
+    audio::{AudioBufferRef, SampleBuffer},
     codecs::{CODEC_TYPE_FLAC, CODEC_TYPE_MP3, DecoderOptions},
     errors::Error as DecodeError,
     formats::FormatOptions,
-    io::MediaSourceStream,
+    io::{MediaSource, MediaSourceStream},
     meta::MetadataOptions,
     probe::Hint,
 };
@@ -108,6 +109,7 @@ impl SessionStore {
         name: Option<String>,
         bytes: Vec<u8>,
     ) -> io::Result<Artifact> {
+        let bytes: Arc<[u8]> = bytes.into();
         let artifact = Artifact {
             id: ArtifactId(Uuid::new_v4()),
             origin,
@@ -147,6 +149,33 @@ impl SessionStore {
         self.read_artifact(session, id)?
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "会话产物不存在。"))?;
         File::open(artifact_directory(self, session).join(format!("{id}.original")))
+    }
+
+    pub fn artifact_waveform(&self, artifact: &Artifact, bars: usize) -> io::Result<Vec<f32>> {
+        let ArtifactMedia::Audio { duration, .. } = artifact.media else {
+            panic!(
+                "Cannot calculate a waveform for image artifact {}",
+                artifact.id
+            );
+        };
+        assert!(bars > 0, "Waveform requires at least one bar");
+        let input = self.open_artifact(artifact.origin.session, artifact.id)?;
+        let mut peaks = vec![0.0_f32; bars];
+        let bars_per_second = bars as f64 / duration.as_secs_f64();
+        decode_audio(input, |audio, start| {
+            let rate = f64::from(audio.spec().rate);
+            let channels = audio.spec().channels.count();
+            let mut samples = SampleBuffer::<f32>::new(audio.capacity() as u64, *audio.spec());
+            samples.copy_interleaved_ref(audio);
+            for (frame, samples) in samples.samples().chunks_exact(channels).enumerate() {
+                let time = start + frame as f64 / rate;
+                let bar = ((time * bars_per_second) as usize).min(bars - 1);
+                for sample in samples {
+                    peaks[bar] = peaks[bar].max(sample.abs().min(1.0));
+                }
+            }
+        })?;
+        Ok(peaks)
     }
 
     pub(super) fn artifacts(
@@ -196,7 +225,7 @@ fn artifact_directory(store: &SessionStore, session: SessionId) -> PathBuf {
         .join("artifacts")
 }
 
-fn inspect(bytes: &[u8]) -> io::Result<ArtifactMedia> {
+fn inspect(bytes: &Arc<[u8]>) -> io::Result<ArtifactMedia> {
     if let Ok(format) = image::guess_format(bytes) {
         let media_format = match format {
             image::ImageFormat::Jpeg => ImageFormat::Jpeg,
@@ -211,12 +240,20 @@ fn inspect(bytes: &[u8]) -> io::Result<ArtifactMedia> {
             format: media_format,
         });
     }
-    inspect_audio(bytes)
+    decode_audio(Cursor::new(Arc::clone(bytes)), |_, _| {})
 }
 
-fn inspect_audio(bytes: &[u8]) -> io::Result<ArtifactMedia> {
-    let wav = bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE");
-    let input = MediaSourceStream::new(Box::new(Cursor::new(bytes.to_vec())), Default::default());
+fn decode_audio(
+    mut source: impl MediaSource + 'static,
+    mut samples: impl FnMut(AudioBufferRef<'_>, f64),
+) -> io::Result<ArtifactMedia> {
+    let mut header = [0; 12];
+    source
+        .read_exact(&mut header)
+        .map_err(|error| invalid(format!("无法读取媒体格式：{error}")))?;
+    source.rewind()?;
+    let wav = header.starts_with(b"RIFF") && &header[8..12] == b"WAVE";
+    let input = MediaSourceStream::new(Box::new(source), Default::default());
     let mut reader = symphonia::default::get_probe()
         .format(
             &Hint::new(),
@@ -252,7 +289,9 @@ fn inspect_audio(bytes: &[u8]) -> io::Result<ArtifactMedia> {
         };
         if packet.track_id() == track_id {
             let decoded = decoder.decode(&packet).map_err(invalid)?;
-            seconds += decoded.frames() as f64 / f64::from(decoded.spec().rate);
+            let span = decoded.frames() as f64 / f64::from(decoded.spec().rate);
+            samples(decoded, seconds);
+            seconds += span;
         }
     }
     if seconds <= 0.0 {

@@ -74,21 +74,38 @@ fn marker_id(paragraph: &str) -> Option<&str> {
 
 pub(super) fn scene(artifact: Option<Artifact>, address: String) -> impl Scene {
     let block = MediaBlock(artifact);
-    let (kind, label) = match block.0.as_ref().map(|artifact| artifact.media) {
-        Some(ArtifactMedia::Image { .. }) => ("ChatArtifactImage", "正在加载图片…"),
-        Some(ArtifactMedia::Audio { .. }) => ("ChatArtifactAudio", "［音频］"),
-        None => ("ChatArtifactUnavailable", UNAVAILABLE),
-    };
+    let (kind, width, content): (_, _, Box<dyn Scene>) =
+        match block.0.as_ref().map(|artifact| artifact.media) {
+            Some(ArtifactMedia::Image { .. }) => (
+                "ChatArtifactImage",
+                Val::Auto,
+                Box::new(label("正在加载图片…")),
+            ),
+            Some(ArtifactMedia::Audio { duration, .. }) => (
+                "ChatArtifactAudio",
+                percent(100),
+                Box::new(crate::artifact_audio::scene(duration, &address)),
+            ),
+            None => (
+                "ChatArtifactUnavailable",
+                Val::Auto,
+                Box::new(label(UNAVAILABLE)),
+            ),
+        };
     bsn! {
         Name(kind)
         template(move |_| Ok(block.clone()))
         @address_scene(address)
-        Node { min_width: px(0), max_width: percent(100), flex_direction: FlexDirection::Column, align_self: AlignSelf::Start }
-        Children [Text(label) @crate::transcript::message_ink()]
+        Node { width, min_width: px(0), max_width: percent(100), flex_direction: FlexDirection::Column, align_self: AlignSelf::Start }
+        Children [@{content}]
     }
 }
 
-fn address_scene(_address: String) -> impl Scene {
+fn label(text: &'static str) -> impl Scene {
+    bsn! { Text(text) @crate::transcript::message_ink() }
+}
+
+pub(super) fn address_scene(_address: String) -> impl Scene {
     #[cfg(feature = "brp")]
     return bsn! { template(move |_| Ok(agentelier_ui_runtime::brp::BrpEntity::new("chat", _address.clone()))) };
     #[cfg(not(feature = "brp"))]
