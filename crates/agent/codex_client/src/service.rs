@@ -1,15 +1,42 @@
 use agentelier_agent_account::{AccessCredential, ModelRequestError, ModelSendError};
-use reqwest::{Client, RequestBuilder, Response, redirect::Policy};
+use reqwest::{Client, ClientBuilder, RequestBuilder, Response, redirect::Policy};
 use serde_json::Value;
 use std::{error::Error, time::Duration};
 
+const RESPONSE_IDLE_TIMEOUT: Duration = Duration::from_mins(5);
+
+pub(crate) type SendError = ModelSendError<RequestFailure>;
+
+pub(crate) enum RequestFailure {
+    Connection(String),
+    Interrupted(String),
+    Other(String),
+}
+
+impl RequestFailure {
+    pub(crate) fn message(&self) -> &str {
+        match self {
+            Self::Connection(reason) | Self::Interrupted(reason) | Self::Other(reason) => reason,
+        }
+    }
+}
+
 pub(crate) fn client() -> Result<Client, String> {
+    client_builder().build().map_err(|error| error.to_string())
+}
+
+pub(crate) fn reply_client() -> Result<Client, String> {
+    client_builder()
+        .read_timeout(RESPONSE_IDLE_TIMEOUT)
+        .build()
+        .map_err(|error| error.to_string())
+}
+
+fn client_builder() -> ClientBuilder {
     Client::builder()
         .https_only(true)
         .redirect(Policy::none())
         .connect_timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|error| error.to_string())
 }
 
 pub(crate) fn authorize(request: RequestBuilder, credential: &AccessCredential) -> RequestBuilder {
@@ -23,8 +50,17 @@ pub(crate) fn authorize(request: RequestBuilder, credential: &AccessCredential) 
         )
 }
 
-pub(crate) async fn send(request: RequestBuilder) -> Result<Response, ModelSendError<String>> {
-    let response = request.send().await.map_err(transport_error)?;
+pub(crate) async fn send(request: RequestBuilder) -> Result<Response, SendError> {
+    let response = request.send().await.map_err(|error| {
+        let classify = if error.is_connect() {
+            RequestFailure::Connection
+        } else if error.is_request() || error.is_timeout() {
+            RequestFailure::Interrupted
+        } else {
+            RequestFailure::Other
+        };
+        transport_failure(error, classify)
+    })?;
     let status = response.status();
     if status.is_success() {
         return Ok(response);
@@ -42,7 +78,7 @@ pub(crate) async fn send(request: RequestBuilder) -> Result<Response, ModelSendE
         .unwrap_or(&body);
     Err(ModelSendError {
         status: Some(status),
-        cause: format!("HTTP {status} {}", detail.trim()),
+        cause: RequestFailure::Other(format!("HTTP {status} {}", detail.trim())),
     })
 }
 
@@ -50,7 +86,7 @@ pub(crate) async fn send_responses(
     client: &Client,
     body: &Value,
     credential: &AccessCredential,
-) -> Result<Response, ModelSendError<String>> {
+) -> Result<Response, SendError> {
     let request = client
         .post("https://chatgpt.com/backend-api/codex/responses")
         .header(reqwest::header::ACCEPT, "text/event-stream")
@@ -60,11 +96,15 @@ pub(crate) async fn send_responses(
 
 pub(crate) async fn read_events<T>(
     mut response: Response,
-    mut handle: impl FnMut(Value) -> Result<Option<T>, ModelSendError<String>>,
-) -> Result<T, ModelSendError<String>> {
+    mut handle: impl FnMut(Value) -> Result<Option<T>, SendError>,
+) -> Result<T, SendError> {
     let mut buffered = Vec::new();
     let mut data = String::new();
-    while let Some(chunk) = response.chunk().await.map_err(transport_error)? {
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| transport_failure(error, RequestFailure::Interrupted))?
+    {
         buffered.extend_from_slice(&chunk);
         let mut consumed = 0;
         while let Some(end) = buffered[consumed..].iter().position(|byte| *byte == b'\n') {
@@ -85,10 +125,13 @@ pub(crate) async fn read_events<T>(
         }
         buffered.drain(..consumed);
     }
-    Err(protocol_error("模型连接在返回完成事件前结束"))
+    Err(ModelSendError {
+        status: None,
+        cause: RequestFailure::Interrupted("模型连接在返回完成事件前结束".to_owned()),
+    })
 }
 
-fn decode_event(data: &str) -> Result<Value, ModelSendError<String>> {
+fn decode_event(data: &str) -> Result<Value, SendError> {
     if data == "[DONE]" {
         return Err(protocol_error("服务未返回模型完成事件"));
     }
@@ -112,14 +155,21 @@ fn decode_event(data: &str) -> Result<Value, ModelSendError<String>> {
     Ok(event)
 }
 
-pub(crate) fn protocol_error(cause: impl Into<String>) -> ModelSendError<String> {
+pub(crate) fn protocol_error(cause: impl Into<String>) -> SendError {
     ModelSendError {
         status: None,
-        cause: cause.into(),
+        cause: RequestFailure::Other(cause.into()),
     }
 }
 
-pub(crate) fn transport_error(error: reqwest::Error) -> ModelSendError<String> {
+pub(crate) fn transport_error(error: reqwest::Error) -> SendError {
+    transport_failure(error, RequestFailure::Other)
+}
+
+fn transport_failure(
+    error: reqwest::Error,
+    classify: impl FnOnce(String) -> RequestFailure,
+) -> SendError {
     let mut cause = error.to_string();
     let mut source = error.source();
     while let Some(detail) = source {
@@ -129,16 +179,16 @@ pub(crate) fn transport_error(error: reqwest::Error) -> ModelSendError<String> {
     }
     ModelSendError {
         status: error.status(),
-        cause,
+        cause: classify(cause),
     }
 }
 
-pub(crate) fn request_error(error: ModelRequestError<String>) -> String {
+pub(crate) fn request_error(error: ModelRequestError<RequestFailure>) -> String {
     match error {
         ModelRequestError::Access(reason) => reason.to_string(),
-        ModelRequestError::Send(reason) => reason.cause,
+        ModelRequestError::Send(reason) => reason.cause.message().to_owned(),
         ModelRequestError::Recovery { rejection, reason } => {
-            format!("{}（{reason}）", rejection.cause)
+            format!("{}（{reason}）", rejection.cause.message())
         }
     }
 }

@@ -348,7 +348,7 @@ fn reply_bubble(
         Children [
             @assistant::avatar(avatar, MESSAGE_AVATAR_SIZE) @assistant_avatar_address(address)--
             @body--
-            @assistant::motion(stage, MotionTarget::Reply(target))
+            @assistant::reply_motion(stage, target)
         ]
     }
 }

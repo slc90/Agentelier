@@ -8,5 +8,5 @@ mod models;
 mod service;
 
 pub use agentelier_agent_account::AccountBinding;
-pub use chat::{Completion, ReplyOutput, RequestInput};
+pub use chat::{Completion, ReplyOutput, ReplyProgress, RequestInput};
 pub use client::CodexClient;

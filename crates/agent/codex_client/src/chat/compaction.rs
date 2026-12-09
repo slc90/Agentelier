@@ -1,6 +1,5 @@
 use super::{RequestInput, request_payload};
 use crate::{client::CodexClient, service};
-use agentelier_agent_account::ModelSendError;
 use agentelier_agent_models::ModelSelection;
 use reqwest::Response;
 use serde_json::{Value, json};
@@ -34,7 +33,7 @@ impl CodexClient {
     }
 }
 
-async fn read_compaction(response: Response) -> Result<Value, ModelSendError<String>> {
+async fn read_compaction(response: Response) -> Result<Value, service::SendError> {
     let mut items = Vec::new();
     service::read_events(response, |mut event| {
         match event["type"].as_str() {

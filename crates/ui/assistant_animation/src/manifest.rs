@@ -23,6 +23,8 @@ pub(super) enum AssistantMotionKind {
     EnterSpeaking,
     Speaking,
     UsingTools,
+    Reconnecting,
+    ReconnectSignal,
     ReturnThinking,
     Finish,
     Failure,

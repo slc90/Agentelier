@@ -91,6 +91,7 @@ pub enum ChatEvent {
         response: MessageId,
         assistant: String,
         messages: Vec<AssistantMessage>,
+        reconnecting: bool,
     },
     ResponseRecorded {
         session: Arc<Session>,
@@ -928,7 +929,8 @@ impl SessionManager {
                         request.recalled_memory = Some(&memory.text);
                         tracing::debug!(session = %id, %response, entries = ?memory.ids, clarification = ?memory.clarification, recalled_tokens, "发送本次召回的记忆条目");
                     }
-                    client.reply(selected, request, &mut output, |output| {
+                    client.reply(selected, request, &mut output, |progress| {
+                        let output = progress.output;
                         let messages: Vec<_> = output.messages()
                             .filter(|message| !gate_final || message.phase == Some(AssistantPhase::Commentary))
                             .cloned().collect();
@@ -942,6 +944,7 @@ impl SessionManager {
                             session: id, response,
                             assistant,
                             messages,
+                            reconnecting: progress.reconnecting,
                         });
                     }).await
                 } => Some(result),

@@ -1,15 +1,48 @@
 use crate::{
     client::CodexClient,
-    service::{self, protocol_error as protocol},
+    service::{self, RequestFailure, SendError, protocol_error as protocol},
 };
-use agentelier_agent_account::{AccountBinding, ModelSendError, OutputBoundary};
+use agentelier_agent_account::{AccountBinding, ModelRequestError, OutputBoundary};
 use agentelier_agent_models::{AssistantMessage, ModelSelection, ResponseUsage};
 use reqwest::Response;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Duration};
 
 mod compaction;
+
+const FIRST_CONNECTION_RETRY: Duration = Duration::from_secs(5);
+const MAX_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(60);
+const FIRST_STREAM_RETRY: Duration = Duration::from_secs(1);
+const MAX_STREAM_RETRIES: u32 = 5;
+
+pub struct ReplyProgress<'a> {
+    pub output: &'a ReplyOutput,
+    pub reconnecting: bool,
+}
+
+struct ReplyRetry {
+    connection_delay: Duration,
+    stream_retries: u32,
+}
+
+impl ReplyRetry {
+    fn next_delay(&mut self, failure: &RequestFailure) -> Option<Duration> {
+        match failure {
+            RequestFailure::Connection(_) => {
+                let delay = self.connection_delay;
+                self.connection_delay = (delay * 2).min(MAX_CONNECTION_RETRY_DELAY);
+                Some(delay)
+            }
+            RequestFailure::Interrupted(_) if self.stream_retries < MAX_STREAM_RETRIES => {
+                let delay = FIRST_STREAM_RETRY * 2_u32.pow(self.stream_retries);
+                self.stream_retries += 1;
+                Some(delay)
+            }
+            RequestFailure::Interrupted(_) | RequestFailure::Other(_) => None,
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct ReplyOutput {
@@ -67,7 +100,7 @@ impl Completion {
         streamed: &mut ReplyOutput,
         includes_reasoning: bool,
         account: AccountBinding,
-    ) -> Result<Self, ModelSendError<String>> {
+    ) -> Result<Self, SendError> {
         let final_output = event
             .pointer("/response/output")
             .and_then(Value::as_array)
@@ -243,7 +276,8 @@ impl CodexClient {
             recalled_memory: None,
         };
         let mut output = ReplyOutput::default();
-        self.reply(selection, request, &mut output, |_| {}).await?;
+        let payload = request_payload(self, selection, request);
+        self.stream_response(&payload, &mut output, None).await?;
         let text = output.text();
         let text = text.trim();
         let document = text
@@ -257,10 +291,11 @@ impl CodexClient {
         selected: &ModelSelection,
         input: RequestInput<'_>,
         output: &mut ReplyOutput,
-        report: impl FnMut(&ReplyOutput),
+        mut report: impl FnMut(ReplyProgress<'_>) + Send,
     ) -> Result<Completion, String> {
         let payload = request_payload(self, selected, input);
-        self.stream_response(&payload, output, report).await
+        self.stream_response(&payload, output, Some(&mut report))
+            .await
     }
 
     pub async fn name_session(&self, model: &str, first_message: &str) -> Result<String, String> {
@@ -272,7 +307,7 @@ impl CodexClient {
             "store": false,
         });
         let mut output = ReplyOutput::default();
-        self.stream_response(&payload, &mut output, |_| {}).await?;
+        self.stream_response(&payload, &mut output, None).await?;
         let text = output.text();
         let name = text.trim();
         if name.is_empty() || name.contains(['\r', '\n']) {
@@ -285,24 +320,74 @@ impl CodexClient {
         &self,
         payload: &Value,
         output: &mut ReplyOutput,
-        mut report: impl FnMut(&ReplyOutput),
+        mut report: Option<&mut (dyn FnMut(ReplyProgress<'_>) + Send)>,
     ) -> Result<Completion, String> {
-        let client = service::client()?;
-        self.account
-            .send_model_request(payload, async |body, credential, boundary| {
-                let response = service::send_responses(&client, body, credential).await?;
-                *output = ReplyOutput::default();
-                read_reply(
-                    response,
-                    boundary,
+        let client = if report.is_some() {
+            service::reply_client()?
+        } else {
+            service::client()?
+        };
+        let mut binding = None;
+        let mut retry = ReplyRetry {
+            connection_delay: FIRST_CONNECTION_RETRY,
+            stream_retries: 0,
+        };
+        let mut reconnecting = false;
+        loop {
+            let result = self
+                .account
+                .send_bound_model_request(binding, payload, async |body, credential, boundary| {
+                    binding = Some(credential.binding());
+                    let response = service::send_responses(&client, body, credential).await?;
+                    retry.connection_delay = FIRST_CONNECTION_RETRY;
+                    *output = ReplyOutput::default();
+                    if reconnecting {
+                        tracing::debug!("已重新打开模型响应流");
+                        reconnecting = false;
+                        if let Some(report) = &mut report {
+                            report(ReplyProgress {
+                                output,
+                                reconnecting,
+                            });
+                        }
+                    }
+                    read_reply(
+                        response,
+                        boundary,
+                        output,
+                        &mut |output| {
+                            if let Some(report) = &mut report {
+                                report(ReplyProgress {
+                                    output,
+                                    reconnecting: false,
+                                });
+                            }
+                        },
+                        credential.binding(),
+                    )
+                    .await
+                })
+                .await;
+            let (Err(ModelRequestError::Send(error)), Some(report)) = (&result, &mut report) else {
+                return result.map_err(service::request_error);
+            };
+            let Some(delay) = retry.next_delay(&error.cause) else {
+                return result.map_err(service::request_error);
+            };
+            if !reconnecting {
+                tracing::warn!(
+                    error = error.cause.message(),
+                    ?delay,
+                    "模型连接中断，等待重试"
+                );
+                reconnecting = true;
+                report(ReplyProgress {
                     output,
-                    &mut report,
-                    credential.binding(),
-                )
-                .await
-            })
-            .await
-            .map_err(service::request_error)
+                    reconnecting,
+                });
+            }
+            tokio::time::sleep(delay).await;
+        }
     }
 }
 
@@ -312,7 +397,7 @@ async fn read_reply(
     output: &mut ReplyOutput,
     report: &mut impl FnMut(&ReplyOutput),
     account: AccountBinding,
-) -> Result<Completion, ModelSendError<String>> {
+) -> Result<Completion, SendError> {
     let includes_reasoning = response.headers().contains_key("x-reasoning-included");
     service::read_events(response, |mut event| {
         match event["type"].as_str() {
@@ -353,7 +438,7 @@ async fn read_reply(
     .await
 }
 
-fn event_index(event: &Value, field: &str) -> Result<usize, ModelSendError<String>> {
+fn event_index(event: &Value, field: &str) -> Result<usize, SendError> {
     event[field]
         .as_u64()
         .and_then(|index| usize::try_from(index).ok())
@@ -365,7 +450,7 @@ fn update_message(
     output: &mut ReplyOutput,
     report: &mut impl FnMut(&ReplyOutput),
     done: bool,
-) -> Result<(), ModelSendError<String>> {
+) -> Result<(), SendError> {
     let index = event_index(event, "output_index")?;
     if let Some(message) = AssistantMessage::from_output(index, &event["item"]) {
         let entry = output.message(index);

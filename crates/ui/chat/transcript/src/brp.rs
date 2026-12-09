@@ -396,7 +396,7 @@ fn compaction_motion(
     children: Query<&Children>,
     scatter: Query<
         &agentelier_ui_sprite_animation::SpriteAnimation,
-        With<crate::assistant::CompactionScatter>,
+        With<crate::assistant::MotionEffect>,
     >,
 ) -> Result<Vec<CompactionMotionView>, BrpError> {
     params?;

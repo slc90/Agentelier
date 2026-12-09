@@ -15,6 +15,8 @@ pub enum AssistantAction {
     EnterSpeaking,
     Speaking,
     UsingTools,
+    Reconnecting,
+    ReconnectSignal,
     ReturnThinking,
     Finish,
     Failure,
@@ -48,6 +50,7 @@ const REPLY_MOTIONS: &[(AssistantAction, Motion)] = &[
     (AssistantAction::Thinking, Motion::Thinking),
     (AssistantAction::EnterSpeaking, Motion::EnterSpeaking),
     (AssistantAction::Speaking, Motion::Speaking),
+    (AssistantAction::Reconnecting, Motion::Reconnecting),
     (AssistantAction::ReturnThinking, Motion::ReturnThinking),
     (AssistantAction::Finish, Motion::Finish),
 ];
@@ -56,6 +59,8 @@ const FAILURE_MOTIONS: &[(AssistantAction, Motion)] =
     &[(AssistantAction::Failure, Motion::Failure)];
 const TOOL_MOTIONS: &[(AssistantAction, Motion)] =
     &[(AssistantAction::UsingTools, Motion::UsingTools)];
+const RECONNECT_MOTIONS: &[(AssistantAction, Motion)] =
+    &[(AssistantAction::ReconnectSignal, Motion::ReconnectSignal)];
 
 const COMPACTION_MOTIONS: &[(AssistantAction, Motion)] = &[
     (AssistantAction::Compacting, Motion::Compacting),
@@ -70,7 +75,7 @@ const COMPACTION_MOTIONS: &[(AssistantAction, Motion)] = &[
 ];
 
 #[derive(Resource)]
-struct AssistantSources([AtlasSource; 4]);
+struct AssistantSources([AtlasSource; 5]);
 
 struct AtlasSource {
     atlas: Handle<Image>,
@@ -82,7 +87,7 @@ type AtlasPaths = (AssetPath<'static>, AssetPath<'static>);
 
 pub struct AssistantAnimationPlugin {
     avatar: AssetPath<'static>,
-    atlases: [AtlasPaths; 4],
+    atlases: [AtlasPaths; 5],
 }
 
 impl AssistantAnimationPlugin {
@@ -92,10 +97,11 @@ impl AssistantAnimationPlugin {
         failure: AtlasPaths,
         compaction: AtlasPaths,
         tools: AtlasPaths,
+        reconnect: AtlasPaths,
     ) -> Self {
         Self {
             avatar,
-            atlases: [reply, failure, compaction, tools],
+            atlases: [reply, failure, compaction, tools, reconnect],
         }
     }
 }
@@ -113,7 +119,7 @@ impl Plugin for AssistantAnimationPlugin {
                       mut assets: ResMut<AssistantAssets>,
                       mut commands: Commands| {
                     assets.avatar = server.load(avatar.clone());
-                    let [reply, failure, compaction, tools] = &atlases;
+                    let [reply, failure, compaction, tools, reconnect] = &atlases;
                     let source = |(atlas, manifest): &AtlasPaths, motions| AtlasSource {
                         atlas: server.load(atlas.clone()),
                         manifest: server.load(manifest.clone()),
@@ -124,6 +130,7 @@ impl Plugin for AssistantAnimationPlugin {
                         source(failure, FAILURE_MOTIONS),
                         source(compaction, COMPACTION_MOTIONS),
                         source(tools, TOOL_MOTIONS),
+                        source(reconnect, RECONNECT_MOTIONS),
                     ]));
                 },
             )
@@ -160,12 +167,20 @@ fn prepare(
             images.get(&source.atlas)?,
         ))
     });
-    let ([Some(replies), Some(failure), Some(compaction), Some(tools)], Some(_)) =
-        (loaded, images.get(&assets.avatar))
+    let (
+        [
+            Some(replies),
+            Some(failure),
+            Some(compaction),
+            Some(tools),
+            Some(reconnect),
+        ],
+        Some(_),
+    ) = (loaded, images.get(&assets.avatar))
     else {
         return;
     };
-    for (source, spec, atlas) in [replies, failure, compaction, tools] {
+    for (source, spec, atlas) in [replies, failure, compaction, tools, reconnect] {
         assert_eq!(
             atlas.size(),
             UVec2::new(spec.frame_size * spec.columns, spec.frame_size * spec.rows),

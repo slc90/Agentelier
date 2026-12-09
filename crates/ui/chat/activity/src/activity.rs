@@ -42,6 +42,7 @@ struct Active {
     boundary: Option<MessageId>,
     tool_activity: Option<ToolActivity>,
     returning: bool,
+    reconnecting: bool,
 }
 
 pub struct CompactionActivity {
@@ -152,7 +153,9 @@ impl ChatActivity {
                 _ => {}
             }
             if active.response == Some(response) {
-                return if text.is_empty() {
+                return if active.reconnecting {
+                    Stage::Reconnecting
+                } else if text.is_empty() {
                     Stage::Thinking {
                         returning: active.returning,
                     }
@@ -262,6 +265,7 @@ impl ChatActivity {
                         response: None,
                         boundary: None,
                         returning: false,
+                        reconnecting: false,
                         tool_activity: None,
                         assistant: String::new(),
                         messages: Vec::new(),
@@ -286,6 +290,7 @@ impl ChatActivity {
                 assert!(active.response.replace(*response).is_none());
                 active.returning = active.boundary.take().is_some();
                 active.tool_activity = None;
+                active.reconnecting = false;
                 active.assistant.clear();
                 active.messages.clear();
                 self.structure += 1;
@@ -328,25 +333,28 @@ impl ChatActivity {
                 response,
                 assistant,
                 messages,
+                reconnecting,
             } => {
                 if let Some(active) = self.active.get_mut(session)
                     && active.response == Some(*response)
                 {
                     let shape = |message: &AssistantMessage| (message.output_index, message.phase);
-                    if !active
-                        .messages
-                        .iter()
-                        .filter(|message| !message.text.is_empty())
-                        .map(shape)
-                        .eq(messages
+                    if active.reconnecting != *reconnecting
+                        || !active
+                            .messages
                             .iter()
                             .filter(|message| !message.text.is_empty())
-                            .map(shape))
+                            .map(shape)
+                            .eq(messages
+                                .iter()
+                                .filter(|message| !message.text.is_empty())
+                                .map(shape))
                     {
                         self.structure += 1;
                     }
                     active.assistant.clone_from(assistant);
                     active.messages.clone_from(messages);
+                    active.reconnecting = *reconnecting;
                 }
             }
             ChatEvent::CompactionStarted {

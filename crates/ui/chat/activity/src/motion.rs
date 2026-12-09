@@ -9,6 +9,7 @@ pub enum Stage {
     },
     Speaking,
     UsingTools,
+    Reconnecting,
     Settling,
     Failure,
     Compacting,
