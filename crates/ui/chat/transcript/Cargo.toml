@@ -34,6 +34,14 @@ image-webp.workspace = true
 png.workspace = true
 pulldown-cmark.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
+rodio = { workspace = true, features = [
+  "playback",
+  "wav",
+  "mp3",
+  "flac",
+  "symphonia-adpcm",
+] }
+tracing.workspace = true
 url.workspace = true
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }

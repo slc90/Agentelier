@@ -10,6 +10,7 @@ use hyper as _;
 use reqwest as _;
 use schemars as _;
 use serde_json as _;
+use symphonia as _;
 use tempfile as _;
 use tinyvec as _;
 use tokio as _;

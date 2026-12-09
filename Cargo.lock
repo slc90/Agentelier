@@ -283,6 +283,7 @@ dependencies = [
  "reqwest",
  "schemars",
  "serde_json",
+ "symphonia",
  "tempfile",
  "tinyvec",
  "tokio",
@@ -477,8 +478,10 @@ dependencies = [
  "png",
  "pulldown-cmark",
  "reqwest",
+ "rodio",
  "schemars",
  "serde",
+ "tracing",
  "url",
 ]
 
@@ -7291,6 +7294,7 @@ dependencies = [
  "cpal",
  "dasp_sample",
  "num-rational",
+ "symphonia",
  "thiserror 2.0.21",
  "tracing",
 ]

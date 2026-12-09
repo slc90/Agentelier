@@ -4,6 +4,7 @@ compile_error!("This application supports Windows x64 only");
 mod artifact_animation;
 mod artifact_audio;
 mod artifact_image;
+mod artifact_playback;
 mod artifacts;
 mod assistant;
 mod attachments;

@@ -1,4 +1,5 @@
 use crate::{
+    artifact_playback::{self, Playback},
     artifacts::{self, MediaBlock},
     transcript,
 };
@@ -14,14 +15,18 @@ use std::{sync::Arc, time::Duration};
 
 const BARS: usize = 40;
 const MIN_BAR_PCT: f32 = 7.0;
-const UNPLAYED: Color = Color::srgb_u8(0x8A, 0xAC, 0x9E);
+pub(super) const UNPLAYED: Color = Color::srgb_u8(0x8A, 0xAC, 0x9E);
 const CARD: Color = Color::srgb_u8(0xEA, 0xF3, 0xEE);
 pub(super) const WAVEFORM: usize = 1;
-const STATUS: usize = 3;
+pub(super) const PLAY: usize = 0;
+pub(super) const TIME: usize = 2;
+pub(super) const STATUS: usize = 3;
 
 #[derive(Component)]
 pub(super) struct AudioCard {
     pub waveform: Waveform,
+    pub playback: Playback,
+    pub duration: Duration,
 }
 
 pub(super) enum Waveform {
@@ -40,17 +45,21 @@ pub(super) fn scene(duration: Duration, address: &str) -> impl Scene + use<> {
     }).collect::<Vec<_>>();
     bsn! {
         Name("ChatArtifactAudioCard")
-        template(|_| Ok(AudioCard { waveform: Waveform::Pending }))
+        template(move |_| Ok(AudioCard { waveform: Waveform::Pending, playback: Playback::Idle, duration }))
         Node { width: percent(100), min_width: px(0), align_items: AlignItems::Center,
             column_gap: px(10), padding: UiRect::axes(px(8), px(5)), border_radius: BorderRadius::all(px(8)) }
         BackgroundColor(CARD)
         Children [
             Name("ChatArtifactPlay")
-            @WidgetryButton { @children: bsn_list! { Text("▶") Pickable::IGNORE @transcript::message_ink() } }
+            @WidgetryButton { @children: bsn_list! {
+                Text(artifact_playback::PLAY_ICON) Pickable::IGNORE @bevy_widgetry::text::WidgetryText
+                template(|_| Ok(artifact_playback::PlayIcon))
+            } }
             Node { width: px(34), height: px(32), min_height: px(32), flex_shrink: 0.0, padding: UiRect::ZERO }
             InteractionDisabled
-            template(|_| Ok(AccessibleLabel::new("播放音频")))
-            @artifacts::address_scene(button_address)--
+            template(|_| Ok(AccessibleLabel::new("播放或暂停音频")))
+            @artifacts::address_scene(button_address)
+            on(artifact_playback::toggle)--
             Name("ChatArtifactWaveform") Pickable::IGNORE
             Node { height: px(28), min_width: px(0), flex_grow: 1.0, align_items: AlignItems::Center, column_gap: px(2) }
             Children [{bars}]--
@@ -73,8 +82,16 @@ pub(super) fn time_label(position: Duration, duration: Duration) -> String {
 pub(super) fn install(app: &mut App) {
     app.add_systems(
         Update,
-        (start, finish).chain().after(transcript::show_progress),
+        (
+            start,
+            finish,
+            artifact_playback::update,
+            artifact_playback::render,
+        )
+            .chain()
+            .after(transcript::show_progress),
     );
+    app.init_resource::<artifact_playback::ActiveAudio>();
 }
 
 fn start(
@@ -101,6 +118,7 @@ fn finish(
     mut nodes: Query<&mut Node>,
     mut texts: Query<&mut Text>,
     mut redraw: MessageWriter<RequestRedraw>,
+    mut commands: Commands,
 ) {
     for (parts, mut card) in &mut cards {
         let Waveform::Loading(task) = &mut card.waveform else {
@@ -127,6 +145,7 @@ fn finish(
                         .height = percent((peak * 100.0).max(MIN_BAR_PCT));
                 }
                 card.waveform = Waveform::Ready;
+                commands.entity(parts[PLAY]).remove::<InteractionDisabled>();
             }
             Err(error) => {
                 let status = parts[STATUS];

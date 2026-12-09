@@ -1,7 +1,8 @@
 use crate::{
     artifact_animation::Animation,
-    artifact_audio::{AudioCard, WAVEFORM, Waveform},
+    artifact_audio::{AudioCard, PLAY, WAVEFORM, Waveform},
     artifact_image::ImageLoad,
+    artifact_playback::Playback,
     artifacts::{MediaBlock, Part},
     attachments::AttachmentLoad,
     body::ReplyBody,
@@ -51,10 +52,13 @@ pub(crate) fn install(app: &mut App) {
 #[derive(Serialize, JsonSchema)]
 struct ArtifactAudio {
     entity: u64,
+    play_button: u64,
     artifact: String,
     duration_seconds: f64,
     state: &'static str,
     bar_percentages: Vec<f32>,
+    playback: &'static str,
+    position_seconds: f64,
 }
 
 fn artifact_audio(
@@ -94,6 +98,7 @@ fn artifact_audio(
                 .collect();
             ArtifactAudio {
                 entity: entity.to_bits(),
+                play_button: parts[PLAY].to_bits(),
                 artifact: artifact.id.to_string(),
                 duration_seconds: duration.as_secs_f64(),
                 bar_percentages,
@@ -102,6 +107,15 @@ fn artifact_audio(
                     Waveform::Ready => "ready",
                     Waveform::Failed => "failed",
                 },
+                playback: match card.playback {
+                    Playback::Idle => "idle",
+                    Playback::Opening => "opening",
+                    Playback::Playing(_) => "playing",
+                    Playback::Paused(_) => "paused",
+                    Playback::Finished => "finished",
+                    Playback::Failed(_) => "failed",
+                },
+                position_seconds: card.playback.position(card.duration).as_secs_f64(),
             }
         })
         .collect())
