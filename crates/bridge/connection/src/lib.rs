@@ -4,6 +4,10 @@ compile_error!("This application supports Windows x64 only");
 mod connection;
 
 use agentelier_agent_codex_oauth::CredentialStore;
+pub use agentelier_agent_session_store::{
+    CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,
+    ReplyArtifactDrawing, ReplyArtifactDrawings, ReplyArtifactOutput,
+};
 use std::path::Path;
 
 pub use agentelier_agent_projects::{Project, ProjectId, ProjectStore};

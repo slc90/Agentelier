@@ -1,0 +1,222 @@
+use super::preview_color;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashSet};
+
+pub type ReplyArtifactDrawings = BTreeMap<String, ReplyArtifactDrawing>;
+pub const CANVAS_2D_SIZE: [f32; 2] = [512.0, 256.0];
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReplyArtifactDrawing {
+    Canvas2d(Canvas2dDrawing),
+}
+
+impl ReplyArtifactDrawing {
+    pub(super) fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Canvas2d(drawing) => drawing.project().map(|_| ()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Canvas2dDrawing {
+    #[schemars(description = "Increasing horizontal task coordinate bounds.")]
+    pub x: [f32; 2],
+    #[schemars(description = "Increasing vertical task coordinate bounds. The Y axis points up.")]
+    pub y: [f32; 2],
+    pub items: Vec<Canvas2dItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Canvas2dItem {
+    pub id: String,
+    #[schemars(description = "Fill, stroke or text color in #RRGGBB format.")]
+    pub color: String,
+    pub geometry: Canvas2dGeometry,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Canvas2dGeometry {
+    Point {
+        at: [f32; 2],
+        radius: Option<f32>,
+    },
+    Line {
+        from: [f32; 2],
+        to: [f32; 2],
+        width: Option<f32>,
+    },
+    Path {
+        points: Vec<[f32; 2]>,
+        width: Option<f32>,
+    },
+    Circle {
+        center: [f32; 2],
+        radius: f32,
+    },
+    Ellipse {
+        center: [f32; 2],
+        radii: [f32; 2],
+    },
+    Rectangle {
+        center: [f32; 2],
+        size: [f32; 2],
+    },
+    Text {
+        at: [f32; 2],
+        content: String,
+        size: Option<f32>,
+    },
+}
+
+pub struct ProjectedCanvasItem {
+    pub id: String,
+    pub color: [u8; 3],
+    pub geometry: ProjectedCanvasGeometry,
+}
+
+pub enum ProjectedCanvasGeometry {
+    Ellipse {
+        center: [f32; 2],
+        radii: [f32; 2],
+    },
+    Rectangle {
+        center: [f32; 2],
+        size: [f32; 2],
+    },
+    Path {
+        points: Vec<[f32; 2]>,
+        width: f32,
+    },
+    Text {
+        at: [f32; 2],
+        content: String,
+        size: f32,
+    },
+}
+
+impl Canvas2dDrawing {
+    pub fn project(&self) -> Result<Vec<ProjectedCanvasItem>, String> {
+        let min = [self.x[0], self.y[0]].map(f64::from);
+        let max = [self.x[1], self.y[1]].map(f64::from);
+        if !min.into_iter().chain(max).all(f64::is_finite) || max[0] <= min[0] || max[1] <= min[1] {
+            return Err("画布 X 和 Y 范围必须是有限的递增区间".to_owned());
+        }
+        let scale = [
+            f64::from(CANVAS_2D_SIZE[0]) / (max[0] - min[0]),
+            f64::from(CANVAS_2D_SIZE[1]) / (max[1] - min[1]),
+        ];
+        let position = |[x, y]: [f32; 2]| {
+            checked_pair([
+                (f64::from(x) - min[0]) * scale[0],
+                (max[1] - f64::from(y)) * scale[1],
+            ])
+        };
+        let dimensions = |[x, y]: [f32; 2]| {
+            let projected = checked_pair([f64::from(x) * scale[0], f64::from(y) * scale[1]])?;
+            positive(projected[0])?;
+            positive(projected[1])?;
+            Ok::<_, &'static str>(projected)
+        };
+        let mut ids = HashSet::new();
+        self.items
+            .iter()
+            .map(|item| {
+                if item.id.trim().is_empty() || !ids.insert(item.id.as_str()) {
+                    return Err(format!("画布图元 ID {:?} 必须非空且唯一", item.id));
+                }
+                let project = || {
+                    let color = preview_color(&item.color)?;
+                    let make_path = |vertices: &[[f32; 2]], width| {
+                    let mut points = vertices
+                            .iter()
+                            .copied()
+                            .map(position)
+                            .collect::<Result<Vec<_>, _>>()?;
+                    points.dedup();
+                    if points.len() < 2 {
+                        return Err("路径至少需要两个不同的投影点");
+                        }
+                        Ok(ProjectedCanvasGeometry::Path {
+                            points,
+                            width: positive(width)?,
+                        })
+                    };
+                    let geometry = match &item.geometry {
+                        Canvas2dGeometry::Point { at, radius } => {
+                            ProjectedCanvasGeometry::Ellipse {
+                                center: position(*at)?,
+                                radii: [positive(radius.unwrap_or(3.0))?; 2],
+                            }
+                        }
+                        Canvas2dGeometry::Line { from, to, width } => {
+                            make_path(&[*from, *to], width.unwrap_or(2.0))?
+                        }
+                        Canvas2dGeometry::Path { points, width } => {
+                            make_path(points, width.unwrap_or(2.0))?
+                        }
+                        Canvas2dGeometry::Circle { center, radius } => {
+                            ProjectedCanvasGeometry::Ellipse {
+                                center: position(*center)?,
+                                radii: dimensions([*radius; 2])?,
+                            }
+                        }
+                        Canvas2dGeometry::Ellipse { center, radii } => {
+                            ProjectedCanvasGeometry::Ellipse {
+                                center: position(*center)?,
+                                radii: dimensions(*radii)?,
+                            }
+                        }
+                        Canvas2dGeometry::Rectangle { center, size } => {
+                            ProjectedCanvasGeometry::Rectangle {
+                                center: position(*center)?,
+                                size: dimensions(*size)?,
+                            }
+                        }
+                        Canvas2dGeometry::Text { at, content, size } => {
+                            if content.trim().is_empty() {
+                                return Err("文字图元不能为空");
+                            }
+                            if content.chars().any(|character| {
+                                !matches!(character, '\n' | '\t' | '\r' | ' '..='\u{fffd}' | '\u{10000}'..='\u{10ffff}')
+                            }) {
+                                return Err("文字图元包含画布不支持的字符");
+                            }
+                            ProjectedCanvasGeometry::Text {
+                                at: position(*at)?,
+                                content: content.clone(),
+                                size: positive(size.unwrap_or(14.0))?,
+                            }
+                        }
+                    };
+                    Ok(ProjectedCanvasItem {
+                        id: item.id.clone(),
+                        color,
+                        geometry,
+                    })
+                };
+                project().map_err(|reason| format!("画布图元 {:?}：{reason}", item.id))
+            })
+            .collect()
+    }
+}
+
+fn checked_pair(values: [f64; 2]) -> Result<[f32; 2], &'static str> {
+    let values = values.map(|value| value as f32);
+    if !values.into_iter().all(|value| (value * value).is_finite()) {
+        return Err("坐标或尺寸超出画布可投影范围");
+    }
+    Ok(values)
+}
+
+fn positive(value: f32) -> Result<f32, &'static str> {
+    if value <= 0.0 || !(value * value).is_finite() {
+        return Err("绘制尺寸必须是有限的正数");
+    }
+    Ok(value)
+}

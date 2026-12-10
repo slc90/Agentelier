@@ -31,7 +31,9 @@ agentelier_ui_theme = { path = "../../theme" }
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = [
   "button",
+  "canvas",
   "file_dialog",
+  "job",
   "number_input",
   "radio_group",
   "scroll_area",

@@ -1,10 +1,11 @@
 use crate::{
-    artifact_choice, artifact_number, artifact_state, artifact_text, artifacts::address_scene,
+    artifact_canvas, artifact_choice, artifact_number, artifact_state, artifact_text,
+    artifacts::address_scene,
 };
 use agentelier_bridge_connection::{
-    ReplyArtifactCondition, ReplyArtifactEvent, ReplyArtifactScript, ReplyArtifactState,
-    ReplyArtifactValue, ReplyArtifactValues, ReplyButtonCommand, ReplyButtonRole,
-    ReplyPlaybackSpec,
+    ReplyArtifactCondition, ReplyArtifactEvent, ReplyArtifactOutput, ReplyArtifactScript,
+    ReplyArtifactState, ReplyArtifactValue, ReplyArtifactValues, ReplyButtonCommand,
+    ReplyButtonRole, ReplyPlaybackSpec,
 };
 use agentelier_ui_agent_host::MountedReplyArtifact;
 use agentelier_ui_theme::secondary_button_color_overrides;
@@ -30,7 +31,10 @@ pub(super) struct ActionTarget {
     pub id: String,
 }
 
-type ActionResult = Result<ReplyArtifactValues, String>;
+type ActionResult = Result<ReplyArtifactOutput, String>;
+
+#[derive(Component)]
+pub(super) struct ActionError(pub Entity);
 
 struct Running {
     event: ReplyArtifactEvent,
@@ -87,7 +91,6 @@ impl Playback {
 
 #[derive(Component)]
 pub(super) struct LocalActions {
-    error: Entity,
     script: Arc<ReplyArtifactScript>,
     pending: VecDeque<PendingAction>,
     running: Option<Running>,
@@ -96,7 +99,6 @@ pub(super) struct LocalActions {
 
 impl LocalActions {
     pub(super) fn new(
-        error: Entity,
         script: Arc<ReplyArtifactScript>,
         initial: ReplyArtifactValues,
         playback: Option<ReplyPlaybackSpec>,
@@ -107,7 +109,6 @@ impl LocalActions {
             next_tick: None,
         });
         Self {
-            error,
             script,
             pending: VecDeque::new(),
             running: None,
@@ -311,6 +312,10 @@ fn advance(world: &mut World) {
         };
         if let Some((running, result)) = finished {
             if !running.skip {
+                let result = result.and_then(|output| {
+                    artifact_canvas::apply(world, root, output.drawings)?;
+                    Ok(output.values)
+                });
                 if let Some(playback) = get_mut(world, root).playback.as_mut() {
                     playback.finish(&running.event, result.is_ok(), now);
                 }
@@ -372,9 +377,13 @@ fn start(world: &mut World, root: Entity, now: Duration) {
     world.write_message(RequestRedraw);
 }
 
-fn apply(world: &mut World, root: Entity, event: &ReplyArtifactEvent, result: ActionResult) {
+fn apply(
+    world: &mut World,
+    root: Entity,
+    event: &ReplyArtifactEvent,
+    result: Result<ReplyArtifactValues, String>,
+) {
     let actions = get_mut(world, root);
-    let label = actions.error;
     let error = match result {
         Ok(accepted) => {
             let pending: BTreeSet<_> = actions
@@ -437,6 +446,14 @@ fn apply(world: &mut World, root: Entity, event: &ReplyArtifactEvent, result: Ac
         }
         Err(error) => Some(error),
     };
+    set_error(world, root, error);
+}
+
+pub(super) fn set_error(world: &mut World, root: Entity, error: Option<String>) {
+    let label = world
+        .get::<ActionError>(root)
+        .unwrap_or_else(|| panic!("Missing artifact action status at {root}"))
+        .0;
     world
         .get_mut::<Node>(label)
         .unwrap_or_else(|| panic!("Missing artifact error node at {root}"))
@@ -479,13 +496,13 @@ struct ActionState {
 #[cfg(feature = "brp")]
 fn action_states(
     In(params): agentelier_ui_runtime::brp::Request,
-    scripted: Query<(Entity, &LocalActions, &MountedReplyArtifact)>,
+    scripted: Query<(Entity, &LocalActions, &MountedReplyArtifact, &ActionError)>,
     labels: Query<&Text>,
 ) -> Result<Vec<ActionState>, agentelier_ui_runtime::brp::BrpError> {
     params?;
     Ok(scripted
         .iter()
-        .map(|(entity, actions, mount)| ActionState {
+        .map(|(entity, actions, mount, error)| ActionState {
             entity: entity.to_bits(),
             artifact: mount.version.artifact.to_string(),
             effective: mount.effective.values.clone(),
@@ -497,7 +514,7 @@ fn action_states(
                 .is_some_and(|playback| playback.next_tick.is_some()),
             elapsed_ms: mount.effective.elapsed_ms,
             error: labels
-                .get(actions.error)
+                .get(error.0)
                 .unwrap_or_else(|error| panic!("Missing action error label: {error}"))
                 .0
                 .clone(),

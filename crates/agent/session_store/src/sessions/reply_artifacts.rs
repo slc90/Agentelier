@@ -5,17 +5,23 @@ use pulldown_cmark::{Event, Options, Parser, Tag};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     io::{self, BufReader},
     sync::Arc,
 };
 use uuid::Uuid;
 
 mod actions;
+mod drawings;
 mod update;
 pub use actions::{
-    ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactScript, ReplyArtifactValue,
-    ReplyArtifactValues, ReplyButtonCommand, ReplyButtonRole, ReplyPlaybackSpec,
+    ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactOutput, ReplyArtifactScript,
+    ReplyArtifactValue, ReplyArtifactValues, ReplyButtonCommand, ReplyButtonRole,
+    ReplyPlaybackSpec,
+};
+pub use drawings::{
+    CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,
+    ReplyArtifactDrawing, ReplyArtifactDrawings,
 };
 pub use update::{PreparedReplyArtifactRevision, ReplyArtifactRevision, ReplyArtifactUpdate};
 
@@ -238,6 +244,13 @@ pub enum ReplyArtifactNode {
     BoundText {
         parameter: String,
     },
+    Canvas2d {
+        id: String,
+        #[schemars(
+            description = "Static starting drawing. Omit if the local script sets drawings[id] on mount."
+        )]
+        initial: Option<Canvas2dDrawing>,
+    },
     Button {
         id: Option<String>,
         label: String,
@@ -259,6 +272,7 @@ pub struct PreparedReplyArtifact {
     pub parameters: BTreeMap<String, ReplyArtifactParameter>,
     pub script: Option<(Arc<ReplyArtifactScript>, ReplyArtifactValues)>,
     pub playback: Option<ReplyPlaybackSpec>,
+    pub drawings: ReplyArtifactDrawings,
     pub effective: ReplyArtifactState,
     pub saved: Option<ReplyArtifactState>,
 }
@@ -316,6 +330,9 @@ pub enum PreparedReplyArtifactNode {
         disabled: bool,
     },
     BoundText(String),
+    Canvas2d {
+        id: String,
+    },
     Button {
         id: String,
         label: String,
@@ -335,6 +352,7 @@ struct Preparation<'a> {
     control_ids: HashSet<String>,
     scripted: bool,
     playback: bool,
+    canvases: BTreeMap<String, Option<ReplyArtifactDrawing>>,
 }
 
 impl Preparation<'_> {
@@ -431,11 +449,18 @@ impl ReplyArtifactDefinition {
             control_ids: HashSet::new(),
             scripted: self.script.is_some(),
             playback: self.playback.is_some(),
+            canvases: BTreeMap::new(),
         };
         let root = self
             .root
             .prepare(Item::OutsideList, "root", &mut preparation)?;
         let mut parameters = self.parameters.clone();
+        let declared_canvases: BTreeSet<_> = preparation.canvases.keys().cloned().collect();
+        let mut drawings: ReplyArtifactDrawings = preparation
+            .canvases
+            .into_iter()
+            .filter_map(|(id, drawing)| drawing.map(|drawing| (id, drawing)))
+            .collect();
         let defaults: ReplyArtifactValues = self
             .parameters
             .iter()
@@ -450,21 +475,31 @@ impl ReplyArtifactDefinition {
                     .into_iter()
                     .map(|(key, image)| (key, (image.width(), image.height())))
                     .collect();
-                let script = ReplyArtifactScript::compile(source, self.parameters.clone(), images)?;
-                let state = script.run(&defaults, &ReplyArtifactEvent::Mount)?;
-                Ok::<_, String>((Arc::new(script), state))
+                let script = ReplyArtifactScript::compile(
+                    source,
+                    self.parameters.clone(),
+                    images,
+                    declared_canvases.clone(),
+                )?;
+                let output = script.run(&defaults, &ReplyArtifactEvent::Mount)?;
+                drawings.extend(output.drawings);
+                Ok::<_, String>((Arc::new(script), output.values))
             })
             .transpose()?;
         let effective = match (&saved, &script) {
-            (Some(saved), Some((script, _))) => ReplyArtifactState {
-                values: script.run(
+            (Some(saved), Some((script, _))) => {
+                let output = script.run(
                     &saved.values,
                     &ReplyArtifactEvent::Restore {
                         elapsed_ms: saved.elapsed_ms,
                     },
-                )?,
-                elapsed_ms: saved.elapsed_ms,
-            },
+                )?;
+                drawings.extend(output.drawings);
+                ReplyArtifactState {
+                    values: output.values,
+                    elapsed_ms: saved.elapsed_ms,
+                }
+            }
             (Some(saved), None) => saved.clone(),
             (None, script) => ReplyArtifactState {
                 values: script
@@ -473,6 +508,12 @@ impl ReplyArtifactDefinition {
                 elapsed_ms: self.playback.map(|_| 0),
             },
         };
+        // Both static and script-driven views need a complete first drawing on mount or restore.
+        for id in declared_canvases {
+            if !drawings.contains_key(&id) {
+                return Err(format!("画布 {id:?} 缺少初始图元批次"));
+            }
+        }
         for (name, value) in &effective.values {
             parameters
                 .get_mut(name)
@@ -484,6 +525,7 @@ impl ReplyArtifactDefinition {
             parameters,
             script,
             playback: self.playback,
+            drawings,
             effective,
             saved,
         })
@@ -728,6 +770,17 @@ impl ReplyArtifactNode {
                     return Err(format!("{path}.parameter 必须引用文本参数"));
                 }
                 Ok(PreparedReplyArtifactNode::BoundText(parameter.clone()))
+            }
+            Self::Canvas2d { id, initial } => {
+                let id = preparation.control_id(path, Some(id))?;
+                let initial = initial.clone().map(ReplyArtifactDrawing::Canvas2d);
+                if let Some(drawing) = &initial {
+                    drawing
+                        .validate()
+                        .map_err(|error| format!("{path}.initial：{error}"))?;
+                }
+                preparation.canvases.insert(id.clone(), initial);
+                Ok(PreparedReplyArtifactNode::Canvas2d { id })
             }
             Self::Button {
                 id,

@@ -1,6 +1,7 @@
 use crate::{
-    artifact_action::{self, LocalActions},
+    artifact_action::{self, ActionError, LocalActions},
     artifact_animation::render_image,
+    artifact_canvas::{self, InitialDrawings},
     artifact_choice::{self, Selections},
     artifact_number::{self, Numbers, Surface},
     artifact_state::SaveStatus,
@@ -45,7 +46,9 @@ struct StatusLabel {
 pub(super) fn install(app: &mut App) {
     app.add_systems(
         Update,
-        (start, finish).chain().after(transcript::show_progress),
+        (start, finish, artifact_canvas::mount)
+            .chain()
+            .after(transcript::show_progress),
     );
 }
 
@@ -145,10 +148,15 @@ fn finish(
                         effective: prepared.effective,
                     },
                     SaveStatus::new(prepared.saved, status.save_message),
+                    ActionError(status.action_error),
                 ));
+                if !prepared.drawings.is_empty() {
+                    commands
+                        .entity(entity)
+                        .insert(InitialDrawings(prepared.drawings));
+                }
                 if let Some((script, initial)) = prepared.script {
                     commands.entity(entity).insert(LocalActions::new(
-                        status.action_error,
                         script,
                         initial,
                         prepared.playback,
@@ -360,6 +368,9 @@ fn node_scene(
         PreparedReplyArtifactNode::BoundText(parameter) => Box::new(artifact_text::text(
             view.texts, view.owner, parameter, view.font, ink, address,
         )),
+        PreparedReplyArtifactNode::Canvas2d { id } => {
+            Box::new(artifact_canvas::scene(view.owner, id, address))
+        }
         PreparedReplyArtifactNode::Button {
             id,
             label,

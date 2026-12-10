@@ -165,11 +165,13 @@ impl SessionStore {
             .map(|_| current.elapsed_ms.unwrap_or_default());
         let script = prepared.script.as_ref().map(|(script, _)| script);
         if let Some(script) = script {
-            values = script.evaluate(
-                &current.values,
-                values,
-                &ReplyArtifactEvent::Revise { elapsed_ms },
-            )?;
+            values = script
+                .evaluate(
+                    &current.values,
+                    values,
+                    &ReplyArtifactEvent::Revise { elapsed_ms },
+                )?
+                .values;
         }
         if let Some(name) = definition
             .parameters
@@ -184,7 +186,9 @@ impl SessionStore {
         definition.validate_state(&saved)?;
         let effective = if let Some(script) = script {
             ReplyArtifactState {
-                values: script.run(&saved.values, &ReplyArtifactEvent::Restore { elapsed_ms })?,
+                values: script
+                    .run(&saved.values, &ReplyArtifactEvent::Restore { elapsed_ms })?
+                    .values,
                 elapsed_ms,
             }
         } else {

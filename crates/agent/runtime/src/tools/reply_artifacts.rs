@@ -33,6 +33,7 @@ pub(super) fn catalog_entry() -> Value {
             {"kind": "when", "composition": "Display content when a choice or boolean parameter equals the declared value. Conditions can be nested."},
             {"kind": "text_input", "composition": "Edit a local text parameter. Input changes the shared value immediately. Enter submits only within the artifact. Set a unique id for the source control if needed."},
             {"kind": "bound_text", "composition": "Display the current value of a local text parameter as ordinary text."},
+            {"kind": "canvas2d", "composition": "Render a clipped drawing with a stable canvas id. Set initial for a static starting batch or generate it with the local script."},
             {"kind": "button", "composition": "Run an artifact-local Rhai action. Set a unique id and choose primary or secondary intent. A playback button uses command play, pause or reset."},
         ],
         "parameters": artifact_catalog::parameters::<ReplyArtifactDefinition>(),
@@ -40,7 +41,27 @@ pub(super) fn catalog_entry() -> Value {
             "input": "event is a map with kind and, for native events, source. Change events also have interaction, parameter and value. Submit events include parameter and value. Key events include key. state contains the last successful values. params includes the new input when present. A restore event receives the saved state and optional elapsed_ms; playback always restores paused.",
             "output": "Return a map of valid parameter updates. Returning params keeps the native proposed values.",
             "materials": "image_size(source) reads dimensions of declared images already validated within this session.",
+            "drawings": "For artifacts with canvases, assign a complete replacement batch to drawings[id] on any event. On mount and restore, generate from params and event.elapsed_ms when present. Use kind canvas2d in a scripted batch. Return params as usual.",
             "playback": "Set playback.period_ms for periodic tick events while playing. play, pause and reset are local button events with source and elapsed_ms. tick has elapsed_ms and delta_ms. reset starts with the values from mount and elapsed_ms zero. Set playback.play_after_reset to resume automatically after a successful reset."
+        },
+        "canvas2d": {
+            "axes": "X points right and Y points up. Supply finite increasing x and y bounds. The view clips geometry at its edges.",
+            "items": "An item has a unique non-empty id, a #RRGGBB color, and a geometry object. Rectangle size and ellipse radii use task coordinates. Point radius, line width and text size are drawing style sizes.",
+            "geometries": ["point", "line", "path", "circle", "ellipse", "rectangle", "text"],
+            "example": {
+                "root": {
+                    "kind": "canvas2d",
+                    "id": "plan",
+                    "initial": {
+                        "x": [0, 100], "y": [0, 50],
+                        "items": [
+                            {"id": "booth", "color": "#427FD0", "geometry": {"kind": "rectangle", "center": [35, 25], "size": [27, 13]}},
+                            {"id": "route", "color": "#D97F31", "geometry": {"kind": "path", "points": [[-10, 9], [22, 9], [70, 31], [110, 31]]}},
+                            {"id": "label", "color": "#1D2630", "geometry": {"kind": "text", "at": [52, 42], "content": "Tour route"}}
+                        ]
+                    }
+                }
+            }
         },
         "numeric_binding_example": {
             "parameters": {"size": {"kind": "number", "input": {"label": "Size", "min": 12, "max": 24, "step": 2, "initial": 16}}},

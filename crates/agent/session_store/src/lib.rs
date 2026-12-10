@@ -15,6 +15,10 @@ pub use sessions::{
     TaskOrigin, TaskResources, ToolAttachment, ToolCompletion, ToolHistoryPosition, ToolOutput,
     ToolResult, ToolTask, Turn, TurnId, UserMessage, expect_execution,
 };
+pub use sessions::{
+    CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,
+    ReplyArtifactDrawing, ReplyArtifactDrawings, ReplyArtifactOutput,
+};
 pub use sessions::{LoadedSlider, SliderArtifact, SliderDefinition, SliderVersion};
 pub use sessions::{
     PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactCondition,

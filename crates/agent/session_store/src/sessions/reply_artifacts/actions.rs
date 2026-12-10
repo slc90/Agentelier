@@ -1,9 +1,14 @@
-use super::ReplyArtifactParameter;
+use super::{ReplyArtifactDrawings, ReplyArtifactParameter};
 use rhai::{AST, Dynamic, Engine, EvalAltResult, ImmutableString, Map, Scope};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub type ReplyArtifactValues = BTreeMap<String, ReplyArtifactValue>;
+
+pub struct ReplyArtifactOutput {
+    pub values: ReplyArtifactValues,
+    pub drawings: ReplyArtifactDrawings,
+}
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, schemars::JsonSchema)]
 #[serde(untagged)]
@@ -109,6 +114,7 @@ pub struct ReplyArtifactScript {
     engine: Engine,
     ast: AST,
     parameters: BTreeMap<String, ReplyArtifactParameter>,
+    canvases: BTreeSet<String>,
 }
 
 impl ReplyArtifactScript {
@@ -116,6 +122,7 @@ impl ReplyArtifactScript {
         source: &str,
         parameters: BTreeMap<String, ReplyArtifactParameter>,
         images: BTreeMap<String, (u32, u32)>,
+        canvases: BTreeSet<String>,
     ) -> Result<Self, String> {
         let mut engine = Engine::new();
         let operation_limit = 100_000;
@@ -139,6 +146,7 @@ impl ReplyArtifactScript {
             engine,
             ast,
             parameters,
+            canvases,
         })
     }
 
@@ -146,7 +154,7 @@ impl ReplyArtifactScript {
         &self,
         accepted: &ReplyArtifactValues,
         event: &ReplyArtifactEvent,
-    ) -> Result<ReplyArtifactValues, String> {
+    ) -> Result<ReplyArtifactOutput, String> {
         let mut proposed = accepted.clone();
         if let ReplyArtifactEvent::Change {
             parameter, value, ..
@@ -163,7 +171,7 @@ impl ReplyArtifactScript {
         accepted: &ReplyArtifactValues,
         mut proposed: ReplyArtifactValues,
         event: &ReplyArtifactEvent,
-    ) -> Result<ReplyArtifactValues, String> {
+    ) -> Result<ReplyArtifactOutput, String> {
         let convert = |value| rhai::serde::to_dynamic(value).map_err(|error| error.to_string());
         let mut scope = Scope::new();
         scope
@@ -173,6 +181,9 @@ impl ReplyArtifactScript {
             )
             .push_constant("state", convert(accepted)?)
             .push("params", convert(&proposed)?);
+        if !self.canvases.is_empty() {
+            scope.push("drawings", Map::new());
+        }
         let output = self
             .engine
             .eval_ast_with_scope::<Dynamic>(&mut scope, &self.ast)
@@ -183,7 +194,26 @@ impl ReplyArtifactScript {
             self.validate(&name, &value)?;
             proposed.insert(name, value);
         }
-        Ok(proposed)
+        let mut drawings = ReplyArtifactDrawings::new();
+        if !self.canvases.is_empty() {
+            let output = scope
+                .get_value::<Dynamic>("drawings")
+                .ok_or("Rhai drawings 必须保留为画布批次的映射")?;
+            drawings = rhai::serde::from_dynamic(&output)
+                .map_err(|error| format!("Rhai drawings 必须是有效画布批次的映射：{error}"))?;
+            for (id, drawing) in &drawings {
+                if !self.canvases.contains(id) {
+                    return Err(format!("Rhai 返回了未声明的画布 {id:?}"));
+                }
+                drawing
+                    .validate()
+                    .map_err(|error| format!("画布 {id:?}：{error}"))?;
+            }
+        }
+        Ok(ReplyArtifactOutput {
+            values: proposed,
+            drawings,
+        })
     }
 
     fn validate(&self, name: &str, value: &ReplyArtifactValue) -> Result<(), String> {
