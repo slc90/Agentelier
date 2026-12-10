@@ -442,6 +442,7 @@ dependencies = [
  "bevy",
  "bevy_widgetry",
  "bevy_widgetry_asset",
+ "clipboard-win",
  "getrandom",
  "schemars",
  "serde",

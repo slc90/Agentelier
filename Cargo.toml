@@ -61,6 +61,7 @@ bevy_widgetry = { git = "https://github.com/slc90/bevy_widgetry", default-featur
 bevy_widgetry_app_icon_build = { git = "https://github.com/slc90/bevy_widgetry" }
 bevy_widgetry_asset = { git = "https://github.com/slc90/bevy_widgetry" }
 bevy_widgetry_window = { git = "https://github.com/slc90/bevy_widgetry" }
+clipboard-win = "5.4.3"
 bevy_brp_extras = { git = "https://github.com/slc90/bevy_brp" }
 bevy_brp_runtime = { git = "https://github.com/slc90/bevy_brp" }
 # Keep these versions in sync with Bevy so the development build uses one engine DLL.

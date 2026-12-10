@@ -7,6 +7,7 @@ mod completion;
 mod composer;
 mod directory;
 mod draft_files;
+mod file_paste;
 mod panel;
 mod readout;
 
@@ -43,6 +44,7 @@ impl Plugin for ComposerPlugin {
         composer::install(app);
         completion::install(app);
         directory::install(app);
+        file_paste::install(app);
         draft_files::install(app);
         panel::install(app);
         #[cfg(feature = "brp")]

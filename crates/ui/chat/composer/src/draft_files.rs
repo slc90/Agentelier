@@ -17,6 +17,7 @@ pub(super) fn install(app: &mut App) {
         PostUpdate,
         track_edits
             .after(bevy::ui::UiSystems::Layout)
+            .after(crate::file_paste::resolve)
             .before(EditableTextSystems),
     );
 }

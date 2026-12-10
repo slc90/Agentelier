@@ -33,6 +33,7 @@ bevy_widgetry = { workspace = true, features = [
   "text_field",
 ] }
 bevy_widgetry_asset.workspace = true
+clipboard-win = { workspace = true, features = ["std"] }
 getrandom.workspace = true
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }

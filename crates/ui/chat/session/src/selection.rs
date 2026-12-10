@@ -72,6 +72,10 @@ impl Chat {
         self.feedback = text;
     }
 
+    pub fn set_draft_feedback(&mut self, draft: String, message: String) {
+        self.draft_feedback = Some(DraftFeedback { draft, message });
+    }
+
     #[cfg(feature = "brp")]
     pub fn cached_ids(&self) -> impl Iterator<Item = SessionId> + '_ {
         self.cache.ids()
