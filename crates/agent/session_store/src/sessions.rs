@@ -36,8 +36,9 @@ use journal::Entry;
 pub use reply_artifacts::{
     PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactCondition,
     ReplyArtifactDefinition, ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactNode,
-    ReplyArtifactOption, ReplyArtifactParameter, ReplyArtifactScript, ReplyArtifactValue,
-    ReplyArtifactValues, ReplyButtonCommand, ReplyButtonRole, ReplyPlaybackSpec,
+    ReplyArtifactOption, ReplyArtifactParameter, ReplyArtifactScript, ReplyArtifactState,
+    ReplyArtifactValue, ReplyArtifactValues, ReplyArtifactVersion, ReplyButtonCommand,
+    ReplyButtonRole, ReplyPlaybackSpec,
 };
 pub use sliders::{LoadedSlider, SliderArtifact, SliderDefinition, SliderVersion};
 pub use sliders::{SliderRevision, SliderUpdate};

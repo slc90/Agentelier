@@ -70,6 +70,18 @@ pub enum ReplyArtifactCondition {
 }
 
 impl ReplyArtifactParameter {
+    fn accepts(&self, value: &ReplyArtifactValue) -> bool {
+        match (self, value) {
+            (Self::Number { input }, ReplyArtifactValue::Number(value)) => input.contains(*value),
+            (Self::Choice { options, .. }, ReplyArtifactValue::Text(value)) => {
+                options.iter().any(|option| option.value == *value)
+            }
+            (Self::Boolean { .. }, ReplyArtifactValue::Flag(_)) => true,
+            (Self::Text { .. }, ReplyArtifactValue::Text(value)) => !value.contains(['\r', '\n']),
+            _ => false,
+        }
+    }
+
     fn initial_value(&self) -> ReplyArtifactValue {
         match self {
             Self::Number { input } => ReplyArtifactValue::Number(input.initial),
@@ -244,6 +256,8 @@ pub struct PreparedReplyArtifact {
     pub parameters: BTreeMap<String, ReplyArtifactParameter>,
     pub script: Option<(Arc<ReplyArtifactScript>, ReplyArtifactValues)>,
     pub playback: Option<ReplyPlaybackSpec>,
+    pub effective: ReplyArtifactState,
+    pub saved: Option<ReplyArtifactState>,
 }
 
 pub enum PreparedReplyArtifactNode {
@@ -387,6 +401,7 @@ impl ReplyArtifactDefinition {
         &self,
         store: &SessionStore,
         owner: SessionId,
+        saved: Option<ReplyArtifactState>,
     ) -> Result<PreparedReplyArtifact, String> {
         if let Some(playback) = self.playback
             && (self.script.is_none() || playback.period_ms == 0)
@@ -400,6 +415,9 @@ impl ReplyArtifactDefinition {
             parameter
                 .validate()
                 .map_err(|error| format!("parameters.{name}：{error}"))?;
+        }
+        if let Some(saved) = &saved {
+            self.validate_state(saved)?;
         }
         let mut preparation = Preparation {
             store,
@@ -415,37 +433,82 @@ impl ReplyArtifactDefinition {
             .root
             .prepare(Item::OutsideList, "root", &mut preparation)?;
         let mut parameters = self.parameters.clone();
+        let defaults: ReplyArtifactValues = self
+            .parameters
+            .iter()
+            .map(|(name, parameter)| (name.clone(), parameter.initial_value()))
+            .collect();
         let script = self
             .script
             .as_deref()
             .map(|source| {
-                let state = self
-                    .parameters
-                    .iter()
-                    .map(|(name, parameter)| (name.clone(), parameter.initial_value()))
-                    .collect();
                 let images = preparation
                     .images
                     .into_iter()
                     .map(|(key, image)| (key, (image.width(), image.height())))
                     .collect();
                 let script = ReplyArtifactScript::compile(source, self.parameters.clone(), images)?;
-                let state = script.run(&state, &ReplyArtifactEvent::Mount)?;
-                for (name, value) in &state {
-                    parameters
-                        .get_mut(name)
-                        .unwrap_or_else(|| panic!("Unknown validated artifact parameter {name}"))
-                        .set_initial_value(value);
-                }
+                let state = script.run(&defaults, &ReplyArtifactEvent::Mount)?;
                 Ok::<_, String>((Arc::new(script), state))
             })
             .transpose()?;
+        let effective = match (&saved, &script) {
+            (Some(saved), Some((script, _))) => ReplyArtifactState {
+                values: script.run(
+                    &saved.values,
+                    &ReplyArtifactEvent::Restore {
+                        elapsed_ms: saved.elapsed_ms,
+                    },
+                )?,
+                elapsed_ms: saved.elapsed_ms,
+            },
+            (Some(saved), None) => saved.clone(),
+            (None, script) => ReplyArtifactState {
+                values: script
+                    .as_ref()
+                    .map_or(defaults, |(_, values)| values.clone()),
+                elapsed_ms: self.playback.map(|_| 0),
+            },
+        };
+        for (name, value) in &effective.values {
+            parameters
+                .get_mut(name)
+                .unwrap_or_else(|| panic!("Unknown validated artifact parameter {name}"))
+                .set_initial_value(value);
+        }
         Ok(PreparedReplyArtifact {
             root,
             parameters,
             script,
             playback: self.playback,
+            effective,
+            saved,
         })
+    }
+
+    fn validate_state(&self, state: &ReplyArtifactState) -> Result<(), String> {
+        if state.values.len() != self.parameters.len() {
+            return Err("已存状态的参数集合与当前定义不同".to_owned());
+        }
+        for (name, parameter) in &self.parameters {
+            if !state
+                .values
+                .get(name)
+                .is_some_and(|value| parameter.accepts(value))
+            {
+                return Err(format!("已存参数 {name:?} 不符合当前定义"));
+            }
+        }
+        match (self.playback, state.elapsed_ms) {
+            (None, None) => Ok(()),
+            (Some(playback), Some(elapsed_ms))
+                if playback.period_ms > 0
+                    && elapsed_ms.is_multiple_of(u64::from(playback.period_ms)) =>
+            {
+                Ok(())
+            }
+            _ => Err("已存的播放进度不符合当前定义".to_owned()),
+        }
     }
 }
 
@@ -784,6 +847,22 @@ pub struct ReplyArtifact {
     // Decode at the reply marker so a malformed definition only affects its own mount.
     #[serde(default)]
     definition: serde_json::Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) saved_state: Option<serde_json::Value>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub struct ReplyArtifactVersion {
+    pub session: SessionId,
+    pub artifact: ArtifactId,
+    pub version: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReplyArtifactState {
+    pub values: ReplyArtifactValues,
+    pub elapsed_ms: Option<u64>,
 }
 
 impl ReplyArtifact {
@@ -798,12 +877,23 @@ impl ReplyArtifact {
                 "产物定义不属于当前会话",
             ));
         }
-        let definition: ReplyArtifactDefinition =
-            serde_json::from_value(self.definition.clone())
-                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        definition
-            .prepare(store, session)
-            .map_err(|reason| io::Error::new(io::ErrorKind::InvalidData, reason))
+        self.definition()?
+            .prepare(store, session, self.saved_state()?)
+            .map_err(invalid_data)
+    }
+
+    fn definition(&self) -> io::Result<ReplyArtifactDefinition> {
+        serde_json::from_value(self.definition.clone()).map_err(invalid_data)
+    }
+
+    fn saved_state(&self) -> io::Result<Option<ReplyArtifactState>> {
+        self.saved_state
+            .as_ref()
+            .map(|state| {
+                serde_json::from_value(state.clone())
+                    .map_err(|error| invalid_data(format!("无法读取已存交互状态：{error}")))
+            })
+            .transpose()
     }
 }
 
@@ -825,13 +915,14 @@ impl SessionStore {
             "Reply artifact belongs to another session"
         );
         definition
-            .prepare(self, session.id)
+            .prepare(self, session.id, None)
             .map_err(|reason| io::Error::new(io::ErrorKind::InvalidInput, reason))?;
         let artifact = ReplyArtifact {
             id: ArtifactId::new(),
             origin,
             version: 1,
             definition: serde_json::to_value(definition)?,
+            saved_state: None,
         };
         let _guard = self.lock();
         self.commit_entry(
@@ -843,4 +934,38 @@ impl SessionStore {
         .map_err(|error| io::Error::new(error.kind(), format!("无法保存交互产物：{error}")))?;
         Ok(artifact)
     }
+
+    pub fn save_reply_artifact_state(
+        &self,
+        version: ReplyArtifactVersion,
+        state: &ReplyArtifactState,
+    ) -> io::Result<Option<Session>> {
+        let _guard = self.lock();
+        let mut session = match self.load_unlocked(version.session) {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            result => result?,
+        };
+        let Some(artifact) = session
+            .reply_artifact(version.artifact)
+            .filter(|artifact| artifact.version == version.version)
+        else {
+            return Ok(None);
+        };
+        artifact
+            .definition()?
+            .validate_state(state)
+            .map_err(invalid_data)?;
+        let state = serde_json::to_value(state)?;
+        if artifact.saved_state.as_ref() != Some(&state) {
+            self.commit_entry(
+                &mut session,
+                Entry::ReplyArtifactStateSaved { version, state },
+            )?;
+        }
+        Ok(Some(session))
+    }
+}
+
+fn invalid_data(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error)
 }

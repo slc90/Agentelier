@@ -1,5 +1,7 @@
-use crate::{artifact_reply::ReplyArtifactReference, artifact_slider::SliderReference};
-use agentelier_bridge_connection::{Artifact, ArtifactId, ArtifactMedia, Session, TurnId};
+use crate::artifact_slider::SliderReference;
+use agentelier_bridge_connection::{
+    Artifact, ArtifactId, ArtifactMedia, ReplyArtifactVersion, Session, TurnId,
+};
 use bevy::prelude::*;
 use std::{collections::HashSet, ops::Range};
 
@@ -19,7 +21,7 @@ pub(super) enum Part {
     },
     Interactive {
         range: Range<usize>,
-        reference: ReplyArtifactReference,
+        reference: ReplyArtifactVersion,
     },
 }
 
@@ -53,7 +55,7 @@ pub(super) fn parts(raw: &str, complete: bool, session: &Session, turn: TurnId) 
                 }
                 Part::Interactive {
                     range,
-                    reference: ReplyArtifactReference {
+                    reference: ReplyArtifactVersion {
                         session: session.id,
                         artifact: artifact.id,
                         version: artifact.version,

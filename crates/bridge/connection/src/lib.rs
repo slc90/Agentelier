@@ -16,8 +16,8 @@ pub use agentelier_agent_session_store::{
 pub use agentelier_agent_session_store::{
     PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactCondition,
     ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactOption, ReplyArtifactParameter,
-    ReplyArtifactScript, ReplyArtifactValue, ReplyArtifactValues, ReplyButtonCommand,
-    ReplyButtonRole, ReplyPlaybackSpec, SliderInput,
+    ReplyArtifactScript, ReplyArtifactState, ReplyArtifactValue, ReplyArtifactValues,
+    ReplyArtifactVersion, ReplyButtonCommand, ReplyButtonRole, ReplyPlaybackSpec, SliderInput,
 };
 pub use agentelier_agent_session_store::{SliderDefinition, SliderScript, SliderVersion};
 pub use connection::Connection;

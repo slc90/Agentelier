@@ -1,10 +1,13 @@
 use crate::{
-    artifact_choice, artifact_number, artifact_reply::ReplyArtifactReference, artifact_text,
-    artifacts::address_scene, transcript,
+    artifact_choice, artifact_number,
+    artifact_state::{self, MountedState},
+    artifact_text,
+    artifacts::address_scene,
 };
 use agentelier_bridge_connection::{
-    ReplyArtifactCondition, ReplyArtifactEvent, ReplyArtifactScript, ReplyArtifactValue,
-    ReplyArtifactValues, ReplyButtonCommand, ReplyButtonRole, ReplyPlaybackSpec,
+    ReplyArtifactCondition, ReplyArtifactEvent, ReplyArtifactScript, ReplyArtifactState,
+    ReplyArtifactValue, ReplyArtifactValues, ReplyButtonCommand, ReplyButtonRole,
+    ReplyPlaybackSpec,
 };
 use agentelier_ui_chat_session::Chat;
 use agentelier_ui_theme::secondary_button_color_overrides;
@@ -49,7 +52,6 @@ enum PendingAction {
 struct Playback {
     spec: ReplyPlaybackSpec,
     initial: ReplyArtifactValues,
-    elapsed_ms: u64,
     next_tick: Option<Duration>,
 }
 
@@ -58,12 +60,10 @@ impl Playback {
         self.next_tick = Some(now + Duration::from_millis(u64::from(self.spec.period_ms)));
     }
 
-    fn next_tick(&self, now: Duration) -> Option<ReplyArtifactEvent> {
+    fn next_tick(&self, now: Duration, elapsed_ms: u64) -> Option<ReplyArtifactEvent> {
         let deadline = self.next_tick?;
         (now >= deadline).then(|| ReplyArtifactEvent::Tick {
-            elapsed_ms: self
-                .elapsed_ms
-                .saturating_add(u64::from(self.spec.period_ms)),
+            elapsed_ms: elapsed_ms.saturating_add(u64::from(self.spec.period_ms)),
             delta_ms: self.spec.period_ms,
         })
     }
@@ -74,16 +74,12 @@ impl Playback {
                 self.play(now)
             }
             ReplyArtifactEvent::Reset { .. } if success => {
-                self.elapsed_ms = 0;
                 self.next_tick = None;
                 if self.spec.play_after_reset {
                     self.play(now);
                 }
             }
-            ReplyArtifactEvent::Tick { elapsed_ms, .. } if success => {
-                self.elapsed_ms = *elapsed_ms;
-                self.play(now);
-            }
+            ReplyArtifactEvent::Tick { .. } if success => self.play(now),
             ReplyArtifactEvent::Pause { .. }
             | ReplyArtifactEvent::Reset { .. }
             | ReplyArtifactEvent::Tick { .. } => self.next_tick = None,
@@ -94,10 +90,8 @@ impl Playback {
 
 #[derive(Component)]
 pub(super) struct LocalActions {
-    reference: ReplyArtifactReference,
     error: Entity,
     script: Arc<ReplyArtifactScript>,
-    accepted: ReplyArtifactValues,
     pending: VecDeque<PendingAction>,
     running: Option<Running>,
     playback: Option<Playback>,
@@ -105,23 +99,19 @@ pub(super) struct LocalActions {
 
 impl LocalActions {
     pub(super) fn new(
-        reference: ReplyArtifactReference,
         error: Entity,
         script: Arc<ReplyArtifactScript>,
-        accepted: ReplyArtifactValues,
+        initial: ReplyArtifactValues,
         playback: Option<ReplyPlaybackSpec>,
     ) -> Self {
         let playback = playback.map(|spec| Playback {
             spec,
-            initial: accepted.clone(),
-            elapsed_ms: 0,
+            initial,
             next_tick: None,
         });
         Self {
-            reference,
             error,
             script,
-            accepted,
             pending: VecDeque::new(),
             running: None,
             playback,
@@ -136,7 +126,7 @@ pub(super) fn install(app: &mut App) {
             .after(InputSystems)
             .before(InputFocusSystems::Dispatch),
     )
-    .add_systems(Update, advance.after(transcript::show_progress));
+    .add_systems(PostUpdate, advance.after(artifact_text::TextEdits));
     #[cfg(feature = "brp")]
     agentelier_ui_runtime::brp::register_method(
         app,
@@ -262,6 +252,12 @@ fn key_events(
 
 pub(super) fn enqueue(world: &mut World, owner: Entity, event: ReplyArtifactEvent) -> bool {
     let Some(mut actions) = world.get_mut::<LocalActions>(owner) else {
+        if let ReplyArtifactEvent::Change {
+            parameter, value, ..
+        } = event
+        {
+            artifact_state::native_change(world, owner, parameter, value);
+        }
         return false;
     };
     actions.pending.push_back(PendingAction::Event(event));
@@ -279,7 +275,7 @@ fn advance(world: &mut World) {
         let actions = world
             .get::<LocalActions>(root)
             .unwrap_or_else(|| panic!("Missing actions at {root}"));
-        let reference = actions.reference;
+        let reference = mounted(world, root).version;
         let active = world
             .resource::<Chat>()
             .session()
@@ -326,30 +322,27 @@ fn advance(world: &mut World) {
 }
 
 fn start(world: &mut World, root: Entity, now: Duration) {
+    let elapsed_ms = mounted(world, root)
+        .effective
+        .elapsed_ms
+        .unwrap_or_default();
     let mut actions = get_mut(world, root);
     let event = match actions.pending.pop_front() {
         Some(PendingAction::Event(event)) => event,
-        Some(PendingAction::Playback { command, source }) => {
-            let elapsed_ms = actions
-                .playback
-                .as_ref()
-                .unwrap_or_else(|| panic!("Playback command requires playback at {root}"))
-                .elapsed_ms;
-            match command {
-                ReplyButtonCommand::Click => ReplyArtifactEvent::Click { source },
-                ReplyButtonCommand::Play => ReplyArtifactEvent::Play { source, elapsed_ms },
-                ReplyButtonCommand::Pause => ReplyArtifactEvent::Pause { source, elapsed_ms },
-                ReplyButtonCommand::Reset => ReplyArtifactEvent::Reset {
-                    source,
-                    elapsed_ms: 0,
-                },
-            }
-        }
+        Some(PendingAction::Playback { command, source }) => match command {
+            ReplyButtonCommand::Click => ReplyArtifactEvent::Click { source },
+            ReplyButtonCommand::Play => ReplyArtifactEvent::Play { source, elapsed_ms },
+            ReplyButtonCommand::Pause => ReplyArtifactEvent::Pause { source, elapsed_ms },
+            ReplyButtonCommand::Reset => ReplyArtifactEvent::Reset {
+                source,
+                elapsed_ms: 0,
+            },
+        },
         None => {
             let Some(event) = actions
                 .playback
                 .as_ref()
-                .and_then(|playback| playback.next_tick(now))
+                .and_then(|playback| playback.next_tick(now, elapsed_ms))
             else {
                 return;
             };
@@ -357,18 +350,19 @@ fn start(world: &mut World, root: Entity, now: Duration) {
         }
     };
     let script = Arc::clone(&actions.script);
-    let state = match &event {
-        ReplyArtifactEvent::Reset { .. } => actions
+    let state = if matches!(event, ReplyArtifactEvent::Reset { .. }) {
+        actions
             .playback
             .as_ref()
             .unwrap_or_else(|| panic!("Reset requires playback at {root}"))
             .initial
-            .clone(),
-        _ => actions.accepted.clone(),
+            .clone()
+    } else {
+        mounted(world, root).effective.values.clone()
     };
     let input = event.clone();
     let task = AsyncComputeTaskPool::get().spawn(async move { script.run(&state, &input) });
-    actions.running = Some(Running {
+    get_mut(world, root).running = Some(Running {
         event,
         task,
         skip: false,
@@ -377,11 +371,10 @@ fn start(world: &mut World, root: Entity, now: Duration) {
 }
 
 fn apply(world: &mut World, root: Entity, event: &ReplyArtifactEvent, result: ActionResult) {
-    let mut actions = get_mut(world, root);
+    let actions = get_mut(world, root);
     let label = actions.error;
     let error = match result {
         Ok(accepted) => {
-            let previous = std::mem::replace(&mut actions.accepted, accepted.clone());
             let pending: BTreeSet<_> = actions
                 .pending
                 .iter()
@@ -391,8 +384,21 @@ fn apply(world: &mut World, root: Entity, event: &ReplyArtifactEvent, result: Ac
                 })
                 .map(str::to_owned)
                 .collect();
+            let elapsed_ms = match event {
+                ReplyArtifactEvent::Tick { elapsed_ms, .. } => Some(*elapsed_ms),
+                ReplyArtifactEvent::Reset { .. } => Some(0),
+                _ => mounted(world, root).effective.elapsed_ms,
+            };
+            let previous = artifact_state::accept(
+                world,
+                root,
+                ReplyArtifactState {
+                    values: accepted.clone(),
+                    elapsed_ms,
+                },
+            );
             for (name, value) in accepted {
-                let changed = previous.get(&name) != Some(&value);
+                let changed = previous.values.get(&name) != Some(&value);
                 let sync_input = !pending.contains(&name)
                     && (event.changed_parameter() == Some(&name) || changed);
                 if !changed && !sync_input {
@@ -446,6 +452,12 @@ fn get_mut(world: &mut World, root: Entity) -> Mut<'_, LocalActions> {
         .unwrap_or_else(|| panic!("Missing actions at {root}"))
 }
 
+fn mounted(world: &World, root: Entity) -> &MountedState {
+    world
+        .get::<MountedState>(root)
+        .unwrap_or_else(|| panic!("Missing reply artifact state at {root}"))
+}
+
 #[cfg(feature = "brp")]
 #[derive(serde::Serialize, schemars::JsonSchema)]
 struct ActionState {
@@ -462,26 +474,23 @@ struct ActionState {
 #[cfg(feature = "brp")]
 fn action_states(
     In(params): agentelier_ui_runtime::brp::Request,
-    scripted: Query<(Entity, &LocalActions)>,
+    scripted: Query<(Entity, &LocalActions, &MountedState)>,
     labels: Query<&Text>,
 ) -> Result<Vec<ActionState>, agentelier_ui_runtime::brp::BrpError> {
     params?;
     Ok(scripted
         .iter()
-        .map(|(entity, actions)| ActionState {
+        .map(|(entity, actions, mount)| ActionState {
             entity: entity.to_bits(),
-            artifact: actions.reference.artifact.to_string(),
-            effective: actions.accepted.clone(),
+            artifact: mount.version.artifact.to_string(),
+            effective: mount.effective.values.clone(),
             queued: actions.pending.len(),
             running: actions.running.is_some(),
             playing: actions
                 .playback
                 .as_ref()
                 .is_some_and(|playback| playback.next_tick.is_some()),
-            elapsed_ms: actions
-                .playback
-                .as_ref()
-                .map(|playback| playback.elapsed_ms),
+            elapsed_ms: mount.effective.elapsed_ms,
             error: labels
                 .get(actions.error)
                 .unwrap_or_else(|error| panic!("Missing action error label: {error}"))

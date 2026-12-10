@@ -1,9 +1,9 @@
 use super::{
     CollaborationInput, Collaborator, ContextEvent, DelegatedTask, DelegationKind,
     DelegationStatus, FILE_SHARE_READ, HistoryMessage, MessageId, Reply, ReplyArtifact,
-    ReplyStatus, RequestDelivery, ResultPersistence, Session, SessionId, SessionName, SessionStore,
-    SliderArtifact, SliderVersion, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolResult,
-    ToolTask, Turn, TurnId, UserMessage, removal,
+    ReplyArtifactVersion, ReplyStatus, RequestDelivery, ResultPersistence, Session, SessionId,
+    SessionName, SessionStore, SliderArtifact, SliderVersion, TaskExecution, TaskId, TaskOrigin,
+    TaskResources, ToolResult, ToolTask, Turn, TurnId, UserMessage, removal,
 };
 use agentelier_agent_projects::ProjectInstructions;
 use serde::{Deserialize, Serialize};
@@ -108,6 +108,10 @@ pub(super) enum Entry {
     },
     ReplyArtifactDefined {
         artifact: ReplyArtifact,
+    },
+    ReplyArtifactStateSaved {
+        version: ReplyArtifactVersion,
+        state: serde_json::Value,
     },
     SliderRevised {
         artifact: SliderArtifact,
@@ -325,6 +329,17 @@ impl Entry {
                 }
                 Ok(true)
             }
+            Self::ReplyArtifactStateSaved { version, state } => {
+                let artifact = session
+                    .reply_artifact(version.artifact)
+                    .filter(|artifact| {
+                        version.session == session.id && artifact.version == version.version
+                    })
+                    .ok_or_else(|| {
+                        invalid(format!("交互产物 {} 的状态版本无效", version.artifact))
+                    })?;
+                Ok(artifact.saved_state.as_ref() != Some(state))
+            }
             Self::SliderDefined { artifact } => {
                 if artifact.origin.session != session.id
                     || artifact.version != 1
@@ -505,6 +520,17 @@ impl Entry {
             }
             Self::ReplyArtifactDefined { artifact } => {
                 Arc::make_mut(&mut session.reply_artifacts).insert(artifact.id, artifact);
+            }
+            Self::ReplyArtifactStateSaved { version, state } => {
+                Arc::make_mut(&mut session.reply_artifacts)
+                    .get_mut(&version.artifact)
+                    .unwrap_or_else(|| {
+                        panic!(
+                            "Missing reply artifact {} after validation",
+                            version.artifact
+                        )
+                    })
+                    .saved_state = Some(state);
             }
             Self::SliderDefined { artifact } | Self::SliderRevised { artifact } => {
                 Arc::make_mut(&mut session.sliders).insert(artifact.id, artifact);

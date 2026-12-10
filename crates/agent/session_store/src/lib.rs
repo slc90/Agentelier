@@ -19,8 +19,9 @@ pub use sessions::{LoadedSlider, SliderArtifact, SliderDefinition, SliderVersion
 pub use sessions::{
     PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactCondition,
     ReplyArtifactDefinition, ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactNode,
-    ReplyArtifactOption, ReplyArtifactParameter, ReplyArtifactScript, ReplyArtifactValue,
-    ReplyArtifactValues, ReplyButtonCommand, ReplyButtonRole, ReplyPlaybackSpec,
+    ReplyArtifactOption, ReplyArtifactParameter, ReplyArtifactScript, ReplyArtifactState,
+    ReplyArtifactValue, ReplyArtifactValues, ReplyArtifactVersion, ReplyButtonCommand,
+    ReplyButtonRole, ReplyPlaybackSpec,
 };
 pub use sessions::{SavedExchange, SavedTurn, SavedTurnRange};
 pub use sessions::{SliderRevision, SliderUpdate};

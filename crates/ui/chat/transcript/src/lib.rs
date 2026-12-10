@@ -11,6 +11,7 @@ mod artifact_number;
 mod artifact_playback;
 mod artifact_reply;
 mod artifact_slider;
+mod artifact_state;
 mod artifact_text;
 mod artifacts;
 mod assistant;
@@ -48,6 +49,7 @@ impl Plugin for TranscriptPlugin {
         artifact_image::install(app);
         artifact_audio::install(app);
         artifact_action::install(app);
+        artifact_state::install(app);
         artifact_choice::install(app);
         artifact_number::install(app);
         artifact_reply::install(app);

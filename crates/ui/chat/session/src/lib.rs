@@ -11,6 +11,7 @@ pub mod projects;
 mod record_editor;
 mod records;
 mod replies;
+mod reply_artifact_states;
 mod selection;
 mod slider_values;
 mod titles;
@@ -28,6 +29,9 @@ pub use record_editor::{
     RecordTarget, editor_open,
 };
 pub use records::Records;
+pub use reply_artifact_states::{
+    ReplyArtifactStateWrite, ReplyArtifactStateWrites, ReplyArtifactWriteResult,
+};
 pub use selection::{Chat, ChatState, archive as archive_session, open, prepare, rename, submit};
 pub use slider_values::SliderValueWrites;
 pub use titles::NamingRequests;
@@ -67,6 +71,8 @@ impl Plugin for SessionDirectoryPlugin {
             .init_resource::<view::SessionViews>()
             .init_resource::<NamingRequests>()
             .init_resource::<SliderValueWrites>()
+            .init_resource::<ReplyArtifactStateWrites>()
+            .add_message::<ReplyArtifactWriteResult>()
             .add_message::<ProjectRemoved>()
             .add_systems(PostStartup, selection::restore_feedback)
             .add_systems(
@@ -81,6 +87,7 @@ impl Plugin for SessionDirectoryPlugin {
                     titles::receive,
                     selection::set_default_selection,
                     slider_values::submit,
+                    reply_artifact_states::submit,
                 )
                     .chain()
                     .in_set(SessionSystems)

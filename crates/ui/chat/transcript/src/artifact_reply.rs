@@ -3,12 +3,13 @@ use crate::{
     artifact_animation::render_image,
     artifact_choice::{self, Selections},
     artifact_number::{self, Numbers, Surface},
+    artifact_state::MountedState,
     artifact_text::{self, Texts},
     artifacts::address_scene,
     transcript,
 };
 use agentelier_bridge_connection::{
-    ArtifactId, PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, Session, SessionId,
+    PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactVersion, Session,
 };
 use agentelier_markdown::ResolvedImage;
 use agentelier_ui_agent_host::InteractiveArtifactRoot;
@@ -23,16 +24,9 @@ use bevy_widgetry::scene::WidgetrySceneCommandsExt;
 use image::DynamicImage;
 use std::{collections::BTreeMap, sync::Arc};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct ReplyArtifactReference {
-    pub session: SessionId,
-    pub artifact: ArtifactId,
-    pub version: u32,
-}
-
 #[derive(Component, Clone)]
 struct Preparation {
-    reference: ReplyArtifactReference,
+    reference: ReplyArtifactVersion,
     artifact: Option<ReplyArtifact>,
     font: Handle<Font>,
     address: String,
@@ -45,6 +39,7 @@ struct Loading(Task<Result<PreparedReplyArtifact, String>>);
 struct StatusLabel {
     loading: Entity,
     action_error: Entity,
+    save_message: Entity,
 }
 
 pub(super) fn install(app: &mut App) {
@@ -55,7 +50,7 @@ pub(super) fn install(app: &mut App) {
 }
 
 pub(super) fn scene(
-    reference: ReplyArtifactReference,
+    reference: ReplyArtifactVersion,
     session: &Session,
     font: &Handle<Font>,
     address: String,
@@ -78,13 +73,16 @@ pub(super) fn scene(
         @address_scene(address)
         @debug_mount(reference)
         template(move |_| Ok(preparation.clone()))
-        StatusLabel { loading: #Status, action_error: #ActionError }
+        StatusLabel { loading: #Status, action_error: #ActionError, save_message: #SaveMessage }
         Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column }
         Children [
             #Status Text("正在准备交互产物…") @transcript::message_ink()
             TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
             Node { width: percent(100), min_width: px(0) }--
             #ActionError Text("") @transcript::message_ink()
+            TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
+            Node { display: Display::None, width: percent(100), min_width: px(0) }--
+            #SaveMessage Text("") @transcript::message_ink()
             TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
             Node { display: Display::None, width: percent(100), min_width: px(0) }
         ]
@@ -137,13 +135,22 @@ fn finish(
                     texts: &texts,
                 };
                 let content = node_scene(prepared.root, &mut view, &preparation.address, None);
-                commands.entity(entity).insert((numbers, selections, texts));
-                if let Some((script, state)) = prepared.script {
-                    commands.entity(entity).insert(LocalActions::new(
+                commands.entity(entity).insert((
+                    numbers,
+                    selections,
+                    texts,
+                    MountedState::new(
                         preparation.reference,
+                        prepared.effective,
+                        prepared.saved,
+                        status.save_message,
+                    ),
+                ));
+                if let Some((script, initial)) = prepared.script {
+                    commands.entity(entity).insert(LocalActions::new(
                         status.action_error,
                         script,
-                        state,
+                        initial,
                         prepared.playback,
                     ));
                 }
@@ -406,12 +413,12 @@ fn column_scene(
 #[cfg(feature = "brp")]
 #[derive(Component, Clone)]
 pub(super) struct DebugMount {
-    pub reference: ReplyArtifactReference,
+    pub reference: ReplyArtifactVersion,
     pub error: Option<String>,
     pub loading: bool,
 }
 
-fn debug_mount(_reference: ReplyArtifactReference) -> impl Scene {
+fn debug_mount(_reference: ReplyArtifactVersion) -> impl Scene {
     #[cfg(feature = "brp")]
     return bsn! {
         template(move |_| Ok(DebugMount { reference: _reference, error: None, loading: true }))

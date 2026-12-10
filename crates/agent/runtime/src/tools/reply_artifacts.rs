@@ -29,7 +29,7 @@ pub(super) fn catalog_entry() -> Value {
         ],
         "parameters": artifact_catalog::parameters::<ReplyArtifactDefinition>(),
         "script": {
-            "input": "event is a map with kind and, for native events, source. Change events also have interaction, parameter and value. Submit events include parameter and value. Key events include key. state contains the last successful values. params includes the new input when present.",
+            "input": "event is a map with kind and, for native events, source. Change events also have interaction, parameter and value. Submit events include parameter and value. Key events include key. state contains the last successful values. params includes the new input when present. A restore event receives the saved state and optional elapsed_ms; playback always restores paused.",
             "output": "Return a map of valid parameter updates. Returning params keeps the native proposed values.",
             "materials": "image_size(source) reads dimensions of declared images already validated within this session.",
             "playback": "Set playback.period_ms for periodic tick events while playing. play, pause and reset are local button events with source and elapsed_ms. tick has elapsed_ms and delta_ms. reset starts with the values from mount and elapsed_ms zero. Set playback.play_after_reset to resume automatically after a successful reset."

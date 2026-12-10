@@ -27,6 +27,9 @@ pub enum ReplyArtifactInteraction {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReplyArtifactEvent {
     Mount,
+    Restore {
+        elapsed_ms: Option<u64>,
+    },
     Click {
         source: String,
     },
@@ -175,20 +178,7 @@ impl ReplyArtifactScript {
         let Some(parameter) = self.parameters.get(name) else {
             return Err(format!("Rhai 返回了未定义的参数 {name:?}"));
         };
-        let valid = match (parameter, value) {
-            (ReplyArtifactParameter::Number { input }, ReplyArtifactValue::Number(value)) => {
-                input.contains(*value)
-            }
-            (ReplyArtifactParameter::Choice { options, .. }, ReplyArtifactValue::Text(value)) => {
-                options.iter().any(|option| option.value == *value)
-            }
-            (ReplyArtifactParameter::Boolean { .. }, ReplyArtifactValue::Flag(_)) => true,
-            (ReplyArtifactParameter::Text { .. }, ReplyArtifactValue::Text(value)) => {
-                !value.contains(['\r', '\n'])
-            }
-            _ => false,
-        };
-        if !valid {
+        if !parameter.accepts(value) {
             return Err(format!("Rhai 参数 {name:?} 不符合当前类型、范围或取值约束"));
         }
         Ok(())
