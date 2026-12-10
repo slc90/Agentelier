@@ -1,11 +1,8 @@
 use super::{
     MainWorkspace, block_workspace_input, frame, native, unblock_workspace_input, workspace_visible,
 };
-use bevy::{
-    prelude::*,
-    ui::UiSystems,
-    window::{PrimaryWindow, RequestRedraw},
-};
+use bevy::{prelude::*, ui::UiSystems, window::PrimaryWindow, winit::WinitSettings};
+use std::mem;
 use tracing::debug;
 
 #[derive(Resource)]
@@ -13,6 +10,7 @@ pub(super) struct DirectStartup {
     main: Entity,
     main_root: Entity,
     input_barrier: Entity,
+    previous_winit_settings: WinitSettings,
     start_in_background: bool,
 }
 
@@ -38,10 +36,16 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
         .single(world)
         .unwrap_or_else(|error| panic!("Missing direct startup workspace: {error}"));
     let input_barrier = block_workspace_input(world, main_root)?;
+    // A hidden Win32 window cannot reliably wake the reactive event loop with a redraw request.
+    let previous_winit_settings = mem::replace(
+        &mut *world.resource_mut::<WinitSettings>(),
+        WinitSettings::continuous(),
+    );
     world.insert_resource(DirectStartup {
         main,
         main_root,
         input_barrier,
+        previous_winit_settings,
         start_in_background,
     });
     debug!(?main, "全局配置已跳过启动演出，等待主窗口首帧");
@@ -55,7 +59,6 @@ fn present(world: &mut World) {
     let (main, root, start_in_background) =
         (startup.main, startup.main_root, startup.start_in_background);
     if !frame::ready(world, main, root) {
-        world.write_message(RequestRedraw);
         return;
     }
     if !workspace_visible(world, main) {
@@ -66,7 +69,7 @@ fn present(world: &mut World) {
         };
         native::show(world, main, placement);
         frame::ready(world, main, root);
-        world.write_message(RequestRedraw);
+        debug!(?main, "主窗口已直接显示，等待可见首帧");
         return;
     }
     let startup = world
@@ -78,5 +81,6 @@ fn present(world: &mut World) {
     }
     unblock_workspace_input(world, startup.input_barrier);
     frame::clear(world);
+    world.insert_resource(startup.previous_winit_settings);
     debug!(?main, "主窗口首帧已直接显示，交付主窗口交互");
 }
