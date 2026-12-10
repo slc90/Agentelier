@@ -2532,6 +2532,7 @@ dependencies = [
  "bevy_widgetry_radio_group",
  "bevy_widgetry_scroll_area",
  "bevy_widgetry_slider",
+ "bevy_widgetry_splash",
  "bevy_widgetry_tabs",
  "bevy_widgetry_text_field",
  "bevy_widgetry_theme",
@@ -2810,6 +2811,20 @@ dependencies = [
  "bevy_widgetry_diagnostics",
  "bevy_widgetry_internal_log",
  "bevy_widgetry_theme",
+]
+
+[[package]]
+name = "bevy_widgetry_splash"
+version = "0.1.0"
+source = "git+https://github.com/slc90/bevy_widgetry#e17181c71d2d97a2a1362191a81152bef7e1d0a3"
+dependencies = [
+ "bevy",
+ "bevy_widgetry_core",
+ "bevy_widgetry_diagnostics",
+ "bevy_widgetry_internal_log",
+ "raw-window-handle",
+ "winit",
+ "winsafe",
 ]
 
 [[package]]

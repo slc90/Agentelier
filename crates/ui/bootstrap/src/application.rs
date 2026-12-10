@@ -1,4 +1,4 @@
-use crate::window_startup;
+use crate::{splash, window_startup};
 use agentelier_ui_agent_host::AgentHostPlugin;
 use agentelier_ui_assets as assets;
 use agentelier_ui_avatar::{AvatarPlugin, title_avatar};
@@ -98,7 +98,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             .disable::<LogPlugin>()
             .set(assets::asset_plugin())
             .set(WindowPlugin {
-                primary_window: Some(window_startup::primary_window(start_in_background)),
+                primary_window: Some(window_startup::primary_window()),
                 close_when_requested: false,
                 exit_condition: ExitCondition::DontExit,
                 ..default()
@@ -136,10 +136,6 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         ),
     );
     app.add_plugins(assets::main_window_icon().map_err(|failure| failure.into_bevy_error())?);
-    #[cfg(feature = "brp")]
-    if start_in_background {
-        app.add_systems(Startup, window_startup::show_in_background);
-    }
     #[cfg(feature = "brp")]
     if let Some((main_port, render_port)) = brp_ports {
         app.add_plugins((
@@ -198,6 +194,9 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             agentelier_ui_navigation_sessions::SessionsPlugin,
             agentelier_ui_navigation_projects::ProjectsPlugin,
         ))
+        .add_plugins(splash::StartupSplashPlugin {
+            start_in_background,
+        })
         .add_systems(Startup, setup);
     debug!("应用装配完成，进入主循环");
     Ok(app.run())
@@ -232,12 +231,11 @@ fn setup(
         )),
         Box::new(crate::workspace::chat_area()),
     );
+    let mut root = commands.spawn_scene_with_error_handler(scene);
+    root.insert(splash::MainWorkspace);
     #[cfg(feature = "brp")]
     if config.brp_ports().is_some() {
-        let root = commands
-            .spawn_scene_with_error_handler(scene)
-            .insert(BrpEntity::new("main", "window.root"))
-            .id();
+        let root = root.insert(BrpEntity::new("main", "window.root")).id();
         commands.queue(move |world: &mut World| {
             register_close_button(world, root, "main");
         });
@@ -247,9 +245,7 @@ fn setup(
         commands
             .entity(camera)
             .insert(BrpEntity::new("main", "window.camera"));
-        return Ok(());
     }
-    commands.spawn_scene_with_error_handler(scene);
     Ok(())
 }
 

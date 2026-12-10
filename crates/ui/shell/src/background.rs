@@ -8,7 +8,7 @@ use bevy::{
 
 #[derive(AsBindGroup, Asset, TypePath, Clone)]
 #[bind_group_data(BackgroundShader)]
-pub(super) struct WindowBackground {
+pub struct WindowBackground {
     #[texture(0)]
     #[sampler(1)]
     image: Handle<Image>,
@@ -18,7 +18,7 @@ pub(super) struct WindowBackground {
 }
 
 #[derive(Clone, Eq, Hash, PartialEq)]
-pub(super) struct BackgroundShader(Handle<Shader>);
+pub struct BackgroundShader(Handle<Shader>);
 
 impl From<&WindowBackground> for BackgroundShader {
     fn from(background: &WindowBackground) -> Self {
@@ -37,7 +37,7 @@ impl UiMaterial for WindowBackground {
 }
 
 impl WindowBackground {
-    pub(super) fn new(image: Handle<Image>, shader: Handle<Shader>) -> Self {
+    pub fn new(image: Handle<Image>, shader: Handle<Shader>) -> Self {
         Self {
             image,
             base_srgb: Vec4::from_array(theme::WORKSPACE.to_srgba().to_f32_array()),

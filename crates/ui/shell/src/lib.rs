@@ -7,9 +7,9 @@ mod main_window;
 pub mod menu;
 mod workspace;
 
-use background::WindowBackground;
 use bevy::prelude::*;
 
+pub use background::WindowBackground;
 pub use main_window::main_window;
 
 pub struct ShellPlugin;

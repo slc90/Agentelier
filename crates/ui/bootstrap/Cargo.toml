@@ -72,7 +72,7 @@ agentelier_ui_shell = { path = "../shell" }
 agentelier_ui_skills_window = { path = "../skills_window" }
 bevy.workspace = true
 bevy_brp_runtime = { workspace = true, optional = true }
-bevy_widgetry.workspace = true
+bevy_widgetry = { workspace = true, features = ["splash"] }
 tracing.workspace = true
 winit.workspace = true
 
