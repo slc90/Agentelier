@@ -67,7 +67,8 @@ impl Selections {
                             label,
                             value: initial,
                         },
-                        ReplyArtifactParameter::Number { .. } => return None,
+                        ReplyArtifactParameter::Number { .. }
+                        | ReplyArtifactParameter::Text { .. } => return None,
                     };
                     Some((name, selection))
                 })

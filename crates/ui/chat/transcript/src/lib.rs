@@ -10,6 +10,7 @@ mod artifact_number;
 mod artifact_playback;
 mod artifact_reply;
 mod artifact_slider;
+mod artifact_text;
 mod artifacts;
 mod assistant;
 mod attachments;
@@ -49,6 +50,7 @@ impl Plugin for TranscriptPlugin {
         artifact_number::install(app);
         artifact_reply::install(app);
         artifact_slider::install(app);
+        artifact_text::install(app);
         artifact_export::install(app);
         reading::install(app);
         #[cfg(feature = "brp")]

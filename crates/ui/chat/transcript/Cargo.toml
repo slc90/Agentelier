@@ -36,6 +36,7 @@ bevy_widgetry = { workspace = true, features = [
   "radio_group",
   "scroll_area",
   "slider",
+  "text_field",
   "toggle_button",
 ] }
 bevy_widgetry_asset.workspace = true

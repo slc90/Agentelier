@@ -36,6 +36,10 @@ pub enum ReplyArtifactParameter {
         label: String,
         initial: bool,
     },
+    Text {
+        label: String,
+        initial: String,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -78,6 +82,12 @@ impl ReplyArtifactParameter {
                 label
             }
             Self::Boolean { label, .. } => label,
+            Self::Text { label, initial } => {
+                if initial.contains(['\r', '\n']) {
+                    return Err("文本初值必须是单行内容".to_owned());
+                }
+                label
+            }
         };
         if label.trim().is_empty() {
             return Err("标签不能为空".to_owned());
@@ -162,6 +172,18 @@ pub enum ReplyArtifactNode {
         equals: ReplyArtifactCondition,
         content: Box<ReplyArtifactNode>,
     },
+    TextInput {
+        #[schemars(
+            description = "Stable ID used for local input and submit events. Defaults to this node's definition path."
+        )]
+        id: Option<String>,
+        parameter: String,
+        #[serde(default)]
+        disabled: bool,
+    },
+    BoundText {
+        parameter: String,
+    },
 }
 
 pub struct PreparedReplyArtifact {
@@ -206,6 +228,12 @@ pub enum PreparedReplyArtifactNode {
         equals: ReplyArtifactCondition,
         content: Box<PreparedReplyArtifactNode>,
     },
+    TextInput {
+        id: String,
+        parameter: String,
+        disabled: bool,
+    },
+    BoundText(String),
 }
 
 struct Preparation<'a> {
@@ -214,6 +242,7 @@ struct Preparation<'a> {
     remaining: usize,
     images: BTreeMap<String, Arc<DynamicImage>>,
     parameters: &'a BTreeMap<String, ReplyArtifactParameter>,
+    control_ids: HashSet<String>,
 }
 
 impl Preparation<'_> {
@@ -290,6 +319,7 @@ impl ReplyArtifactDefinition {
             remaining: MAX_EXPANDED_NODES,
             images: BTreeMap::new(),
             parameters: &self.parameters,
+            control_ids: HashSet::new(),
         };
         let root = self
             .root
@@ -477,6 +507,36 @@ impl ReplyArtifactNode {
                     equals: equals.clone(),
                     content: Box::new(content),
                 })
+            }
+            Self::TextInput {
+                id,
+                parameter,
+                disabled,
+            } => {
+                if !matches!(
+                    preparation.parameters.get(parameter),
+                    Some(ReplyArtifactParameter::Text { .. })
+                ) {
+                    return Err(format!("{path}.parameter 必须引用文本参数"));
+                }
+                let id = id.as_deref().unwrap_or(path);
+                if id.trim().is_empty() || !preparation.control_ids.insert(id.to_owned()) {
+                    return Err(format!("{path}.id 必须非空且唯一"));
+                }
+                Ok(PreparedReplyArtifactNode::TextInput {
+                    id: id.to_owned(),
+                    parameter: parameter.clone(),
+                    disabled: *disabled,
+                })
+            }
+            Self::BoundText { parameter } => {
+                if !matches!(
+                    preparation.parameters.get(parameter),
+                    Some(ReplyArtifactParameter::Text { .. })
+                ) {
+                    return Err(format!("{path}.parameter 必须引用文本参数"));
+                }
+                Ok(PreparedReplyArtifactNode::BoundText(parameter.clone()))
             }
         }
     }

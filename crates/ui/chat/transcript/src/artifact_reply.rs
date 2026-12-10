@@ -2,6 +2,7 @@ use crate::{
     artifact_animation::render_image,
     artifact_choice::{self, Selections},
     artifact_number::{self, Numbers, Surface},
+    artifact_text::{self, Texts},
     artifacts::address_scene,
     transcript,
 };
@@ -117,6 +118,7 @@ fn finish(
         match result {
             Ok(prepared) => {
                 let numbers = Numbers::new(&prepared.parameters);
+                let texts = Texts::new(&prepared.parameters);
                 let selections = Selections::new(prepared.parameters);
                 let mut view = ArtifactView {
                     font: &preparation.font,
@@ -125,9 +127,10 @@ fn finish(
                     owner: entity,
                     numbers: &numbers,
                     selections: &selections,
+                    texts: &texts,
                 };
                 let content = node_scene(prepared.root, &mut view, &preparation.address, None);
-                commands.entity(entity).insert((numbers, selections));
+                commands.entity(entity).insert((numbers, selections, texts));
                 let content = commands
                     .spawn_scene_with_error_handler(bsn! { @{content} })
                     .id();
@@ -167,6 +170,7 @@ struct ArtifactView<'a> {
     owner: Entity,
     numbers: &'a Numbers,
     selections: &'a Selections,
+    texts: &'a Texts,
 }
 
 impl ArtifactView<'_> {
@@ -318,6 +322,16 @@ fn node_scene(
                 address,
             ))
         }
+        PreparedReplyArtifactNode::TextInput {
+            id,
+            parameter,
+            disabled,
+        } => Box::new(artifact_text::input(
+            view.texts, view.owner, parameter, id, disabled, address,
+        )),
+        PreparedReplyArtifactNode::BoundText(parameter) => Box::new(artifact_text::text(
+            view.texts, view.owner, parameter, view.font, ink, address,
+        )),
     }
 }
 

@@ -23,6 +23,8 @@ pub(super) fn catalog_entry() -> Value {
             {"kind": "choice", "composition": "Select a named value from the local choice parameter's options. Individual options can be disabled."},
             {"kind": "toggle", "composition": "Bind an on/off button to a local boolean parameter. Multiple toggles for the same parameter display the same accepted value."},
             {"kind": "when", "composition": "Display content when a choice or boolean parameter equals the declared value. Conditions can be nested."},
+            {"kind": "text_input", "composition": "Edit a local text parameter. Input changes the shared value immediately. Enter submits only within the artifact. Set a unique id for the source control if needed."},
+            {"kind": "bound_text", "composition": "Display the current value of a local text parameter as ordinary text."},
         ],
         "parameters": artifact_catalog::parameters::<ReplyArtifactDefinition>(),
         "numeric_binding_example": {
@@ -49,6 +51,13 @@ pub(super) fn catalog_entry() -> Value {
                         "kind": "markdown", "markdown": "**Compact layout details**"
                     }
                 }}
+            ]}
+        },
+        "text_binding_example": {
+            "parameters": {"title": {"kind": "text", "label": "Title", "initial": "Option A"}},
+            "root": {"kind": "column", "children": [
+                {"kind": "text_input", "parameter": "title", "id": "title_editor"},
+                {"kind": "bound_text", "parameter": "title"}
             ]}
         },
         "example": {"root": {"kind": "row", "children": [
