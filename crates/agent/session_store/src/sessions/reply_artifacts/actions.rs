@@ -1,7 +1,7 @@
-use super::{ReplyArtifactDrawings, ReplyArtifactParameter};
+use super::{DrawingKind, ReplyArtifactDrawings, ReplyArtifactParameter};
 use rhai::{AST, Dynamic, Engine, EvalAltResult, ImmutableString, Map, Scope};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 pub type ReplyArtifactValues = BTreeMap<String, ReplyArtifactValue>;
 
@@ -114,7 +114,7 @@ pub struct ReplyArtifactScript {
     engine: Engine,
     ast: AST,
     parameters: BTreeMap<String, ReplyArtifactParameter>,
-    canvases: BTreeSet<String>,
+    canvases: BTreeMap<String, DrawingKind>,
 }
 
 impl ReplyArtifactScript {
@@ -122,7 +122,7 @@ impl ReplyArtifactScript {
         source: &str,
         parameters: BTreeMap<String, ReplyArtifactParameter>,
         images: BTreeMap<String, (u32, u32)>,
-        canvases: BTreeSet<String>,
+        canvases: BTreeMap<String, DrawingKind>,
     ) -> Result<Self, String> {
         let mut engine = Engine::new();
         let operation_limit = 100_000;
@@ -202,8 +202,11 @@ impl ReplyArtifactScript {
             drawings = rhai::serde::from_dynamic(&output)
                 .map_err(|error| format!("Rhai drawings 必须是有效画布批次的映射：{error}"))?;
             for (id, drawing) in &drawings {
-                if !self.canvases.contains(id) {
+                let Some(kind) = self.canvases.get(id).copied() else {
                     return Err(format!("Rhai 返回了未声明的画布 {id:?}"));
+                };
+                if kind != drawing.kind() {
+                    return Err(format!("画布 {id:?} 的批次类型与定义不一致"));
                 }
                 drawing
                     .validate()

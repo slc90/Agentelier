@@ -1,4 +1,4 @@
-use crate::{artifact_action, artifacts::address_scene};
+use crate::{artifact_action, artifact_canvas3d, artifacts::address_scene};
 use agentelier_bridge_connection::{
     CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,
     ReplyArtifactDrawing, ReplyArtifactDrawings,
@@ -27,6 +27,43 @@ struct Canvas2d {
 struct CanvasContents {
     document: Entity,
     drawing: Canvas2dDrawing,
+}
+
+enum StagedDrawing {
+    Flat {
+        view: Entity,
+        contents: CanvasContents,
+    },
+    Spatial(artifact_canvas3d::StagedSpatial),
+}
+
+impl StagedDrawing {
+    fn root(&self) -> Entity {
+        match self {
+            Self::Flat { contents, .. } => contents.document,
+            Self::Spatial(spatial) => spatial.root(),
+        }
+    }
+
+    fn show(self, world: &mut World) {
+        match self {
+            Self::Flat { view, contents } => {
+                CanvasView::set_document_in_world(world, view, Some(contents.document))
+                    .unwrap_or_else(|error| {
+                        panic!("Cannot show canvas document at {view}: {error}")
+                    });
+                let previous = world
+                    .get_mut::<Canvas2d>(view)
+                    .unwrap_or_else(|| panic!("Missing reply canvas at {view}"))
+                    .visible
+                    .replace(contents);
+                if let Some(previous) = previous {
+                    world.despawn(previous.document);
+                }
+            }
+            Self::Spatial(spatial) => spatial.show(world),
+        }
+    }
 }
 
 pub(super) fn install(app: &mut App) {
@@ -105,45 +142,49 @@ pub(super) fn apply(
         .map(|(entity, canvas)| (canvas.id.clone(), entity))
         .collect();
     let mut staged = Vec::new();
-    for (id, ReplyArtifactDrawing::Canvas2d(drawing)) in drawings {
-        if views.get(&id).is_some_and(|&view| {
-            world
-                .get::<Canvas2d>(view)
-                .and_then(|canvas| canvas.visible.as_ref())
-                .is_some_and(|visible| visible.drawing == drawing)
-        }) {
-            continue;
-        }
-        let candidate = views
-            .get(&id)
-            .ok_or_else(|| format!("找不到回复画布 {id:?}"))
-            .and_then(|&view| {
-                build_document(world, view, drawing).map(|document| (view, document))
-            });
+    for (id, drawing) in drawings {
+        let candidate = match drawing {
+            ReplyArtifactDrawing::Canvas2d(drawing) => views
+                .get(&id)
+                .ok_or_else(|| format!("找不到二维回复画布 {id:?}"))
+                .and_then(|&view| prepare_flat(world, view, drawing)),
+            ReplyArtifactDrawing::Canvas3d(drawing) => {
+                artifact_canvas3d::prepare(world, owner, &id, drawing)
+                    .map(|candidate| candidate.map(StagedDrawing::Spatial))
+            }
+        };
         match candidate {
-            Ok(candidate) => staged.push(candidate),
+            Ok(Some(candidate)) => staged.push(candidate),
+            Ok(None) => {}
             Err(error) => {
-                for (_, contents) in staged {
-                    world.despawn(contents.document);
+                for candidate in staged {
+                    world.despawn(candidate.root());
                 }
                 return Err(format!("画布 {id:?}：{error}"));
             }
         }
     }
-    for (view, contents) in staged {
-        CanvasView::set_document_in_world(world, view, Some(contents.document))
-            .unwrap_or_else(|error| panic!("Cannot show canvas document at {view}: {error}"));
-        let previous = world
-            .get_mut::<Canvas2d>(view)
-            .unwrap_or_else(|| panic!("Missing reply canvas at {view}"))
-            .visible
-            .replace(contents);
-        if let Some(previous) = previous {
-            world.despawn(previous.document);
-        }
+    for candidate in staged {
+        candidate.show(world);
     }
     world.write_message(RequestRedraw);
     Ok(())
+}
+
+fn prepare_flat(
+    world: &mut World,
+    view: Entity,
+    drawing: Canvas2dDrawing,
+) -> Result<Option<StagedDrawing>, String> {
+    if world
+        .get::<Canvas2d>(view)
+        .and_then(|canvas| canvas.visible.as_ref())
+        .is_some_and(|visible| visible.drawing == drawing)
+    {
+        return Ok(None);
+    }
+    build_document(world, view, drawing)
+        .map(|contents| Some(StagedDrawing::Flat { view, contents }))
 }
 
 fn build_document(

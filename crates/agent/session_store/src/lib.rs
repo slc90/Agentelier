@@ -19,6 +19,7 @@ pub use sessions::{
     CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,
     ReplyArtifactDrawing, ReplyArtifactDrawings, ReplyArtifactOutput,
 };
+pub use sessions::{Canvas3dDrawing, Canvas3dView, ProjectedSpatialGeometry, ProjectedSpatialItem};
 pub use sessions::{LoadedSlider, SliderArtifact, SliderDefinition, SliderVersion};
 pub use sessions::{
     PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactCondition,

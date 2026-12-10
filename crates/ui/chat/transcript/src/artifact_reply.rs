@@ -2,6 +2,7 @@ use crate::{
     artifact_action::{self, ActionError, LocalActions},
     artifact_animation::render_image,
     artifact_canvas::{self, InitialDrawings},
+    artifact_canvas3d,
     artifact_choice::{self, Selections},
     artifact_number::{self, Numbers, Surface},
     artifact_state::SaveStatus,
@@ -371,6 +372,10 @@ fn node_scene(
         PreparedReplyArtifactNode::Canvas2d { id } => {
             Box::new(artifact_canvas::scene(view.owner, id, address))
         }
+        PreparedReplyArtifactNode::Canvas3d {
+            id,
+            view: observing,
+        } => Box::new(artifact_canvas3d::scene(view.owner, id, observing, address)),
         PreparedReplyArtifactNode::Button {
             id,
             label,

@@ -34,6 +34,7 @@ pub(super) fn catalog_entry() -> Value {
             {"kind": "text_input", "composition": "Edit a local text parameter. Input changes the shared value immediately. Enter submits only within the artifact. Set a unique id for the source control if needed."},
             {"kind": "bound_text", "composition": "Display the current value of a local text parameter as ordinary text."},
             {"kind": "canvas2d", "composition": "Render a clipped drawing with a stable canvas id. Set initial for a static starting batch or generate it with the local script."},
+            {"kind": "canvas3d", "composition": "Render geometry in its own offscreen viewport. Supply a stable canvas id and an initial view."},
             {"kind": "button", "composition": "Run an artifact-local Rhai action. Set a unique id and choose primary or secondary intent. A playback button uses command play, pause or reset."},
         ],
         "parameters": artifact_catalog::parameters::<ReplyArtifactDefinition>(),
@@ -41,7 +42,7 @@ pub(super) fn catalog_entry() -> Value {
             "input": "event is a map with kind and, for native events, source. Change events also have interaction, parameter and value. Submit events include parameter and value. Key events include key. state contains the last successful values. params includes the new input when present. A restore event receives the saved state and optional elapsed_ms; playback always restores paused.",
             "output": "Return a map of valid parameter updates. Returning params keeps the native proposed values.",
             "materials": "image_size(source) reads dimensions of declared images already validated within this session.",
-            "drawings": "For artifacts with canvases, assign a complete replacement batch to drawings[id] on any event. On mount and restore, generate from params and event.elapsed_ms when present. Use kind canvas2d in a scripted batch. Return params as usual.",
+            "drawings": "For artifacts with canvases, assign a complete replacement batch to drawings[id] on any event. On mount and restore, generate from params and event.elapsed_ms when present. Use the node's kind, canvas2d or canvas3d, in each scripted batch. Return params as usual.",
             "playback": "Set playback.period_ms for periodic tick events while playing. play, pause and reset are local button events with source and elapsed_ms. tick has elapsed_ms and delta_ms. reset starts with the values from mount and elapsed_ms zero. Set playback.play_after_reset to resume automatically after a successful reset."
         },
         "canvas2d": {
@@ -60,6 +61,22 @@ pub(super) fn catalog_entry() -> Value {
                             {"id": "label", "color": "#1D2630", "geometry": {"kind": "text", "at": [52, 42], "content": "Tour route"}}
                         ]
                     }
+                }
+            }
+        },
+        "canvas3d": {
+            "axes": "Use [x, y, z] task coordinates with Y up. The view orbits target at the given distance, yaw zero views from positive Z and positive pitch raises the viewpoint.",
+            "items": "Use a unique id within each batch, #RRGGBB color and geometry. Point radius and line or arrow shaft radius use task units. An arrow can specify head_length and head_radius.",
+            "geometries": ["point", "line", "path", "arrow"],
+            "example": {
+                "root": {
+                    "kind": "canvas3d", "id": "route",
+                    "view": {"target": [0, 0.5, 0], "yaw_degrees": 35, "pitch_degrees": 24, "distance": 8},
+                    "initial": {"items": [
+                        {"id": "start", "color": "#825ACD", "geometry": {"kind": "point", "at": [-2, 0, 0]}},
+                        {"id": "route", "color": "#D6762C", "geometry": {"kind": "path", "points": [[-2, 0, 0], [-1, 0, 1], [0, 1, 1]]}},
+                        {"id": "next", "color": "#246FC2", "geometry": {"kind": "arrow", "from": [0, 1, 1], "to": [2, 1.5, 0]}}
+                    ]}
                 }
             }
         },

@@ -5,7 +5,7 @@ use pulldown_cmark::{Event, Options, Parser, Tag};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, HashSet},
     io::{self, BufReader},
     sync::Arc,
 };
@@ -13,16 +13,19 @@ use uuid::Uuid;
 
 mod actions;
 mod drawings;
+mod spatial;
 mod update;
 pub use actions::{
     ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactOutput, ReplyArtifactScript,
     ReplyArtifactValue, ReplyArtifactValues, ReplyButtonCommand, ReplyButtonRole,
     ReplyPlaybackSpec,
 };
+use drawings::DrawingKind;
 pub use drawings::{
     CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,
     ReplyArtifactDrawing, ReplyArtifactDrawings,
 };
+pub use spatial::{Canvas3dDrawing, Canvas3dView, ProjectedSpatialGeometry, ProjectedSpatialItem};
 pub use update::{PreparedReplyArtifactRevision, ReplyArtifactRevision, ReplyArtifactUpdate};
 
 const MAX_EXPANDED_NODES: usize = 4096;
@@ -251,6 +254,14 @@ pub enum ReplyArtifactNode {
         )]
         initial: Option<Canvas2dDrawing>,
     },
+    Canvas3d {
+        id: String,
+        view: Canvas3dView,
+        #[schemars(
+            description = "Static starting geometry. Omit if the local script sets drawings[id] on mount."
+        )]
+        initial: Option<Canvas3dDrawing>,
+    },
     Button {
         id: Option<String>,
         label: String,
@@ -333,6 +344,10 @@ pub enum PreparedReplyArtifactNode {
     Canvas2d {
         id: String,
     },
+    Canvas3d {
+        id: String,
+        view: Canvas3dView,
+    },
     Button {
         id: String,
         label: String,
@@ -352,7 +367,12 @@ struct Preparation<'a> {
     control_ids: HashSet<String>,
     scripted: bool,
     playback: bool,
-    canvases: BTreeMap<String, Option<ReplyArtifactDrawing>>,
+    canvases: BTreeMap<String, DeclaredCanvas>,
+}
+
+struct DeclaredCanvas {
+    kind: DrawingKind,
+    initial: Option<ReplyArtifactDrawing>,
 }
 
 impl Preparation<'_> {
@@ -362,6 +382,24 @@ impl Preparation<'_> {
             return Err(format!("{path}.id 必须非空且唯一"));
         }
         Ok(id.to_owned())
+    }
+
+    fn canvas(
+        &mut self,
+        path: &str,
+        id: &str,
+        kind: DrawingKind,
+        initial: Option<ReplyArtifactDrawing>,
+    ) -> Result<String, String> {
+        let id = self.control_id(path, Some(id))?;
+        if let Some(drawing) = &initial {
+            drawing
+                .validate()
+                .map_err(|error| format!("{path}.initial：{error}"))?;
+        }
+        self.canvases
+            .insert(id.clone(), DeclaredCanvas { kind, initial });
+        Ok(id)
     }
 
     fn number(&self, name: &str) -> Result<&SliderInput, String> {
@@ -455,11 +493,15 @@ impl ReplyArtifactDefinition {
             .root
             .prepare(Item::OutsideList, "root", &mut preparation)?;
         let mut parameters = self.parameters.clone();
-        let declared_canvases: BTreeSet<_> = preparation.canvases.keys().cloned().collect();
+        let declared_canvases: BTreeMap<_, _> = preparation
+            .canvases
+            .iter()
+            .map(|(id, canvas)| (id.clone(), canvas.kind))
+            .collect();
         let mut drawings: ReplyArtifactDrawings = preparation
             .canvases
             .into_iter()
-            .filter_map(|(id, drawing)| drawing.map(|drawing| (id, drawing)))
+            .filter_map(|(id, canvas)| canvas.initial.map(|drawing| (id, drawing)))
             .collect();
         let defaults: ReplyArtifactValues = self
             .parameters
@@ -509,7 +551,7 @@ impl ReplyArtifactDefinition {
             },
         };
         // Both static and script-driven views need a complete first drawing on mount or restore.
-        for id in declared_canvases {
+        for id in declared_canvases.into_keys() {
             if !drawings.contains_key(&id) {
                 return Err(format!("画布 {id:?} 缺少初始图元批次"));
             }
@@ -772,15 +814,24 @@ impl ReplyArtifactNode {
                 Ok(PreparedReplyArtifactNode::BoundText(parameter.clone()))
             }
             Self::Canvas2d { id, initial } => {
-                let id = preparation.control_id(path, Some(id))?;
-                let initial = initial.clone().map(ReplyArtifactDrawing::Canvas2d);
-                if let Some(drawing) = &initial {
-                    drawing
-                        .validate()
-                        .map_err(|error| format!("{path}.initial：{error}"))?;
-                }
-                preparation.canvases.insert(id.clone(), initial);
+                let id = preparation.canvas(
+                    path,
+                    id,
+                    DrawingKind::Canvas2d,
+                    initial.clone().map(ReplyArtifactDrawing::Canvas2d),
+                )?;
                 Ok(PreparedReplyArtifactNode::Canvas2d { id })
+            }
+            Self::Canvas3d { id, view, initial } => {
+                view.validate()
+                    .map_err(|reason| format!("{path}.view：{reason}"))?;
+                let id = preparation.canvas(
+                    path,
+                    id,
+                    DrawingKind::Canvas3d,
+                    initial.clone().map(ReplyArtifactDrawing::Canvas3d),
+                )?;
+                Ok(PreparedReplyArtifactNode::Canvas3d { id, view: *view })
             }
             Self::Button {
                 id,

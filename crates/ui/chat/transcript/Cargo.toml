@@ -28,7 +28,7 @@ agentelier_ui_chat_session = { path = "../session" }
 agentelier_ui_runtime = { path = "../../runtime" }
 agentelier_ui_shell = { path = "../../shell" }
 agentelier_ui_theme = { path = "../../theme" }
-bevy.workspace = true
+bevy = { workspace = true, features = ["bevy_mesh", "bevy_pbr"] }
 bevy_widgetry = { workspace = true, features = [
   "button",
   "canvas",
@@ -42,6 +42,7 @@ bevy_widgetry = { workspace = true, features = [
   "toggle_button",
 ] }
 bevy_widgetry_asset.workspace = true
+bevy_widgetry_core.workspace = true
 image.workspace = true
 gif.workspace = true
 image-webp.workspace = true

@@ -38,6 +38,9 @@ pub use reply_artifacts::{
     ReplyArtifactDrawing, ReplyArtifactDrawings, ReplyArtifactOutput,
 };
 pub use reply_artifacts::{
+    Canvas3dDrawing, Canvas3dView, ProjectedSpatialGeometry, ProjectedSpatialItem,
+};
+pub use reply_artifacts::{
     PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactCondition,
     ReplyArtifactDefinition, ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactNode,
     ReplyArtifactOption, ReplyArtifactParameter, ReplyArtifactScript, ReplyArtifactState,

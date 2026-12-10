@@ -1,4 +1,4 @@
-use super::preview_color;
+use super::{Canvas3dDrawing, preview_color};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -10,12 +10,27 @@ pub const CANVAS_2D_SIZE: [f32; 2] = [512.0, 256.0];
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReplyArtifactDrawing {
     Canvas2d(Canvas2dDrawing),
+    Canvas3d(Canvas3dDrawing),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum DrawingKind {
+    Canvas2d,
+    Canvas3d,
 }
 
 impl ReplyArtifactDrawing {
+    pub(super) fn kind(&self) -> DrawingKind {
+        match self {
+            Self::Canvas2d(_) => DrawingKind::Canvas2d,
+            Self::Canvas3d(_) => DrawingKind::Canvas3d,
+        }
+    }
+
     pub(super) fn validate(&self) -> Result<(), String> {
         match self {
             Self::Canvas2d(drawing) => drawing.project().map(|_| ()),
+            Self::Canvas3d(drawing) => drawing.project().map(|_| ()),
         }
     }
 }
