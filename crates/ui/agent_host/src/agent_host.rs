@@ -7,7 +7,7 @@ use agentelier_ui_config::{AppConfig, ConfirmedLoginDirectory};
 use agentelier_ui_runtime::diagnostics;
 use bevy::{
     prelude::*,
-    window::{PrimaryWindow, RequestRedraw, WindowCreated},
+    window::RequestRedraw,
     winit::{EventLoopProxyWrapper, WinitUserEvent},
 };
 use bevy_widgetry::job::{
@@ -59,15 +59,12 @@ pub enum AppShutdownRequested {
 
 #[derive(Resource)]
 pub struct AgentHost {
-    gpt_space: PathBuf,
     store: Arc<SessionStore>,
-    projects: Arc<ProjectStore>,
     connection: Option<Connection>,
     lifecycle: Lifecycle,
 }
 
 enum Lifecycle {
-    WaitingForWindow,
     Running,
     Closing { jobs: Option<ShutdownHandle> },
     Finished,
@@ -80,12 +77,31 @@ impl Plugin for AgentHostPlugin {
         }
         #[cfg(feature = "brp")]
         crate::brp::install(app);
+        let proxy = (**app.world().resource::<EventLoopProxyWrapper>()).clone();
+        let connection = Connection::start(
+            &self.gpt_space,
+            Arc::clone(&self.store),
+            Arc::clone(&self.projects),
+            move || {
+                proxy
+                    .send_event(WinitUserEvent::WakeUp)
+                    .map_err(|_| WakeFailed)
+            },
+        )
+        .unwrap_or_else(|error| panic!("Could not start Agent connection: {error}"));
+        connection
+            .restore(
+                app.world()
+                    .resource::<AppConfig>()
+                    .login_directory()
+                    .map(ToOwned::to_owned),
+            )
+            .unwrap_or_else(|error| panic!("Could not submit Agent startup restore: {error}"));
+        debug!("已提交 Agent 启动恢复");
         app.insert_resource(AgentHost {
-            gpt_space: self.gpt_space.clone(),
             store: Arc::clone(&self.store),
-            projects: Arc::clone(&self.projects),
-            connection: None,
-            lifecycle: Lifecycle::WaitingForWindow,
+            connection: Some(connection),
+            lifecycle: Lifecycle::Running,
         })
         .init_resource::<ModelDirectory>()
         .init_resource::<crate::ModelDefaults>()
@@ -96,7 +112,6 @@ impl Plugin for AgentHostPlugin {
             Update,
             (
                 begin_shutdown,
-                start_after_window,
                 receive,
                 crate::world::revisions::finish,
                 crate::model_defaults::initialize,
@@ -116,7 +131,6 @@ impl AgentHost {
     #[cfg(feature = "brp")]
     pub(crate) fn brp_lifecycle(&self) -> &'static str {
         match self.lifecycle {
-            Lifecycle::WaitingForWindow => "waiting_for_window",
             Lifecycle::Running => "running",
             Lifecycle::Closing { .. } => "closing",
             Lifecycle::Finished => "finished",
@@ -279,40 +293,6 @@ impl AgentHost {
     }
 }
 
-fn start_after_window(
-    mut host: ResMut<AgentHost>,
-    config: Res<AppConfig>,
-    proxy: Res<EventLoopProxyWrapper>,
-    main_window: Query<Entity, With<PrimaryWindow>>,
-    mut created: MessageReader<WindowCreated>,
-) -> Result {
-    let opened = created
-        .read()
-        .any(|event| main_window.contains(event.window));
-    if !matches!(host.lifecycle, Lifecycle::WaitingForWindow) || !opened {
-        return Ok(());
-    }
-    let proxy = (**proxy).clone();
-    let connection = Connection::start(
-        &host.gpt_space,
-        Arc::clone(&host.store),
-        Arc::clone(&host.projects),
-        move || {
-            proxy
-                .send_event(WinitUserEvent::WakeUp)
-                .map_err(|_| WakeFailed)
-        },
-    )
-    .map_err(diagnostics::operation)?;
-    connection
-        .restore(config.login_directory().map(ToOwned::to_owned))
-        .map_err(diagnostics::operation)?;
-    host.connection = Some(connection);
-    host.lifecycle = Lifecycle::Running;
-    debug!("主窗口已打开，已提交 Agent 启动恢复");
-    Ok(())
-}
-
 fn receive(
     host: Res<AgentHost>,
     mut directory: ResMut<ModelDirectory>,
@@ -371,14 +351,9 @@ fn begin_shutdown(mut host: ResMut<AgentHost>, mut requests: MessageReader<AppSh
     let source = requests.read().next().copied();
     requests.clear();
     if let Some(source) = source
-        && matches!(
-            host.lifecycle,
-            Lifecycle::WaitingForWindow | Lifecycle::Running
-        )
+        && matches!(host.lifecycle, Lifecycle::Running)
     {
-        if let Some(connection) = &host.connection {
-            connection.begin_close();
-        }
+        host.connection().begin_close();
         host.lifecycle = Lifecycle::Closing { jobs: None };
         info!(?source, "已请求退出应用，正在等待后台收尾");
     }
