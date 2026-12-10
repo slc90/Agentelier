@@ -10,6 +10,7 @@ pub(super) fn catalog_entry() -> Value {
         "kind": "composition",
         "description": "Native layout and formatted text for a reply artifact.",
         "publish": PUBLISH,
+        "read_state": "In world_execute, call reply_artifact_state(artifact_id) to read the selected and effective values in the artifact's owning conversation.",
         "nodes": [
             {"kind": "markdown", "composition": "Display formatted text. This node has no children."},
             {"kind": "row", "composition": "Render children in order and wrap to additional lines in a narrow chat."},

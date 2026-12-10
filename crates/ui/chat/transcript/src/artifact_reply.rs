@@ -3,7 +3,7 @@ use crate::{
     artifact_animation::render_image,
     artifact_choice::{self, Selections},
     artifact_number::{self, Numbers, Surface},
-    artifact_state::MountedState,
+    artifact_state::SaveStatus,
     artifact_text::{self, Texts},
     artifacts::address_scene,
     transcript,
@@ -12,7 +12,7 @@ use agentelier_bridge_connection::{
     PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactVersion, Session,
 };
 use agentelier_markdown::ResolvedImage;
-use agentelier_ui_agent_host::InteractiveArtifactRoot;
+use agentelier_ui_agent_host::{InteractiveArtifactRoot, MountedReplyArtifact};
 use agentelier_ui_chat_session::Records;
 use agentelier_ui_theme::{REPLY_ARTIFACT_COLUMN_WIDTH, REPLY_ARTIFACT_GAP};
 use bevy::{
@@ -139,12 +139,12 @@ fn finish(
                     numbers,
                     selections,
                     texts,
-                    MountedState::new(
-                        preparation.reference,
-                        prepared.effective,
-                        prepared.saved,
-                        status.save_message,
-                    ),
+                    MountedReplyArtifact {
+                        version: preparation.reference,
+                        selected: prepared.effective.values.clone(),
+                        effective: prepared.effective,
+                    },
+                    SaveStatus::new(prepared.saved, status.save_message),
                 ));
                 if let Some((script, initial)) = prepared.script {
                     commands.entity(entity).insert(LocalActions::new(

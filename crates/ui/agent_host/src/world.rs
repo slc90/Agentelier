@@ -1,9 +1,9 @@
 use crate::AgentHost;
 use agentelier_bridge_connection::{
-    ArtifactId, ChatEvent, ConnectionEvent, SessionId, SliderUpdate, SliderVersion, WorldOperation,
-    WorldRequest,
+    ArtifactId, ChatEvent, ConnectionEvent, ReplyArtifactState, ReplyArtifactValues,
+    ReplyArtifactVersion, SessionId, SliderUpdate, SliderVersion, WorldOperation, WorldRequest,
 };
-use bevy::prelude::*;
+use bevy::{prelude::*, tasks::IoTaskPool};
 use bevy_remote::builtin_methods::{
     process_remote_get_components_request, process_remote_get_resources_request,
     process_remote_list_components_request, process_remote_list_resources_request,
@@ -22,16 +22,64 @@ pub struct MountedSlider {
     pub effective_value: f64,
 }
 
+#[derive(Component)]
+pub struct MountedReplyArtifact {
+    pub version: ReplyArtifactVersion,
+    pub selected: ReplyArtifactValues,
+    pub effective: ReplyArtifactState,
+}
+
+#[derive(Resource)]
+pub struct ReplyArtifactView {
+    /// Resolves the version visible in the transcript for the requesting session.
+    pub version: fn(&World, SessionId, ArtifactId) -> Option<u32>,
+}
+
 pub(super) fn receive(request: WorldRequest, world: &mut World) {
     if request.reply.is_closed() {
         return;
     }
-    let result = if world.resource::<AgentHost>().is_closing() {
-        Err("应用正在退出，World 查询入口已关闭".to_owned())
-    } else {
-        execute(world, request.origin.session, request.operation)
-    };
-    drop(request.reply.send(result));
+    if world.resource::<AgentHost>().is_closing() {
+        drop(
+            request
+                .reply
+                .send(Err("应用正在退出，World 查询入口已关闭".to_owned())),
+        );
+        return;
+    }
+    let session = request.origin.session;
+    match request.operation {
+        WorldOperation::ReplyArtifactState { artifact } => {
+            if let Some(result) = mounted_reply_artifact_state(world, session, artifact) {
+                drop(request.reply.send(Ok(result)));
+                return;
+            }
+            let store = Arc::clone(world.resource::<AgentHost>().session_store());
+            IoTaskPool::get()
+                .spawn(async move {
+                    if request.reply.is_closed() {
+                        return;
+                    }
+                    let state = store
+                        .reply_artifact_state(session, artifact)
+                        .map_err(|error| format!("无法读取已保存的交互产物：{error}"))
+                        .and_then(|result| {
+                            result.ok_or_else(|| "所属会话没有该组合产物".to_owned())
+                        })
+                        .map(|(version, state)| {
+                            let version = ReplyArtifactVersion {
+                                session,
+                                artifact,
+                                version,
+                            };
+                            reply_state(version, &state.values, &state, "saved")
+                        });
+                    drop(request.reply.send(state));
+                })
+                .detach();
+        }
+        operation => drop(request.reply.send(execute(world, session, operation))),
+    }
 }
 
 fn execute(
@@ -40,6 +88,9 @@ fn execute(
     operation: WorldOperation,
 ) -> Result<Value, String> {
     let result = match operation {
+        WorldOperation::ReplyArtifactState { .. } => {
+            panic!("Reply artifact state reads use the scoped state dispatcher");
+        }
         WorldOperation::SliderValue { artifact } => {
             return slider_value(world, origin, artifact);
         }
@@ -116,6 +167,41 @@ fn execute(
         WorldOperation::ResourceTypes => process_remote_list_resources_request(In(None), world),
     };
     result.map_err(|error| error.message)
+}
+
+fn mounted_reply_artifact_state(
+    world: &mut World,
+    session: SessionId,
+    artifact: ArtifactId,
+) -> Option<Value> {
+    let active = (world.get_resource::<ReplyArtifactView>()?.version)(world, session, artifact)?;
+    let version = ReplyArtifactVersion {
+        session,
+        artifact,
+        version: active,
+    };
+    world
+        .query::<&MountedReplyArtifact>()
+        .iter(world)
+        .find(|mount| mount.version == version)
+        .map(|mount| reply_state(version, &mount.selected, &mount.effective, "live"))
+}
+
+fn reply_state(
+    version: ReplyArtifactVersion,
+    selected: &ReplyArtifactValues,
+    effective: &ReplyArtifactState,
+    source: &str,
+) -> Value {
+    json!({
+        "session": version.session,
+        "artifact_id": version.artifact.to_string(),
+        "version": version.version,
+        "source": source,
+        "selected_values": selected,
+        "effective_values": effective.values,
+        "elapsed_ms": effective.elapsed_ms,
+    })
 }
 
 fn is_artifact_entity(world: &World, mut entity: Entity) -> bool {

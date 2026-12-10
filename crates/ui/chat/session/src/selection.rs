@@ -4,8 +4,8 @@ use crate::{
     view::{self, ChatDraft, DraftView, SessionView, SessionViews},
 };
 use agentelier_bridge_connection::{
-    ChatFileScope, FileReference, FileReferenceError, MessageId, ProjectId, Session, SessionId,
-    SessionPrepareError, SessionSummary, SessionTarget, SubmitChatError, UserMessage,
+    ArtifactId, ChatFileScope, FileReference, FileReferenceError, MessageId, ProjectId, Session,
+    SessionId, SessionPrepareError, SessionSummary, SessionTarget, SubmitChatError, UserMessage,
 };
 use agentelier_ui_agent_host::{AgentHost, ModelDefaults, ModelSelection};
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
@@ -156,6 +156,19 @@ impl Chat {
             self.draft_feedback = None;
         }
     }
+}
+
+pub(super) fn active_artifact_version(
+    world: &World,
+    session: SessionId,
+    artifact: ArtifactId,
+) -> Option<u32> {
+    world
+        .resource::<Chat>()
+        .session()
+        .filter(|visible| visible.id == session)
+        .and_then(|visible| visible.reply_artifact(artifact))
+        .map(|artifact| artifact.version)
 }
 
 fn navigation_composer(world: &mut World) -> Option<Entity> {

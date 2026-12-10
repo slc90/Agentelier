@@ -107,7 +107,7 @@ impl Plugin for AgentHostPlugin {
 }
 
 impl AgentHost {
-    pub(crate) fn session_store(&self) -> &SessionStore {
+    pub(crate) fn session_store(&self) -> &Arc<SessionStore> {
         &self.store
     }
 

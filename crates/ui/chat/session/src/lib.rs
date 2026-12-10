@@ -18,7 +18,7 @@ mod titles;
 mod view;
 
 use agentelier_bridge_connection::{ProjectStore, SessionStore};
-use agentelier_ui_agent_host::AgentHostSystems;
+use agentelier_ui_agent_host::{AgentHostSystems, ReplyArtifactView};
 use bevy::prelude::*;
 use std::{path::Path, sync::Arc};
 
@@ -65,6 +65,9 @@ impl SessionDirectoryPlugin {
 impl Plugin for SessionDirectoryPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(Records::new(self.session_store(), self.project_store()))
+            .insert_resource(ReplyArtifactView {
+                version: selection::active_artifact_version,
+            })
             .init_resource::<History>()
             .init_resource::<Projects>()
             .init_resource::<Chat>()

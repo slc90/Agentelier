@@ -904,6 +904,22 @@ impl Session {
 }
 
 impl SessionStore {
+    pub fn reply_artifact_state(
+        &self,
+        session: SessionId,
+        id: ArtifactId,
+    ) -> io::Result<Option<(u32, ReplyArtifactState)>> {
+        let snapshot = self.load(session)?;
+        snapshot
+            .reply_artifact(id)
+            .map(|artifact| {
+                artifact
+                    .prepare(self, session)
+                    .map(|prepared| (artifact.version, prepared.effective))
+            })
+            .transpose()
+    }
+
     pub fn publish_reply_artifact(
         &self,
         session: &mut Session,

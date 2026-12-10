@@ -1,14 +1,12 @@
 use crate::{
-    artifact_choice, artifact_number,
-    artifact_state::{self, MountedState},
-    artifact_text,
-    artifacts::address_scene,
+    artifact_choice, artifact_number, artifact_state, artifact_text, artifacts::address_scene,
 };
 use agentelier_bridge_connection::{
     ReplyArtifactCondition, ReplyArtifactEvent, ReplyArtifactScript, ReplyArtifactState,
     ReplyArtifactValue, ReplyArtifactValues, ReplyButtonCommand, ReplyButtonRole,
     ReplyPlaybackSpec,
 };
+use agentelier_ui_agent_host::MountedReplyArtifact;
 use agentelier_ui_theme::secondary_button_color_overrides;
 use bevy::{
     input::{ButtonState, InputSystems, keyboard::KeyboardInput},
@@ -256,6 +254,12 @@ pub(super) fn enqueue(world: &mut World, owner: Entity, event: ReplyArtifactEven
     if !artifact_state::is_active(world, owner) {
         return false;
     }
+    if let ReplyArtifactEvent::Change {
+        parameter, value, ..
+    } = &event
+    {
+        artifact_state::select(world, owner, parameter.clone(), value.clone());
+    }
     let Some(mut actions) = world.get_mut::<LocalActions>(owner) else {
         if let ReplyArtifactEvent::Change {
             parameter, value, ..
@@ -402,6 +406,9 @@ fn apply(world: &mut World, root: Entity, event: &ReplyArtifactEvent, result: Ac
                 if !changed && !sync_input {
                     continue;
                 }
+                if sync_input {
+                    artifact_state::select(world, root, name.clone(), value.clone());
+                }
                 match value {
                     ReplyArtifactValue::Number(value) => {
                         artifact_number::apply(world, root, &name, value, sync_input)
@@ -450,9 +457,9 @@ fn get_mut(world: &mut World, root: Entity) -> Mut<'_, LocalActions> {
         .unwrap_or_else(|| panic!("Missing actions at {root}"))
 }
 
-fn mounted(world: &World, root: Entity) -> &MountedState {
+fn mounted(world: &World, root: Entity) -> &MountedReplyArtifact {
     world
-        .get::<MountedState>(root)
+        .get::<MountedReplyArtifact>(root)
         .unwrap_or_else(|| panic!("Missing reply artifact state at {root}"))
 }
 
@@ -472,7 +479,7 @@ struct ActionState {
 #[cfg(feature = "brp")]
 fn action_states(
     In(params): agentelier_ui_runtime::brp::Request,
-    scripted: Query<(Entity, &LocalActions, &MountedState)>,
+    scripted: Query<(Entity, &LocalActions, &MountedReplyArtifact)>,
     labels: Query<&Text>,
 ) -> Result<Vec<ActionState>, agentelier_ui_runtime::brp::BrpError> {
     params?;
