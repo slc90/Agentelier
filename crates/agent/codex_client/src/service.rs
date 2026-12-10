@@ -95,7 +95,7 @@ pub(crate) async fn send_responses(
 }
 
 pub(crate) async fn read_events<T>(
-    mut response: Response,
+    response: &mut Response,
     mut handle: impl FnMut(Value) -> Result<Option<T>, SendError>,
 ) -> Result<T, SendError> {
     let mut buffered = Vec::new();

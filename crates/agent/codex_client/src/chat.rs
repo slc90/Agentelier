@@ -15,6 +15,7 @@ const FIRST_CONNECTION_RETRY: Duration = Duration::from_secs(5);
 const MAX_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(60);
 const FIRST_STREAM_RETRY: Duration = Duration::from_secs(1);
 const MAX_STREAM_RETRIES: u32 = 5;
+const COMPLETED_REPLY_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub struct ReplyProgress<'a> {
     pub output: &'a ReplyOutput,
@@ -321,7 +322,10 @@ impl CodexClient {
         mut report: Option<&mut (dyn FnMut(ReplyProgress<'_>) + Send)>,
     ) -> Result<Completion, String> {
         let client = if report.is_some() {
-            service::reply_client()?
+            self.reply_http
+                .get_or_try_init(|| async { service::reply_client() })
+                .await?
+                .clone()
         } else {
             service::client()?
         };
@@ -336,7 +340,7 @@ impl CodexClient {
                 .account
                 .send_bound_model_request(binding, payload, async |body, credential, boundary| {
                     binding = Some(credential.binding());
-                    let response = service::send_responses(&client, body, credential).await?;
+                    let mut response = service::send_responses(&client, body, credential).await?;
                     retry.connection_delay = FIRST_CONNECTION_RETRY;
                     *output = ReplyOutput::default();
                     if reconnecting {
@@ -349,8 +353,8 @@ impl CodexClient {
                             });
                         }
                     }
-                    read_reply(
-                        response,
+                    let completion = read_reply(
+                        &mut response,
                         boundary,
                         output,
                         &mut |output| {
@@ -363,7 +367,21 @@ impl CodexClient {
                         },
                         credential.binding(),
                     )
-                    .await
+                    .await?;
+                    if report.is_some() {
+                        // HTTP/1.1 can reuse the connection once the response body reaches EOF.
+                        // The validated completion can be delivered while the transport drains.
+                        tokio::spawn(async move {
+                            let drain = async { while let Ok(Some(_)) = response.chunk().await {} };
+                            if tokio::time::timeout(COMPLETED_REPLY_DRAIN_TIMEOUT, drain)
+                                .await
+                                .is_err()
+                            {
+                                tracing::debug!("回复完成后等待响应体关闭超时");
+                            }
+                        });
+                    }
+                    Ok(completion)
                 })
                 .await;
             let (Err(ModelRequestError::Send(error)), Some(report)) = (&result, &mut report) else {
@@ -390,7 +408,7 @@ impl CodexClient {
 }
 
 async fn read_reply(
-    response: Response,
+    response: &mut Response,
     boundary: &mut OutputBoundary,
     output: &mut ReplyOutput,
     report: &mut impl FnMut(&ReplyOutput),

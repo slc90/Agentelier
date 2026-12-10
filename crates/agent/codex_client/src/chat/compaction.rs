@@ -33,9 +33,9 @@ impl CodexClient {
     }
 }
 
-async fn read_compaction(response: Response) -> Result<Value, service::SendError> {
+async fn read_compaction(mut response: Response) -> Result<Value, service::SendError> {
     let mut items = Vec::new();
-    service::read_events(response, |mut event| {
+    service::read_events(&mut response, |mut event| {
         match event["type"].as_str() {
             Some("response.output_item.done") if is_compaction(&event["item"]) => {
                 items.push(event["item"].take());
