@@ -1,4 +1,4 @@
-use super::Canvas2d;
+use super::{Canvas2d, CanvasRedraw};
 use agentelier_bridge_connection::{Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem};
 use bevy::prelude::*;
 use bevy_widgetry::{
@@ -76,6 +76,7 @@ impl FlatBatch {
             .get_mut::<Canvas2d>(self.view)
             .unwrap_or_else(|| panic!("Missing reply canvas at {}", self.view))
             .visible = Some(self.contents);
+        CanvasRedraw::mark(world, self.view);
     }
 }
 

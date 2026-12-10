@@ -124,7 +124,7 @@ pub(super) fn install(app: &mut App) {
             .after(InputSystems)
             .before(InputFocusSystems::Dispatch),
     )
-    .add_systems(PostUpdate, advance.after(artifact_text::TextEdits));
+    .add_systems(Update, advance);
     #[cfg(feature = "brp")]
     agentelier_ui_runtime::brp::register_method(
         app,

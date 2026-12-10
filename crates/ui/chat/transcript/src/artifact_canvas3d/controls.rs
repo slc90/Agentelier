@@ -1,5 +1,5 @@
 use super::{ResetView, SpatialCanvas, view_projection, view_transform};
-use crate::artifact_state;
+use crate::{artifact_canvas::CanvasRedraw, artifact_state};
 use agentelier_bridge_connection::Canvas3dView;
 use agentelier_ui_agent_host::MountedReplyArtifact;
 use agentelier_ui_theme::secondary_button;
@@ -98,6 +98,7 @@ fn change(world: &mut World, viewport: Entity, gesture: Gesture) {
     world
         .entity_mut(camera)
         .insert((view_transform(view), view_projection(view)));
+    CanvasRedraw::mark(world, viewport);
     world
         .get_mut::<SpatialCanvas>(viewport)
         .unwrap_or_else(|| panic!("Missing spatial canvas at {viewport}"))

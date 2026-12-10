@@ -2,7 +2,7 @@ mod controls;
 mod geometry;
 mod labels;
 
-use crate::{artifact_action, artifacts::address_scene};
+use crate::{artifact_action, artifact_canvas::CanvasRedraw, artifacts::address_scene};
 use agentelier_bridge_connection::{
     Canvas3dDrawing, Canvas3dView, ProjectedSpatialGeometry, ProjectedSpatialItem,
 };
@@ -12,14 +12,7 @@ use bevy::{
     camera::visibility::{RenderLayers, VisibilitySystems},
     core_pipeline::tonemapping::{DebandDither, Tonemapping},
     prelude::*,
-    render::{
-        Render, RenderApp, RenderSystems,
-        camera::ExtractedCamera,
-        extract_component::{ExtractComponent, ExtractComponentPlugin},
-        render_resource::PipelineCache,
-    },
     window::RequestRedraw,
-    winit::{EventLoopProxyWrapper, WinitUserEvent},
 };
 use bevy_widgetry_core::{
     offscreen::{OffscreenTarget, OffscreenUpdate, OffscreenViewport},
@@ -124,13 +117,6 @@ impl SpatialContents {
     }
 }
 
-#[derive(Component, Clone, ExtractComponent)]
-#[extract_app(RenderApp)]
-struct SpatialCamera;
-
-#[derive(Resource)]
-struct PipelineWake(Box<dyn Fn() + Send + Sync>);
-
 pub(super) struct StagedSpatial {
     viewport: Entity,
     initial: Option<SpatialContents>,
@@ -181,33 +167,18 @@ impl StagedSpatial {
             .get_mut::<SpatialCanvas>(self.viewport)
             .unwrap_or_else(|| panic!("Missing spatial canvas at {}", self.viewport))
             .visible = Some(contents);
+        CanvasRedraw::mark(world, self.viewport);
     }
 }
 
 pub(super) fn install(app: &mut App) {
     labels::install(app);
-    app.add_plugins(ExtractComponentPlugin::<SpatialCamera>::default())
-        .add_systems(
-            PostUpdate,
-            update_viewports
-                .in_set(OffscreenUpdate)
-                .before(VisibilitySystems::UpdateFrusta),
-        );
-    let proxy = app
-        .world()
-        .get_resource::<EventLoopProxyWrapper>()
-        .map(|proxy| (**proxy).clone());
-    if let Some(proxy) = proxy
-        && let Some(render) = app.get_sub_app_mut(RenderApp)
-    {
-        render.insert_resource(PipelineWake(Box::new(move || {
-            let _delivery = proxy.send_event(WinitUserEvent::WakeUp);
-        })));
-        render.add_systems(
-            Render,
-            wake_while_pipelines_compile.in_set(RenderSystems::Cleanup),
-        );
-    }
+    app.add_systems(
+        PostUpdate,
+        update_viewports
+            .in_set(OffscreenUpdate)
+            .before(VisibilitySystems::UpdateFrusta),
+    );
     #[cfg(feature = "brp")]
     agentelier_ui_runtime::brp::register_method(
         app,
@@ -215,16 +186,6 @@ pub(super) fn install(app: &mut App) {
         "Read the private scene, camera, render layer, texture, observing view and current geometry of each mounted spatial reply canvas.",
         spatial_states,
     );
-}
-
-fn wake_while_pipelines_compile(
-    wake: Res<PipelineWake>,
-    pipelines: Res<PipelineCache>,
-    cameras: Query<(), (With<SpatialCamera>, With<ExtractedCamera>)>,
-) {
-    if !cameras.is_empty() && pipelines.waiting_pipelines().next().is_some() {
-        (wake.0)();
-    }
 }
 
 pub(super) fn scene(
@@ -247,6 +208,7 @@ pub(super) fn scene(
             owner, id: id.clone(), initial_view: view, view, font: font.clone(),
             scene: None, visible: None
         }))
+        template(|_| Ok(CanvasRedraw::default()))
         on(controls::drag)
         on(controls::scroll)
     };
@@ -408,7 +370,6 @@ fn bind_scene(
     let camera = world
         .spawn((
             Name::new("ChatReplyCanvas3dCamera"),
-            SpatialCamera,
             Camera3d::default(),
             Camera {
                 order: -1,
@@ -509,19 +470,20 @@ struct SpatialState {
     view: Canvas3dView,
     drawing: Canvas3dDrawing,
     labels: Vec<labels::LabelProjection>,
+    render: crate::artifact_canvas::CanvasRenderState,
 }
 
 #[cfg(feature = "brp")]
 fn spatial_states(
     In(params): agentelier_ui_runtime::brp::Request,
-    views: Query<(Entity, &SpatialCanvas)>,
+    views: Query<(Entity, &SpatialCanvas, &CanvasRedraw)>,
     targets: Query<&bevy::camera::RenderTarget>,
     labels: Query<(Entity, &Name, &labels::SpatialLabel)>,
 ) -> Result<Vec<SpatialState>, agentelier_ui_runtime::brp::BrpError> {
     params?;
     Ok(views
         .iter()
-        .filter_map(|(entity, canvas)| {
+        .filter_map(|(entity, canvas, redraw)| {
             let scene = canvas.scene.as_ref()?;
             let visible = canvas.visible.as_ref()?;
             let image = targets.get(scene.camera).ok()?.as_image()?;
@@ -544,6 +506,7 @@ fn spatial_states(
                 view: canvas.view,
                 drawing: visible.drawing.clone(),
                 labels: labels::projections(scene.camera, &labels),
+                render: redraw.status(),
             })
         })
         .collect())

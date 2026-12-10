@@ -94,7 +94,8 @@ fn project_labels(
             .and_then(|(camera, transform)| {
                 let bounds = camera.logical_viewport_rect()?;
                 let point = camera.world_to_viewport(transform, label.anchor).ok()?;
-                (camera.is_active && bounds.contains(point))
+                bounds
+                    .contains(point)
                     .then(|| (point - bounds.min) / bounds.size())
             });
         if label.projected == projected {

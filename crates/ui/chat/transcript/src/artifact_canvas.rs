@@ -1,4 +1,5 @@
 mod flat;
+mod render;
 
 use crate::{artifact_action, artifact_canvas3d, artifacts::address_scene};
 #[cfg(feature = "brp")]
@@ -7,7 +8,11 @@ use agentelier_bridge_connection::{CANVAS_2D_SIZE, ReplyArtifactDrawing, ReplyAr
 use agentelier_ui_agent_host::InteractiveArtifactRoot;
 use bevy::{prelude::*, ui::UiSystems, ui::widget::ViewportNode, window::RequestRedraw};
 use bevy_widgetry::canvas::{CanvasPlugin, CanvasView};
+use bevy_widgetry_core::offscreen::OffscreenUpdate;
 use flat::{CanvasContents, FlatBatch};
+pub(super) use render::CanvasRedraw;
+#[cfg(feature = "brp")]
+pub(super) use render::CanvasRenderState;
 use std::collections::BTreeMap;
 
 #[derive(Component)]
@@ -43,8 +48,12 @@ impl StagedDrawing {
 }
 
 pub(super) fn install(app: &mut App) {
+    render::install(app);
     app.add_plugins(CanvasPlugin)
-        .add_systems(PostUpdate, fit_views.after(UiSystems::Layout))
+        .add_systems(
+            PostUpdate,
+            fit_views.after(UiSystems::Layout).before(OffscreenUpdate),
+        )
         .add_systems(Last, mark_render_scenes);
     #[cfg(feature = "brp")]
     agentelier_ui_runtime::brp::register_method(
@@ -84,6 +93,7 @@ pub(super) fn scene(owner: Entity, id: String, address: &str) -> impl Scene + us
         }
         @address_scene(address.to_owned())
         template(move |_| Ok(Canvas2d { owner, id: id.clone(), visible: None, zoom: 1.0 }))
+        template(|_| Ok(CanvasRedraw::default()))
     }
 }
 
@@ -141,10 +151,12 @@ pub(super) fn apply(
             }
         }
     }
-    for candidate in staged {
-        candidate.show(world);
+    if !staged.is_empty() {
+        for candidate in staged {
+            candidate.show(world);
+        }
+        world.write_message(RequestRedraw);
     }
-    world.write_message(RequestRedraw);
     Ok(())
 }
 
@@ -167,6 +179,7 @@ fn fit_views(world: &mut World) {
             .get_mut::<Canvas2d>(entity)
             .unwrap_or_else(|| panic!("Missing reply canvas at {entity}"))
             .zoom = zoom;
+        CanvasRedraw::mark(world, entity);
         world.write_message(RequestRedraw);
     }
 }
@@ -178,29 +191,33 @@ struct CanvasState {
     owner: u64,
     id: String,
     document: u64,
+    camera: Option<u64>,
     items: BTreeMap<String, u64>,
     zoom: f32,
     drawing: Canvas2dDrawing,
+    render: render::CanvasRenderState,
 }
 
 #[cfg(feature = "brp")]
 fn canvas_states(
     In(params): agentelier_ui_runtime::brp::Request,
-    views: Query<(Entity, &Canvas2d)>,
+    views: Query<(Entity, &Canvas2d, &ViewportNode, &CanvasRedraw)>,
 ) -> Result<Vec<CanvasState>, agentelier_ui_runtime::brp::BrpError> {
     params?;
     Ok(views
         .iter()
-        .filter_map(|(entity, canvas)| {
+        .filter_map(|(entity, canvas, viewport, redraw)| {
             let visible = canvas.visible.as_ref()?;
             Some(CanvasState {
                 entity: entity.to_bits(),
                 owner: canvas.owner.to_bits(),
                 id: canvas.id.clone(),
                 document: visible.document.to_bits(),
+                camera: viewport.camera.map(Entity::to_bits),
                 items: visible.items(),
                 zoom: canvas.zoom,
                 drawing: visible.drawing.clone(),
+                render: redraw.status(),
             })
         })
         .collect())

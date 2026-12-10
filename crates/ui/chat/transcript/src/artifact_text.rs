@@ -57,9 +57,6 @@ struct DisplayText {
 #[derive(Message)]
 struct SubmitText(Entity);
 
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(super) struct TextEdits;
-
 impl Texts {
     pub(super) fn new(parameters: &BTreeMap<String, ReplyArtifactParameter>) -> Self {
         let parameters = parameters
@@ -104,8 +101,7 @@ pub(super) fn install(app: &mut App) {
             PostUpdate,
             (sync_edits, record_submissions)
                 .chain()
-                .after(EditableTextSystems)
-                .in_set(TextEdits),
+                .after(EditableTextSystems),
         );
     #[cfg(feature = "brp")]
     agentelier_ui_runtime::brp::register_method(
