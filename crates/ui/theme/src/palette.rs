@@ -26,7 +26,10 @@ use bevy_widgetry::{
     },
 };
 
-const TITLE_BAR: Color = Color::srgba_u8(0x18, 0x18, 0x18, 0xB3);
+const TITLE_BAR_LEFT: Color = Color::srgba_u8(0x18, 0x18, 0x18, 0xB3);
+const TITLE_BAR_RIGHT: Color = Color::srgba_u8(0x46, 0x46, 0x46, 0x00);
+const TITLE_BAR_DIVIDER_FADE_START: f32 = 25.0;
+const TITLE_BAR_FADE_END: f32 = 50.0;
 pub const SIDEBAR: Color = gray(0x20);
 pub const WORKSPACE: Color = gray(0x29);
 pub const DIVIDER: Color = gray(0x41);
@@ -82,18 +85,41 @@ impl Plugin for ThemePlugin {
 }
 
 pub fn main_window_colors() -> WidgetryWindowColorOverrides {
-    let surface = |background| WidgetryWindowSurfaceColorOverrides {
-        normal: WidgetryWindowStateColorOverrides {
-            background: Some(background),
-            ..default()
-        },
+    let title_bar = WidgetryWindowStateColorOverrides {
+        background: Some(Color::NONE),
+        border: Some(Color::NONE),
         ..default()
     };
     WidgetryWindowColorOverrides {
-        frame: surface(WORKSPACE),
-        title_bar: surface(TITLE_BAR),
+        frame: WidgetryWindowSurfaceColorOverrides {
+            normal: WidgetryWindowStateColorOverrides {
+                background: Some(WORKSPACE),
+                ..default()
+            },
+            ..default()
+        },
+        title_bar: WidgetryWindowSurfaceColorOverrides {
+            normal: title_bar.clone(),
+            disabled: title_bar,
+        },
         ..default()
     }
+}
+
+pub fn main_window_title_bar_gradients() -> (BackgroundGradient, BorderGradient) {
+    let background = BackgroundGradient::from(LinearGradient::to_right(vec![
+        ColorStop::auto(TITLE_BAR_LEFT),
+        ColorStop::percent(TITLE_BAR_RIGHT, TITLE_BAR_FADE_END),
+        ColorStop::auto(TITLE_BAR_RIGHT),
+    ]));
+    let transparent_divider = DIVIDER.with_alpha(0.0);
+    let border = BorderGradient::from(LinearGradient::to_right(vec![
+        ColorStop::auto(DIVIDER),
+        ColorStop::percent(DIVIDER, TITLE_BAR_DIVIDER_FADE_START),
+        ColorStop::percent(transparent_divider, TITLE_BAR_FADE_END),
+        ColorStop::auto(transparent_divider),
+    ]));
+    (background, border)
 }
 
 fn app_theme() -> WidgetryTheme {

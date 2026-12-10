@@ -22,6 +22,7 @@ impl Plugin for ShellPlugin {
             app,
             "main",
             &[
+                ("MainTitleBar", "window.title_bar"),
                 ("Workspace", "workspace.root"),
                 ("WorkspaceSidebar", "workspace.sidebar"),
                 ("WorkspaceContent", "workspace.content"),

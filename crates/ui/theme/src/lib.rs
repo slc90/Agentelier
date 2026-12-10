@@ -10,5 +10,6 @@ pub const REPLY_ARTIFACT_COLUMN_WIDTH: f32 = 240.0;
 
 pub use palette::{
     DIVIDER, FOCUS, SIDEBAR, ThemePlugin, WORKSPACE, danger_text_colors, destructive_button_colors,
-    main_window_colors, secondary_button, secondary_button_color_overrides,
+    main_window_colors, main_window_title_bar_gradients, secondary_button,
+    secondary_button_color_overrides,
 };
