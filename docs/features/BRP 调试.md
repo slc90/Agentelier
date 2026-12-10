@@ -48,6 +48,8 @@
 
 在 `chat` 作用域中，`transcript.scroll` 对应聊天滚动区。用 `agentelier/chat_reading_position` 读取布局后的垂直偏移、最大偏移（逻辑像素）及是否跟随底部。
 
+`agentelier/chat_transcript` 中的 `preparing` 表示助手行正在等待会话发出首个回复请求。该行的实体和头像沿用到实际回复首行。
+
 `agentelier/chat_session_context` 接收会话 `id`。它返回固定模型及上下文容量、执行阶段和持久发送限制。只有 Agent 已为当次执行恢复上下文时，`current_tokens` 才返回数值。查询无需切换到该会话。
 
 `agentelier/chat_compact` 提交当前输入框的草稿。在当前打开的已有会话空闲时，Agent 先压缩已保存的上下文，再接纳草稿并发出普通请求。返回 `true` 表示提交已受理，可以通过 `chat_session_context` 和 `chat_compaction_motion` 查看后续进度。空草稿、新会话和忙碌会话会返回 `false`。

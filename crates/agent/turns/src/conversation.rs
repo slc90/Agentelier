@@ -16,6 +16,7 @@ use std::{
     collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
     io,
     sync::{Arc, Mutex, MutexGuard, Weak},
+    time::Instant,
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -698,6 +699,7 @@ impl SessionManager {
             }
         };
         let ending = loop {
+            let preparing = Instant::now();
             if stop.is_cancelled() {
                 break self.stop_and_end(&active, &destination, tools).await;
             }
@@ -732,13 +734,17 @@ impl SessionManager {
                 HashSet::new()
             };
             let mut prepared = self.prepare(id, &context, &instructions);
+            let recalling = Instant::now();
             let mut memory = select_memory(&session, &prepared).await;
+            let recall_ms = recalling.elapsed().as_millis();
             let mut recalled_tokens = prepared.include_recall(memory.as_ref());
             if stop.is_cancelled() || shutdown.is_cancelled() {
                 break self.stop_and_end(&active, &destination, tools).await;
             }
             tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
-                projected_tokens = prepared.usage.projected, "已估算普通请求上下文");
+                projected_tokens = prepared.usage.projected,
+                prepare_ms = recalling.duration_since(preparing).as_millis(), recall_ms,
+                "已估算普通请求上下文");
             let requested = std::mem::take(&mut compaction).is_requested();
             let can_compact = (requested || prepared.usage.projected >= capacity.auto_compact)
                 && session

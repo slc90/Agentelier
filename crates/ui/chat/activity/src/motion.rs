@@ -32,6 +32,7 @@ pub struct CompactionTarget {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum MotionTarget {
+    Preparing,
     Reply(ReplyTarget),
     Compaction(CompactionTarget),
 }

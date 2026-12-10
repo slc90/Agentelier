@@ -1,6 +1,6 @@
 use agentelier_ui_assistant_animation::{AssistantAction as Motion, AssistantAssets};
 use agentelier_ui_chat_activity::ChatActivity;
-use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, ReplyTarget, Stage};
+use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, Stage};
 use agentelier_ui_sprite_animation::{SpriteAnimation, SpriteAnimationFinished};
 use bevy::{prelude::*, ui::widget::NodeImageMode, window::RequestRedraw};
 
@@ -46,9 +46,9 @@ fn effect(name: &'static str) -> impl Scene {
     }
 }
 
-pub(super) fn reply_motion(stage: Stage, target: ReplyTarget) -> impl Scene {
+pub(super) fn reply_motion(stage: Stage, target: MotionTarget) -> impl Scene {
     bsn! {
-        @motion(stage, MotionTarget::Reply(target))
+        @motion(stage, target)
         Children [ @effect("ChatReconnectSignal") ]
     }
 }

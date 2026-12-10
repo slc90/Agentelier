@@ -17,6 +17,7 @@ pub(super) struct SourceMessage {
 #[derive(Clone, Copy, Component, PartialEq, Eq, Hash)]
 pub(super) enum EntryKey {
     User(SessionId, MessageId),
+    Preparing(SessionId, MessageId),
     Assistant(SessionId, SourceMessage),
     Notice(SessionId, TurnId, NoticeStyle),
     Compaction(CompactionTarget),
@@ -44,6 +45,7 @@ pub(super) struct LiveReply {
 
 pub(super) struct Entry<'a> {
     pub key: EntryKey,
+    pub replaces: [Option<EntryKey>; 2],
     pub turn: Option<TurnId>,
     pub text: Cow<'a, str>,
     pub line: Option<ReplyLine>,
@@ -55,6 +57,7 @@ impl<'a> Entry<'a> {
     fn simple(key: EntryKey, turn: Option<TurnId>, text: &'a str) -> Self {
         Self {
             key,
+            replaces: [None; 2],
             turn,
             text: Cow::Borrowed(text),
             line: None,
@@ -80,6 +83,9 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
             .count();
     for turn in &session.turns {
         let mut reply_start = entries.len();
+        let mut preparing = turn
+            .first_user()
+            .map(|user| EntryKey::Preparing(session.id, user.id));
         for entry in &turn.messages {
             match entry {
                 HistoryMessage::User(user) => {
@@ -103,6 +109,7 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
                             response: reply.id,
                         },
                         &messages,
+                        preparing.take(),
                         stage,
                         false,
                         turn.status != ReplyStatus::Pending,
@@ -128,6 +135,7 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
                     response,
                 },
                 messages,
+                preparing,
                 stage,
                 true,
                 false,
@@ -167,6 +175,19 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
             .iter()
             .map(|user| Entry::user(session.id, None, user)),
     );
+    if let Some(user) = requests.preparing_user(session.id) {
+        let mut preparation = Entry::simple(EntryKey::Preparing(session.id, user), None, "");
+        let stage = if requests
+            .compactions(session.id)
+            .any(|activity| activity.stage == Stage::Compacting)
+        {
+            Stage::Hidden
+        } else {
+            Stage::Thinking { returning: false }
+        };
+        preparation.motion = Some((MotionTarget::Preparing, stage));
+        entries.push(preparation);
+    }
     for activity in requests.compactions(session.id) {
         let target = activity.target;
         let position = activity
@@ -203,25 +224,29 @@ fn push_response(
     turn: TurnId,
     target: ReplyTarget,
     messages: &[AssistantMessage],
+    preparing: Option<EntryKey>,
     stage: Stage,
     active: bool,
     terminal: bool,
 ) {
+    let empty = EntryKey::Assistant(
+        target.session,
+        SourceMessage {
+            response: target.response,
+            output_index: None,
+        },
+    );
     let visible = messages.iter().filter(|message| !message.text.is_empty());
     if visible.clone().next().is_none() {
         if stage != Stage::Hidden {
-            let source = SourceMessage {
-                response: target.response,
-                output_index: None,
-            };
-            let mut entry =
-                Entry::simple(EntryKey::Assistant(target.session, source), Some(turn), "");
+            let mut entry = Entry::simple(empty, Some(turn), "");
+            entry.replaces[0] = preparing;
             entry.motion = Some((MotionTarget::Reply(target), stage));
             entries.push(entry);
         }
         return;
     }
-    for message in visible {
+    for (index, message) in visible.enumerate() {
         let source = SourceMessage {
             response: target.response,
             output_index: message.output_index,
@@ -252,6 +277,11 @@ fn push_response(
         }
         entries.push(Entry {
             key: EntryKey::Assistant(target.session, source),
+            replaces: if index == 0 {
+                [Some(empty), preparing]
+            } else {
+                [None; 2]
+            },
             turn: Some(turn),
             text: Cow::Owned(message.text.clone()),
             line: Some(ReplyLine {

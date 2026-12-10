@@ -38,6 +38,7 @@ struct Active {
     messages: Vec<AssistantMessage>,
     operation: u64,
     turn: TurnId,
+    preparing: Option<MessageId>,
     response: Option<MessageId>,
     boundary: Option<MessageId>,
     tool_activity: Option<ToolActivity>,
@@ -120,7 +121,7 @@ impl ChatActivity {
                     self.structure += 1;
                 }
             }
-            MotionTarget::Reply(_) => {}
+            MotionTarget::Preparing | MotionTarget::Reply(_) => {}
         }
     }
 
@@ -169,6 +170,13 @@ impl ChatActivity {
 
     pub fn pending(&self, id: SessionId) -> &[UserMessage] {
         self.pending.get(&id).map_or(&[], Vec::as_slice)
+    }
+
+    pub fn preparing_user(&self, id: SessionId) -> Option<MessageId> {
+        match self.active.get(&id) {
+            Some(active) => active.preparing,
+            None => self.pending(id).first().map(|user| user.id),
+        }
     }
 
     fn remove_pending(&mut self, id: SessionId, messages: &[MessageId]) {
@@ -257,11 +265,13 @@ impl ChatActivity {
                 turn,
                 operation_id,
             } => {
+                let preparing = self.pending(*session).first().map(|user| user.id);
                 let previous = self.active.insert(
                     *session,
                     Active {
                         operation: *operation_id,
                         turn: *turn,
+                        preparing,
                         response: None,
                         boundary: None,
                         returning: false,
@@ -288,6 +298,7 @@ impl ChatActivity {
                 });
                 assert_eq!(active.turn, *turn);
                 assert!(active.response.replace(*response).is_none());
+                active.preparing = None;
                 active.returning = active.boundary.take().is_some();
                 active.tool_activity = None;
                 active.reconnecting = false;

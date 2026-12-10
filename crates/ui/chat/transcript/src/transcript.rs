@@ -1,11 +1,11 @@
 use crate::assistant::{self, ReplyMotion};
 use crate::body::ReplyBody;
-use crate::projection::{EntryKey, LiveReply, NoticeStyle, ReplyLine, project};
-use agentelier_bridge_connection::{MessageId, SessionId, TurnId};
+use crate::projection::{Entry, EntryKey, LiveReply, NoticeStyle, ReplyLine, project};
+use agentelier_bridge_connection::{MessageId, Session, SessionId, TurnId};
 use agentelier_ui_assistant_animation::AssistantAssets;
 use agentelier_ui_avatar::DefaultUserAvatar;
 use agentelier_ui_chat_activity::ChatActivity;
-use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, ReplyTarget, Stage};
+use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, Stage};
 use agentelier_ui_chat_session::Chat;
 use bevy::prelude::*;
 use bevy_widgetry::{
@@ -29,19 +29,28 @@ impl EntryKey {
     fn speaker(self) -> Option<Speaker> {
         match self {
             Self::User(..) => Some(Speaker::User),
-            Self::Assistant(..) | Self::Notice(_, _, NoticeStyle::Assistant) => {
-                Some(Speaker::Assistant)
-            }
+            Self::Preparing(..)
+            | Self::Assistant(..)
+            | Self::Notice(_, _, NoticeStyle::Assistant) => Some(Speaker::Assistant),
             _ => None,
         }
     }
 
     pub(super) fn body_index(self) -> usize {
         match self {
-            Self::User(..) | Self::Assistant(..) | Self::Notice(_, _, NoticeStyle::Assistant) => {
-                MESSAGE_BODY
-            }
+            Self::User(..)
+            | Self::Preparing(..)
+            | Self::Assistant(..)
+            | Self::Notice(_, _, NoticeStyle::Assistant) => MESSAGE_BODY,
             Self::Notice(_, _, NoticeStyle::Status) | Self::Compaction(..) => 0,
+        }
+    }
+
+    fn reply_address(self) -> String {
+        match self {
+            Self::Preparing(session, user) => format!("session/{session}/preparing/{user}"),
+            Self::Assistant(session, source) => assistant_address(session, source),
+            _ => unreachable!("Only assistant reply rows have a reply address"),
         }
     }
 }
@@ -172,9 +181,12 @@ pub(super) fn render(
             } else {
                 px(0)
             };
-            let entity = match previous.remove(&entry.key) {
+            let existing = std::iter::once(entry.key)
+                .chain(entry.replaces.into_iter().flatten())
+                .find_map(|key| previous.remove(&key));
+            let entity = match existing {
                 Some(entity) => {
-                    let (_, children, mut row) = rows
+                    let (old_key, children, mut row) = rows
                         .get_mut(entity)
                         .unwrap_or_else(|reason| panic!("Missing transcript row: {reason}"));
                     row.reborrow()
@@ -182,7 +194,36 @@ pub(super) fn render(
                         .set_if_neq(top_margin);
                     let children = children.unwrap_or_else(|| panic!("Transcript row has no body"));
                     let body_entity = children[entry.key.body_index()];
-                    if matches!(entry.key, EntryKey::Assistant(..)) {
+                    if *old_key != entry.key {
+                        let address = entry.key.reply_address();
+                        let replacement = commands
+                            .spawn_scene_with_error_handler(reply_body(
+                                &entry,
+                                formatted,
+                                &font,
+                                address.clone(),
+                                chat.session()
+                                    .unwrap_or_else(|| panic!("Reply row has no active session")),
+                            ))
+                            .id();
+                        let mut order = children.to_vec();
+                        order[MESSAGE_BODY] = replacement;
+                        commands.entity(body_entity).despawn();
+                        commands
+                            .entity(entity)
+                            .replace_children(&order)
+                            .insert(entry.key);
+                        #[cfg(feature = "brp")]
+                        {
+                            use agentelier_ui_runtime::brp::BrpEntity;
+                            commands
+                                .entity(entity)
+                                .insert(BrpEntity::new("chat", address.clone()));
+                            commands
+                                .entity(children[0])
+                                .insert(BrpEntity::new("chat", format!("{address}/avatar")));
+                        }
+                    } else if matches!(entry.key, EntryKey::Assistant(..)) {
                         let (mut body, children, mut node) = bodies
                             .get_mut(body_entity)
                             .unwrap_or_else(|reason| panic!("Missing reply body: {reason}"));
@@ -234,22 +275,22 @@ pub(super) fn render(
                 None => {
                     let mut row = match (entry.key, entry.motion) {
                         (
-                            EntryKey::Assistant(session, source),
-                            Some((MotionTarget::Reply(target), stage)),
+                            EntryKey::Assistant(..) | EntryKey::Preparing(..),
+                            Some((
+                                target @ (MotionTarget::Reply(_) | MotionTarget::Preparing),
+                                stage,
+                            )),
                         ) => {
-                            let address = assistant_address(session, source);
+                            let address = entry.key.reply_address();
                             commands.spawn_scene_with_error_handler(reply_bubble(
-                                ReplyBody::scene(
-                                    &entry.text,
+                                reply_body(
+                                    &entry,
                                     formatted,
                                     &font,
                                     address.clone(),
                                     chat.session().unwrap_or_else(|| {
                                         panic!("Reply row has no active session")
                                     }),
-                                    entry
-                                        .turn
-                                        .unwrap_or_else(|| panic!("Reply row has no turn")),
                                 ),
                                 stage,
                                 target,
@@ -293,8 +334,8 @@ pub(super) fn render(
                             EntryKey::User(session, message) => {
                                 format!("session/{session}/message/{message}")
                             }
-                            EntryKey::Assistant(session, source) => {
-                                assistant_address(session, source)
+                            EntryKey::Assistant(..) | EntryKey::Preparing(..) => {
+                                entry.key.reply_address()
                             }
                             EntryKey::Notice(session, turn, _) => notice_address(session, turn),
                             EntryKey::Compaction(target) => {
@@ -341,7 +382,7 @@ fn body_display(text: &str) -> Display {
 fn reply_bubble(
     body: impl Scene,
     stage: Stage,
-    target: ReplyTarget,
+    target: MotionTarget,
     avatar: Handle<Image>,
     top_margin: Val,
     address: String,
@@ -354,6 +395,30 @@ fn reply_bubble(
             @assistant::reply_motion(stage, target)
         ]
     }
+}
+
+fn reply_body(
+    entry: &Entry,
+    formatted: bool,
+    font: &Handle<Font>,
+    address: String,
+    session: &Session,
+) -> impl Scene + use<> {
+    let preparing = matches!(entry.key, EntryKey::Preparing(..));
+    let body = (!preparing).then(|| {
+        ReplyBody::scene(
+            &entry.text,
+            formatted,
+            font,
+            address,
+            session,
+            entry
+                .turn
+                .unwrap_or_else(|| panic!("Reply row has no turn")),
+        )
+    });
+    let waiting = preparing.then_some(bsn! { Text("") Node { display: Display::None } });
+    bsn! { @body @waiting }
 }
 
 fn assistant_address(session: SessionId, source: crate::projection::SourceMessage) -> String {

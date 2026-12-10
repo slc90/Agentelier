@@ -23,7 +23,7 @@ pub(crate) fn install(app: &mut App) {
     register_method(
         app,
         "chat_transcript",
-        "Read the ordered chat rows and the source messages in each displayed assistant reply.",
+        "Read the ordered chat rows, preparation state and source messages in each displayed assistant reply.",
         transcript,
     );
     register_method(
@@ -268,6 +268,7 @@ struct TranscriptRow {
     entity: u64,
     kind: &'static str,
     user: Option<String>,
+    preparing: bool,
     phase: Option<&'static str>,
     sources: Vec<SourceView>,
     text: String,
@@ -306,7 +307,7 @@ fn transcript(
                 .unwrap_or_else(|error| panic!("Missing transcript row: {error}"));
             let (kind, user) = match key {
                 EntryKey::User(_, user) => ("user", Some(user.to_string())),
-                EntryKey::Assistant(..) => ("assistant", None),
+                EntryKey::Preparing(..) | EntryKey::Assistant(..) => ("assistant", None),
                 EntryKey::Compaction(..) => ("compaction", None),
                 EntryKey::Notice(..) => ("notice", None),
             };
@@ -321,6 +322,7 @@ fn transcript(
                 entity: entity.to_bits(),
                 kind,
                 user,
+                preparing: matches!(key, EntryKey::Preparing(..)),
                 phase: reply
                     .and_then(|line| line.phase)
                     .map(|phase| phase.as_str()),
@@ -411,7 +413,8 @@ fn reply_motion(
         if node.display == Display::None
             || !matches!(
                 reply.target,
-                agentelier_ui_chat_activity::MotionTarget::Reply(_)
+                agentelier_ui_chat_activity::MotionTarget::Preparing
+                    | agentelier_ui_chat_activity::MotionTarget::Reply(_)
             )
         {
             return None;
