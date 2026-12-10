@@ -12,5 +12,5 @@ pub use agent_host::{
     AgentHost, AgentHostPlugin, AgentHostSystems, AgentMessage, AppShutdownRequested,
     ModelDirectory,
 };
-pub use agentelier_bridge_connection::{Model, ModelEdit, ModelSelection};
+pub use agentelier_bridge_connection::{Model, ModelEdit, ModelSelection, SubagentSelection};
 pub use model_defaults::ModelDefaults;

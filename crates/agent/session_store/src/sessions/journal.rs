@@ -5,6 +5,7 @@ use super::{
     SessionName, SessionStore, SliderArtifact, SliderVersion, TaskExecution, TaskId, TaskOrigin,
     TaskResources, ToolResult, ToolTask, Turn, TurnId, UserMessage, removal,
 };
+use agentelier_agent_models::SubagentSelection;
 use agentelier_agent_projects::ProjectInstructions;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -84,6 +85,9 @@ pub(super) enum Entry {
     },
     DelegationRegistered {
         task: DelegatedTask,
+    },
+    SubagentSelectionChanged {
+        selection: SubagentSelection,
     },
     DelegationStarted {
         task: TaskId,
@@ -389,6 +393,9 @@ impl Entry {
                 Ok(artifact.saved_value != Some(*value))
             }
             Self::Name { name } => Ok(session.name.as_ref() != Some(name)),
+            Self::SubagentSelectionChanged { selection } => {
+                Ok(session.selection.subagent.as_ref() != Some(selection))
+            }
             Self::Archive { archived } => Ok(session.archived != *archived),
         }
     }
@@ -561,6 +568,9 @@ impl Entry {
                     .saved_value = Some(value);
             }
             Self::Name { name } => session.name = Some(name),
+            Self::SubagentSelectionChanged { selection } => {
+                session.selection.subagent = Some(selection);
+            }
             Self::Archive { archived } => session.archived = archived,
         }
     }

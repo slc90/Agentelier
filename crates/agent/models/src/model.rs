@@ -82,12 +82,22 @@ pub struct ModelSelection {
     pub model: String,
     pub effort: String,
     pub fast: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subagent: Option<SubagentSelection>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubagentSelection {
+    pub model: String,
+    pub effort: String,
 }
 
 pub enum ModelEdit<'a> {
     Model(&'a str),
     Effort(&'a str),
     Fast(bool),
+    SubagentModel(&'a str),
+    SubagentEffort(&'a str),
 }
 
 impl ModelSelection {
@@ -101,6 +111,41 @@ impl ModelSelection {
     }
 
     pub fn edited(&self, models: &[Model], edit: ModelEdit<'_>) -> Option<Self> {
+        if matches!(
+            edit,
+            ModelEdit::SubagentModel(_) | ModelEdit::SubagentEffort(_)
+        ) {
+            let current = self.subagent_selection(models)?;
+            let subagent = match edit {
+                ModelEdit::SubagentModel(id) => {
+                    let model = models.iter().find(|model| model.id == id)?;
+                    let effort = model
+                        .subagent_efforts()
+                        .find(|effort| *effort == current.effort)
+                        .or_else(|| model.default_subagent_effort())?;
+                    SubagentSelection {
+                        model: id.to_owned(),
+                        effort: effort.to_owned(),
+                    }
+                }
+                ModelEdit::SubagentEffort(effort)
+                    if models.iter().any(|model| {
+                        model.id == current.model
+                            && model.subagent_efforts().any(|value| value == effort)
+                    }) =>
+                {
+                    SubagentSelection {
+                        effort: effort.to_owned(),
+                        ..current.clone()
+                    }
+                }
+                _ => return None,
+            };
+            return (subagent != current).then(|| Self {
+                subagent: Some(subagent),
+                ..self.clone()
+            });
+        }
         let id = match edit {
             ModelEdit::Model(id) => id,
             _ => &self.model,
@@ -120,6 +165,20 @@ impl ModelSelection {
             }),
             _ => None,
         }
+    }
+
+    pub fn subagent_selection(&self, models: &[Model]) -> Option<SubagentSelection> {
+        if self.effort != "ultra" {
+            return None;
+        }
+        if let Some(selection) = &self.subagent {
+            return Some(selection.clone());
+        }
+        let model = models.iter().find(|model| model.id == self.model)?;
+        Some(SubagentSelection {
+            model: model.id.clone(),
+            effort: model.default_subagent_effort()?.to_owned(),
+        })
     }
 }
 
@@ -151,19 +210,28 @@ impl Model {
     }
 
     pub fn ultra_inference_effort(&self) -> &str {
-        if let Some(effort) = self.multi_agent_reasoning_effort.as_deref()
-            && effort != "ultra"
-            && self.efforts.iter().any(|supported| supported == effort)
-        {
-            return effort;
-        }
-        if self.efforts.iter().any(|effort| effort == "max") {
+        if self.subagent_efforts().any(|effort| effort == "max") {
             return "max";
         }
+        self.default_subagent_effort().unwrap_or("medium")
+    }
+
+    pub fn subagent_efforts(&self) -> impl DoubleEndedIterator<Item = &str> + Clone {
         self.efforts
             .iter()
-            .rfind(|effort| *effort != "ultra")
-            .map_or("medium", String::as_str)
+            .map(String::as_str)
+            .filter(|effort| *effort != "ultra")
+    }
+
+    fn default_subagent_effort(&self) -> Option<&str> {
+        if let Some(effort) = self.multi_agent_reasoning_effort.as_deref()
+            && self.subagent_efforts().any(|supported| supported == effort)
+        {
+            return Some(effort);
+        }
+        self.subagent_efforts()
+            .find(|effort| *effort == "max")
+            .or_else(|| self.subagent_efforts().next_back())
     }
 
     fn selection(&self, previous: Option<&ModelSelection>) -> ModelSelection {
@@ -180,6 +248,7 @@ impl Model {
             model: self.id.clone(),
             effort: effort.clone(),
             fast: self.fast && previous.is_some_and(|selection| selection.fast),
+            subagent: previous.and_then(|selection| selection.subagent.clone()),
         }
     }
 }

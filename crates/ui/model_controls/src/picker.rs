@@ -1,8 +1,8 @@
 use crate::row::{ModelControls, address, edit};
 use agentelier_ui_agent_host::{ModelDirectory, ModelEdit};
-use bevy::{prelude::*, ui_widgets::ValueChange};
+use bevy::{input_focus::tab_navigation::TabIndex, prelude::*, ui_widgets::ValueChange};
 use bevy_widgetry::{
-    combo_box::{WidgetryComboBox, WidgetryComboBoxParts},
+    combo_box::{WidgetryComboBox, WidgetryComboBoxHeadless, WidgetryComboBoxParts},
     list_view::{
         WidgetryListItemId, WidgetryListModel, WidgetryListSelectionState, WidgetryListViewRenderer,
     },
@@ -31,6 +31,8 @@ pub(super) fn register_parts(app: &mut App) {
                 let prefix = match field.kind {
                     Kind::Model => "model",
                     Kind::Effort => "effort",
+                    Kind::SubagentModel => "subagent.model",
+                    Kind::SubagentEffort => "subagent.effort",
                 };
                 if parts.is_changed() {
                     for (entity, suffix) in [
@@ -67,6 +69,14 @@ pub(super) fn register_parts(app: &mut App) {
 pub(super) enum Kind {
     Model,
     Effort,
+    SubagentModel,
+    SubagentEffort,
+}
+
+impl Kind {
+    fn is_subagent(self) -> bool {
+        matches!(self, Self::SubagentModel | Self::SubagentEffort)
+    }
 }
 
 #[derive(Component)]
@@ -80,6 +90,8 @@ pub(super) fn field(row: Entity, scope: &'static str, source: Entity, kind: Kind
     let (label, key, width) = match kind {
         Kind::Model => ("模型", "model.selector", 170.0),
         Kind::Effort => ("推理强度", "model.effort", 96.0),
+        Kind::SubagentModel => ("SubAgent 模型", "subagent.model.selector", 170.0),
+        Kind::SubagentEffort => ("SubAgent 推理强度", "subagent.effort.selector", 96.0),
     };
     bsn! {
         @WidgetryComboBox::<String> {
@@ -121,6 +133,8 @@ fn selected(
         match field.kind {
             Kind::Model => ModelEdit::Model(value),
             Kind::Effort => ModelEdit::Effort(value),
+            Kind::SubagentModel => ModelEdit::SubagentModel(value),
+            Kind::SubagentEffort => ModelEdit::SubagentEffort(value),
         },
         &mut commands,
     );
@@ -132,39 +146,83 @@ pub(super) fn sync(
     fields: Query<(Entity, &Picker, &WidgetryComboBoxParts)>,
     mut lists: Query<&mut WidgetryListModel<String>>,
     states: Query<&WidgetryListSelectionState>,
+    mut tabs: Query<&mut TabIndex>,
     mut commands: Commands,
 ) {
     let ModelDirectory::Ready(models) = &*directory else {
         return;
     };
     for (entity, field, parts) in &fields {
-        let Some(selection) = rows
+        let selection = rows
             .get(field.row)
             .ok()
-            .filter(|row| !row.read_only)
-            .and_then(|row| row.selection.as_ref())
-        else {
-            continue;
+            .filter(|row| !row.read_only || field.kind.is_subagent())
+            .and_then(|row| row.selection.as_ref());
+        let child = if field.kind.is_subagent() {
+            let child = selection.and_then(|selection| selection.subagent_selection(models));
+            if let Ok(mut tab) = tabs.get_mut(parts.trigger) {
+                let target = if child.is_some() { 0 } else { -1 };
+                if tab.0 != target {
+                    tab.0 = target;
+                    if child.is_none() {
+                        WidgetryComboBoxHeadless::<String>::close(&mut commands, entity);
+                    }
+                }
+            }
+            if child.is_none() {
+                continue;
+            }
+            child
+        } else {
+            None
         };
+        let Some(selection) = selection else { continue };
         let mut list = lists
             .get_mut(field.source)
             .unwrap_or_else(|error| panic!("Model options missing: {error}"));
         let selected = match field.kind {
             Kind::Model => {
-                fill(&mut list, models.iter().map(|model| &model.id));
-                &selection.model
+                fill(&mut list, models.iter().map(|model| model.id.as_str()));
+                selection.model.as_str()
             }
             Kind::Effort => {
                 let model = models
                     .iter()
                     .find(|model| model.id == selection.model)
                     .unwrap_or_else(|| panic!("Editable model {} is missing", selection.model));
-                fill(&mut list, model.efforts.iter());
-                &selection.effort
+                fill(&mut list, model.efforts.iter().map(String::as_str));
+                selection.effort.as_str()
+            }
+            Kind::SubagentModel => {
+                let child = child
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("Subagent model picker requires a selection"));
+                let ids = models
+                    .iter()
+                    .filter(|model| model.subagent_efforts().next().is_some())
+                    .map(|model| model.id.as_str());
+                let saved =
+                    (!ids.clone().any(|id| id == child.model)).then_some(child.model.as_str());
+                fill(&mut list, ids.chain(saved));
+                &child.model
+            }
+            Kind::SubagentEffort => {
+                let child = child
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("Subagent effort picker requires a selection"));
+                let efforts = models
+                    .iter()
+                    .find(|model| model.id == child.model)
+                    .into_iter()
+                    .flat_map(|model| model.subagent_efforts());
+                let saved = (!efforts.clone().any(|effort| effort == child.effort))
+                    .then_some(child.effort.as_str());
+                fill(&mut list, efforts.chain(saved));
+                &child.effort
             }
         };
         let id = (0..list.len())
-            .find(|&index| list.get(index) == Some(selected))
+            .find(|&index| list.get(index).map(String::as_str) == Some(selected))
             .and_then(|index| list.id(index))
             .unwrap_or_else(|| panic!("Selected value {selected} is missing from the model field"));
         if states
@@ -178,17 +236,17 @@ pub(super) fn sync(
 
 fn fill<'a>(
     list: &mut Mut<'_, WidgetryListModel<String>>,
-    values: impl Iterator<Item = &'a String> + Clone,
+    values: impl Iterator<Item = &'a str> + Clone,
 ) {
     if (0..list.len())
-        .filter_map(|index| list.get(index))
+        .filter_map(|index| list.get(index).map(String::as_str))
         .eq(values.clone())
     {
         return;
     }
     list.clear();
     for value in values {
-        list.push(value.clone())
+        list.push(value.to_owned())
             .unwrap_or_else(|error| panic!("Could not add model option: {error}"));
     }
 }

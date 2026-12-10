@@ -3,7 +3,7 @@ use crate::{
     composer::{composer_entity, send_draft, send_draft_with, stop as stop_reply},
 };
 use agentelier_bridge_connection::{AssistantMessage, ProjectId, ReplyStatus};
-use agentelier_ui_agent_host::{AgentHost, brp::SelectionView};
+use agentelier_ui_agent_host::{AgentHost, ModelDirectory, ModelEdit, brp::SelectionView};
 use agentelier_ui_chat_activity::ChatActivity;
 use agentelier_ui_chat_session::{Chat, ChatState, prepare};
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method, track_named_entities};
@@ -55,6 +55,12 @@ pub(crate) fn install(app: &mut App) {
         "Read the current chat selection and composer contents.",
         state,
     );
+    register_method(
+        app,
+        "chat_set_subagent_selection",
+        "Change the subagent model or reasoning effort for new agents in the current Ultra chat.",
+        set_subagent_selection,
+    );
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -70,6 +76,32 @@ fn new_chat(In(params): Request<PrepareParams>, world: &mut World) -> Result<boo
 fn send(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
     params?;
     Ok(send_draft(world))
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum SubagentEdit {
+    Model(String),
+    Effort(String),
+}
+
+fn set_subagent_selection(
+    In(params): Request<SubagentEdit>,
+    world: &mut World,
+) -> Result<bool, BrpError> {
+    let params = params?;
+    let edit = match &params {
+        SubagentEdit::Model(model) => ModelEdit::SubagentModel(model),
+        SubagentEdit::Effort(effort) => ModelEdit::SubagentEffort(effort),
+    };
+    let ModelDirectory::Ready(models) = world.resource::<ModelDirectory>() else {
+        return Ok(false);
+    };
+    let selection = world
+        .resource::<Chat>()
+        .selection()
+        .and_then(|current| current.edited(models, edit));
+    Ok(selection.is_some_and(|selection| crate::panel::apply_selection(world, selection)))
 }
 
 fn compact_and_send(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
@@ -96,6 +128,7 @@ struct View {
     assistant: Option<String>,
     reply: Option<Result<String, String>>,
     selection: Option<SelectionView>,
+    subagent_selection: Option<SubagentView>,
     draft: String,
     caret_byte: Option<usize>,
     file_references: Vec<FileReferenceView>,
@@ -104,6 +137,12 @@ struct View {
     file_completion: Option<CompletionView>,
     file_search: Option<FileSearchView>,
     feedback: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct SubagentView {
+    model: String,
+    effort: String,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -255,6 +294,16 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         }),
         turns: session.map_or(0, |session| session.turns.len()),
         selection: chat.selection().map(SelectionView::from),
+        subagent_selection: match world.resource::<ModelDirectory>() {
+            ModelDirectory::Ready(models) => chat
+                .selection()
+                .and_then(|selection| selection.subagent_selection(models))
+                .map(|child| SubagentView {
+                    model: child.model,
+                    effort: child.effort,
+                }),
+            _ => None,
+        },
         draft,
         caret_byte,
         file_references: world

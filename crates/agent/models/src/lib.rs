@@ -7,5 +7,7 @@ use agentelier_dev_dependencies as _;
 mod model;
 mod response;
 
-pub use model::{Model, ModelCapacity, ModelEdit, ModelSelection, ResponseUsage};
+pub use model::{
+    Model, ModelCapacity, ModelEdit, ModelSelection, ResponseUsage, SubagentSelection,
+};
 pub use response::{AssistantMessage, AssistantPhase};

@@ -33,7 +33,7 @@ pub use connection::Connection;
 pub use agentelier_agent_account::{AccountState, AccountUnavailable, LoginError};
 pub use agentelier_agent_codex_oauth::CredentialDirectoryError;
 pub use agentelier_agent_models::{
-    AssistantMessage, AssistantPhase, Model, ModelEdit, ModelSelection,
+    AssistantMessage, AssistantPhase, Model, ModelEdit, ModelSelection, SubagentSelection,
 };
 pub use agentelier_agent_runtime::MemoryJobState;
 pub use agentelier_agent_runtime::MemoryScheduleStatus;

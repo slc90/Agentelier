@@ -32,7 +32,10 @@ pub use records::Records;
 pub use reply_artifact_states::{
     ReplyArtifactStateWrite, ReplyArtifactStateWrites, ReplyArtifactWriteResult,
 };
-pub use selection::{Chat, ChatState, archive as archive_session, open, prepare, rename, submit};
+pub use selection::{
+    Chat, ChatState, archive as archive_session, open, prepare, rename, set_subagent_selection,
+    submit,
+};
 pub use slider_values::SliderValueWrites;
 pub use titles::NamingRequests;
 pub use view::{ChatDraft, DraftView, ReadingPosition, ReadingView};

@@ -89,6 +89,7 @@ pub(crate) async fn process(
                 model: MODEL.to_owned(),
                 effort: EFFORT.to_owned(),
                 fast: false,
+                subagent: None,
             };
             let payload = json!({"wiki": &*wiki, "observations": usable});
             tracing::debug!(

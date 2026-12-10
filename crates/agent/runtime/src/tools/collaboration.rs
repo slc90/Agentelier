@@ -712,7 +712,7 @@ impl SessionTools {
             ));
         }
         let agent = SessionId::new_v4();
-        let task = DelegatedTask {
+        let mut task = DelegatedTask {
             id: TaskId::new_v4(),
             agent,
             parent_turn: origin.turn,
@@ -720,10 +720,14 @@ impl SessionTools {
             instructions: instructions.to_owned(),
             kind: DelegationKind::Initial,
             status: DelegationStatus::Running,
+            selection: None,
         };
-        let target = SessionTarget::New(Arc::new(source.delegated(agent, name)));
-        destination
-            .commit(|store, session| store.register_delegation(session, task.clone()))
+        let child = destination
+            .commit(|store, session| {
+                store.register_subagent(session, &mut task, |parent| {
+                    self.control.client.delegated_selection(parent)
+                })
+            })
             .map_err(|error| format!("无法登记子 Agent：{error}"))?;
         let accepted = json!({"agent_id": agent, "task_id": task.id});
         self.launch(
@@ -732,7 +736,7 @@ impl SessionTools {
                 task,
                 parent: destination.turn_destination(),
                 authorized: child_tools(&destination),
-                target,
+                target: SessionTarget::New(Arc::new(child)),
                 history,
             },
         );
@@ -782,6 +786,7 @@ impl SessionTools {
             instructions: instructions.to_owned(),
             kind: DelegationKind::FollowUp,
             status: DelegationStatus::Queued,
+            selection: None,
         };
         destination
             .commit(|store, session| store.register_delegation(session, task.clone()))
@@ -975,9 +980,25 @@ impl SessionTools {
                 store.contains(child.agent),
             )
         {
-            target = SessionTarget::New(Arc::new(
-                parent.snapshot().delegated(child.agent, &task.name),
-            ));
+            let snapshot = parent.snapshot();
+            let selection = snapshot
+                .delegations()
+                .iter()
+                .find(|initial| {
+                    initial.agent == child.agent && initial.kind == DelegationKind::Initial
+                })
+                .and_then(|initial| initial.selection.clone())
+                .unwrap_or_else(|| {
+                    panic!(
+                        "Missing initial model selection for subagent {}",
+                        child.agent
+                    )
+                });
+            target = SessionTarget::New(Arc::new(snapshot.delegated(
+                child.agent,
+                &task.name,
+                selection,
+            )));
         }
         let user = QueuedUser::new(
             UserMessage {

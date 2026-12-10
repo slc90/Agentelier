@@ -9,6 +9,7 @@ use bevy_widgetry::{
 #[derive(Component)]
 pub struct ModelControls {
     pub(super) scope: &'static str,
+    pub(super) with_subagent: bool,
     pub selection: Option<ModelSelection>,
     pub read_only: bool,
 }
@@ -19,10 +20,11 @@ pub struct ModelSelectionChanged {
     pub selection: ModelSelection,
 }
 
-pub fn model_controls(scope: &'static str) -> impl Scene {
+pub fn model_controls(scope: &'static str, with_subagent: bool) -> impl Scene {
     bsn! {
-        template(move |_| Ok(ModelControls { scope, selection: None, read_only: false }))
-        Node { align_items: AlignItems::Center, min_width: px(0) }
+        template(move |_| Ok(ModelControls { scope, with_subagent, selection: None, read_only: false }))
+        Node { align_items: AlignItems::Center, min_width: px(0), max_width: percent(100),
+            flex_wrap: FlexWrap::Wrap, column_gap: px(12), row_gap: px(7) }
     }
 }
 
@@ -69,6 +71,9 @@ struct Status(Entity);
 #[derive(Component)]
 struct Fields(Entity);
 
+#[derive(Component)]
+struct SubagentFields(Entity);
+
 fn build_rows(
     rows: Query<(Entity, &ModelControls), Added<ModelControls>>,
     icons: Res<fast::Icons>,
@@ -105,6 +110,26 @@ fn build_rows(
                 ]
             })
             .insert(ChildOf(row));
+        if controls.with_subagent {
+            let model = commands
+                .spawn((WidgetryListModel::<String>::default(), ChildOf(row)))
+                .id();
+            let effort = commands
+                .spawn((WidgetryListModel::<String>::default(), ChildOf(row)))
+                .id();
+            commands
+                .spawn_scene_with_error_handler(bsn! {
+                    template(move |_| Ok(SubagentFields(row)))
+                    Node { display: Display::None, align_items: AlignItems::Center, column_gap: px(7),
+                        row_gap: px(7), flex_wrap: FlexWrap::Wrap, min_width: px(0) }
+                    Children [
+                        Text("SubAgent") WidgetryText--
+                        @picker::field(row, scope, model, picker::Kind::SubagentModel)--
+                        @picker::field(row, scope, effort, picker::Kind::SubagentEffort)
+                    ]
+                })
+                .insert(ChildOf(row));
+        }
     }
 }
 
@@ -113,6 +138,7 @@ fn sync_status(
     rows: Query<&ModelControls>,
     mut status: Query<(&Status, &mut Node)>,
     mut fields: Query<(&Fields, &mut Node), Without<Status>>,
+    mut subagent: Query<(&SubagentFields, &mut Node), (Without<Status>, Without<Fields>)>,
 ) {
     for (owner, mut node) in &mut status {
         let visible = match *directory {
@@ -141,6 +167,18 @@ fn sync_status(
                 Display::None
             });
     }
+    for (owner, mut node) in &mut subagent {
+        let visible = matches!(&*directory, ModelDirectory::Ready(models)
+            if rows.get(owner.0).ok().and_then(|row| row.selection.as_ref())
+                .and_then(|selection| selection.subagent_selection(models)).is_some());
+        node.reborrow()
+            .map_unchanged(|node| &mut node.display)
+            .set_if_neq(if visible {
+                Display::Flex
+            } else {
+                Display::None
+            });
+    }
 }
 
 pub(super) fn edit(
@@ -151,7 +189,11 @@ pub(super) fn edit(
     commands: &mut Commands,
 ) {
     if let ModelDirectory::Ready(models) = directory
-        && !current.read_only
+        && (!current.read_only
+            || matches!(
+                edit,
+                ModelEdit::SubagentModel(_) | ModelEdit::SubagentEffort(_)
+            ))
         && let Some(selection) = &current.selection
         && let Some(next) = selection.edited(models, edit)
         && next != *selection

@@ -2,6 +2,7 @@ use super::{
     HistoryMessage, MessageId, Session, SessionId, SessionName, SessionStore, TaskId, TurnId,
     journal::Entry,
 };
+use agentelier_agent_models::{ModelSelection, SubagentSelection};
 use agentelier_agent_records::now;
 use serde::{Deserialize, Serialize};
 use std::{io, sync::Arc};
@@ -71,6 +72,8 @@ pub struct DelegatedTask {
     #[serde(default)]
     pub kind: DelegationKind,
     pub status: DelegationStatus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub selection: Option<ModelSelection>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq, Serialize)]
@@ -108,7 +111,7 @@ impl DelegationStatus {
 }
 
 impl Session {
-    pub fn delegated(&self, agent: SessionId, name: &str) -> Self {
+    pub fn delegated(&self, agent: SessionId, name: &str, selection: ModelSelection) -> Self {
         let timestamp = now();
         Self {
             id: agent,
@@ -118,7 +121,7 @@ impl Session {
             project_instructions_after_turns: 0,
             name: Some(SessionName::temporary(name)),
             archived: false,
-            selection: self.selection.clone(),
+            selection,
             turns: Vec::new(),
             created_at: Some(timestamp),
             updated_at: timestamp,
@@ -163,6 +166,35 @@ impl Session {
 }
 
 impl SessionStore {
+    pub fn set_subagent_selection(
+        &self,
+        id: SessionId,
+        selection: SubagentSelection,
+    ) -> io::Result<Session> {
+        let _guard = self.lock();
+        let mut session = self.load_unlocked(id)?;
+        assert_eq!(
+            session.selection.effort, "ultra",
+            "Session {id} is not using Ultra"
+        );
+        self.commit_entry(&mut session, Entry::SubagentSelectionChanged { selection })?;
+        Ok(session)
+    }
+
+    pub fn register_subagent(
+        &self,
+        session: &mut Session,
+        task: &mut DelegatedTask,
+        select: impl FnOnce(&ModelSelection) -> ModelSelection,
+    ) -> io::Result<Session> {
+        let _guard = self.lock();
+        self.replay_log(session)?;
+        let selection = select(&session.selection);
+        task.selection = Some(selection.clone());
+        self.commit_entry(session, Entry::DelegationRegistered { task: task.clone() })?;
+        Ok(session.delegated(task.agent, &task.name, selection))
+    }
+
     pub fn start_delegation(&self, session: &mut Session, task: TaskId) -> io::Result<()> {
         let _guard = self.lock();
         self.commit_entry(session, Entry::DelegationStarted { task })

@@ -7,7 +7,7 @@ use agentelier_bridge_connection::{
     ArtifactId, ChatFileScope, FileReference, FileReferenceError, MessageId, ProjectId, Session,
     SessionId, SessionPrepareError, SessionSummary, SessionTarget, SubmitChatError, UserMessage,
 };
-use agentelier_ui_agent_host::{AgentHost, ModelDefaults, ModelSelection};
+use agentelier_ui_agent_host::{AgentHost, ModelDefaults, ModelSelection, SubagentSelection};
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
 use bevy::prelude::*;
 use std::{path::PathBuf, sync::Arc};
@@ -441,6 +441,31 @@ pub fn rename(world: &mut World, id: SessionId, name: &str) -> std::io::Result<(
     };
     tracing::info!(session = %id, "已保存会话名称");
     world.resource_mut::<Chat>().feedback.clear();
+    record_saved(world, session);
+    Ok(())
+}
+
+pub fn set_subagent_selection(
+    world: &mut World,
+    id: SessionId,
+    selection: SubagentSelection,
+) -> std::io::Result<()> {
+    let session = match world
+        .resource::<Records>()
+        .sessions()
+        .set_subagent_selection(id, selection)
+    {
+        Ok(session) => session,
+        Err(reason) => {
+            tracing::error!(session = %id, %reason, "无法保存子 Agent 设置");
+            world
+                .resource_mut::<Chat>()
+                .set_feedback(format!("无法保存子 Agent 设置：{reason}"));
+            return Err(reason);
+        }
+    };
+    tracing::info!(session = %id, subagent = ?session.selection.subagent, "已保存子 Agent 设置");
+    world.resource_mut::<Chat>().clear_feedback();
     record_saved(world, session);
     Ok(())
 }

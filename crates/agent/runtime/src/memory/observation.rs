@@ -64,6 +64,7 @@ pub(crate) async fn extract(
         model: MODEL.to_owned(),
         effort: EFFORT.to_owned(),
         fast: false,
+        subagent: None,
     };
     tracing::debug!(
         model = MODEL,

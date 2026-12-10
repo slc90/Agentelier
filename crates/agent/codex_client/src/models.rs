@@ -10,6 +10,32 @@ struct Directory {
 }
 
 impl CodexClient {
+    pub fn delegated_selection(&self, parent: &ModelSelection) -> ModelSelection {
+        if parent.effort != "ultra" {
+            return ModelSelection {
+                subagent: None,
+                ..parent.clone()
+            };
+        }
+        let catalog = self
+            .model_catalog
+            .lock()
+            .unwrap_or_else(|_| panic!("Model catalog lock was poisoned"));
+        let child = parent
+            .subagent_selection(&catalog)
+            .unwrap_or_else(|| panic!("Ultra model {} has no subagent selection", parent.model));
+        let fast = parent.fast
+            && catalog
+                .iter()
+                .any(|model| model.id == child.model && model.fast);
+        ModelSelection {
+            model: child.model,
+            effort: child.effort,
+            fast,
+            subagent: None,
+        }
+    }
+
     pub(crate) fn inference_effort(&self, selection: &ModelSelection) -> String {
         if selection.effort != "ultra" {
             return selection.effort.clone();

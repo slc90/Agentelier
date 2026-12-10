@@ -207,7 +207,7 @@ fn settings_content(scales: Entity, splash_enabled: bool) -> impl Scene {
             @settings_field(
                 bsn_list! {
                     @row_label("默认模型与推理设置")--
-                    @model_controls("settings")
+                    @model_controls("settings", false)
                     template(|_| Ok(DefaultModelField))
                     on(change_defaults)
                 },

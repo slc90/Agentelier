@@ -1,5 +1,6 @@
 use crate::composer::Composer;
-use agentelier_ui_chat_session::{Chat, SessionSystems};
+use agentelier_ui_agent_host::ModelSelection;
+use agentelier_ui_chat_session::{Chat, SessionSystems, set_subagent_selection};
 use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged, model_controls};
 use agentelier_ui_theme::danger_text_colors;
 use bevy::{
@@ -34,11 +35,12 @@ pub fn scene() -> impl Scene {
         @WidgetryTextField { @multiline: true, @auto_size: {Some(AutoSize { min_rows: 2, max_rows: 6 })} }
         template(|_| Ok(AccessibleLabel::new("消息")))
         Node { width: percent(100), min_width: px(0) }--
-        Node { align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween, column_gap: px(8) }
+        Node { align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween,
+            flex_wrap: FlexWrap::Wrap, column_gap: px(8), row_gap: px(7) }
         Children [
-            Name("ChatModelFooter") @model_controls("chat") template(|_| Ok(Footer))
+            Name("ChatModelFooter") @model_controls("chat", true) template(|_| Ok(Footer))
             Node { flex_shrink: 0.0 }
-            on(edit_draft)--
+            on(edit_selection)--
             @crate::readout::title()--
             @crate::directory::scene()
         ]
@@ -57,18 +59,29 @@ fn bind_footer(chat: Res<Chat>, mut fields: Query<&mut ModelControls, With<Foote
     }
 }
 
-fn edit_draft(
-    event: On<ModelSelectionChanged>,
-    mut chat: ResMut<Chat>,
-    mut fields: Query<&mut ModelControls, With<Footer>>,
-) {
-    let Some(selection) = chat.draft_selection_mut() else {
-        return;
-    };
-    *selection = Some(event.selection.clone());
-    if let Ok(mut field) = fields.get_mut(event.entity) {
-        field.selection.clone_from(selection);
+fn edit_selection(event: On<ModelSelectionChanged>, mut commands: Commands) {
+    let selection = event.selection.clone();
+    commands.queue(move |world: &mut World| {
+        apply_selection(world, selection);
+    });
+}
+
+pub(crate) fn apply_selection(world: &mut World, next: ModelSelection) -> bool {
+    if let Some(session) = world.resource::<Chat>().session() {
+        if let Some(selection) = next.subagent
+            && session.selection.effort == "ultra"
+            && session.selection.subagent.as_ref() != Some(&selection)
+        {
+            return set_subagent_selection(world, session.id, selection).is_ok();
+        }
+        return false;
     }
+    let mut chat = world.resource_mut::<Chat>();
+    let selection = chat
+        .draft_selection_mut()
+        .unwrap_or_else(|| panic!("Chat without a session must be a draft"));
+    *selection = Some(next);
+    true
 }
 
 pub(crate) fn install(app: &mut App) {
