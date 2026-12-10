@@ -32,6 +32,8 @@ brp = [
   "agentelier_ui_sprite_animation/brp",
   "agentelier_ui_system_tray/brp",
   "dep:bevy_brp_runtime",
+  "dep:schemars",
+  "dep:serde",
 ]
 dev = [
   "brp",
@@ -73,7 +75,10 @@ agentelier_ui_skills_window = { path = "../skills_window" }
 bevy.workspace = true
 bevy_brp_runtime = { workspace = true, optional = true }
 bevy_widgetry = { workspace = true, features = ["splash"] }
+schemars = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
 tracing.workspace = true
+winsafe = { workspace = true, features = ["dwm", "user"] }
 winit.workspace = true
 
 [lints]

@@ -20,6 +20,10 @@ pub struct WindowBackground {
     splash_mint: Vec4,
     #[uniform(4)]
     portrait_progress: f32,
+    #[uniform(5)]
+    workspace_reveal: Vec2,
+    #[uniform(6)]
+    sidebar_srgb: Vec4,
     shader: Handle<Shader>,
 }
 
@@ -49,6 +53,8 @@ impl WindowBackground {
             base_srgb: Vec4::from_array(theme::WORKSPACE.to_srgba().to_f32_array()),
             splash_mint: Vec4::ZERO,
             portrait_progress: 0.0,
+            workspace_reveal: Vec2::ZERO,
+            sidebar_srgb: Vec4::from_array(theme::SIDEBAR.to_srgba().to_f32_array()),
             shader,
         }
     }
@@ -61,5 +67,9 @@ impl WindowBackground {
 
     pub fn set_portrait_progress(&mut self, progress: f32) {
         self.portrait_progress = progress;
+    }
+
+    pub fn reveal_workspace(&mut self, progress: f32, sidebar_right: f32) {
+        self.workspace_reveal = Vec2::new(progress, sidebar_right);
     }
 }

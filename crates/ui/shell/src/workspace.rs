@@ -5,6 +5,9 @@ const SIDEBAR_SHARE: f32 = 1.0;
 const CONTENT_SHARE: f32 = 3.0;
 const DIVIDER_WIDTH: f32 = 1.0;
 
+#[derive(Component, Clone, Default)]
+pub struct WorkspaceSidebar;
+
 pub(super) fn workspace(sidebar: impl SceneList, content: impl SceneList) -> impl Scene {
     bsn! {
         Name("Workspace")
@@ -16,6 +19,7 @@ pub(super) fn workspace(sidebar: impl SceneList, content: impl SceneList) -> imp
         }
         Children [
             Name("WorkspaceSidebar")
+            WorkspaceSidebar
             BackgroundColor(theme::SIDEBAR)
             Node { min_width: px(0), min_height: px(0), overflow: Overflow::clip() }
             Children [{sidebar}]--

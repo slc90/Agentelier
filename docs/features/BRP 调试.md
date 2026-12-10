@@ -67,3 +67,5 @@
 `agentelier/model_error_dismiss` 确认并关闭模型列表读取失败的 MessageBox。
 
 `agentelier/main_window_close` 请求隐藏主窗口，`agentelier/main_window_restore` 请求恢复已隐藏到托盘的主窗口。可以在 `main` 作用域使用 `window.close` 定位关闭按钮，使用 `window.native` 查询同一主窗口的可见性。
+
+`agentelier/startup_state` 返回启动演出的阶段和两扇窗口的可见性、焦点状态。Splash 存在期间可通过 `splash` 作用域的 `window.native`、`window.camera` 和 `window.root` 定位窗口、相机和画面。

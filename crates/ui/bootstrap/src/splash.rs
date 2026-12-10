@@ -1,10 +1,15 @@
+#[cfg(feature = "brp")]
+mod brp;
+mod frame;
 mod glyphs;
+mod native;
 
 use self::glyphs::{GlyphMaterial, Glyphs};
 use agentelier_ui_assets as assets;
-use agentelier_ui_shell::{SPLASH_MINT, WindowBackground};
+use agentelier_ui_shell::{SPLASH_MINT, WindowBackground, WorkspaceSidebar};
 use bevy::{
     camera::RenderTarget,
+    ecs::system::NonSendMarker,
     input_focus::{
         AutoFocus, InputFocus,
         tab_navigation::{TabGroup, TabIndex},
@@ -12,7 +17,7 @@ use bevy::{
     prelude::*,
     shader::Shader,
     sprite_render::Material2dPlugin,
-    ui::UiSystems,
+    ui::{UiGlobalTransform, UiSystems},
     window::{PrimaryWindow, RequestRedraw, WindowLevel, WindowPosition, WindowRef},
     winit::WINIT_WINDOWS,
 };
@@ -29,6 +34,7 @@ use winit::dpi::PhysicalPosition;
 
 const PORTRAIT_SECONDS: f64 = 0.55;
 const GLYPH_SECONDS: f64 = 0.80;
+const REVEAL_SECONDS: f64 = 0.65;
 
 pub(crate) struct StartupSplashPlugin {
     pub(crate) start_in_background: bool,
@@ -40,6 +46,7 @@ pub(crate) struct MainWorkspace;
 #[derive(Resource)]
 struct StartupSplash {
     main: Entity,
+    main_root: Entity,
     window: Entity,
     camera: Entity,
     root: Entity,
@@ -51,17 +58,23 @@ struct StartupSplash {
     splash_ready: bool,
     main_ready: bool,
     playback: Playback,
+    start_in_background: bool,
 }
 
 enum Playback {
     Preparing,
     Playing { started_at: f64 },
+    WaitingForMain,
+    WaitingForVisibleFrame,
+    Revealing { started_at: f64 },
+    Exposed,
     Handoff,
 }
 
 impl Plugin for StartupSplashPlugin {
     fn build(&self, app: &mut App) {
         let start_in_background = self.start_in_background;
+        frame::install(app);
         app.add_plugins((SplashPlugin, Material2dPlugin::<GlyphMaterial>::default()))
             .add_systems(
                 PostUpdate,
@@ -72,7 +85,7 @@ impl Plugin for StartupSplashPlugin {
             .add_systems(PostUpdate, prepare.after(UiSystems::Layout))
             .add_systems(
                 PostUpdate,
-                (align_windows, animate)
+                (align_windows, animate, advance_handoff)
                     .chain()
                     .after(SplashSystems::Geometry)
                     .before(SplashSystems::Presentation),
@@ -80,15 +93,7 @@ impl Plugin for StartupSplashPlugin {
             .add_observer(shown)
             .add_observer(completed);
         #[cfg(feature = "brp")]
-        agentelier_ui_runtime::brp::track_named_entities(
-            app,
-            "splash",
-            &[
-                ("StartupSplashWindow", "window.native"),
-                ("StartupSplashCamera", "window.camera"),
-                ("StartupSplash", "window.root"),
-            ],
-        );
+        brp::install(app);
     }
 }
 
@@ -149,10 +154,15 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
     )
     .map_err(|error| error.into_bevy_error())?;
     let root = root.id();
-    let input_barrier = block_workspace_input(world)?;
+    let main_root = world
+        .query_filtered::<Entity, With<MainWorkspace>>()
+        .single(world)
+        .unwrap_or_else(|error| panic!("Missing startup workspace scene: {error}"));
+    let input_barrier = block_workspace_input(world, main_root)?;
     let glyphs = Glyphs::attach(world, window, size);
     world.insert_resource(StartupSplash {
         main,
+        main_root,
         window,
         camera,
         root,
@@ -164,6 +174,7 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
         splash_ready: false,
         main_ready: false,
         playback: Playback::Preparing,
+        start_in_background,
     });
     debug!(?window, ?main, ?size, "已装配独立启动窗口");
     Ok(())
@@ -204,11 +215,10 @@ fn align_windows(world: &mut World) {
     }
 }
 
-fn block_workspace_input(world: &mut World) -> Result<Entity> {
+fn block_workspace_input(world: &mut World, root: Entity) -> Result<Entity> {
     let camera = world
-        .query_filtered::<&UiTargetCamera, With<MainWorkspace>>()
-        .single(world)
-        .unwrap_or_else(|error| panic!("Missing workspace camera for startup: {error}"))
+        .get::<UiTargetCamera>(root)
+        .unwrap_or_else(|| panic!("Missing workspace camera for startup"))
         .0;
     let mut barrier = world.spawn_empty();
     apply_scene(
@@ -256,8 +266,16 @@ fn prepare(
     }
 }
 
-fn shown(event: On<SplashShown>, mut startup: ResMut<StartupSplash>, time: Res<Time>) {
+fn shown(
+    event: On<SplashShown>,
+    mut startup: ResMut<StartupSplash>,
+    time: Res<Time>,
+    _main_thread: NonSendMarker,
+) {
     assert_eq!(startup.window, event.splash);
+    if !startup.start_in_background {
+        native::focus(event.splash);
+    }
     startup.playback = Playback::Playing {
         started_at: time.elapsed_secs_f64(),
     };
@@ -271,7 +289,7 @@ fn animate(
     mut materials: ResMut<Assets<WindowBackground>>,
     mut glyph_materials: ResMut<Assets<GlyphMaterial>>,
     images: Res<Assets<Image>>,
-    mut commands: Commands,
+    mut cameras: Query<&mut Camera>,
 ) {
     let Some(startup) = startup.as_deref_mut() else {
         return;
@@ -298,12 +316,106 @@ fn animate(
         .glyphs
         .animate(&mut glyph_materials, image_size, glyph_progress as f32);
     if glyph_progress >= 1.0 {
-        startup.playback = Playback::Handoff;
-        commands.trigger(SplashFinished {
-            splash: startup.window,
-        });
+        cameras
+            .get_mut(startup.glyphs.camera)
+            .unwrap_or_else(|error| panic!("Missing glyph camera: {error}"))
+            .is_active = false;
+        startup.playback = Playback::WaitingForMain;
         debug!(splash = ?startup.window, "启动字形已收束，等待工作区首帧");
     }
+}
+
+fn advance_handoff(world: &mut World) {
+    if !world.contains_resource::<StartupSplash>() {
+        return;
+    }
+    world.resource_scope(|world, mut startup: Mut<StartupSplash>| {
+        let main = startup.main;
+        let splash = startup.window;
+        let now = world.resource::<Time>().elapsed_secs_f64();
+        match startup.playback {
+            Playback::Preparing | Playback::Playing { .. } => {
+                if startup.main_ready {
+                    frame::ready(world, main, startup.main_root);
+                }
+            }
+            Playback::WaitingForMain => {
+                if startup.main_ready && frame::ready(world, main, startup.main_root) {
+                    native::show_behind(world, main, splash);
+                    startup.playback = Playback::WaitingForVisibleFrame;
+                    frame::ready(world, main, startup.main_root);
+                    debug!(?splash, ?main, "主窗口已有有效帧，已在启动窗口后方显示");
+                }
+            }
+            Playback::WaitingForVisibleFrame => {
+                if frame::ready(world, main, startup.main_root) {
+                    let splash_focused = native::verify_overlap(world, main, splash);
+                    world
+                        .get_mut::<Camera>(startup.camera)
+                        .unwrap_or_else(|| panic!("Missing Splash camera"))
+                        .clear_color = ClearColorConfig::Custom(Color::NONE);
+                    startup.playback = Playback::Revealing { started_at: now };
+                    debug!(
+                        ?splash,
+                        ?main,
+                        splash_focused,
+                        "主窗口可见帧已呈现，开始揭开工作区"
+                    );
+                }
+            }
+            Playback::Revealing { started_at } => {
+                let progress = ((now - started_at) / REVEAL_SECONDS).clamp(0.0, 1.0);
+                reveal_workspace(world, &startup, progress as f32);
+                if progress >= 1.0 {
+                    startup.playback = Playback::Exposed;
+                    frame::ready(world, splash, startup.root);
+                }
+            }
+            Playback::Exposed => {
+                if frame::ready(world, splash, startup.root) {
+                    native::enable_main(world, main);
+                    frame::clear(world);
+                    startup.playback = Playback::Handoff;
+                    if startup.start_in_background {
+                        world.commands().queue(move |world: &mut World| {
+                            Splash::cancel(world, splash).unwrap_or_else(|error| {
+                                panic!("Could not close background Splash: {error}")
+                            });
+                            world.trigger(SplashCompleted { splash, main });
+                        });
+                    } else {
+                        world.commands().trigger(SplashFinished { splash });
+                    }
+                    debug!(?splash, ?main, "工作区已完整显露，交付主窗口交互");
+                }
+            }
+            Playback::Handoff => {}
+        }
+    });
+}
+
+fn reveal_workspace(world: &mut World, startup: &StartupSplash, progress: f32) {
+    let (sidebar, transform) = world
+        .query_filtered::<(&ComputedNode, &UiGlobalTransform), With<WorkspaceSidebar>>()
+        .single(world)
+        .unwrap_or_else(|error| panic!("Missing startup sidebar geometry: {error}"));
+    let right = transform.translation.x + sidebar.size().x * 0.5;
+    let workspace_width = world
+        .get::<ComputedNode>(startup.main_root)
+        .unwrap_or_else(|| panic!("Missing startup workspace layout"))
+        .size()
+        .x;
+    let split = right / workspace_width;
+    let material = world
+        .get::<MaterialNode<WindowBackground>>(startup.root)
+        .unwrap_or_else(|| panic!("Missing Splash material node"))
+        .0
+        .clone();
+    world
+        .resource_mut::<Assets<WindowBackground>>()
+        .get_mut(&material)
+        .unwrap_or_else(|| panic!("Missing workspace reveal material"))
+        .reveal_workspace(progress, split);
 }
 
 fn completed(

@@ -418,8 +418,11 @@ dependencies = [
  "bevy",
  "bevy_brp_runtime",
  "bevy_widgetry",
+ "schemars",
+ "serde",
  "tracing",
  "winit",
+ "winsafe",
 ]
 
 [[package]]
