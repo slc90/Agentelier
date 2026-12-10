@@ -21,6 +21,7 @@ mod collaboration;
 mod journal;
 pub use journal::memory::{SavedExchange, SavedTurn, SavedTurnRange};
 mod removal;
+mod reply_artifacts;
 mod sliders;
 mod summary;
 mod tools;
@@ -32,6 +33,7 @@ pub use collaboration::{
     DelegationStatus,
 };
 use journal::Entry;
+pub use reply_artifacts::{ReplyArtifact, ReplyArtifactDefinition, ReplyArtifactNode};
 pub use sliders::{LoadedSlider, SliderArtifact, SliderDefinition, SliderVersion};
 pub use sliders::{SliderRevision, SliderUpdate};
 pub use summary::SessionSummary;
@@ -71,6 +73,8 @@ pub struct Session {
     tool_outputs: Arc<Vec<ToolOutput>>,
     #[serde(skip)]
     artifacts: Arc<HashMap<ArtifactId, Artifact>>,
+    #[serde(skip)]
+    reply_artifacts: Arc<HashMap<ArtifactId, ReplyArtifact>>,
     #[serde(skip)]
     sliders: Arc<HashMap<ArtifactId, SliderArtifact>>,
     #[serde(skip)]
@@ -134,6 +138,7 @@ impl Session {
             tool_tasks: Arc::default(),
             tool_outputs: Arc::default(),
             artifacts: Arc::default(),
+            reply_artifacts: Arc::default(),
             sliders: Arc::default(),
             delegations: Arc::default(),
             inbox: Arc::default(),

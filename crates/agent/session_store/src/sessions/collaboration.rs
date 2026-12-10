@@ -127,6 +127,7 @@ impl Session {
             tool_tasks: Arc::default(),
             tool_outputs: Arc::default(),
             artifacts: Arc::default(),
+            reply_artifacts: Arc::default(),
             sliders: Arc::default(),
             delegations: Arc::default(),
             inbox: Arc::default(),

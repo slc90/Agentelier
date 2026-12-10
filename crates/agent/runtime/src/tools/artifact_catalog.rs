@@ -2,7 +2,10 @@ use schemars::{JsonSchema, generate::SchemaSettings};
 use serde_json::{Value, json};
 
 pub(super) fn controls() -> Value {
-    json!({ "controls": [super::sliders::catalog_entry()] })
+    json!({ "controls": [
+        super::sliders::catalog_entry(),
+        super::reply_artifacts::catalog_entry(),
+    ] })
 }
 
 pub(super) fn parameters<T: JsonSchema>() -> Value {

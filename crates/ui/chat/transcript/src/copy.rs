@@ -112,6 +112,7 @@ fn clipboard_text(body: &ReplyBody) -> String {
         match part {
             Part::Markdown(range) => result.push_str(&body.raw[range.clone()]),
             Part::Slider { .. } => result.push_str("［滑块］"),
+            Part::Interactive { .. } => result.push_str("［交互产物］"),
             Part::Media { artifact: None, .. } => result.push_str(UNAVAILABLE),
             Part::Media {
                 artifact: Some(artifact),

@@ -1,5 +1,5 @@
 use crate::artifacts::{self, Part};
-use agentelier_bridge_connection::Session;
+use agentelier_bridge_connection::{Session, TurnId};
 use bevy::prelude::*;
 use bevy_widgetry::scene::WidgetrySceneCommandsExt;
 
@@ -12,6 +12,7 @@ pub(super) struct ReplyBody {
     pub formatted: bool,
     pub parts: Vec<Part>,
     address: String,
+    turn: TurnId,
 }
 
 impl ReplyBody {
@@ -21,12 +22,13 @@ impl ReplyBody {
         font: &Handle<Font>,
         address: String,
         session: &Session,
+        turn: TurnId,
     ) -> impl Scene + use<> {
-        let parts = artifacts::parts(raw, formatted, session);
+        let parts = artifacts::parts(raw, formatted, session, turn);
         let children = parts
             .iter()
             .enumerate()
-            .map(|(index, part)| content(part, raw, formatted, font, &address, index))
+            .map(|(index, part)| content(part, raw, formatted, font, &address, index, session))
             .collect::<Vec<_>>();
         let copy = crate::copy::scene(address.clone());
         let display = display(raw);
@@ -35,6 +37,7 @@ impl ReplyBody {
             formatted,
             parts,
             address,
+            turn,
         };
         bsn! {
             Name("ChatReplyBody")
@@ -63,7 +66,7 @@ impl ReplyBody {
         texts: &mut Query<&mut Text>,
         commands: &mut Commands,
     ) {
-        let parts = artifacts::parts(raw, formatted, session);
+        let parts = artifacts::parts(raw, formatted, session, self.turn);
         if self.formatted == formatted && self.raw == raw && self.parts == parts {
             return;
         }
@@ -90,7 +93,9 @@ impl ReplyBody {
                             continue;
                         }
                     }
-                    (Part::Media { .. } | Part::Slider { .. }, _) if previous == part => {
+                    (Part::Media { .. } | Part::Slider { .. } | Part::Interactive { .. }, _)
+                        if previous == part =>
+                    {
                         ordered.push(entity);
                         continue;
                     }
@@ -98,7 +103,7 @@ impl ReplyBody {
                 }
                 commands.entity(entity).despawn();
             }
-            let replacement = content(part, raw, formatted, font, &self.address, index);
+            let replacement = content(part, raw, formatted, font, &self.address, index, session);
             ordered.push(
                 commands
                     .spawn_scene_with_error_handler(bsn! { @{replacement} })
@@ -125,6 +130,7 @@ fn content(
     font: &Handle<Font>,
     address: &str,
     index: usize,
+    session: &Session,
 ) -> Box<dyn Scene> {
     let range = match part {
         Part::Markdown(range) => range,
@@ -137,6 +143,14 @@ fn content(
         Part::Slider { reference, .. } => {
             return Box::new(crate::artifact_slider::scene(
                 *reference,
+                format!("{address}/artifact/{index}"),
+            ));
+        }
+        Part::Interactive { reference, .. } => {
+            return Box::new(crate::artifact_reply::scene(
+                *reference,
+                session,
+                font,
                 format!("{address}/artifact/{index}"),
             ));
         }

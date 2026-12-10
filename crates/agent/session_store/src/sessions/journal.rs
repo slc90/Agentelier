@@ -1,7 +1,7 @@
 use super::{
     CollaborationInput, Collaborator, ContextEvent, DelegatedTask, DelegationKind,
-    DelegationStatus, FILE_SHARE_READ, HistoryMessage, MessageId, Reply, ReplyStatus,
-    RequestDelivery, ResultPersistence, Session, SessionId, SessionName, SessionStore,
+    DelegationStatus, FILE_SHARE_READ, HistoryMessage, MessageId, Reply, ReplyArtifact,
+    ReplyStatus, RequestDelivery, ResultPersistence, Session, SessionId, SessionName, SessionStore,
     SliderArtifact, SliderVersion, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolResult,
     ToolTask, Turn, TurnId, UserMessage, removal,
 };
@@ -105,6 +105,9 @@ pub(super) enum Entry {
     },
     SliderDefined {
         artifact: SliderArtifact,
+    },
+    ReplyArtifactDefined {
+        artifact: ReplyArtifact,
     },
     SliderRevised {
         artifact: SliderArtifact,
@@ -310,6 +313,18 @@ impl Entry {
                 }
                 Ok(true)
             }
+            Self::ReplyArtifactDefined { artifact } => {
+                if artifact.origin.session != session.id
+                    || artifact.version != 1
+                    || session.reply_artifact(artifact.id).is_some()
+                {
+                    return Err(invalid(format!(
+                        "交互产物 {} 的初始定义记录无效",
+                        artifact.id
+                    )));
+                }
+                Ok(true)
+            }
             Self::SliderDefined { artifact } => {
                 if artifact.origin.session != session.id
                     || artifact.version != 1
@@ -487,6 +502,9 @@ impl Entry {
                     .find(|item| item.id == turn)
                     .unwrap_or_else(|| panic!("End event has no turn {turn}"));
                 Arc::make_mut(target).status = status;
+            }
+            Self::ReplyArtifactDefined { artifact } => {
+                Arc::make_mut(&mut session.reply_artifacts).insert(artifact.id, artifact);
             }
             Self::SliderDefined { artifact } | Self::SliderRevised { artifact } => {
                 Arc::make_mut(&mut session.sliders).insert(artifact.id, artifact);

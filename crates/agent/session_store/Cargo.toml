@@ -16,6 +16,7 @@ agentelier_agent_projects = { path = "../projects" }
 agentelier_agent_records = { path = "../records" }
 image = { workspace = true, features = ["bmp", "gif", "webp"] }
 rhai = { workspace = true, features = ["sync", "no_module"] }
+pulldown-cmark.workspace = true
 schemars.workspace = true
 serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true

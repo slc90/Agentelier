@@ -44,7 +44,7 @@ pub(super) struct LiveReply {
 
 pub(super) struct Entry<'a> {
     pub key: EntryKey,
-    turn: Option<TurnId>,
+    pub turn: Option<TurnId>,
     pub text: Cow<'a, str>,
     pub line: Option<ReplyLine>,
     pub live: Option<LiveReply>,

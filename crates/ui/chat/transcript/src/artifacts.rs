@@ -1,7 +1,7 @@
-use crate::artifact_slider::SliderReference;
-use agentelier_bridge_connection::{Artifact, ArtifactId, ArtifactMedia, Session};
+use crate::{artifact_reply::ReplyArtifactReference, artifact_slider::SliderReference};
+use agentelier_bridge_connection::{Artifact, ArtifactId, ArtifactMedia, Session, TurnId};
 use bevy::prelude::*;
-use std::ops::Range;
+use std::{collections::HashSet, ops::Range};
 
 const PREFIX: &str = "::artifact[";
 pub(super) const UNAVAILABLE: &str = "［产物不可用］";
@@ -17,14 +17,19 @@ pub(super) enum Part {
         range: Range<usize>,
         reference: SliderReference,
     },
+    Interactive {
+        range: Range<usize>,
+        reference: ReplyArtifactReference,
+    },
 }
 
 #[derive(Component, Clone)]
 pub(super) struct MediaBlock(pub Option<Artifact>);
 
-pub(super) fn parts(raw: &str, complete: bool, session: &Session) -> Vec<Part> {
+pub(super) fn parts(raw: &str, complete: bool, session: &Session, turn: TurnId) -> Vec<Part> {
     let mut parts = Vec::new();
     let mut offset = 0;
+    let mut interactive = HashSet::new();
     if raw.contains(PREFIX) {
         for range in agentelier_markdown::top_level_paragraphs(raw) {
             let source = &raw[range.clone()];
@@ -40,26 +45,39 @@ pub(super) fn parts(raw: &str, complete: bool, session: &Session) -> Vec<Part> {
             {
                 continue;
             }
-            if start != offset {
-                parts.push(Part::Markdown(offset..start));
-            }
             let id = id.parse::<ArtifactId>().ok();
             let range = start..end;
-            if let Some(slider) = id.and_then(|id| session.slider(id)) {
-                parts.push(Part::Slider {
+            let part = if let Some(artifact) = id.and_then(|id| session.reply_artifact(id)) {
+                if turn != artifact.origin.turn || !interactive.insert(artifact.id) {
+                    continue;
+                }
+                Part::Interactive {
+                    range,
+                    reference: ReplyArtifactReference {
+                        session: session.id,
+                        artifact: artifact.id,
+                        version: artifact.version,
+                    },
+                }
+            } else if let Some(slider) = id.and_then(|id| session.slider(id)) {
+                Part::Slider {
                     range,
                     reference: SliderReference {
                         session: session.id,
                         artifact: slider.id,
                         version: slider.version,
                     },
-                });
+                }
             } else {
-                parts.push(Part::Media {
+                Part::Media {
                     range,
                     artifact: id.and_then(|id| session.artifact(id)).cloned(),
-                });
+                }
+            };
+            if start != offset {
+                parts.push(Part::Markdown(offset..start));
             }
+            parts.push(part);
             offset = end;
         }
     }

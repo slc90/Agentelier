@@ -6,6 +6,7 @@ mod artifact_audio;
 mod artifact_export;
 mod artifact_image;
 mod artifact_playback;
+mod artifact_reply;
 mod artifact_slider;
 mod artifacts;
 mod assistant;

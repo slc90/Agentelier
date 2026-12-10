@@ -16,5 +16,6 @@ pub use sessions::{
     ToolResult, ToolTask, Turn, TurnId, UserMessage, expect_execution,
 };
 pub use sessions::{LoadedSlider, SliderArtifact, SliderDefinition, SliderVersion};
+pub use sessions::{ReplyArtifact, ReplyArtifactDefinition, ReplyArtifactNode};
 pub use sessions::{SavedExchange, SavedTurn, SavedTurnRange};
 pub use sessions::{SliderRevision, SliderUpdate};

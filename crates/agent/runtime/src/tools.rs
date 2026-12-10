@@ -29,6 +29,7 @@ mod mcp;
 mod memory;
 mod patch;
 mod process;
+mod reply_artifacts;
 mod skills;
 mod sliders;
 mod view_image;
@@ -212,6 +213,7 @@ impl ToolRuntime {
             memory::change(memory),
         ];
         definitions.push(sliders::definition());
+        definitions.push(reply_artifacts::definition());
         definitions.push(sliders::update_definition(Arc::clone(&world_requests)));
         definitions.push(world::definition(world_requests));
         definitions.extend(mcp::definitions(servers));

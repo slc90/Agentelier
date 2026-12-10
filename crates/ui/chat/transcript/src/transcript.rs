@@ -247,6 +247,9 @@ pub(super) fn render(
                                     chat.session().unwrap_or_else(|| {
                                         panic!("Reply row has no active session")
                                     }),
+                                    entry
+                                        .turn
+                                        .unwrap_or_else(|| panic!("Reply row has no turn")),
                                 ),
                                 stage,
                                 target,

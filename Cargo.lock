@@ -231,6 +231,7 @@ dependencies = [
  "agentelier_agent_projects",
  "agentelier_agent_records",
  "image",
+ "pulldown-cmark",
  "rhai",
  "schemars",
  "serde",

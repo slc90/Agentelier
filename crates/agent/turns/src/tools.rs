@@ -2,8 +2,9 @@ use crate::{ChatEvent, Conversation};
 use agentelier_agent_codex_client::AccountBinding;
 use agentelier_agent_models::ModelSelection;
 use agentelier_agent_session_store::{
-    Artifact, ExecutionId, Reply, ResponseResult, Session, SessionStore, SliderArtifact,
-    SliderDefinition, TaskId, TaskOrigin, ToolCompletion, ToolTask, TurnId,
+    Artifact, ExecutionId, Reply, ReplyArtifact, ReplyArtifactDefinition, ResponseResult, Session,
+    SessionStore, SliderArtifact, SliderDefinition, TaskId, TaskOrigin, ToolCompletion, ToolTask,
+    TurnId,
 };
 use serde_json::Value;
 use std::{
@@ -91,6 +92,14 @@ impl ToolDestination {
 }
 
 impl TurnDestination {
+    pub fn publish_reply_artifact(
+        &self,
+        origin: TaskOrigin,
+        definition: ReplyArtifactDefinition,
+    ) -> io::Result<ReplyArtifact> {
+        self.commit(|store, session| store.publish_reply_artifact(session, origin, definition))
+    }
+
     pub fn publish_slider(
         &self,
         origin: TaskOrigin,
