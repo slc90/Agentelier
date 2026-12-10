@@ -482,6 +482,7 @@ dependencies = [
  "agentelier_ui_runtime",
  "agentelier_ui_shell",
  "agentelier_ui_sprite_animation",
+ "agentelier_ui_theme",
  "bevy",
  "bevy_widgetry",
  "bevy_widgetry_asset",

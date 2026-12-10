@@ -27,6 +27,7 @@ agentelier_ui_chat_activity = { path = "../activity" }
 agentelier_ui_chat_session = { path = "../session" }
 agentelier_ui_runtime = { path = "../../runtime" }
 agentelier_ui_shell = { path = "../../shell" }
+agentelier_ui_theme = { path = "../../theme" }
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = [
   "button",

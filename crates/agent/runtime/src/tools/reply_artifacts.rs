@@ -7,12 +7,26 @@ const PUBLISH: &str = "deliver_artifact";
 
 pub(super) fn catalog_entry() -> Value {
     json!({
-        "kind": "markdown",
-        "description": "Formatted text for an interactive reply artifact. Supports ordinary Markdown formatting and lists.",
+        "kind": "composition",
+        "description": "Native layout and formatted text for a reply artifact.",
         "publish": PUBLISH,
-        "composition": "Use as the root of an artifact. This node has no children.",
+        "nodes": [
+            {"kind": "markdown", "composition": "Display formatted text. This node has no children."},
+            {"kind": "row", "composition": "Render children in order and wrap to additional lines in a narrow chat."},
+            {"kind": "column", "composition": "Stack children vertically. Supply an optional preferred_width for a column within a row."},
+            {"kind": "list", "composition": "Render the same template once per item, in data order. Use {{item.field}} in Markdown inside the template to show an item field."},
+        ],
         "parameters": artifact_catalog::parameters::<ReplyArtifactDefinition>(),
-        "example": {"root": {"kind": "markdown", "markdown": "**Comparison**\n\n- First option\n- Second option"}}
+        "example": {"root": {"kind": "row", "children": [
+            {"kind": "column", "children": [
+                {"kind": "markdown", "markdown": "**Option A**"},
+                {"kind": "list", "items": [{"name": "Layout A"}], "template": {"kind": "markdown", "markdown": "{{item.name}}"}}
+            ]},
+            {"kind": "column", "children": [
+                {"kind": "markdown", "markdown": "**Option B**"},
+                {"kind": "list", "items": [{"name": "Layout B"}], "template": {"kind": "markdown", "markdown": "{{item.name}}"}}
+            ]}
+        ]}}
     })
 }
 
