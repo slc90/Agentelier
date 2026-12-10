@@ -9,7 +9,7 @@ mod workspace;
 
 use bevy::prelude::*;
 
-pub use background::WindowBackground;
+pub use background::{SPLASH_MINT, WindowBackground};
 pub use main_window::main_window;
 
 pub struct ShellPlugin;

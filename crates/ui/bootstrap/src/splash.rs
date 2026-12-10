@@ -1,5 +1,5 @@
 use agentelier_ui_assets as assets;
-use agentelier_ui_shell::WindowBackground;
+use agentelier_ui_shell::{SPLASH_MINT, WindowBackground};
 use bevy::{
     camera::RenderTarget,
     input_focus::{
@@ -9,17 +9,21 @@ use bevy::{
     prelude::*,
     shader::Shader,
     ui::UiSystems,
-    window::{PrimaryWindow, RequestRedraw, WindowLevel, WindowRef},
+    window::{PrimaryWindow, RequestRedraw, WindowLevel, WindowPosition, WindowRef},
+    winit::WINIT_WINDOWS,
 };
 use bevy_widgetry::{
     scene::apply_scene,
     splash::{
         MainWindowReady, Splash, SplashCompleted, SplashFinished, SplashPlugin, SplashReady,
-        SplashShown,
+        SplashShown, SplashSystems,
     },
     window::prepare_native_window,
 };
 use tracing::debug;
+use winit::dpi::PhysicalPosition;
+
+const PORTRAIT_SECONDS: f64 = 0.55;
 
 pub(crate) struct StartupSplashPlugin {
     pub(crate) start_in_background: bool,
@@ -30,6 +34,7 @@ pub(crate) struct MainWorkspace;
 
 #[derive(Resource)]
 struct StartupSplash {
+    main: Entity,
     window: Entity,
     camera: Entity,
     root: Entity,
@@ -38,6 +43,13 @@ struct StartupSplash {
     shader: Handle<Shader>,
     splash_ready: bool,
     main_ready: bool,
+    playback: Playback,
+}
+
+enum Playback {
+    Preparing,
+    Playing { started_at: f64 },
+    Handoff,
 }
 
 impl Plugin for StartupSplashPlugin {
@@ -51,6 +63,13 @@ impl Plugin for StartupSplashPlugin {
                     .run_if(run_once),
             )
             .add_systems(PostUpdate, prepare.after(UiSystems::Layout))
+            .add_systems(
+                PostUpdate,
+                (align_windows, animate_portrait)
+                    .chain()
+                    .after(SplashSystems::Geometry)
+                    .before(SplashSystems::Presentation),
+            )
             .add_observer(shown)
             .add_observer(completed);
         #[cfg(feature = "brp")]
@@ -97,7 +116,7 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
             Name::new("StartupSplashCamera"),
             Camera2d,
             Camera {
-                clear_color: ClearColorConfig::Custom(agentelier_ui_theme::WORKSPACE),
+                clear_color: ClearColorConfig::Custom(SPLASH_MINT),
                 ..default()
             },
             RenderTarget::Window(WindowRef::Entity(window)),
@@ -108,7 +127,7 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
     let shader = asset_server.load(assets::window_background_shader());
     let material = world
         .resource_mut::<Assets<WindowBackground>>()
-        .add(WindowBackground::new(image.clone(), shader.clone()));
+        .add(WindowBackground::splash(image.clone(), shader.clone()));
     let mut root = world.spawn_empty();
     apply_scene(
         &mut root,
@@ -123,6 +142,7 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
     let root = root.id();
     let input_barrier = block_workspace_input(world)?;
     world.insert_resource(StartupSplash {
+        main,
         window,
         camera,
         root,
@@ -131,9 +151,45 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
         shader,
         splash_ready: false,
         main_ready: false,
+        playback: Playback::Preparing,
     });
     debug!(?window, ?main, ?size, "已装配独立启动窗口");
     Ok(())
+}
+
+fn align_windows(world: &mut World) {
+    let Some(startup) = world.get_resource::<StartupSplash>() else {
+        return;
+    };
+    let window = startup.window;
+    let position = WINIT_WINDOWS.with_borrow(|windows| {
+        let main = windows.get_window(startup.main)?;
+        let splash = windows.get_window(window)?;
+        let client_origin = |window: &winit::window::Window| {
+            window.inner_position().unwrap_or_else(|error| {
+                panic!("Could not align startup window client area: {error}")
+            })
+        };
+        let main_origin = client_origin(main);
+        let splash_origin = client_origin(splash);
+        let outer = splash
+            .outer_position()
+            .unwrap_or_else(|error| panic!("Could not read startup window position: {error}"));
+        let position = PhysicalPosition::new(
+            outer.x + main_origin.x - splash_origin.x,
+            outer.y + main_origin.y - splash_origin.y,
+        );
+        if position != outer {
+            splash.set_outer_position(position);
+        }
+        Some(WindowPosition::At(IVec2::new(position.x, position.y)))
+    });
+    if let Some(position) = position {
+        world
+            .get_mut::<Window>(window)
+            .unwrap_or_else(|| panic!("Missing startup window {window}"))
+            .position = position;
+    }
 }
 
 fn block_workspace_input(world: &mut World) -> Result<Entity> {
@@ -187,11 +243,42 @@ fn prepare(
     }
 }
 
-fn shown(event: On<SplashShown>, mut commands: Commands) {
+fn shown(event: On<SplashShown>, mut startup: ResMut<StartupSplash>, time: Res<Time>) {
+    assert_eq!(startup.window, event.splash);
+    startup.playback = Playback::Playing {
+        started_at: time.elapsed_secs_f64(),
+    };
     debug!(splash = ?event.splash, main = ?event.main, "启动窗口首帧已显示");
-    commands.trigger(SplashFinished {
-        splash: event.splash,
-    });
+}
+
+fn animate_portrait(
+    mut startup: Option<ResMut<StartupSplash>>,
+    time: Res<Time>,
+    nodes: Query<&MaterialNode<WindowBackground>>,
+    mut materials: ResMut<Assets<WindowBackground>>,
+    mut commands: Commands,
+) {
+    let Some(startup) = startup.as_deref_mut() else {
+        return;
+    };
+    let Playback::Playing { started_at } = startup.playback else {
+        return;
+    };
+    let progress = ((time.elapsed_secs_f64() - started_at) / PORTRAIT_SECONDS).clamp(0.0, 1.0);
+    let node = nodes
+        .get(startup.root)
+        .unwrap_or_else(|error| panic!("Missing startup background node: {error}"));
+    materials
+        .get_mut(&node.0)
+        .unwrap_or_else(|| panic!("Missing startup background material"))
+        .set_portrait_progress(progress as f32);
+    if progress >= 1.0 {
+        startup.playback = Playback::Handoff;
+        commands.trigger(SplashFinished {
+            splash: startup.window,
+        });
+        debug!(splash = ?startup.window, "启动人物已完整显现");
+    }
 }
 
 fn completed(

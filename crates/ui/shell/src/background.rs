@@ -6,6 +6,8 @@ use bevy::{
     ui_render::ui_material::UiMaterialKey,
 };
 
+pub const SPLASH_MINT: Color = Color::srgb_u8(219, 235, 223);
+
 #[derive(AsBindGroup, Asset, TypePath, Clone)]
 #[bind_group_data(BackgroundShader)]
 pub struct WindowBackground {
@@ -14,6 +16,10 @@ pub struct WindowBackground {
     image: Handle<Image>,
     #[uniform(2)]
     base_srgb: Vec4,
+    #[uniform(3)]
+    splash_mint: Vec4,
+    #[uniform(4)]
+    portrait_progress: f32,
     shader: Handle<Shader>,
 }
 
@@ -41,7 +47,19 @@ impl WindowBackground {
         Self {
             image,
             base_srgb: Vec4::from_array(theme::WORKSPACE.to_srgba().to_f32_array()),
+            splash_mint: Vec4::ZERO,
+            portrait_progress: 0.0,
             shader,
         }
+    }
+
+    pub fn splash(image: Handle<Image>, shader: Handle<Shader>) -> Self {
+        let mut background = Self::new(image, shader);
+        background.splash_mint = Vec4::from_array(SPLASH_MINT.to_srgba().to_f32_array());
+        background
+    }
+
+    pub fn set_portrait_progress(&mut self, progress: f32) {
+        self.portrait_progress = progress;
     }
 }
