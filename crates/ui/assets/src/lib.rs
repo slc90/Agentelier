@@ -30,6 +30,7 @@ pub fn install(app: &mut App) {
     assistant::install(app);
     embedded_asset!(app, "assets/backgrounds/main-window-background.png");
     embedded_asset!(app, "assets/backgrounds/window-background.wesl");
+    embedded_asset!(app, "assets/backgrounds/splash-glyphs.wesl");
     embedded_asset!(app, "assets/avatars/user.svg");
     embedded_asset!(app, "assets/chat/copy.svg");
     embedded_asset!(app, "assets/chat/audio-play.svg");
@@ -53,6 +54,11 @@ pub fn main_window_background() -> AssetPath<'static> {
 
 pub fn window_background_shader() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/backgrounds/window-background.wesl"))
+        .with_source("embedded")
+}
+
+pub fn splash_glyph_shader() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/backgrounds/splash-glyphs.wesl"))
         .with_source("embedded")
 }
 

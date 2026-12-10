@@ -1,3 +1,6 @@
+mod glyphs;
+
+use self::glyphs::{GlyphMaterial, Glyphs};
 use agentelier_ui_assets as assets;
 use agentelier_ui_shell::{SPLASH_MINT, WindowBackground};
 use bevy::{
@@ -8,6 +11,7 @@ use bevy::{
     },
     prelude::*,
     shader::Shader,
+    sprite_render::Material2dPlugin,
     ui::UiSystems,
     window::{PrimaryWindow, RequestRedraw, WindowLevel, WindowPosition, WindowRef},
     winit::WINIT_WINDOWS,
@@ -24,6 +28,7 @@ use tracing::debug;
 use winit::dpi::PhysicalPosition;
 
 const PORTRAIT_SECONDS: f64 = 0.55;
+const GLYPH_SECONDS: f64 = 0.80;
 
 pub(crate) struct StartupSplashPlugin {
     pub(crate) start_in_background: bool,
@@ -41,6 +46,8 @@ struct StartupSplash {
     input_barrier: Entity,
     image: Handle<Image>,
     shader: Handle<Shader>,
+    glyph_shader: Handle<Shader>,
+    glyphs: Glyphs,
     splash_ready: bool,
     main_ready: bool,
     playback: Playback,
@@ -55,7 +62,7 @@ enum Playback {
 impl Plugin for StartupSplashPlugin {
     fn build(&self, app: &mut App) {
         let start_in_background = self.start_in_background;
-        app.add_plugins(SplashPlugin)
+        app.add_plugins((SplashPlugin, Material2dPlugin::<GlyphMaterial>::default()))
             .add_systems(
                 PostUpdate,
                 (move |world: &mut World| start(world, start_in_background))
@@ -65,7 +72,7 @@ impl Plugin for StartupSplashPlugin {
             .add_systems(PostUpdate, prepare.after(UiSystems::Layout))
             .add_systems(
                 PostUpdate,
-                (align_windows, animate_portrait)
+                (align_windows, animate)
                     .chain()
                     .after(SplashSystems::Geometry)
                     .before(SplashSystems::Presentation),
@@ -115,6 +122,7 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
         .spawn((
             Name::new("StartupSplashCamera"),
             Camera2d,
+            Msaa::Off,
             Camera {
                 clear_color: ClearColorConfig::Custom(SPLASH_MINT),
                 ..default()
@@ -125,6 +133,7 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
     let asset_server = world.resource::<AssetServer>();
     let image = asset_server.load(assets::main_window_background());
     let shader = asset_server.load(assets::window_background_shader());
+    let glyph_shader = asset_server.load(assets::splash_glyph_shader());
     let material = world
         .resource_mut::<Assets<WindowBackground>>()
         .add(WindowBackground::splash(image.clone(), shader.clone()));
@@ -141,6 +150,7 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
     .map_err(|error| error.into_bevy_error())?;
     let root = root.id();
     let input_barrier = block_workspace_input(world)?;
+    let glyphs = Glyphs::attach(world, window, size);
     world.insert_resource(StartupSplash {
         main,
         window,
@@ -149,6 +159,8 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
         input_barrier,
         image,
         shader,
+        glyph_shader,
+        glyphs,
         splash_ready: false,
         main_ready: false,
         playback: Playback::Preparing,
@@ -229,6 +241,7 @@ fn prepare(
     redraw.write(RequestRedraw);
     if !assets.is_loaded_with_dependencies(startup.image.id())
         || !assets.is_loaded_with_dependencies(startup.shader.id())
+        || !assets.is_loaded_with_dependencies(startup.glyph_shader.id())
     {
         return;
     }
@@ -251,11 +264,13 @@ fn shown(event: On<SplashShown>, mut startup: ResMut<StartupSplash>, time: Res<T
     debug!(splash = ?event.splash, main = ?event.main, "启动窗口首帧已显示");
 }
 
-fn animate_portrait(
+fn animate(
     mut startup: Option<ResMut<StartupSplash>>,
     time: Res<Time>,
     nodes: Query<&MaterialNode<WindowBackground>>,
     mut materials: ResMut<Assets<WindowBackground>>,
+    mut glyph_materials: ResMut<Assets<GlyphMaterial>>,
+    images: Res<Assets<Image>>,
     mut commands: Commands,
 ) {
     let Some(startup) = startup.as_deref_mut() else {
@@ -264,7 +279,8 @@ fn animate_portrait(
     let Playback::Playing { started_at } = startup.playback else {
         return;
     };
-    let progress = ((time.elapsed_secs_f64() - started_at) / PORTRAIT_SECONDS).clamp(0.0, 1.0);
+    let elapsed = time.elapsed_secs_f64() - started_at;
+    let progress = (elapsed / PORTRAIT_SECONDS).clamp(0.0, 1.0);
     let node = nodes
         .get(startup.root)
         .unwrap_or_else(|error| panic!("Missing startup background node: {error}"));
@@ -272,12 +288,21 @@ fn animate_portrait(
         .get_mut(&node.0)
         .unwrap_or_else(|| panic!("Missing startup background material"))
         .set_portrait_progress(progress as f32);
-    if progress >= 1.0 {
+    let image_size = images
+        .get(&startup.image)
+        .unwrap_or_else(|| panic!("Missing startup background image"))
+        .size()
+        .as_vec2();
+    let glyph_progress = ((elapsed - PORTRAIT_SECONDS) / GLYPH_SECONDS).clamp(0.0, 1.0);
+    startup
+        .glyphs
+        .animate(&mut glyph_materials, image_size, glyph_progress as f32);
+    if glyph_progress >= 1.0 {
         startup.playback = Playback::Handoff;
         commands.trigger(SplashFinished {
             splash: startup.window,
         });
-        debug!(splash = ?startup.window, "启动人物已完整显现");
+        debug!(splash = ?startup.window, "启动字形已收束，等待工作区首帧");
     }
 }
 
@@ -290,6 +315,7 @@ fn completed(
     assert_eq!(event.splash, startup.window);
     commands.entity(startup.root).despawn();
     commands.entity(startup.camera).despawn();
+    commands.entity(startup.glyphs.camera).despawn();
     commands.entity(startup.input_barrier).despawn();
     focus.clear();
     commands.remove_resource::<StartupSplash>();
