@@ -44,6 +44,8 @@
 
 在 `chat` 作用域中用 `session.title` 定位底栏的当前会话名称。
 
+侧栏截断标题的浮层显示时，可以用 `chat` 下的 `session.title_tooltip` 定位。
+
 打开会话后，用 `session/<会话标识>/message/<消息标识>/avatar` 定位用户消息或助手回复的头像。
 
 在 `chat` 作用域中，`transcript.scroll` 对应聊天滚动区。用 `agentelier/chat_reading_position` 读取布局后的垂直偏移、最大偏移（逻辑像素）及是否跟随底部。
