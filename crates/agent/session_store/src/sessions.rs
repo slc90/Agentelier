@@ -32,9 +32,7 @@ pub use collaboration::{
     DelegationStatus,
 };
 use journal::Entry;
-pub use sliders::{
-    LoadedSlider, SliderAppearance, SliderArtifact, SliderDefinition, SliderTick, SliderVersion,
-};
+pub use sliders::{LoadedSlider, SliderArtifact, SliderDefinition, SliderVersion};
 pub use sliders::{SliderRevision, SliderUpdate};
 pub use summary::SessionSummary;
 pub use tools::{

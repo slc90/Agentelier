@@ -1,4 +1,4 @@
-use super::{SliderAppearance, SliderDefinition, SliderTick, SliderVersion, invalid_input};
+use super::{SliderDefinition, SliderVersion, invalid_input};
 use crate::{Session, SessionStore, SliderInput, SliderScript, sessions::Entry};
 use serde::Deserialize;
 use std::{fs, io};
@@ -26,41 +26,11 @@ impl SliderInputUpdate {
     }
 }
 
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct SliderAppearanceUpdate {
-    pub track_height: Option<f32>,
-    pub fill_color: Option<String>,
-    pub remaining_color: Option<String>,
-    pub thumb_size: Option<f32>,
-    pub thumb_color: Option<String>,
-    pub thumb_border_color: Option<String>,
-    pub ticks: Option<Vec<SliderTick>>,
-}
-
-impl SliderAppearanceUpdate {
-    fn apply(self, previous: SliderAppearance) -> SliderAppearance {
-        SliderAppearance {
-            track_height: self.track_height.unwrap_or(previous.track_height),
-            fill_color: self.fill_color.unwrap_or(previous.fill_color),
-            remaining_color: self.remaining_color.unwrap_or(previous.remaining_color),
-            thumb_size: self.thumb_size.unwrap_or(previous.thumb_size),
-            thumb_color: self.thumb_color.unwrap_or(previous.thumb_color),
-            thumb_border_color: self
-                .thumb_border_color
-                .unwrap_or(previous.thumb_border_color),
-            ticks: self.ticks.unwrap_or(previous.ticks),
-        }
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SliderUpdate {
     #[serde(default)]
     pub input: SliderInputUpdate,
-    #[serde(default)]
-    pub appearance: SliderAppearanceUpdate,
     pub script: Option<String>,
     pub replacement_value: Option<f64>,
 }
@@ -98,7 +68,6 @@ impl SessionStore {
             .unwrap_or(definition.input.initial);
         let definition = SliderDefinition {
             input: update.input.apply(definition.input),
-            appearance: update.appearance.apply(definition.appearance),
         };
         definition.validate()?;
         let value = if definition.input.contains(current) {

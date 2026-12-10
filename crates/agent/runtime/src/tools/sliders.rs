@@ -1,7 +1,5 @@
 use super::{ToolDefinition, ToolResult};
-use agentelier_agent_session_store::{
-    SliderAppearance, SliderDefinition, SliderInput, TaskExecution, TaskResources,
-};
+use agentelier_agent_session_store::{SliderDefinition, SliderInput, TaskExecution, TaskResources};
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -18,7 +16,6 @@ params.label + "² = " + result"#;
 #[serde(deny_unknown_fields)]
 struct PublishArguments {
     input: SliderInput,
-    appearance: SliderAppearance,
     script: String,
 }
 
@@ -26,9 +23,9 @@ pub(super) fn definition() -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": PUBLISH, "async": true, "strict": false,
-            "description": "Publish an interactive numerical slider in this chat. Put its returned marker verbatim in its own ordinary Markdown paragraph at the desired spot. The script receives the floating point value and a params map (label, min, max, step, initial) and returns a plain string. Choose all appearance fields explicitly, including an empty ticks list when no ticks are needed. If publishing ultimately fails, explain the actual reason in your reply.",
+            "description": "Publish an interactive numerical slider in this chat. Put its returned marker verbatim in its own ordinary Markdown paragraph at the desired spot. The script receives the floating point value and a params map (label, min, max, step, initial) and returns a plain string. Agentelier renders the control using its application theme. If publishing ultimately fails, explain the actual reason in your reply.",
             "parameters": {
-                "type": "object", "required": ["input", "appearance", "script"], "additionalProperties": false,
+                "type": "object", "required": ["input", "script"], "additionalProperties": false,
                 "properties": {
                     "input": {
                         "type": "object", "required": ["label", "min", "max", "step", "initial"], "additionalProperties": false,
@@ -38,26 +35,6 @@ pub(super) fn definition() -> ToolDefinition {
                             "max": {"type": "number", "description": "Inclusive upper bound, greater than min."},
                             "step": {"type": "number", "exclusiveMinimum": 0, "description": "Distance between successive selectable values from either endpoint."},
                             "initial": {"type": "number", "description": "An in-range selectable value used for the first calculation."}
-                        }
-                    },
-                    "appearance": {
-                        "type": "object", "additionalProperties": false,
-                        "required": ["track_height", "fill_color", "remaining_color", "thumb_size", "thumb_color", "thumb_border_color", "ticks"],
-                        "properties": {
-                            "track_height": {"type": "number", "exclusiveMinimum": 0, "description": "Track height in logical pixels."},
-                            "fill_color": {"type": "string", "description": "Filled track color in #RRGGBB."},
-                            "remaining_color": {"type": "string", "description": "Remaining track color in #RRGGBB."},
-                            "thumb_size": {"type": "number", "exclusiveMinimum": 0, "description": "Thumb diameter in logical pixels."},
-                            "thumb_color": {"type": "string", "description": "Thumb fill in #RRGGBB."},
-                            "thumb_border_color": {"type": "string", "description": "Thumb border in #RRGGBB."},
-                            "ticks": {"type": "array", "items": {"anyOf": [
-                                {"type": "object", "required": ["kind", "value", "label"], "additionalProperties": false, "properties": {
-                                    "kind": {"type": "string", "enum": ["major"]}, "value": {"type": "number"}, "label": {"type": "string"}
-                                }},
-                                {"type": "object", "required": ["kind", "value"], "additionalProperties": false, "properties": {
-                                    "kind": {"type": "string", "enum": ["minor"]}, "value": {"type": "number"}
-                                }}
-                            ]}}
                         }
                     },
                     "script": {"type": "string", "description": format!("Rhai source. Working square example for label a and range 0 through 2: {SQUARE_EXAMPLE}")}
@@ -71,7 +48,7 @@ pub(super) fn definition() -> ToolDefinition {
                         let args: PublishArguments = serde_json::from_str(&invocation.arguments)?;
                         destination.publish_slider(
                             invocation.task.origin,
-                            SliderDefinition { input: args.input, appearance: args.appearance },
+                            SliderDefinition { input: args.input },
                             &args.script,
                         )
                     };

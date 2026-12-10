@@ -15,8 +15,6 @@ pub use sessions::{
     TaskOrigin, TaskResources, ToolAttachment, ToolCompletion, ToolHistoryPosition, ToolOutput,
     ToolResult, ToolTask, Turn, TurnId, UserMessage, expect_execution,
 };
-pub use sessions::{
-    LoadedSlider, SliderAppearance, SliderArtifact, SliderDefinition, SliderTick, SliderVersion,
-};
+pub use sessions::{LoadedSlider, SliderArtifact, SliderDefinition, SliderVersion};
 pub use sessions::{SavedExchange, SavedTurn, SavedTurnRange};
 pub use sessions::{SliderRevision, SliderUpdate};

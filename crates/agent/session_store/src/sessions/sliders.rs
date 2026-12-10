@@ -16,73 +16,13 @@ pub use update::{SliderRevision, SliderUpdate};
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct SliderAppearance {
-    pub track_height: f32,
-    pub fill_color: String,
-    pub remaining_color: String,
-    pub thumb_size: f32,
-    pub thumb_color: String,
-    pub thumb_border_color: String,
-    pub ticks: Vec<SliderTick>,
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum SliderTick {
-    Major { value: f64, label: String },
-    Minor { value: f64 },
-}
-
-impl SliderTick {
-    pub fn value(&self) -> f64 {
-        match self {
-            Self::Major { value, .. } | Self::Minor { value } => *value,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct SliderDefinition {
     pub input: SliderInput,
-    pub appearance: SliderAppearance,
 }
 
 impl SliderDefinition {
     pub fn validate(&self) -> io::Result<()> {
-        self.input.validate().map_err(invalid_input)?;
-        let appearance = &self.appearance;
-        for (field, size) in [
-            ("track_height", appearance.track_height),
-            ("thumb_size", appearance.thumb_size),
-        ] {
-            if !size.is_finite() || size <= 0.0 {
-                return Err(invalid_input(format!("{field} 必须是有限的正数")));
-            }
-        }
-        for (field, color) in [
-            ("fill_color", &appearance.fill_color),
-            ("remaining_color", &appearance.remaining_color),
-            ("thumb_color", &appearance.thumb_color),
-            ("thumb_border_color", &appearance.thumb_border_color),
-        ] {
-            if !color.strip_prefix('#').is_some_and(|hex| {
-                hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
-            }) {
-                return Err(invalid_input(format!("{field} 必须为 #RRGGBB 颜色")));
-            }
-        }
-        for tick in &appearance.ticks {
-            if !(self.input.min..=self.input.max).contains(&tick.value()) {
-                return Err(invalid_input(format!("刻度 {} 超出滑块范围", tick.value())));
-            }
-            if let SliderTick::Major { label, .. } = tick
-                && label.trim().is_empty()
-            {
-                return Err(invalid_input("主刻度标签不能为空"));
-            }
-        }
-        Ok(())
+        self.input.validate().map_err(invalid_input)
     }
 }
 
@@ -100,7 +40,7 @@ pub struct SliderArtifact {
     pub version: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saved_value: Option<f64>,
-    // Decode the definition at its reference so malformed appearance remains a local error.
+    // Decode the definition at its reference so invalid data remains a local error.
     definition: serde_json::Value,
     script: Uuid,
 }
@@ -256,10 +196,13 @@ fn invalid_input(error: impl ToString) -> io::Error {
 
 impl SliderArtifact {
     fn definition(&self) -> io::Result<SliderDefinition> {
-        let definition: SliderDefinition = serde_json::from_value(self.definition.clone())
-            .map_err(|error| {
-                io::Error::new(io::ErrorKind::InvalidData, format!("滑块定义无效：{error}"))
-            })?;
+        let mut stored = self.definition.clone();
+        if let Some(fields) = stored.as_object_mut() {
+            fields.remove("appearance");
+        }
+        let definition: SliderDefinition = serde_json::from_value(stored).map_err(|error| {
+            io::Error::new(io::ErrorKind::InvalidData, format!("滑块定义无效：{error}"))
+        })?;
         definition.validate()?;
         Ok(definition)
     }
