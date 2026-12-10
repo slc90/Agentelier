@@ -86,11 +86,18 @@ pub(crate) async fn send_responses(
     client: &Client,
     body: &Value,
     credential: &AccessCredential,
+    session_id: Option<&str>,
 ) -> Result<Response, SendError> {
     let request = client
         .post("https://chatgpt.com/backend-api/codex/responses")
         .header(reqwest::header::ACCEPT, "text/event-stream")
         .json(body);
+    // The Codex backend uses this header for session cache affinity.
+    let request = if let Some(session_id) = session_id {
+        request.header("session-id", session_id)
+    } else {
+        request
+    };
     send(authorize(request, credential)).await
 }
 

@@ -25,7 +25,7 @@ impl CodexClient {
         let client = service::client()?;
         self.account
             .send_model_request(&payload, async |body, credential, _| {
-                let response = service::send_responses(&client, body, credential).await?;
+                let response = service::send_responses(&client, body, credential, None).await?;
                 read_compaction(response).await
             })
             .await

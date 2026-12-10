@@ -905,6 +905,7 @@ impl SessionManager {
                 response,
             });
             let mut output = ReplyOutput::default();
+            let session_id = id.to_string();
             let selected = &session.selection;
             let image_input = client.supports_image_input(&selected.model);
             let developer_message = instructions.developer_message();
@@ -961,7 +962,7 @@ impl SessionManager {
                         memory_summary: context.memory_summary(),
                         tool_output_overrides: Some(context.memory_overrides()),
                     };
-                    client.reply(selected, request, &mut output, |progress| {
+                    client.reply(selected, &session_id, request, &mut output, |progress| {
                         let output = progress.output;
                         let show_final = !gate_final || final_answer_started
                             || (may_stream_final && !output.function_calls().any(T::is_delegation_call));

@@ -284,7 +284,8 @@ impl CodexClient {
         };
         let mut output = ReplyOutput::default();
         let payload = request_payload(self, selection, request);
-        self.stream_response(&payload, &mut output, None).await?;
+        self.stream_response(&payload, None, &mut output, None)
+            .await?;
         let text = output.text();
         let text = text.trim();
         let document = text
@@ -296,12 +297,14 @@ impl CodexClient {
     pub async fn reply(
         &self,
         selected: &ModelSelection,
+        session_id: &str,
         input: RequestInput<'_>,
         output: &mut ReplyOutput,
         mut report: impl FnMut(ReplyProgress<'_>) + Send,
     ) -> Result<Completion, String> {
-        let payload = request_payload(self, selected, input);
-        self.stream_response(&payload, output, Some(&mut report))
+        let mut payload = request_payload(self, selected, input);
+        payload["prompt_cache_key"] = json!(session_id);
+        self.stream_response(&payload, Some(session_id), output, Some(&mut report))
             .await
     }
 
@@ -314,7 +317,8 @@ impl CodexClient {
             "store": false,
         });
         let mut output = ReplyOutput::default();
-        self.stream_response(&payload, &mut output, None).await?;
+        self.stream_response(&payload, None, &mut output, None)
+            .await?;
         let text = output.text();
         let name = text.trim();
         if name.is_empty() || name.contains(['\r', '\n']) {
@@ -326,6 +330,7 @@ impl CodexClient {
     async fn stream_response(
         &self,
         payload: &Value,
+        session_id: Option<&str>,
         output: &mut ReplyOutput,
         mut report: Option<&mut (dyn FnMut(ReplyProgress<'_>) + Send)>,
     ) -> Result<Completion, String> {
@@ -348,7 +353,8 @@ impl CodexClient {
                 .account
                 .send_bound_model_request(binding, payload, async |body, credential, boundary| {
                     binding = Some(credential.binding());
-                    let mut response = service::send_responses(&client, body, credential).await?;
+                    let mut response =
+                        service::send_responses(&client, body, credential, session_id).await?;
                     retry.connection_delay = FIRST_CONNECTION_RETRY;
                     *output = ReplyOutput::default();
                     if reconnecting {
