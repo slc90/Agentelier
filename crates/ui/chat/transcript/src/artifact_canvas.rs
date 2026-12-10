@@ -107,8 +107,9 @@ pub(super) fn mount(world: &mut World) {
             .entity_mut(owner)
             .take::<InitialDrawings>()
             .unwrap_or_else(|| panic!("Initial drawings disappeared from {owner}"));
-        if let Err(error) = apply(world, owner, initial.0) {
-            artifact_action::set_error(world, owner, Some(error));
+        match apply(world, owner, &initial.0) {
+            Ok(()) => artifact_action::remember_drawings(world, owner, initial.0),
+            Err(error) => artifact_action::set_error(world, owner, Some(error)),
         }
     }
 }
@@ -116,7 +117,7 @@ pub(super) fn mount(world: &mut World) {
 pub(super) fn apply(
     world: &mut World,
     owner: Entity,
-    drawings: ReplyArtifactDrawings,
+    drawings: &ReplyArtifactDrawings,
 ) -> Result<(), String> {
     if drawings.is_empty() {
         return Ok(());
@@ -131,12 +132,12 @@ pub(super) fn apply(
     for (id, drawing) in drawings {
         let candidate = match drawing {
             ReplyArtifactDrawing::Canvas2d(drawing) => views
-                .get(&id)
+                .get(id)
                 .ok_or_else(|| format!("找不到二维回复画布 {id:?}"))
                 .and_then(|&view| flat::prepare(world, view, drawing))
                 .map(|batch| batch.map(StagedDrawing::Flat)),
             ReplyArtifactDrawing::Canvas3d(drawing) => {
-                artifact_canvas3d::prepare(world, owner, &id, drawing)
+                artifact_canvas3d::prepare(world, owner, id, drawing)
                     .map(|candidate| candidate.map(StagedDrawing::Spatial))
             }
         };

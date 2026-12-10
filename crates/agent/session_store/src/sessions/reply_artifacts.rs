@@ -533,6 +533,7 @@ impl ReplyArtifactDefinition {
                 )?;
                 let output = script.run(
                     &defaults,
+                    &drawings,
                     &ReplyArtifactEvent::Mount,
                     self.playback.map(|_| 0),
                 )?;
@@ -544,6 +545,7 @@ impl ReplyArtifactDefinition {
             (Some(saved), Some((script, _))) => {
                 let output = script.run(
                     &saved.values,
+                    &drawings,
                     &ReplyArtifactEvent::Restore {
                         elapsed_ms: saved.elapsed_ms,
                     },

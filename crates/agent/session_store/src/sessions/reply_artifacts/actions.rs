@@ -1,4 +1,6 @@
-use super::{DrawingKind, ReplyArtifactDrawings, ReplyArtifactParameter};
+use super::{
+    DrawingKind, ReplyArtifactDrawings, ReplyArtifactParameter, drawings::DrawingPositions,
+};
 use rhai::{AST, Dynamic, Engine, EvalAltResult, ImmutableString, Map, Scope};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -153,6 +155,7 @@ impl ReplyArtifactScript {
     pub fn run(
         &self,
         accepted: &ReplyArtifactValues,
+        accepted_drawings: &ReplyArtifactDrawings,
         event: &ReplyArtifactEvent,
         elapsed_if_missing: Option<u64>,
     ) -> Result<ReplyArtifactOutput, String> {
@@ -164,13 +167,20 @@ impl ReplyArtifactScript {
             self.validate(parameter, value)?;
             proposed.insert(parameter.clone(), value.clone());
         }
-        self.evaluate(accepted, proposed, event, elapsed_if_missing)
+        self.evaluate(
+            accepted,
+            proposed,
+            accepted_drawings,
+            event,
+            elapsed_if_missing,
+        )
     }
 
     pub(super) fn evaluate(
         &self,
         accepted: &ReplyArtifactValues,
         mut proposed: ReplyArtifactValues,
+        accepted_drawings: &ReplyArtifactDrawings,
         event: &ReplyArtifactEvent,
         elapsed_if_missing: Option<u64>,
     ) -> Result<ReplyArtifactOutput, String> {
@@ -193,7 +203,9 @@ impl ReplyArtifactScript {
             .push_constant("state", convert(accepted)?)
             .push("params", convert(&proposed)?);
         if !self.canvases.is_empty() {
-            scope.push("drawings", Map::new());
+            scope
+                .push("drawings", Map::new())
+                .push("drawing_positions", Map::new());
         }
         let output = self
             .engine
@@ -212,6 +224,33 @@ impl ReplyArtifactScript {
                 .ok_or("Rhai drawings 必须保留为画布批次的映射")?;
             drawings = rhai::serde::from_dynamic(&output)
                 .map_err(|error| format!("Rhai drawings 必须是有效画布批次的映射：{error}"))?;
+            let updates = scope
+                .get_value::<Dynamic>("drawing_positions")
+                .ok_or("Rhai drawing_positions 必须保留为图元位置更新的映射")?;
+            let positions: DrawingPositions =
+                rhai::serde::from_dynamic(&updates).map_err(|error| {
+                    format!("Rhai drawing_positions 必须是有效的图元位置更新映射：{error}")
+                })?;
+            for (id, updates) in positions {
+                if !self.canvases.contains_key(&id) {
+                    return Err(format!("Rhai 返回了未声明的画布 {id:?}"));
+                }
+                if drawings.contains_key(&id) {
+                    return Err(format!(
+                        "画布 {id:?} 在同一事件中同时收到了完整批次和位置更新"
+                    ));
+                }
+                let previous = accepted_drawings
+                    .get(&id)
+                    .ok_or_else(|| format!("画布 {id:?} 必须有完整批次才能更新图元位置"))?;
+                if !updates.is_empty() {
+                    let mut drawing = previous.clone();
+                    drawing
+                        .move_items(updates)
+                        .map_err(|error| format!("画布 {id:?}：{error}"))?;
+                    drawings.insert(id, drawing);
+                }
+            }
             for (id, drawing) in &drawings {
                 let Some(kind) = self.canvases.get(id).copied() else {
                     return Err(format!("Rhai 返回了未声明的画布 {id:?}"));

@@ -3,9 +3,9 @@ use crate::{
     artifacts::address_scene,
 };
 use agentelier_bridge_connection::{
-    ReplyArtifactCondition, ReplyArtifactEvent, ReplyArtifactOutput, ReplyArtifactScript,
-    ReplyArtifactState, ReplyArtifactValue, ReplyArtifactValues, ReplyButtonCommand,
-    ReplyButtonRole, ReplyPlaybackSpec,
+    ReplyArtifactCondition, ReplyArtifactDrawings, ReplyArtifactEvent, ReplyArtifactOutput,
+    ReplyArtifactScript, ReplyArtifactState, ReplyArtifactValue, ReplyArtifactValues,
+    ReplyButtonCommand, ReplyButtonRole, ReplyPlaybackSpec,
 };
 use agentelier_ui_agent_host::MountedReplyArtifact;
 use agentelier_ui_theme::secondary_button_color_overrides;
@@ -92,6 +92,7 @@ impl Playback {
 #[derive(Component)]
 pub(super) struct LocalActions {
     script: Arc<ReplyArtifactScript>,
+    drawings: Arc<ReplyArtifactDrawings>,
     pending: VecDeque<PendingAction>,
     running: Option<Running>,
     playback: Option<Playback>,
@@ -110,10 +111,19 @@ impl LocalActions {
         });
         Self {
             script,
+            drawings: Arc::default(),
             pending: VecDeque::new(),
             running: None,
             playback,
         }
+    }
+}
+
+pub(super) fn remember_drawings(world: &mut World, owner: Entity, drawings: ReplyArtifactDrawings) {
+    if !drawings.is_empty()
+        && let Some(mut actions) = world.get_mut::<LocalActions>(owner)
+    {
+        Arc::make_mut(&mut actions.drawings).extend(drawings);
     }
 }
 
@@ -313,7 +323,8 @@ fn advance(world: &mut World) {
         if let Some((running, result)) = finished {
             if !running.skip {
                 let result = result.and_then(|output| {
-                    artifact_canvas::apply(world, root, output.drawings)?;
+                    artifact_canvas::apply(world, root, &output.drawings)?;
+                    remember_drawings(world, root, output.drawings);
                     Ok(output.values)
                 });
                 if let Some(playback) = get_mut(world, root).playback.as_mut() {
@@ -355,6 +366,7 @@ fn start(world: &mut World, root: Entity, now: Duration) {
         }
     };
     let script = Arc::clone(&actions.script);
+    let drawings = Arc::clone(&actions.drawings);
     let state = if matches!(event, ReplyArtifactEvent::Reset { .. }) {
         actions
             .playback
@@ -367,7 +379,7 @@ fn start(world: &mut World, root: Entity, now: Duration) {
     };
     let input = event.clone();
     let task = AsyncComputeTaskPool::get()
-        .spawn(async move { script.run(&state, &input, current_elapsed) });
+        .spawn(async move { script.run(&state, &drawings, &input, current_elapsed) });
     get_mut(world, root).running = Some(Running {
         event,
         task,

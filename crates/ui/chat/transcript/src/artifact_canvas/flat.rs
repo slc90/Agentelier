@@ -83,13 +83,13 @@ impl FlatBatch {
 pub(super) fn prepare(
     world: &mut World,
     view: Entity,
-    drawing: Canvas2dDrawing,
+    drawing: &Canvas2dDrawing,
 ) -> Result<Option<FlatBatch>, String> {
     let canvas = world
         .get::<Canvas2d>(view)
         .unwrap_or_else(|| panic!("Missing reply canvas at {view}"));
     let previous = canvas.visible.as_ref();
-    if previous.is_some_and(|visible| visible.drawing == drawing) {
+    if previous.is_some_and(|visible| &visible.drawing == drawing) {
         return Ok(None);
     }
     let projected = drawing.project()?;
@@ -121,7 +121,7 @@ pub(super) fn prepare(
             view,
             contents: CanvasContents {
                 document,
-                drawing,
+                drawing: drawing.clone(),
                 items,
             },
             new_document,

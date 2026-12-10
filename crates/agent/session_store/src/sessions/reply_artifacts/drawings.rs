@@ -1,7 +1,7 @@
-use super::{Canvas3dDrawing, preview_color};
+use super::{Canvas3dDrawing, preview_color, spatial::Canvas3dGeometry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 pub type ReplyArtifactDrawings = BTreeMap<String, ReplyArtifactDrawing>;
 pub const CANVAS_2D_SIZE: [f32; 2] = [512.0, 256.0];
@@ -19,6 +19,22 @@ pub(super) enum DrawingKind {
     Canvas3d,
 }
 
+pub(super) type DrawingPositions = BTreeMap<String, Vec<(ItemSelector, ItemPosition)>>;
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub(super) enum ItemSelector {
+    Index(usize),
+    Id(String),
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(super) enum ItemPosition {
+    Flat([f32; 2]),
+    Spatial([f32; 3]),
+}
+
 impl ReplyArtifactDrawing {
     pub(super) fn kind(&self) -> DrawingKind {
         match self {
@@ -33,6 +49,89 @@ impl ReplyArtifactDrawing {
             Self::Canvas3d(drawing) => drawing.project().map(|_| ()),
         }
     }
+
+    pub(super) fn move_items(
+        &mut self,
+        positions: Vec<(ItemSelector, ItemPosition)>,
+    ) -> Result<(), String> {
+        match self {
+            Self::Canvas2d(drawing) => apply_positions(
+                &mut drawing.items,
+                positions,
+                |item| &item.id,
+                |item, position| {
+                    let ItemPosition::Flat(position) = position else {
+                        return Err("二维坐标必须包含两个分量");
+                    };
+                    match &mut item.geometry {
+                        Canvas2dGeometry::Point { at, .. } | Canvas2dGeometry::Text { at, .. } => {
+                            *at = position;
+                        }
+                        Canvas2dGeometry::Circle { center, .. }
+                        | Canvas2dGeometry::Ellipse { center, .. }
+                        | Canvas2dGeometry::Rectangle { center, .. } => *center = position,
+                        _ => return Err("该图元没有单一位置，请提交包含其几何数据的完整批次"),
+                    }
+                    Ok(())
+                },
+            ),
+            Self::Canvas3d(drawing) => apply_positions(
+                &mut drawing.items,
+                positions,
+                |item| &item.id,
+                |item, position| {
+                    let ItemPosition::Spatial(position) = position else {
+                        return Err("三维坐标必须包含三个分量");
+                    };
+                    match &mut item.geometry {
+                        Canvas3dGeometry::Point { at, .. } | Canvas3dGeometry::Label { at, .. } => {
+                            *at = position;
+                        }
+                        _ => return Err("该图元没有单一位置，请提交包含其几何数据的完整批次"),
+                    }
+                    Ok(())
+                },
+            ),
+        }
+    }
+}
+
+fn apply_positions<I>(
+    items: &mut [I],
+    positions: Vec<(ItemSelector, ItemPosition)>,
+    id: impl Fn(&I) -> &str,
+    apply: impl Fn(&mut I, ItemPosition) -> Result<(), &'static str>,
+) -> Result<(), String> {
+    let mut named = None;
+    let indexed: Vec<_> = positions
+        .into_iter()
+        .map(|(selector, position)| {
+            let index = match &selector {
+                ItemSelector::Index(index) => Some(*index).filter(|index| *index < items.len()),
+                ItemSelector::Id(wanted) => named
+                    .get_or_insert_with(|| {
+                        items
+                            .iter()
+                            .enumerate()
+                            .map(|(index, item)| (id(item), index))
+                            .collect::<HashMap<_, _>>()
+                    })
+                    .get(wanted.as_str())
+                    .copied(),
+            };
+            let index = index.ok_or_else(|| format!("找不到位置更新引用的图元 {selector:?}"))?;
+            Ok((index, position))
+        })
+        .collect::<Result<_, String>>()?;
+    let mut touched = HashSet::with_capacity(indexed.len());
+    for (index, position) in indexed {
+        let item = &mut items[index];
+        if !touched.insert(index) {
+            return Err(format!("图元 {:?} 的位置重复设置", id(item)));
+        }
+        apply(item, position).map_err(|error| format!("图元 {:?}：{error}", id(item)))?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]

@@ -167,6 +167,7 @@ impl SessionStore {
                 .evaluate(
                     &current.values,
                     values,
+                    &prepared.drawings,
                     &ReplyArtifactEvent::Revise { elapsed_ms },
                     None,
                 )?
@@ -197,6 +198,7 @@ impl SessionStore {
                 values: script
                     .run(
                         &saved.values,
+                        &prepared.drawings,
                         &ReplyArtifactEvent::Restore { elapsed_ms },
                         None,
                     )?

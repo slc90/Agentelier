@@ -228,7 +228,7 @@ pub(super) fn prepare(
     world: &mut World,
     owner: Entity,
     id: &str,
-    drawing: Canvas3dDrawing,
+    drawing: &Canvas3dDrawing,
 ) -> Result<Option<StagedSpatial>, String> {
     let (viewport, canvas) = world
         .query::<(Entity, &SpatialCanvas)>()
@@ -238,7 +238,7 @@ pub(super) fn prepare(
     if canvas
         .visible
         .as_ref()
-        .is_some_and(|visible| visible.drawing == drawing)
+        .is_some_and(|visible| &visible.drawing == drawing)
     {
         return Ok(None);
     }
@@ -319,7 +319,7 @@ pub(super) fn prepare(
         initial,
         changes,
         removed,
-        drawing,
+        drawing: drawing.clone(),
     };
     for change in &mut staged.changes {
         let ProjectedSpatialGeometry::Label { at, content, size } = &change.item.geometry else {
