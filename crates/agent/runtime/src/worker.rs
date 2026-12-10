@@ -36,7 +36,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
-pub use crate::tools::world::{WorldOperation, WorldRequest};
+pub use crate::tools::world::{WorldOperation, WorldReply, WorldRequest};
 pub use agentelier_agent_turns::{
     ChatEvent, ContextPhase, ContextStatus, RequestCompaction, SessionTarget,
 };

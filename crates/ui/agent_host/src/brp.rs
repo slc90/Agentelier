@@ -1,4 +1,7 @@
-use crate::{AgentHost, AgentHostSystems, AgentMessage, AppShutdownRequested};
+use crate::{
+    AgentHost, AgentHostSystems, AgentMessage, AppShutdownRequested,
+    world::revisions::ReplyArtifactRevisions,
+};
 use agentelier_bridge_connection::{
     ChatFileQuery, ChatFileScope, ChatFileUpdate, ConnectionEvent, McpCatalog, MemoryEdit,
     MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryWiki, ProjectId, SkillCatalog,
@@ -102,6 +105,15 @@ pub(crate) fn install(app: &mut App) {
         "agent_state",
         "Read the background Agent's lifecycle state.",
         agent_state,
+    );
+    register_method(
+        app,
+        "chat_reply_artifact_revisions",
+        "Read the number of in-progress reply artifact definition updates.",
+        |In(params): Request, revisions: Res<ReplyArtifactRevisions>| {
+            params?;
+            Ok(revisions.len())
+        },
     );
     register_method(
         app,

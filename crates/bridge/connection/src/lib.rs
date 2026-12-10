@@ -19,6 +19,7 @@ pub use agentelier_agent_session_store::{
     ReplyArtifactScript, ReplyArtifactState, ReplyArtifactValue, ReplyArtifactValues,
     ReplyArtifactVersion, ReplyButtonCommand, ReplyButtonRole, ReplyPlaybackSpec, SliderInput,
 };
+pub use agentelier_agent_session_store::{PreparedReplyArtifactRevision, ReplyArtifactUpdate};
 pub use agentelier_agent_session_store::{SliderDefinition, SliderScript, SliderVersion};
 pub use connection::Connection;
 
@@ -31,7 +32,7 @@ pub use agentelier_agent_runtime::MemoryJobState;
 pub use agentelier_agent_runtime::MemoryScheduleStatus;
 pub use agentelier_agent_runtime::worker::{
     ChatEvent, ContextPhase, ContextStatus, SessionTarget, SubmitChatError, SubmitError,
-    WorkerEvent as ConnectionEvent, WorldOperation, WorldRequest,
+    WorkerEvent as ConnectionEvent, WorldOperation, WorldReply, WorldRequest,
 };
 pub use agentelier_agent_runtime::{
     ChatFileCandidate, ChatFileQuery, ChatFileScope, ChatFileUpdate, FileReference,

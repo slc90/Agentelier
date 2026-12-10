@@ -109,6 +109,9 @@ pub(super) enum Entry {
     ReplyArtifactDefined {
         artifact: ReplyArtifact,
     },
+    ReplyArtifactRevised {
+        artifact: ReplyArtifact,
+    },
     ReplyArtifactStateSaved {
         version: ReplyArtifactVersion,
         state: serde_json::Value,
@@ -340,6 +343,20 @@ impl Entry {
                     })?;
                 Ok(artifact.saved_state.as_ref() != Some(state))
             }
+            Self::ReplyArtifactRevised { artifact } => {
+                let valid = session.reply_artifact(artifact.id).is_some_and(|previous| {
+                    previous.origin == artifact.origin
+                        && previous.version.checked_add(1) == Some(artifact.version)
+                        && artifact.saved_state.is_some()
+                });
+                if !valid {
+                    return Err(invalid(format!(
+                        "交互产物 {} 的定义更新记录无效",
+                        artifact.id
+                    )));
+                }
+                Ok(true)
+            }
             Self::SliderDefined { artifact } => {
                 if artifact.origin.session != session.id
                     || artifact.version != 1
@@ -518,7 +535,7 @@ impl Entry {
                     .unwrap_or_else(|| panic!("End event has no turn {turn}"));
                 Arc::make_mut(target).status = status;
             }
-            Self::ReplyArtifactDefined { artifact } => {
+            Self::ReplyArtifactDefined { artifact } | Self::ReplyArtifactRevised { artifact } => {
                 Arc::make_mut(&mut session.reply_artifacts).insert(artifact.id, artifact);
             }
             Self::ReplyArtifactStateSaved { version, state } => {

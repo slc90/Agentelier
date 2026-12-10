@@ -40,6 +40,9 @@ pub use reply_artifacts::{
     ReplyArtifactValue, ReplyArtifactValues, ReplyArtifactVersion, ReplyButtonCommand,
     ReplyButtonRole, ReplyPlaybackSpec,
 };
+pub use reply_artifacts::{
+    PreparedReplyArtifactRevision, ReplyArtifactRevision, ReplyArtifactUpdate,
+};
 pub use sliders::{LoadedSlider, SliderArtifact, SliderDefinition, SliderVersion};
 pub use sliders::{SliderRevision, SliderUpdate};
 pub use summary::SessionSummary;

@@ -9,12 +9,15 @@ use std::{
     io::{self, BufReader},
     sync::Arc,
 };
+use uuid::Uuid;
 
 mod actions;
+mod update;
 pub use actions::{
     ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactScript, ReplyArtifactValue,
     ReplyArtifactValues, ReplyButtonCommand, ReplyButtonRole, ReplyPlaybackSpec,
 };
+pub use update::{PreparedReplyArtifactRevision, ReplyArtifactRevision, ReplyArtifactUpdate};
 
 const MAX_EXPANDED_NODES: usize = 4096;
 type ListItem = BTreeMap<String, String>;
@@ -501,12 +504,7 @@ impl ReplyArtifactDefinition {
         }
         match (self.playback, state.elapsed_ms) {
             (None, None) => Ok(()),
-            (Some(playback), Some(elapsed_ms))
-                if playback.period_ms > 0
-                    && elapsed_ms.is_multiple_of(u64::from(playback.period_ms)) =>
-            {
-                Ok(())
-            }
+            (Some(playback), Some(_)) if playback.period_ms > 0 => Ok(()),
             _ => Err("已存的播放进度不符合当前定义".to_owned()),
         }
     }
@@ -849,6 +847,8 @@ pub struct ReplyArtifact {
     definition: serde_json::Value,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) saved_state: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    script_attachment: Option<Uuid>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -877,13 +877,36 @@ impl ReplyArtifact {
                 "产物定义不属于当前会话",
             ));
         }
-        self.definition()?
+        self.load_definition(store)?
             .prepare(store, session, self.saved_state()?)
             .map_err(invalid_data)
     }
 
     fn definition(&self) -> io::Result<ReplyArtifactDefinition> {
         serde_json::from_value(self.definition.clone()).map_err(invalid_data)
+    }
+
+    fn load_definition(&self, store: &SessionStore) -> io::Result<ReplyArtifactDefinition> {
+        let mut definition = self.definition()?;
+        if let Some(path) = self.script_path(store) {
+            if definition.script.is_some() {
+                return Err(invalid_data("交互产物同时记录了内联脚本和脚本附件"));
+            }
+            definition.script = Some(std::fs::read_to_string(path).map_err(|error| {
+                io::Error::new(error.kind(), format!("无法读取交互产物 Rhai 附件：{error}"))
+            })?);
+        }
+        Ok(definition)
+    }
+
+    fn script_path(&self, store: &SessionStore) -> Option<std::path::PathBuf> {
+        let attachment = self.script_attachment?;
+        Some(
+            store
+                .session_dir(self.origin.session)
+                .join(super::attachments::ATTACHMENTS)
+                .join(format!("{}-{attachment}.rhai", self.id)),
+        )
     }
 
     fn saved_state(&self) -> io::Result<Option<ReplyArtifactState>> {
@@ -939,6 +962,7 @@ impl SessionStore {
             version: 1,
             definition: serde_json::to_value(definition)?,
             saved_state: None,
+            script_attachment: None,
         };
         let _guard = self.lock();
         self.commit_entry(

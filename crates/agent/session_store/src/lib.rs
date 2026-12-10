@@ -23,5 +23,6 @@ pub use sessions::{
     ReplyArtifactValue, ReplyArtifactValues, ReplyArtifactVersion, ReplyButtonCommand,
     ReplyButtonRole, ReplyPlaybackSpec,
 };
+pub use sessions::{PreparedReplyArtifactRevision, ReplyArtifactRevision, ReplyArtifactUpdate};
 pub use sessions::{SavedExchange, SavedTurn, SavedTurnRange};
 pub use sessions::{SliderRevision, SliderUpdate};

@@ -89,6 +89,7 @@ impl Plugin for AgentHostPlugin {
         })
         .init_resource::<ModelDirectory>()
         .init_resource::<crate::ModelDefaults>()
+        .init_resource::<crate::world::revisions::ReplyArtifactRevisions>()
         .add_message::<AgentMessage>()
         .add_message::<AppShutdownRequested>()
         .add_systems(
@@ -97,6 +98,7 @@ impl Plugin for AgentHostPlugin {
                 begin_shutdown,
                 start_after_window,
                 receive,
+                crate::world::revisions::finish,
                 crate::model_defaults::initialize,
             )
                 .chain()

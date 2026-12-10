@@ -1,6 +1,6 @@
 use super::{ToolDefinition, ToolResult};
 use agentelier_agent_session_store::{
-    ArtifactId, SliderUpdate, TaskExecution, TaskOrigin, TaskResources,
+    ArtifactId, ReplyArtifactUpdate, SliderUpdate, TaskExecution, TaskOrigin, TaskResources,
 };
 use rhai::{Dynamic, Engine, EvalAltResult, ImmutableString, Map, Position};
 use serde::Deserialize;
@@ -21,6 +21,11 @@ pub enum WorldOperation {
     ReplyArtifactState {
         artifact: ArtifactId,
     },
+    UpdateReplyArtifact {
+        artifact: ArtifactId,
+        expected_version: u32,
+        update: Box<ReplyArtifactUpdate>,
+    },
     Entities(Value),
     Component {
         entity: u64,
@@ -34,8 +39,10 @@ pub enum WorldOperation {
 pub struct WorldRequest {
     pub origin: TaskOrigin,
     pub operation: WorldOperation,
-    pub reply: oneshot::Sender<Result<Value, String>>,
+    pub reply: WorldReply,
 }
+
+pub type WorldReply = oneshot::Sender<Result<Value, String>>;
 
 pub(super) type Dispatch = Arc<dyn Fn(WorldRequest) + Send + Sync>;
 
@@ -57,6 +64,7 @@ pub(super) fn definition(dispatch: Dispatch) -> ToolDefinition {
                 "When the user asks about the value of a slider already in the conversation, call slider_value(artifact_id) using the art_... ID in the original marker. ",
                 "The ID must belong to this conversation. The result includes version, effective value, selected_value and source (live or saved). Saved uses the initial value before the first save. ",
                 "For a composed reply artifact, call reply_artifact_state(artifact_id) with the ID from its original marker. The result includes version, current input, effective parameters and elapsed playback time from this conversation. ",
+                "When asked to edit an existing composed artifact, call update_reply_artifact(artifact_id, expected_version, update). Use the version from reply_artifact_state and the update schema in artifact_catalog. Keep the existing reply marker. ",
                 "Call artifact_catalog() to discover the native controls available for interactive replies and their composition rules. Keep actions close to the results they change. ",
                 "Entity example: let path = \"bevy_ecs::name::Name\"; let rows = entities(#{components: [path]}); if rows.is_empty() { () } else { component(rows[0].entity, path) }"
             ),
@@ -170,9 +178,10 @@ fn evaluate(
             ))
         },
     );
+    let reply_artifact_state = Arc::clone(&request);
     engine.register_fn("reply_artifact_state", move |id: ImmutableString| {
         let artifact = id.parse().map_err(script_error)?;
-        request(WorldOperation::ReplyArtifactState { artifact })
+        reply_artifact_state(WorldOperation::ReplyArtifactState { artifact })
     });
     engine.register_fn(
         "reply_artifact_state",
@@ -180,6 +189,23 @@ fn evaluate(
             Err(script_error(
                 "reply_artifact_state 只接受产物 ID，查询范围由当前轮次所属会话决定",
             ))
+        },
+    );
+    engine.register_fn(
+        "update_reply_artifact",
+        move |id: ImmutableString, version: rhai::INT, update: Map| {
+            let artifact = id.parse().map_err(script_error)?;
+            let expected_version = u32::try_from(version)
+                .ok()
+                .filter(|version| *version != 0)
+                .ok_or_else(|| script_error("交互产物的预期版本必须是有效的正整数"))?;
+            let update = rhai::serde::from_dynamic(&Dynamic::from(update))
+                .map_err(|error| script_error(error.to_string()))?;
+            request(WorldOperation::UpdateReplyArtifact {
+                artifact,
+                expected_version,
+                update: Box::new(update),
+            })
         },
     );
 

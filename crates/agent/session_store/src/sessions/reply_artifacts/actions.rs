@@ -30,6 +30,9 @@ pub enum ReplyArtifactEvent {
     Restore {
         elapsed_ms: Option<u64>,
     },
+    Revise {
+        elapsed_ms: Option<u64>,
+    },
     Click {
         source: String,
     },
@@ -152,6 +155,15 @@ impl ReplyArtifactScript {
             self.validate(parameter, value)?;
             proposed.insert(parameter.clone(), value.clone());
         }
+        self.evaluate(accepted, proposed, event)
+    }
+
+    pub(super) fn evaluate(
+        &self,
+        accepted: &ReplyArtifactValues,
+        mut proposed: ReplyArtifactValues,
+        event: &ReplyArtifactEvent,
+    ) -> Result<ReplyArtifactValues, String> {
         let convert = |value| rhai::serde::to_dynamic(value).map_err(|error| error.to_string());
         let mut scope = Scope::new();
         scope

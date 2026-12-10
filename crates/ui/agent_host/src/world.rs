@@ -12,6 +12,8 @@ use bevy_remote::builtin_methods::{
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+pub(super) mod revisions;
+
 #[derive(Component, Default, Clone, Copy)]
 pub struct InteractiveArtifactRoot;
 
@@ -78,6 +80,18 @@ pub(super) fn receive(request: WorldRequest, world: &mut World) {
                 })
                 .detach();
         }
+        WorldOperation::UpdateReplyArtifact {
+            artifact,
+            expected_version,
+            update,
+        } => {
+            let version = ReplyArtifactVersion {
+                session,
+                artifact,
+                version: expected_version,
+            };
+            revisions::start(world, version, *update, request.reply);
+        }
         operation => drop(request.reply.send(execute(world, session, operation))),
     }
 }
@@ -88,8 +102,8 @@ fn execute(
     operation: WorldOperation,
 ) -> Result<Value, String> {
     let result = match operation {
-        WorldOperation::ReplyArtifactState { .. } => {
-            panic!("Reply artifact state reads use the scoped state dispatcher");
+        WorldOperation::ReplyArtifactState { .. } | WorldOperation::UpdateReplyArtifact { .. } => {
+            panic!("Reply artifact operations use the scoped artifact dispatcher");
         }
         WorldOperation::SliderValue { artifact } => {
             return slider_value(world, origin, artifact);
@@ -174,17 +188,34 @@ fn mounted_reply_artifact_state(
     session: SessionId,
     artifact: ArtifactId,
 ) -> Option<Value> {
-    let active = (world.get_resource::<ReplyArtifactView>()?.version)(world, session, artifact)?;
+    let entity = mounted_reply_artifact(world, session, artifact)?;
+    let mount = world.get::<MountedReplyArtifact>(entity)?;
+    Some(reply_state(
+        mount.version,
+        &mount.selected,
+        &mount.effective,
+        "live",
+    ))
+}
+
+fn visible_version(world: &World, session: SessionId, artifact: ArtifactId) -> Option<u32> {
+    (world.get_resource::<ReplyArtifactView>()?.version)(world, session, artifact)
+}
+
+fn mounted_reply_artifact(
+    world: &mut World,
+    session: SessionId,
+    artifact: ArtifactId,
+) -> Option<Entity> {
     let version = ReplyArtifactVersion {
         session,
         artifact,
-        version: active,
+        version: visible_version(world, session, artifact)?,
     };
     world
-        .query::<&MountedReplyArtifact>()
+        .query::<(Entity, &MountedReplyArtifact)>()
         .iter(world)
-        .find(|mount| mount.version == version)
-        .map(|mount| reply_state(version, &mount.selected, &mount.effective, "live"))
+        .find_map(|(entity, mount)| (mount.version == version).then_some(entity))
 }
 
 fn reply_state(

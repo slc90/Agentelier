@@ -1,5 +1,7 @@
 use super::{ToolDefinition, ToolResult, artifact_catalog};
-use agentelier_agent_session_store::{ReplyArtifactDefinition, TaskExecution, TaskResources};
+use agentelier_agent_session_store::{
+    ReplyArtifactDefinition, ReplyArtifactUpdate, TaskExecution, TaskResources,
+};
 use serde_json::{Value, json};
 use std::sync::Arc;
 
@@ -11,6 +13,11 @@ pub(super) fn catalog_entry() -> Value {
         "description": "Native layout and formatted text for a reply artifact.",
         "publish": PUBLISH,
         "read_state": "In world_execute, call reply_artifact_state(artifact_id) to read the selected and effective values in the artifact's owning conversation.",
+        "update": {
+            "call": "update_reply_artifact(artifact_id, expected_version, update) in world_execute",
+            "parameters": artifact_catalog::parameters::<ReplyArtifactUpdate>(),
+            "state": "Valid effective values carry over. Supply replacement_values or set excluded parameters in the revise event. During revise, state contains the previous values and params starts with the new defaults, compatible values and explicit replacements. Excluded old values are absent from params until explicitly replaced."
+        },
         "nodes": [
             {"kind": "markdown", "composition": "Display formatted text. This node has no children."},
             {"kind": "row", "composition": "Render children in order and wrap to additional lines in a narrow chat."},
