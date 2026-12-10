@@ -27,7 +27,7 @@ pub use drawings::{
     ReplyArtifactDrawing, ReplyArtifactDrawings,
 };
 pub use script_sources::ReplyArtifactSkillScript;
-use script_sources::SavedSkillScript;
+use script_sources::{SavedSkillScript, with_script_origin};
 pub use spatial::{Canvas3dDrawing, Canvas3dView, ProjectedSpatialGeometry, ProjectedSpatialItem};
 pub use update::{PreparedReplyArtifactRevision, ReplyArtifactRevision, ReplyArtifactUpdate};
 
@@ -1021,9 +1021,10 @@ impl ReplyArtifact {
                 "产物定义不属于当前会话",
             ));
         }
-        self.load_definition(store)?
+        let (definition, script_origin) = self.load_definition(store)?;
+        definition
             .prepare(store, session, self.saved_state()?)
-            .map_err(invalid_data)
+            .map_err(|error| invalid_data(with_script_origin(script_origin.as_deref(), error)))
     }
 
     fn definition(&self) -> io::Result<ReplyArtifactDefinition> {

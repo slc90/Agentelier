@@ -195,6 +195,10 @@ impl Shared {
             &client,
             Arc::new(move |request| world_events(WorkerEvent::WorldRequested(request))),
         ));
+        let artifact_skills = Arc::clone(&skills);
+        store.register_reply_artifact_skill_lookup(move |entry| {
+            artifact_skills.read_reply_script(entry)
+        });
         Ok(Self {
             client,
             account,

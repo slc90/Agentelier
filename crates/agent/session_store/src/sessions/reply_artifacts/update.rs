@@ -1,3 +1,4 @@
+use super::script_sources::with_script_origin;
 use super::{
     Entry, ReplyArtifact, ReplyArtifactDefinition, ReplyArtifactEvent, ReplyArtifactNode,
     ReplyArtifactParameter, ReplyArtifactState, ReplyArtifactValues, ReplyArtifactVersion,
@@ -67,8 +68,8 @@ impl SessionStore {
             Some(current) => current,
             None => previous.prepare(self, target.session)?.effective,
         };
-        let mut definition = if update.script.is_some() {
-            previous.definition()?
+        let (mut definition, script_origin) = if update.script.is_some() {
+            (previous.definition()?, None)
         } else {
             previous.load_definition(self)?
         };
@@ -110,7 +111,7 @@ impl SessionStore {
         };
         let (saved, effective) = self
             .revision_state(&definition, target, &current, update.replacement_values)
-            .map_err(invalid_update)?;
+            .map_err(|error| invalid_update(with_script_origin(script_origin.as_deref(), error)))?;
         if artifact.script_attachment.is_some() || artifact.skill_script.is_some() {
             definition.script = None;
         }

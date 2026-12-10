@@ -37,24 +37,36 @@ impl ReplyArtifact {
     pub(super) fn load_definition(
         &self,
         store: &SessionStore,
-    ) -> io::Result<ReplyArtifactDefinition> {
+    ) -> io::Result<(ReplyArtifactDefinition, Option<String>)> {
         let mut definition = self.definition()?;
         let local = self.script_path(store);
-        let backup = self.skill_backup_path(store);
-        if local.is_some() && backup.is_some()
-            || definition.script.is_some() && (local.is_some() || backup.is_some())
+        let skill = self.skill_script.as_ref();
+        if local.is_some() && skill.is_some()
+            || definition.script.is_some() && (local.is_some() || skill.is_some())
         {
             return Err(invalid_data("交互产物记录了多个脚本来源"));
         }
-        let source = local
-            .map(|path| (path, "Rhai 附件"))
-            .or_else(|| backup.map(|path| (path, "Skill 脚本备份")));
-        if let Some((path, label)) = source {
-            definition.script = Some(fs::read_to_string(path).map_err(|error| {
-                io::Error::new(error.kind(), format!("无法读取交互产物 {label}：{error}"))
-            })?);
-        }
-        Ok(definition)
+        let (source, label) = if let Some(path) = local {
+            read_script_file(&path, "会话 Rhai 附件".to_owned())?
+        } else if let Some(skill) = skill {
+            let lookup = store.reply_artifact_skill_lookup.get().ok_or_else(|| {
+                io::Error::new(io::ErrorKind::NotConnected, "共享 Skill 脚本目录尚未连接")
+            })?;
+            let entry = &skill.link;
+            let label = format!("Skill {:?} 的脚本 {:?}", entry.skill, entry.path);
+            if let Some(source) = lookup(entry)? {
+                (source, label)
+            } else {
+                read_script_file(
+                    &self.rhai_path(store, skill.backup),
+                    format!("{label} 的会话备份"),
+                )?
+            }
+        } else {
+            return Ok((definition, None));
+        };
+        definition.script = Some(source);
+        Ok((definition, Some(label)))
     }
 
     pub(super) fn script_path(&self, store: &SessionStore) -> Option<PathBuf> {
@@ -75,7 +87,32 @@ impl ReplyArtifact {
     }
 }
 
+fn read_script_file(path: &Path, label: String) -> io::Result<(String, String)> {
+    let source = fs::read_to_string(path).map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("无法读取交互产物脚本（{label}）：{error}"),
+        )
+    })?;
+    Ok((source, label))
+}
+
+pub(super) fn with_script_origin(origin: Option<&str>, reason: String) -> String {
+    match origin {
+        Some(label) => format!("{label}：{reason}"),
+        None => reason,
+    }
+}
+
 impl SessionStore {
+    pub fn register_reply_artifact_skill_lookup(
+        &self,
+        lookup: impl Fn(&ReplyArtifactSkillScript) -> io::Result<Option<String>> + Send + Sync + 'static,
+    ) {
+        self.reply_artifact_skill_lookup
+            .get_or_init(|| Box::new(lookup));
+    }
+
     pub(super) fn commit_artifact_definition(
         &self,
         session: &mut Session,

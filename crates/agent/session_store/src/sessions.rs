@@ -10,7 +10,7 @@ use std::{
     fmt, fs, io,
     os::windows::fs::OpenOptionsExt,
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
 };
 pub use uuid::Uuid as SessionId;
 
@@ -451,7 +451,11 @@ impl Turn {
 pub struct SessionStore {
     directory: PathBuf,
     operations: Mutex<HashSet<SessionId>>,
+    reply_artifact_skill_lookup: OnceLock<Box<ReplyArtifactSkillLookup>>,
 }
+
+type ReplyArtifactSkillLookup =
+    dyn Fn(&ReplyArtifactSkillScript) -> io::Result<Option<String>> + Send + Sync;
 
 pub struct SessionListing {
     pub entries: Vec<SessionSummary>,
@@ -463,6 +467,7 @@ impl SessionStore {
         Self {
             directory,
             operations: Mutex::default(),
+            reply_artifact_skill_lookup: OnceLock::new(),
         }
     }
 
