@@ -38,10 +38,12 @@ enum StagedDrawing {
 }
 
 impl StagedDrawing {
-    fn root(&self) -> Entity {
+    fn discard(self, world: &mut World) {
         match self {
-            Self::Flat { contents, .. } => contents.document,
-            Self::Spatial(spatial) => spatial.root(),
+            Self::Flat { contents, .. } => {
+                world.despawn(contents.document);
+            }
+            Self::Spatial(spatial) => spatial.discard(world),
         }
     }
 
@@ -158,7 +160,7 @@ pub(super) fn apply(
             Ok(None) => {}
             Err(error) => {
                 for candidate in staged {
-                    world.despawn(candidate.root());
+                    candidate.discard(world);
                 }
                 return Err(format!("画布 {id:?}：{error}"));
             }

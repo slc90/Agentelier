@@ -375,7 +375,13 @@ fn node_scene(
         PreparedReplyArtifactNode::Canvas3d {
             id,
             view: observing,
-        } => Box::new(artifact_canvas3d::scene(view.owner, id, observing, address)),
+        } => Box::new(artifact_canvas3d::scene(
+            view.owner,
+            id,
+            observing,
+            view.font.clone(),
+            address,
+        )),
         PreparedReplyArtifactNode::Button {
             id,
             label,

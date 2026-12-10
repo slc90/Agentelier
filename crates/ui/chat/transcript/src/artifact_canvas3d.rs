@@ -1,3 +1,5 @@
+mod labels;
+
 use crate::{artifact_action, artifacts::address_scene};
 use agentelier_bridge_connection::{
     Canvas3dDrawing, Canvas3dView, ProjectedSpatialGeometry, ProjectedSpatialItem,
@@ -18,20 +20,23 @@ use bevy::{
     window::RequestRedraw,
     winit::{EventLoopProxyWrapper, WinitUserEvent},
 };
-use bevy_widgetry_core::offscreen::{OffscreenTarget, OffscreenUpdate, OffscreenViewport};
+use bevy_widgetry_core::{
+    offscreen::{OffscreenTarget, OffscreenUpdate, OffscreenViewport},
+    scene::apply_scene,
+};
 
 #[derive(Component)]
 struct SpatialCanvas {
     owner: Entity,
     id: String,
     view: Canvas3dView,
+    font: Handle<Font>,
     scene: Option<SpatialScene>,
     visible: Option<SpatialContents>,
 }
 
 struct SpatialScene {
     scene: Entity,
-    #[cfg(feature = "brp")]
     camera: Entity,
     layer: usize,
     size: Option<UVec2>,
@@ -39,7 +44,17 @@ struct SpatialScene {
 
 struct SpatialContents {
     root: Entity,
+    labels: Option<Entity>,
     drawing: Canvas3dDrawing,
+}
+
+impl SpatialContents {
+    fn discard(self, world: &mut World) {
+        world.despawn(self.root);
+        if let Some(labels) = self.labels {
+            world.despawn(labels);
+        }
+    }
 }
 
 #[derive(Component, Clone, ExtractComponent)]
@@ -55,21 +70,24 @@ pub(super) struct StagedSpatial {
 }
 
 impl StagedSpatial {
-    pub(super) fn root(&self) -> Entity {
-        self.contents.root
+    pub(super) fn discard(self, world: &mut World) {
+        self.contents.discard(world);
     }
 
     pub(super) fn show(self, world: &mut World) {
         world
             .entity_mut(self.contents.root)
             .insert(Visibility::Inherited);
+        if let Some(labels) = self.contents.labels {
+            world.entity_mut(labels).insert(Visibility::Inherited);
+        }
         let previous = world
             .get_mut::<SpatialCanvas>(self.viewport)
             .unwrap_or_else(|| panic!("Missing spatial canvas at {}", self.viewport))
             .visible
             .replace(self.contents);
         if let Some(previous) = previous {
-            world.despawn(previous.root);
+            previous.discard(world);
         }
     }
 }
@@ -93,6 +111,7 @@ impl FromWorld for SpatialMeshes {
 }
 
 pub(super) fn install(app: &mut App) {
+    labels::install(app);
     app.add_plugins(ExtractComponentPlugin::<SpatialCamera>::default())
         .add_systems(
             PostUpdate,
@@ -138,6 +157,7 @@ pub(super) fn scene(
     owner: Entity,
     id: String,
     view: Canvas3dView,
+    font: Handle<Font>,
     address: &str,
 ) -> impl Scene + use<> {
     let aspect = Some(2.0);
@@ -149,7 +169,9 @@ pub(super) fn scene(
             aspect_ratio: aspect, flex_shrink: 0.0, overflow: Overflow::clip()
         }
         @address_scene(address.to_owned())
-        template(move |_| Ok(SpatialCanvas { owner, id: id.clone(), view, scene: None, visible: None }))
+        template(move |_| Ok(SpatialCanvas {
+            owner, id: id.clone(), view, font: font.clone(), scene: None, visible: None
+        }))
     }
 }
 
@@ -173,8 +195,9 @@ pub(super) fn prepare(
     }
     let projected = drawing.project()?;
     let view = canvas.view;
-    let (scene, layer) = match &canvas.scene {
-        Some(scene) => (scene.scene, scene.layer),
+    let font = canvas.font.clone();
+    let (scene, camera, layer) = match &canvas.scene {
+        Some(scene) => (scene.scene, scene.camera, scene.layer),
         None => bind_scene(world, viewport, view)?,
     };
     let shared = world.get_resource_or_init::<SpatialMeshes>().clone();
@@ -186,12 +209,48 @@ pub(super) fn prepare(
             ChildOf(scene),
         ))
         .id();
-    for item in projected {
-        spawn_item(world, root, layer, &shared, item);
-    }
+    let label_scenes: Vec<_> = projected
+        .into_iter()
+        .filter_map(|item| match item.geometry {
+            ProjectedSpatialGeometry::Label { at, content, size } => Some(labels::scene(
+                camera, item.id, at, content, item.color, size, &font,
+            )),
+            _ => {
+                spawn_item(world, root, layer, &shared, item);
+                None
+            }
+        })
+        .collect();
+    let labels = if label_scenes.is_empty() {
+        None
+    } else {
+        let mut overlay = world.spawn_empty();
+        let layer = overlay.id();
+        if let Err(error) = apply_scene(
+            &mut overlay,
+            bsn! {
+                Name("ChatReplyCanvas3dLabels")
+                Pickable::IGNORE
+                ChildOf(viewport)
+                Node { position_type: PositionType::Absolute,
+                    left: px(0), right: px(0), top: px(0), bottom: px(0) }
+                Visibility::Hidden
+                Children [{label_scenes}]
+            },
+        ) {
+            world.despawn(root);
+            world.despawn(layer);
+            return Err(format!("无法构建三维画布标签：{error}"));
+        }
+        Some(layer)
+    };
     Ok(Some(StagedSpatial {
         viewport,
-        contents: SpatialContents { root, drawing },
+        contents: SpatialContents {
+            root,
+            labels,
+            drawing,
+        },
     }))
 }
 
@@ -199,7 +258,7 @@ fn bind_scene(
     world: &mut World,
     viewport: Entity,
     view: Canvas3dView,
-) -> Result<(Entity, usize), String> {
+) -> Result<(Entity, Entity, usize), String> {
     let target = OffscreenTarget::allocate(world, viewport)
         .map_err(|error| format!("无法分配三维视口：{error}"))?;
     let layer = target.layer();
@@ -245,12 +304,11 @@ fn bind_scene(
         .unwrap_or_else(|| panic!("Missing spatial canvas at {viewport}"))
         .scene = Some(SpatialScene {
         scene,
-        #[cfg(feature = "brp")]
         camera,
         layer,
         size: None,
     });
-    Ok((scene, layer))
+    Ok((scene, camera, layer))
 }
 
 fn observing_direction(view: Canvas3dView) -> Vec3 {
@@ -355,6 +413,7 @@ fn spawn_item(
             let mesh = world.resource_mut::<Assets<Mesh>>().add(surface);
             part(world, &mesh, Transform::default());
         }
+        ProjectedSpatialGeometry::Label { .. } => unreachable!("Labels belong to the UI overlay"),
     }
 }
 
@@ -413,6 +472,7 @@ struct SpatialState {
     physical_size: Option<[u32; 2]>,
     view: Canvas3dView,
     drawing: Canvas3dDrawing,
+    labels: Vec<labels::LabelProjection>,
 }
 
 #[cfg(feature = "brp")]
@@ -420,6 +480,7 @@ fn spatial_states(
     In(params): agentelier_ui_runtime::brp::Request,
     views: Query<(Entity, &SpatialCanvas)>,
     targets: Query<&bevy::camera::RenderTarget>,
+    labels: Query<(Entity, &Name, &labels::SpatialLabel)>,
 ) -> Result<Vec<SpatialState>, agentelier_ui_runtime::brp::BrpError> {
     params?;
     Ok(views
@@ -440,6 +501,7 @@ fn spatial_states(
                 physical_size: scene.size.map(|size| size.to_array()),
                 view: canvas.view,
                 drawing: visible.drawing.clone(),
+                labels: labels::projections(scene.camera, &labels),
             })
         })
         .collect())

@@ -70,6 +70,11 @@ pub enum Canvas3dGeometry {
         #[schemars(description = "Triangles expressed as three zero-based indices into vertices.")]
         triangles: Vec<[u32; 3]>,
     },
+    Label {
+        at: [f32; 3],
+        content: String,
+        size: Option<f32>,
+    },
 }
 
 pub struct ProjectedSpatialItem {
@@ -97,6 +102,11 @@ pub enum ProjectedSpatialGeometry {
     Mesh {
         vertices: Vec<[f32; 3]>,
         indices: Vec<u32>,
+    },
+    Label {
+        at: [f32; 3],
+        content: String,
+        size: f32,
     },
 }
 
@@ -176,6 +186,16 @@ impl Canvas3dGeometry {
                 vertices,
                 triangles,
             } => project_mesh(vertices, triangles),
+            Self::Label { at, content, size } => {
+                if content.trim().is_empty() {
+                    return Err("空间标签文字不能为空".into());
+                }
+                Ok(ProjectedSpatialGeometry::Label {
+                    at: position(*at)?,
+                    content: content.clone(),
+                    size: positive(size.unwrap_or(14.0), "空间标签字号必须是有限的正数")?,
+                })
+            }
         }
     }
 }
