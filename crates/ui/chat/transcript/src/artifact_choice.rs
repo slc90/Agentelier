@@ -1,6 +1,11 @@
-use crate::{artifacts::address_scene, transcript};
+use crate::{
+    artifact_action::{self, ActionTarget},
+    artifacts::address_scene,
+    transcript,
+};
 use agentelier_bridge_connection::{
-    ReplyArtifactCondition, ReplyArtifactOption, ReplyArtifactParameter,
+    ReplyArtifactCondition, ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactOption,
+    ReplyArtifactParameter, ReplyArtifactValue,
 };
 use agentelier_ui_theme::{REPLY_ARTIFACT_GAP, secondary_button_color_overrides};
 use bevy::{
@@ -121,6 +126,7 @@ pub(super) fn choice(
     state: &Selections,
     owner: Entity,
     parameter: String,
+    id: String,
     address: &str,
 ) -> impl Scene + use<> {
     let Selection::Choice {
@@ -148,6 +154,7 @@ pub(super) fn choice(
         })
         .collect::<Vec<_>>();
     let binding = Binding { owner, parameter };
+    let action = ActionTarget { owner, id };
     bsn! {
         Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column,
             row_gap: px(REPLY_ARTIFACT_GAP) }
@@ -159,6 +166,7 @@ pub(super) fn choice(
             TabIndex(0)
             @address_scene(address.to_owned())
             template(move |_| Ok(binding.clone()))
+            template(move |_| Ok(action.clone()))
             on(choice_changed)
             Children [{options}]
         ]
@@ -169,6 +177,7 @@ pub(super) fn toggle(
     state: &Selections,
     owner: Entity,
     parameter: String,
+    id: String,
     disabled: bool,
     address: &str,
 ) -> impl Scene + use<> {
@@ -178,6 +187,7 @@ pub(super) fn toggle(
     let label = label.clone();
     let selected = *value;
     let binding = Binding { owner, parameter };
+    let action = ActionTarget { owner, id };
     let disabled = disabled.then_some(bsn! { InteractionDisabled });
     let secondary = secondary_button_color_overrides();
     let color =
@@ -200,6 +210,7 @@ pub(super) fn toggle(
         TabIndex(0)
         @disabled @address_scene(address.to_owned())
         template(move |_| Ok(binding.clone()))
+        template(move |_| Ok(action.clone()))
         on(toggle_changed)
         Children [Text(label) WidgetryText]
     }
@@ -251,6 +262,11 @@ fn update(world: &mut World, source: Entity, change: Change) {
     let Some(binding) = world.get::<Binding>(source).cloned() else {
         return;
     };
+    let id = world
+        .get::<ActionTarget>(source)
+        .unwrap_or_else(|| panic!("Missing action source at {source}"))
+        .id
+        .clone();
     let Some(mut state) = world.get_mut::<Selections>(binding.owner) else {
         return;
     };
@@ -280,13 +296,85 @@ fn update(world: &mut World, source: Entity, change: Change) {
         ),
     }
     let accepted = state.get(&binding.parameter).value();
+    let (interaction, value) = match &accepted {
+        ReplyArtifactCondition::Selected(value) => (
+            ReplyArtifactInteraction::Selection,
+            ReplyArtifactValue::Text(value.clone()),
+        ),
+        ReplyArtifactCondition::Flag(value) => (
+            ReplyArtifactInteraction::Toggle,
+            ReplyArtifactValue::Flag(*value),
+        ),
+    };
+    let scripted = artifact_action::enqueue(
+        world,
+        binding.owner,
+        ReplyArtifactEvent::Change {
+            source: id,
+            interaction,
+            parameter: binding.parameter.clone(),
+            value,
+        },
+    );
+    project_controls(
+        world,
+        binding.owner,
+        &binding.parameter,
+        change,
+        Some(source),
+    );
+    if !scripted {
+        project_conditions(world, binding.owner, &binding.parameter, &accepted);
+    }
+}
+
+pub(super) fn apply(
+    world: &mut World,
+    owner: Entity,
+    parameter: &str,
+    accepted: ReplyArtifactCondition,
+    sync_input: bool,
+) {
+    if sync_input {
+        let mut state = world
+            .get_mut::<Selections>(owner)
+            .unwrap_or_else(|| panic!("Missing selected values at {owner}"));
+        let selection = state
+            .0
+            .get_mut(parameter)
+            .unwrap_or_else(|| panic!("Missing selection parameter {parameter}"));
+        let change = match (selection, &accepted) {
+            (Selection::Choice { options, value, .. }, ReplyArtifactCondition::Selected(next)) => {
+                let index = options
+                    .iter()
+                    .position(|option| option.value == *next)
+                    .unwrap_or_else(|| panic!("Unknown validated choice {next}"));
+                value.clone_from(next);
+                Change::Choice(index)
+            }
+            (Selection::Boolean { value, .. }, ReplyArtifactCondition::Flag(next)) => {
+                *value = *next;
+                Change::Flag(*next)
+            }
+            _ => panic!("Validated value has the wrong selection type for {parameter}"),
+        };
+        project_controls(world, owner, parameter, change, None);
+    }
+    project_conditions(world, owner, parameter, &accepted);
+}
+
+fn project_controls(
+    world: &mut World,
+    owner: Entity,
+    parameter: &str,
+    change: Change,
+    source: Option<Entity>,
+) {
     let other_controls: Vec<_> = world
         .query::<(Entity, &Binding)>()
         .iter(world)
         .filter(|(entity, other)| {
-            *entity != source
-                && other.owner == binding.owner
-                && other.parameter == binding.parameter
+            Some(*entity) != source && other.owner == owner && other.parameter == parameter
         })
         .map(|(entity, _)| entity)
         .collect();
@@ -305,11 +393,17 @@ fn update(world: &mut World, source: Entity, change: Change) {
             }
         }
     }
+}
+
+fn project_conditions(
+    world: &mut World,
+    owner: Entity,
+    parameter: &str,
+    accepted: &ReplyArtifactCondition,
+) {
     for (condition, mut node) in world.query::<(&When, &mut Node)>().iter_mut(world) {
-        if condition.binding.owner == binding.owner
-            && condition.binding.parameter == binding.parameter
-        {
-            node.display = shown(condition.equals == accepted);
+        if condition.binding.owner == owner && condition.binding.parameter == parameter {
+            node.display = shown(&condition.equals == accepted);
         }
     }
 }

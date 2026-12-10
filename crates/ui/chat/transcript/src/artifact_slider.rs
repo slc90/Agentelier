@@ -7,12 +7,12 @@ use agentelier_ui_chat_session::{Chat, Records, SliderValueWrites};
 use bevy::{
     input_focus::tab_navigation::TabIndex,
     prelude::*,
-    tasks::{IoTaskPool, Task, futures::check_ready},
+    tasks::{AsyncComputeTaskPool, IoTaskPool, Task, futures::check_ready},
     ui_widgets::ValueChange,
     window::RequestRedraw,
 };
 use bevy_widgetry::{scene::WidgetrySceneCommandsExt, slider::WidgetrySlider};
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc};
 
 #[cfg(feature = "brp")]
 use {bevy::ui::Pressed, bevy_widgetry::slider::WidgetrySliderLinear};
@@ -44,13 +44,21 @@ struct SliderRun {
     error: Entity,
 }
 
+#[derive(Component, Clone, Default)]
+struct SliderQueue(VecDeque<f64>);
+
+#[derive(Component)]
+struct SliderCalculation(Task<(f64, Result<String, String>)>);
+
 #[derive(Component, FromTemplate)]
 struct SliderValueLabel(Entity);
 
 pub(super) fn install(app: &mut App) {
     app.add_systems(
         Update,
-        (start, finish).chain().after(transcript::show_progress),
+        (start, finish, complete_calculations, dispatch_calculations)
+            .chain()
+            .after(transcript::show_progress),
     );
     #[cfg(feature = "brp")]
     agentelier_ui_runtime::brp::register_method(
@@ -197,6 +205,7 @@ fn control(definition: SliderDefinition, run: SliderRun, mounted: MountedSlider)
                 #SliderValue Name("ChatArtifactSliderValue") Text(value_text) @transcript::message_ink()
             ]--
             Name("ChatArtifactSliderInput")
+            template(|_| Ok(SliderQueue::default()))
             @WidgetrySlider { @min: min, @max: max, @step: {Some(step)}, @value: {Some(value as f32)} }
             Node { width: percent(100) }
             SliderValueLabel(#SliderValue)
@@ -211,19 +220,19 @@ fn control(definition: SliderDefinition, run: SliderRun, mounted: MountedSlider)
 fn change_value(
     event: On<ValueChange<f32>>,
     chat: Res<Chat>,
-    mut sliders: Query<(&SliderRun, &mut MountedSlider, &SliderValueLabel)>,
+    mut sliders: Query<(
+        &SliderRun,
+        &mut MountedSlider,
+        &SliderValueLabel,
+        &mut SliderQueue,
+    )>,
     mut texts: Query<&mut Text>,
-    mut nodes: Query<&mut Node>,
-    mut writes: ResMut<SliderValueWrites>,
+    mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    let (run, mut mounted, value_label) = sliders
+    let (run, mut mounted, value_label, mut queue) = sliders
         .get_mut(event.source)
         .unwrap_or_else(|error| panic!("Missing active slider: {error}"));
-    let current = chat
-        .session()
-        .filter(|session| session.id == mounted.key.session)
-        .and_then(|session| session.slider(mounted.key.artifact));
-    if current.is_none_or(|artifact| artifact.version != mounted.key.version) {
+    if !is_current(&chat, mounted.key) {
         return;
     }
     let input = run.script.input();
@@ -232,27 +241,92 @@ fn change_value(
         return;
     }
     mounted.selected_value = value;
-    let [mut number, mut result, mut error] = texts
-        .get_many_mut([value_label.0, run.result, run.error])
-        .unwrap_or_else(|error| panic!("Missing slider text: {error}"));
-    number.0 = value.to_string();
-    let mut error_node = nodes
-        .get_mut(run.error)
-        .unwrap_or_else(|error| panic!("Missing slider error node: {error}"));
-    match run.script.evaluate(value) {
-        Ok(text) => {
-            result.0 = text;
-            error.0.clear();
-            error_node.display = Display::None;
-            if mounted.effective_value != value {
-                mounted.effective_value = value;
-                writes.schedule(mounted.key, value);
+    texts
+        .get_mut(value_label.0)
+        .unwrap_or_else(|error| panic!("Missing slider value: {error}"))
+        .0 = value.to_string();
+    queue.0.push_back(value);
+    redraw.write(RequestRedraw);
+}
+
+fn is_current(chat: &Chat, key: SliderVersion) -> bool {
+    chat.session()
+        .filter(|session| session.id == key.session)
+        .and_then(|session| session.slider(key.artifact))
+        .is_some_and(|artifact| artifact.version == key.version)
+}
+
+fn dispatch_calculations(
+    chat: Res<Chat>,
+    mut sliders: Query<
+        (Entity, &SliderRun, &MountedSlider, &mut SliderQueue),
+        Without<SliderCalculation>,
+    >,
+    mut commands: Commands,
+    mut redraw: MessageWriter<RequestRedraw>,
+) {
+    for (entity, run, mounted, mut queue) in &mut sliders {
+        if is_current(&chat, mounted.key)
+            && let Some(value) = queue.0.pop_front()
+        {
+            let script = Arc::clone(&run.script);
+            let task = AsyncComputeTaskPool::get().spawn(async move {
+                (
+                    value,
+                    script.evaluate(value).map_err(|error| error.to_string()),
+                )
+            });
+            commands.entity(entity).insert(SliderCalculation(task));
+            redraw.write(RequestRedraw);
+        }
+    }
+}
+
+fn complete_calculations(
+    chat: Res<Chat>,
+    mut sliders: Query<(
+        Entity,
+        &SliderRun,
+        &mut MountedSlider,
+        &mut SliderCalculation,
+    )>,
+    mut texts: Query<&mut Text>,
+    mut nodes: Query<&mut Node>,
+    mut writes: ResMut<SliderValueWrites>,
+    mut commands: Commands,
+    mut redraw: MessageWriter<RequestRedraw>,
+) {
+    for (entity, run, mut mounted, mut task) in &mut sliders {
+        if !is_current(&chat, mounted.key) {
+            commands.entity(entity).remove::<SliderCalculation>();
+            continue;
+        }
+        redraw.write(RequestRedraw);
+        let Some((value, completed)) = check_ready(&mut task.0) else {
+            continue;
+        };
+        let [mut result, mut error] = texts
+            .get_many_mut([run.result, run.error])
+            .unwrap_or_else(|error| panic!("Missing slider result: {error}"));
+        let mut error_node = nodes
+            .get_mut(run.error)
+            .unwrap_or_else(|error| panic!("Missing slider error node: {error}"));
+        match completed {
+            Ok(text) => {
+                result.0 = text;
+                error.0.clear();
+                error_node.display = Display::None;
+                if mounted.effective_value != value {
+                    mounted.effective_value = value;
+                    writes.schedule(mounted.key, value);
+                }
+            }
+            Err(reason) => {
+                error.0 = reason;
+                error_node.display = Display::Flex;
             }
         }
-        Err(reason) => {
-            error.0 = reason.to_string();
-            error_node.display = Display::Flex;
-        }
+        commands.entity(entity).remove::<SliderCalculation>();
     }
 }
 
@@ -271,6 +345,8 @@ struct SliderState {
     text: String,
     error: String,
     pressed: bool,
+    queued: usize,
+    running: bool,
 }
 
 #[cfg(feature = "brp")]
@@ -282,13 +358,15 @@ fn slider_states(
         &WidgetrySliderLinear,
         &MountedSlider,
         Has<Pressed>,
+        &SliderQueue,
+        Has<SliderCalculation>,
     )>,
     labels: Query<&Text>,
 ) -> Result<Vec<SliderState>, agentelier_ui_runtime::brp::BrpError> {
     params?;
     Ok(sliders
         .iter()
-        .map(|(entity, run, linear, mounted, pressed)| {
+        .map(|(entity, run, linear, mounted, pressed, queue, running)| {
             let text = |entity| {
                 labels
                     .get(entity)
@@ -309,6 +387,8 @@ fn slider_states(
                 text: text(run.result),
                 error: text(run.error),
                 pressed,
+                queued: queue.0.len(),
+                running,
             }
         })
         .collect())

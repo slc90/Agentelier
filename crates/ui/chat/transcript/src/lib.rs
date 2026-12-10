@@ -1,6 +1,7 @@
 #[cfg(not(all(target_os = "windows", target_pointer_width = "64")))]
 compile_error!("This application supports Windows x64 only");
 
+mod artifact_action;
 mod artifact_animation;
 mod artifact_audio;
 mod artifact_choice;
@@ -46,6 +47,7 @@ impl Plugin for TranscriptPlugin {
         attachments::install(app);
         artifact_image::install(app);
         artifact_audio::install(app);
+        artifact_action::install(app);
         artifact_choice::install(app);
         artifact_number::install(app);
         artifact_reply::install(app);

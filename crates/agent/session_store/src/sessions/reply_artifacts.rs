@@ -10,6 +10,12 @@ use std::{
     sync::Arc,
 };
 
+mod actions;
+pub use actions::{
+    ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactScript, ReplyArtifactValue,
+    ReplyArtifactValues, ReplyButtonRole,
+};
+
 const MAX_EXPANDED_NODES: usize = 4096;
 type ListItem = BTreeMap<String, String>;
 
@@ -19,6 +25,10 @@ pub struct ReplyArtifactDefinition {
     #[serde(default)]
     pub parameters: BTreeMap<String, ReplyArtifactParameter>,
     pub root: ReplyArtifactNode,
+    #[schemars(
+        description = "Optional local Rhai program. Read event, state and params, then return a map of parameter updates."
+    )]
+    pub script: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -59,6 +69,30 @@ pub enum ReplyArtifactCondition {
 }
 
 impl ReplyArtifactParameter {
+    fn initial_value(&self) -> ReplyArtifactValue {
+        match self {
+            Self::Number { input } => ReplyArtifactValue::Number(input.initial),
+            Self::Choice { initial, .. } | Self::Text { initial, .. } => {
+                ReplyArtifactValue::Text(initial.clone())
+            }
+            Self::Boolean { initial, .. } => ReplyArtifactValue::Flag(*initial),
+        }
+    }
+
+    fn set_initial_value(&mut self, value: &ReplyArtifactValue) {
+        match (self, value) {
+            (Self::Number { input }, ReplyArtifactValue::Number(value)) => input.initial = *value,
+            (
+                Self::Choice { initial, .. } | Self::Text { initial, .. },
+                ReplyArtifactValue::Text(value),
+            ) => {
+                initial.clone_from(value);
+            }
+            (Self::Boolean { initial, .. }, ReplyArtifactValue::Flag(value)) => *initial = *value,
+            _ => panic!("Validated artifact parameter has an inconsistent type"),
+        }
+    }
+
     fn validate(&self) -> Result<(), String> {
         let label = match self {
             Self::Number { input } => return input.validate().map_err(|error| error.to_string()),
@@ -141,12 +175,14 @@ pub enum ReplyArtifactNode {
         content: Box<ReplyArtifactNode>,
     },
     Slider {
+        id: Option<String>,
         #[schemars(
             description = "A local number parameter. Its label, bounds, step and initial value are shared with other subscribers."
         )]
         parameter: String,
     },
     NumberInput {
+        id: Option<String>,
         #[schemars(
             description = "A local number parameter. A typed draft changes the parameter only after a valid commit."
         )]
@@ -160,9 +196,11 @@ pub enum ReplyArtifactNode {
         font_size: String,
     },
     Choice {
+        id: Option<String>,
         parameter: String,
     },
     Toggle {
+        id: Option<String>,
         parameter: String,
         #[serde(default)]
         disabled: bool,
@@ -184,11 +222,24 @@ pub enum ReplyArtifactNode {
     BoundText {
         parameter: String,
     },
+    Button {
+        id: Option<String>,
+        label: String,
+        #[schemars(
+            description = "Optional text parameter displayed below the button as local feedback."
+        )]
+        result: Option<String>,
+        #[serde(default)]
+        role: ReplyButtonRole,
+        #[serde(default)]
+        disabled: bool,
+    },
 }
 
 pub struct PreparedReplyArtifact {
     pub root: PreparedReplyArtifactNode,
     pub parameters: BTreeMap<String, ReplyArtifactParameter>,
+    pub script: Option<(Arc<ReplyArtifactScript>, ReplyArtifactValues)>,
 }
 
 pub enum PreparedReplyArtifactNode {
@@ -212,14 +263,24 @@ pub enum PreparedReplyArtifactNode {
         foreground: [u8; 3],
         content: Box<PreparedReplyArtifactNode>,
     },
-    Slider(String),
-    NumberInput(String),
+    Slider {
+        parameter: String,
+        id: String,
+    },
+    NumberInput {
+        parameter: String,
+        id: String,
+    },
     PreviewText {
         text: String,
         font_size: String,
     },
-    Choice(String),
+    Choice {
+        parameter: String,
+        id: String,
+    },
     Toggle {
+        id: String,
         parameter: String,
         disabled: bool,
     },
@@ -234,6 +295,13 @@ pub enum PreparedReplyArtifactNode {
         disabled: bool,
     },
     BoundText(String),
+    Button {
+        id: String,
+        label: String,
+        result: Option<String>,
+        role: ReplyButtonRole,
+        disabled: bool,
+    },
 }
 
 struct Preparation<'a> {
@@ -243,9 +311,18 @@ struct Preparation<'a> {
     images: BTreeMap<String, Arc<DynamicImage>>,
     parameters: &'a BTreeMap<String, ReplyArtifactParameter>,
     control_ids: HashSet<String>,
+    scripted: bool,
 }
 
 impl Preparation<'_> {
+    fn control_id(&mut self, path: &str, id: Option<&str>) -> Result<String, String> {
+        let id = id.unwrap_or(path);
+        if id.trim().is_empty() || !self.control_ids.insert(id.to_owned()) {
+            return Err(format!("{path}.id 必须非空且唯一"));
+        }
+        Ok(id.to_owned())
+    }
+
     fn number(&self, name: &str) -> Result<&SliderInput, String> {
         match self.parameters.get(name) {
             Some(ReplyArtifactParameter::Number { input }) => Ok(input),
@@ -320,13 +397,41 @@ impl ReplyArtifactDefinition {
             images: BTreeMap::new(),
             parameters: &self.parameters,
             control_ids: HashSet::new(),
+            scripted: self.script.is_some(),
         };
         let root = self
             .root
             .prepare(Item::OutsideList, "root", &mut preparation)?;
+        let mut parameters = self.parameters.clone();
+        let script = self
+            .script
+            .as_deref()
+            .map(|source| {
+                let state = self
+                    .parameters
+                    .iter()
+                    .map(|(name, parameter)| (name.clone(), parameter.initial_value()))
+                    .collect();
+                let images = preparation
+                    .images
+                    .into_iter()
+                    .map(|(key, image)| (key, (image.width(), image.height())))
+                    .collect();
+                let script = ReplyArtifactScript::compile(source, self.parameters.clone(), images)?;
+                let state = script.run(&state, &ReplyArtifactEvent::Mount)?;
+                for (name, value) in &state {
+                    parameters
+                        .get_mut(name)
+                        .unwrap_or_else(|| panic!("Unknown validated artifact parameter {name}"))
+                        .set_initial_value(value);
+                }
+                Ok::<_, String>((Arc::new(script), state))
+            })
+            .transpose()?;
         Ok(PreparedReplyArtifact {
             root,
-            parameters: self.parameters.clone(),
+            parameters,
+            script,
         })
     }
 }
@@ -430,17 +535,25 @@ impl ReplyArtifactNode {
                     content: Box::new(content),
                 })
             }
-            Self::Slider { parameter } => {
+            Self::Slider { parameter, id } => {
                 preparation
                     .number(parameter)
                     .map_err(|error| format!("{path}.parameter：{error}"))?;
-                Ok(PreparedReplyArtifactNode::Slider(parameter.clone()))
+                let id = preparation.control_id(path, id.as_deref())?;
+                Ok(PreparedReplyArtifactNode::Slider {
+                    parameter: parameter.clone(),
+                    id,
+                })
             }
-            Self::NumberInput { parameter } => {
+            Self::NumberInput { parameter, id } => {
                 preparation
                     .number(parameter)
                     .map_err(|error| format!("{path}.parameter：{error}"))?;
-                Ok(PreparedReplyArtifactNode::NumberInput(parameter.clone()))
+                let id = preparation.control_id(path, id.as_deref())?;
+                Ok(PreparedReplyArtifactNode::NumberInput {
+                    parameter: parameter.clone(),
+                    id,
+                })
             }
             Self::PreviewText { text, font_size } => {
                 let input = preparation
@@ -457,16 +570,21 @@ impl ReplyArtifactNode {
                     font_size: font_size.clone(),
                 })
             }
-            Self::Choice { parameter } => {
+            Self::Choice { parameter, id } => {
                 if !matches!(
                     preparation.parameters.get(parameter),
                     Some(ReplyArtifactParameter::Choice { .. })
                 ) {
                     return Err(format!("{path}.parameter 必须引用单选参数"));
                 }
-                Ok(PreparedReplyArtifactNode::Choice(parameter.clone()))
+                let id = preparation.control_id(path, id.as_deref())?;
+                Ok(PreparedReplyArtifactNode::Choice {
+                    parameter: parameter.clone(),
+                    id,
+                })
             }
             Self::Toggle {
+                id,
                 parameter,
                 disabled,
             } => {
@@ -476,7 +594,9 @@ impl ReplyArtifactNode {
                 ) {
                     return Err(format!("{path}.parameter 必须引用布尔参数"));
                 }
+                let id = preparation.control_id(path, id.as_deref())?;
                 Ok(PreparedReplyArtifactNode::Toggle {
+                    id,
                     parameter: parameter.clone(),
                     disabled: *disabled,
                 })
@@ -519,12 +639,9 @@ impl ReplyArtifactNode {
                 ) {
                     return Err(format!("{path}.parameter 必须引用文本参数"));
                 }
-                let id = id.as_deref().unwrap_or(path);
-                if id.trim().is_empty() || !preparation.control_ids.insert(id.to_owned()) {
-                    return Err(format!("{path}.id 必须非空且唯一"));
-                }
+                let id = preparation.control_id(path, id.as_deref())?;
                 Ok(PreparedReplyArtifactNode::TextInput {
-                    id: id.to_owned(),
+                    id,
                     parameter: parameter.clone(),
                     disabled: *disabled,
                 })
@@ -537,6 +654,36 @@ impl ReplyArtifactNode {
                     return Err(format!("{path}.parameter 必须引用文本参数"));
                 }
                 Ok(PreparedReplyArtifactNode::BoundText(parameter.clone()))
+            }
+            Self::Button {
+                id,
+                label,
+                result,
+                role,
+                disabled,
+            } => {
+                if !preparation.scripted {
+                    return Err(format!("{path} 的按钮需要产物脚本"));
+                }
+                if label.trim().is_empty() {
+                    return Err(format!("{path}.label 不能为空"));
+                }
+                if let Some(result) = result
+                    && !matches!(
+                        preparation.parameters.get(result),
+                        Some(ReplyArtifactParameter::Text { .. })
+                    )
+                {
+                    return Err(format!("{path}.result 必须引用文本参数"));
+                }
+                let id = preparation.control_id(path, id.as_deref())?;
+                Ok(PreparedReplyArtifactNode::Button {
+                    id,
+                    label: label.clone(),
+                    result: result.clone(),
+                    role: *role,
+                    disabled: *disabled,
+                })
             }
         }
     }

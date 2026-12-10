@@ -1,5 +1,11 @@
-use crate::{artifacts::address_scene, transcript};
-use agentelier_bridge_connection::ReplyArtifactParameter;
+use crate::{
+    artifact_action::{self, ActionTarget},
+    artifacts::address_scene,
+    transcript,
+};
+use agentelier_bridge_connection::{
+    ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactParameter, ReplyArtifactValue,
+};
 use agentelier_ui_theme::REPLY_ARTIFACT_GAP;
 use bevy::{
     input::{
@@ -117,6 +123,10 @@ pub(super) fn input(
     let text = texts.get(&parameter);
     let label = text.label.clone();
     let value = text.value.clone();
+    let action = ActionTarget {
+        owner,
+        id: id.clone(),
+    };
     let binding = Field {
         owner,
         parameter,
@@ -134,6 +144,7 @@ pub(super) fn input(
             Node { width: percent(100), min_width: px(0) }
             @disabled @address_scene(address.to_owned())
             template(move |_| Ok(binding.clone()))
+            template(move |_| Ok(action.clone()))
         ]
     }
 }
@@ -249,24 +260,25 @@ fn sync_edits(world: &mut World) {
             .value
             .clone_from(&edit.value);
         texts.last_input = Some(edit.clone());
-        let fields: Vec<_> = world
-            .query::<(Entity, &Field)>()
-            .iter(world)
-            .filter(|(_, field)| {
-                field.id != edit.control
-                    && field.owner == owner
-                    && field.parameter == edit.parameter
-            })
-            .map(|(entity, _)| entity)
-            .collect();
-        for field in fields {
-            WidgetryTextFieldHeadless::set_text_in_world(world, field, &edit.value)
-                .unwrap_or_else(|error| panic!("Cannot synchronize text field {field}: {error}"));
-        }
-        for (display, mut text) in world.query::<(&DisplayText, &mut Text)>().iter_mut(world) {
-            if display.owner == owner && display.parameter == edit.parameter {
-                text.0.clone_from(&edit.value);
-            }
+        let scripted = artifact_action::enqueue(
+            world,
+            owner,
+            ReplyArtifactEvent::Change {
+                source: edit.control.clone(),
+                interaction: ReplyArtifactInteraction::Text,
+                parameter: edit.parameter.clone(),
+                value: ReplyArtifactValue::Text(edit.value.clone()),
+            },
+        );
+        project_fields(
+            world,
+            owner,
+            &edit.parameter,
+            &edit.value,
+            Some(&edit.control),
+        );
+        if !scripted {
+            project_text(world, owner, &edit.parameter, &edit.value);
         }
     }
 }
@@ -275,6 +287,7 @@ fn record_submissions(
     mut submitted: MessageReader<SubmitText>,
     fields: Query<&Field, Without<InteractionDisabled>>,
     mut states: Query<&mut Texts>,
+    mut commands: Commands,
 ) {
     for SubmitText(entity) in submitted.read() {
         let Ok(field) = fields.get(*entity) else {
@@ -283,11 +296,68 @@ fn record_submissions(
         let mut texts = states
             .get_mut(field.owner)
             .unwrap_or_else(|error| panic!("Missing text parameters for {}: {error}", field.owner));
-        texts.last_submission = Some(Edit {
+        let edit = Edit {
             control: field.id.clone(),
             parameter: field.parameter.clone(),
             value: texts.get(&field.parameter).value.clone(),
+        };
+        texts.last_submission = Some(edit.clone());
+        let owner = field.owner;
+        commands.queue(move |world: &mut World| {
+            artifact_action::enqueue(
+                world,
+                owner,
+                ReplyArtifactEvent::Submit {
+                    source: edit.control,
+                    parameter: edit.parameter,
+                    value: edit.value,
+                },
+            );
         });
+    }
+}
+
+pub(super) fn apply(
+    world: &mut World,
+    owner: Entity,
+    name: &str,
+    value: &str,
+    sync_input: bool,
+) -> bool {
+    let mut texts = world
+        .get_mut::<Texts>(owner)
+        .unwrap_or_else(|| panic!("Missing text parameters for {owner}"));
+    let Some(parameter) = texts.parameters.get_mut(name) else {
+        return false;
+    };
+    if sync_input {
+        value.clone_into(&mut parameter.value);
+        project_fields(world, owner, name, value, None);
+    }
+    project_text(world, owner, name, value);
+    true
+}
+
+fn project_fields(world: &mut World, owner: Entity, name: &str, value: &str, source: Option<&str>) {
+    let fields: Vec<_> = world
+        .query::<(Entity, &Field)>()
+        .iter(world)
+        .filter(|(_, field)| {
+            Some(field.id.as_str()) != source && field.owner == owner && field.parameter == name
+        })
+        .map(|(entity, _)| entity)
+        .collect();
+    for field in fields {
+        WidgetryTextFieldHeadless::set_text_in_world(world, field, value)
+            .unwrap_or_else(|error| panic!("Cannot synchronize text field {field}: {error}"));
+    }
+}
+
+fn project_text(world: &mut World, owner: Entity, name: &str, value: &str) {
+    for (display, mut text) in world.query::<(&DisplayText, &mut Text)>().iter_mut(world) {
+        if display.owner == owner && display.parameter == name {
+            value.clone_into(&mut text.0);
+        }
     }
 }
 

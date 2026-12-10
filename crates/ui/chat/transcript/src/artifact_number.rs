@@ -1,5 +1,12 @@
-use crate::{artifacts::address_scene, transcript};
-use agentelier_bridge_connection::{ReplyArtifactParameter, SliderInput};
+use crate::{
+    artifact_action::{self, ActionTarget},
+    artifacts::address_scene,
+    transcript,
+};
+use agentelier_bridge_connection::{
+    ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactParameter, ReplyArtifactValue,
+    SliderInput,
+};
 use agentelier_ui_theme::REPLY_ARTIFACT_GAP;
 use bevy::{
     input_focus::tab_navigation::TabIndex, prelude::*, text::FontSource, ui_widgets::ValueChange,
@@ -59,6 +66,7 @@ pub(super) enum Surface {
 struct Binding {
     owner: Entity,
     name: String,
+    id: String,
     surface: Surface,
 }
 
@@ -80,6 +88,7 @@ pub(super) fn control(
     numbers: &Numbers,
     owner: Entity,
     name: String,
+    id: String,
     surface: Surface,
     address: &str,
 ) -> Box<dyn Scene> {
@@ -93,9 +102,14 @@ pub(super) fn control(
         ..
     } = number.input.clone();
     let value = number.value;
+    let target = ActionTarget {
+        owner,
+        id: id.clone(),
+    };
     let binding = Binding {
         owner,
         name,
+        id,
         surface,
     };
     let address = address.to_owned();
@@ -106,6 +120,7 @@ pub(super) fn control(
             TabIndex(0)
             Node { width: percent(100) }
             template(move |_| Ok(binding.clone()))
+            template(move |_| Ok(target.clone()))
             @address_scene(address)
             on(slider_changed)
         }),
@@ -114,6 +129,7 @@ pub(super) fn control(
             @WidgetryNumberInput<f64> { @min: {Some(min)}, @max: {Some(max)}, @step: step, @value: {Some(value)} }
             Node { max_width: percent(100) }
             template(move |_| Ok(binding.clone()))
+            template(move |_| Ok(target.clone()))
             @address_scene(address)
             on(number_changed)
         }),
@@ -143,6 +159,7 @@ pub(super) fn text(
     let binding = Binding {
         owner,
         name,
+        id: address.to_owned(),
         surface: Surface::PreviewText,
     };
     let font = TextFont {
@@ -169,8 +186,11 @@ fn slider_changed(
 ) {
     let source = event.source;
     let value = event.value;
+    let final_value = event.is_final;
     if projected.get(source).is_err() {
-        commands.queue(move |world: &mut World| update(world, source, NumericEdit::Slider(value)));
+        commands.queue(move |world: &mut World| {
+            update(world, source, NumericEdit::Slider(value, final_value))
+        });
     }
 }
 
@@ -187,7 +207,7 @@ fn number_changed(
 }
 
 enum NumericEdit {
-    Slider(f32),
+    Slider(f32, bool),
     Number(f64),
 }
 
@@ -202,9 +222,16 @@ fn update(world: &mut World, source: Entity, changed: NumericEdit) {
         .0
         .get_mut(&binding.name)
         .unwrap_or_else(|| panic!("Missing bound number {}", binding.name));
-    let value = match changed {
-        NumericEdit::Slider(raw) => number.input.selection_from_widget(raw),
-        NumericEdit::Number(value) => value,
+    let (value, interaction) = match changed {
+        NumericEdit::Slider(raw, final_value) => (
+            number.input.selection_from_widget(raw),
+            if final_value {
+                ReplyArtifactInteraction::Number
+            } else {
+                ReplyArtifactInteraction::Drag
+            },
+        ),
+        NumericEdit::Number(value) => (value, ReplyArtifactInteraction::Number),
     };
     if !number.input.contains(value) {
         let previous = number.value;
@@ -217,16 +244,56 @@ fn update(world: &mut World, source: Entity, changed: NumericEdit) {
     }
     number.value = value;
     let widget_value = number.input.widget_value(value);
+    let scripted = artifact_action::enqueue(
+        world,
+        binding.owner,
+        ReplyArtifactEvent::Change {
+            source: binding.id,
+            interaction,
+            parameter: binding.name.clone(),
+            value: ReplyArtifactValue::Number(value),
+        },
+    );
     let targets: Vec<_> = world
         .query::<(Entity, &Binding)>()
         .iter(world)
         .filter(|(entity, other)| {
-            *entity != source && other.owner == binding.owner && other.name == binding.name
+            *entity != source
+                && other.owner == binding.owner
+                && other.name == binding.name
+                && (!scripted || !matches!(other.surface, Surface::PreviewText))
         })
         .map(|(entity, other)| (entity, other.surface))
         .collect();
     for (target, surface) in targets {
         project(world, target, surface, value, widget_value);
+    }
+}
+
+pub(super) fn apply(world: &mut World, owner: Entity, name: &str, value: f64, sync_input: bool) {
+    let mut numbers = world
+        .get_mut::<Numbers>(owner)
+        .unwrap_or_else(|| panic!("Missing numbers for {owner}"));
+    let parameter = numbers
+        .0
+        .get_mut(name)
+        .unwrap_or_else(|| panic!("Missing validated number parameter {name}"));
+    let widget_value = parameter.input.widget_value(value);
+    if sync_input {
+        parameter.value = value;
+    }
+    let targets: Vec<_> = world
+        .query::<(Entity, &Binding)>()
+        .iter(world)
+        .filter(|(_, binding)| {
+            binding.owner == owner
+                && binding.name == name
+                && (sync_input || matches!(binding.surface, Surface::PreviewText))
+        })
+        .map(|(entity, binding)| (entity, binding.surface))
+        .collect();
+    for (entity, surface) in targets {
+        project(world, entity, surface, value, widget_value);
     }
 }
 

@@ -25,8 +25,14 @@ pub(super) fn catalog_entry() -> Value {
             {"kind": "when", "composition": "Display content when a choice or boolean parameter equals the declared value. Conditions can be nested."},
             {"kind": "text_input", "composition": "Edit a local text parameter. Input changes the shared value immediately. Enter submits only within the artifact. Set a unique id for the source control if needed."},
             {"kind": "bound_text", "composition": "Display the current value of a local text parameter as ordinary text."},
+            {"kind": "button", "composition": "Run an artifact-local Rhai action. Set a unique id and choose primary or secondary intent."},
         ],
         "parameters": artifact_catalog::parameters::<ReplyArtifactDefinition>(),
+        "script": {
+            "input": "event is a map with kind and, for native events, source. Change events also have interaction, parameter and value. Submit events include parameter and value. Key events include key. state contains the last successful values. params includes the new input when present.",
+            "output": "Return a map of valid parameter updates. Returning params keeps the native proposed values.",
+            "materials": "image_size(source) reads dimensions of declared images already validated within this session."
+        },
         "numeric_binding_example": {
             "parameters": {"size": {"kind": "number", "input": {"label": "Size", "min": 12, "max": 24, "step": 2, "initial": 16}}},
             "root": {"kind": "column", "children": [
@@ -59,6 +65,14 @@ pub(super) fn catalog_entry() -> Value {
                 {"kind": "text_input", "parameter": "title", "id": "title_editor"},
                 {"kind": "bound_text", "parameter": "title"}
             ]}
+        },
+        "action_example": {
+            "parameters": {"title": {"kind": "text", "label": "Title", "initial": "Ready"}},
+            "root": {"kind": "column", "children": [
+                {"kind": "button", "id": "next", "label": "Next"},
+                {"kind": "bound_text", "parameter": "title"}
+            ]},
+            "script": "if event.kind == \"click\" { params.title = \"Next step\"; } params"
         },
         "example": {"root": {"kind": "row", "children": [
             {"kind": "column", "children": [

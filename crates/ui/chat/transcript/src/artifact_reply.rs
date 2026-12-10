@@ -1,4 +1,5 @@
 use crate::{
+    artifact_action::{self, LocalActions},
     artifact_animation::render_image,
     artifact_choice::{self, Selections},
     artifact_number::{self, Numbers, Surface},
@@ -41,7 +42,10 @@ struct Preparation {
 struct Loading(Task<Result<PreparedReplyArtifact, String>>);
 
 #[derive(Component, FromTemplate)]
-struct StatusLabel(Entity);
+struct StatusLabel {
+    loading: Entity,
+    action_error: Entity,
+}
 
 pub(super) fn install(app: &mut App) {
     app.add_systems(
@@ -74,12 +78,15 @@ pub(super) fn scene(
         @address_scene(address)
         @debug_mount(reference)
         template(move |_| Ok(preparation.clone()))
-        StatusLabel(#Status)
+        StatusLabel { loading: #Status, action_error: #ActionError }
         Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column }
         Children [
             #Status Text("正在准备交互产物…") @transcript::message_ink()
             TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
-            Node { width: percent(100), min_width: px(0) }
+            Node { width: percent(100), min_width: px(0) }--
+            #ActionError Text("") @transcript::message_ink()
+            TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
+            Node { display: Display::None, width: percent(100), min_width: px(0) }
         ]
     }
 }
@@ -131,10 +138,18 @@ fn finish(
                 };
                 let content = node_scene(prepared.root, &mut view, &preparation.address, None);
                 commands.entity(entity).insert((numbers, selections, texts));
+                if let Some((script, state)) = prepared.script {
+                    commands.entity(entity).insert(LocalActions::new(
+                        preparation.reference,
+                        status.action_error,
+                        script,
+                        state,
+                    ));
+                }
                 let content = commands
                     .spawn_scene_with_error_handler(bsn! { @{content} })
                     .id();
-                commands.entity(status.0).despawn();
+                commands.entity(status.loading).despawn();
                 commands.entity(entity).add_child(content);
                 #[cfg(feature = "brp")]
                 commands.entity(entity).insert(DebugMount {
@@ -146,7 +161,7 @@ fn finish(
             Err(reason) => {
                 let message = format!("交互产物无法恢复：{reason}");
                 labels
-                    .get_mut(status.0)
+                    .get_mut(status.loading)
                     .unwrap_or_else(|error| panic!("Missing artifact status label: {error}"))
                     .0 = message.clone();
                 #[cfg(feature = "brp")]
@@ -268,17 +283,19 @@ fn node_scene(
                 Children [@{content}]
             })
         }
-        PreparedReplyArtifactNode::Slider(parameter) => artifact_number::control(
+        PreparedReplyArtifactNode::Slider { parameter, id } => artifact_number::control(
             view.numbers,
             view.owner,
             parameter,
+            id,
             Surface::Slider,
             address,
         ),
-        PreparedReplyArtifactNode::NumberInput(parameter) => artifact_number::control(
+        PreparedReplyArtifactNode::NumberInput { parameter, id } => artifact_number::control(
             view.numbers,
             view.owner,
             parameter,
+            id,
             Surface::NumberInput,
             address,
         ),
@@ -291,19 +308,22 @@ fn node_scene(
             ink,
             address,
         ),
-        PreparedReplyArtifactNode::Choice(parameter) => Box::new(artifact_choice::choice(
+        PreparedReplyArtifactNode::Choice { parameter, id } => Box::new(artifact_choice::choice(
             view.selections,
             view.owner,
             parameter,
+            id,
             address,
         )),
         PreparedReplyArtifactNode::Toggle {
+            id,
             parameter,
             disabled,
         } => Box::new(artifact_choice::toggle(
             view.selections,
             view.owner,
             parameter,
+            id,
             disabled,
             address,
         )),
@@ -332,6 +352,30 @@ fn node_scene(
         PreparedReplyArtifactNode::BoundText(parameter) => Box::new(artifact_text::text(
             view.texts, view.owner, parameter, view.font, ink, address,
         )),
+        PreparedReplyArtifactNode::Button {
+            id,
+            label,
+            result,
+            role,
+            disabled,
+        } => {
+            let button = artifact_action::button(view.owner, id, label, role, disabled, address);
+            let feedback = result.map(|parameter| {
+                artifact_text::text(
+                    view.texts,
+                    view.owner,
+                    parameter,
+                    view.font,
+                    ink,
+                    &format!("{address}/feedback"),
+                )
+            });
+            Box::new(bsn! {
+                Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column,
+                    row_gap: px(REPLY_ARTIFACT_GAP) }
+                Children [@button--@feedback]
+            })
+        }
     }
 }
 
