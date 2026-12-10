@@ -32,6 +32,7 @@ enum Phase {
     WaitingForVisibleFrame,
     Revealing,
     Exposed,
+    Skipping,
     Handoff,
     Interactive,
 }
@@ -95,6 +96,7 @@ fn state(
         Playback::WaitingForVisibleFrame => Phase::WaitingForVisibleFrame,
         Playback::Revealing { .. } => Phase::Revealing,
         Playback::Exposed => Phase::Exposed,
+        Playback::Skipping => Phase::Skipping,
         Playback::Handoff => Phase::Handoff,
     };
     let splash = windows

@@ -14,6 +14,7 @@ use bevy::{
         AutoFocus, InputFocus,
         tab_navigation::{TabGroup, TabIndex},
     },
+    picking::{events::PointerClick, pointer::PointerButton},
     prelude::*,
     shader::Shader,
     sprite_render::Material2dPlugin,
@@ -29,7 +30,7 @@ use bevy_widgetry::{
     },
     window::prepare_native_window,
 };
-use tracing::debug;
+use tracing::{debug, info};
 use winit::dpi::PhysicalPosition;
 
 const PORTRAIT_SECONDS: f64 = 0.55;
@@ -68,6 +69,7 @@ enum Playback {
     WaitingForVisibleFrame,
     Revealing { started_at: f64 },
     Exposed,
+    Skipping,
     Handoff,
 }
 
@@ -150,6 +152,8 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
             UiTargetCamera(camera)
             Node { width: percent(100), height: percent(100) }
             MaterialNode::<WindowBackground>(material)
+            template(|_| Ok(AccessibleLabel::new("跳过本次启动演出")))
+            on(skip_on_click)
         },
     )
     .map_err(|error| error.into_bevy_error())?;
@@ -282,6 +286,20 @@ fn shown(
     debug!(splash = ?event.splash, main = ?event.main, "启动窗口首帧已显示");
 }
 
+fn skip_on_click(mut event: On<PointerClick>, mut startup: ResMut<StartupSplash>) {
+    if event.button != PointerButton::Primary
+        || matches!(
+            startup.playback,
+            Playback::Preparing | Playback::Skipping | Playback::Handoff
+        )
+    {
+        return;
+    }
+    event.propagate(false);
+    startup.playback = Playback::Skipping;
+    info!(splash = ?startup.window, "已请求跳过本次启动演出");
+}
+
 fn animate(
     mut startup: Option<ResMut<StartupSplash>>,
     time: Res<Time>,
@@ -373,25 +391,55 @@ fn advance_handoff(world: &mut World) {
             }
             Playback::Exposed => {
                 if frame::ready(world, splash, startup.root) {
-                    native::enable_main(world, main);
-                    frame::clear(world);
-                    startup.playback = Playback::Handoff;
-                    if startup.start_in_background {
-                        world.commands().queue(move |world: &mut World| {
-                            Splash::cancel(world, splash).unwrap_or_else(|error| {
-                                panic!("Could not close background Splash: {error}")
-                            });
-                            world.trigger(SplashCompleted { splash, main });
-                        });
-                    } else {
-                        world.commands().trigger(SplashFinished { splash });
-                    }
+                    finish(world, &mut startup);
                     debug!(?splash, ?main, "工作区已完整显露，交付主窗口交互");
                 }
+            }
+            Playback::Skipping => {
+                if startup.start_in_background {
+                    if !startup.main_ready || !frame::ready(world, main, startup.main_root) {
+                        return;
+                    }
+                    if !workspace_visible(world, main) {
+                        native::show_behind(world, main, splash);
+                        frame::ready(world, main, startup.main_root);
+                        return;
+                    }
+                }
+                finish(world, &mut startup);
             }
             Playback::Handoff => {}
         }
     });
+}
+
+fn workspace_visible(world: &World, main: Entity) -> bool {
+    world
+        .get::<Window>(main)
+        .unwrap_or_else(|| panic!("Missing startup workspace window {main}"))
+        .visible
+}
+
+fn finish(world: &mut World, startup: &mut StartupSplash) {
+    let StartupSplash {
+        window: splash,
+        main,
+        ..
+    } = *startup;
+    if workspace_visible(world, main) {
+        native::enable_main(world, main);
+    }
+    frame::clear(world);
+    startup.playback = Playback::Handoff;
+    if startup.start_in_background {
+        world.commands().queue(move |world: &mut World| {
+            Splash::cancel(world, splash)
+                .unwrap_or_else(|error| panic!("Could not close background Splash: {error}"));
+            world.trigger(SplashCompleted { splash, main });
+        });
+    } else {
+        world.commands().trigger(SplashFinished { splash });
+    }
 }
 
 fn reveal_workspace(world: &mut World, startup: &StartupSplash, progress: f32) {
