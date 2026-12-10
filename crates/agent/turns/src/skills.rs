@@ -1,7 +1,7 @@
 use agentelier_agent_context::CHAT_DEVELOPER_MESSAGE;
 use agentelier_agent_session_store::UserMessage;
 use serde_json::json;
-use std::{borrow::Cow, path::PathBuf};
+use std::{borrow::Cow, path::PathBuf, time::Instant};
 use uuid::Uuid;
 
 const EXPLICIT_HEADER: &str = "\n\n以下是用户为本轮各条消息显式选用的 Skill 和 MCP 服务器，按消息接纳顺序列出。按对应消息使用 Skill 说明及说明所在位置。按 MCP 服务器标识选择该服务器的可用能力。服务器启用需要用户明确提出。沿用本任务的权限。\n";
@@ -27,6 +27,7 @@ pub struct SelectedMcpServer {
 
 pub struct QueuedUser {
     pub(crate) user: UserMessage,
+    pub(crate) submitted_at: Instant,
     instructions: Option<String>,
 }
 
@@ -54,7 +55,11 @@ impl QueuedUser {
                 .collect();
             json!({"message_id": user.id, "skills": skills, "mcp_servers": mcp_servers}).to_string()
         });
-        Self { user, instructions }
+        Self {
+            user,
+            submitted_at: Instant::now(),
+            instructions,
+        }
     }
 }
 

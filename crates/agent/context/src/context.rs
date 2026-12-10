@@ -1,14 +1,15 @@
 use agentelier_agent_models::ResponseUsage;
 use agentelier_agent_session_store::{
     CollaborationContent, CollaborationInput, ContextEvent, ContextSource, HistoryMessage, Reply,
-    ReplyStatus, ResponseResult, Session, SessionStore, TaskId, ToolHistoryPosition, ToolOutput,
-    TurnId, UserMessage, expect_execution,
+    ReplyStatus, RequestDelivery, ResponseResult, Session, SessionStore, TaskId,
+    ToolHistoryPosition, ToolOutput, ToolResult, TurnId, UserMessage, expect_execution,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde_json::{Value, json};
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     io::{self, Read},
+    sync::Arc,
 };
 
 use crate::estimate;
@@ -30,6 +31,52 @@ pub struct EffectiveContext {
     reasoning_before_user: u64,
     baseline: Option<UsageBaseline>,
     tool_tokens: u64,
+    memory_outputs: Vec<(usize, MemoryToolOutput)>,
+    memory_summary: Option<Arc<str>>,
+    memory_overrides: BTreeMap<usize, Value>,
+    memory_tokens: u64,
+    redacted_legacy_items: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum MemoryTool {
+    Inspect,
+    Change,
+}
+
+impl MemoryTool {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "memory_inspect" => Some(Self::Inspect),
+            "memory_change" => Some(Self::Change),
+            _ => None,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Inspect => "memory_inspect",
+            Self::Change => "memory_change",
+        }
+    }
+
+    fn from_call(item: &Value) -> Option<Self> {
+        if item["type"] != "function_call"
+            || item["namespace"]
+                .as_str()
+                .is_some_and(|name| name != "functions")
+        {
+            return None;
+        }
+        Self::from_name(item["name"].as_str()?)
+    }
+}
+
+pub struct MemoryToolOutput {
+    pub tool: MemoryTool,
+    pub turn: TurnId,
+    pub result: Arc<ToolResult>,
+    task: TaskId,
 }
 
 struct UsageBaseline {
@@ -55,6 +102,7 @@ impl EffectiveContext {
                     project_instructions_initialized,
                 } => {
                     let mut context = Self::from_items(items);
+                    context.bind_checkpoint_memory(session);
                     if project_instructions_initialized {
                         context.restore_project_instructions(session);
                     }
@@ -66,7 +114,9 @@ impl EffectiveContext {
                     context.restore_project_instructions(session);
                 }
                 ContextEvent::Message(message) => context.append([message]),
-                ContextEvent::ToolOutput(output) => context.record_tool_output(store, output),
+                ContextEvent::ToolOutput(output) => {
+                    context.record_tool_output(store, session, output)
+                }
                 ContextEvent::TurnStopped => context.record_user_text(STOPPED_TURN_CONTEXT),
             },
         )
@@ -77,7 +127,7 @@ impl EffectiveContext {
         let mut outputs = session.tool_outputs().iter().peekable();
         let mut append_outputs = |context: &mut Self, position| {
             while let Some(output) = outputs.next_if(|output| output.after == position) {
-                context.record_tool_output(store, output);
+                context.record_tool_output(store, session, output);
             }
         };
         // Earlier reply usage predates project instructions in a legacy session.
@@ -163,6 +213,9 @@ impl EffectiveContext {
             .and_then(|snapshot| snapshot.model_text())
         {
             self.items.insert(0, user_item(text));
+            for (index, _) in &mut self.memory_outputs {
+                *index += 1;
+            }
             self.item_tokens += estimate::text_tokens(text);
             self.first_item_is_project_instruction = true;
         }
@@ -174,8 +227,28 @@ impl EffectiveContext {
         self.items.push(user_item(text));
     }
 
-    pub(crate) fn from_items(items: Vec<Value>) -> Self {
+    pub(crate) fn from_items(mut items: Vec<Value>) -> Self {
         let mut context = Self::default();
+        // Older delegated checkpoints can contain raw memory results.
+        let mut memory_calls = HashSet::new();
+        for item in &mut items {
+            if let Some(tool) = MemoryTool::from_call(item) {
+                if let Some(call_id) = item["call_id"].as_str() {
+                    memory_calls.insert(call_id.to_owned());
+                }
+                if tool == MemoryTool::Change {
+                    redact_memory_change(item);
+                    context.redacted_legacy_items = true;
+                }
+            } else if item["type"] == "function_call_output"
+                && item["call_id"]
+                    .as_str()
+                    .is_some_and(|id| memory_calls.contains(id))
+            {
+                item["output"] = json!("");
+                context.redacted_legacy_items = true;
+            }
+        }
         context.count_items(&items);
         context.items = items;
         context
@@ -195,24 +268,45 @@ impl EffectiveContext {
     }
 
     pub fn record_reply(&mut self, reply: &Reply) {
-        let items = reply.context_items();
-        self.count_items(items);
-        self.items.extend(items.iter().cloned());
+        let mut items = reply.context_items().to_vec();
+        let mut redacted_tokens = 0;
+        for item in &mut items {
+            if MemoryTool::from_call(item) == Some(MemoryTool::Change) {
+                let original = estimate::item_tokens(item);
+                redact_memory_change(item);
+                redacted_tokens += original.saturating_sub(estimate::item_tokens(item));
+                self.redacted_legacy_items = true;
+            }
+        }
+        self.count_items(&items);
+        self.items.extend(items);
         if matches!(reply.result, ResponseResult::Completed(_))
             && let Some(usage) = reply.usage()
         {
-            self.baseline = Some(UsageBaseline {
+            let memory_tokens = reply
+                .memory_context_tokens()
+                .map(|tokens| tokens + redacted_tokens)
+                .or_else(|| (!self.redacted_legacy_items).then(|| reply.recalled_memory_tokens()));
+            // Old server usage includes the original tool bodies, which are no longer in history.
+            self.baseline = memory_tokens.map(|memory_tokens| UsageBaseline {
                 usage,
                 covered_tokens: self.item_tokens,
                 prior_reasoning: self.reasoning_before_user,
-                temporary_instruction_tokens: reply.task_instruction_tokens()
-                    + reply.recalled_memory_tokens(),
+                temporary_instruction_tokens: reply.task_instruction_tokens() + memory_tokens,
             });
         }
     }
 
-    fn record_tool_output(&mut self, store: &SessionStore, output: &ToolOutput) {
-        let body = if output.result.attachments.is_empty() {
+    fn record_tool_output(&mut self, store: &SessionStore, session: &Session, output: &ToolOutput) {
+        let body = if let Some(memory) = memory_output(session, output) {
+            assert!(
+                output.result.attachments.is_empty(),
+                "Memory tool result contains attachments"
+            );
+            self.memory_outputs.push((self.items.len(), memory));
+            self.redacted_legacy_items = true;
+            json!("")
+        } else if output.result.attachments.is_empty() {
             json!(output.result.text)
         } else {
             let session = output.origin.session;
@@ -250,12 +344,89 @@ impl EffectiveContext {
         self.items.push(item);
     }
 
+    pub(crate) fn bind_checkpoint_memory(&mut self, session: &Session) {
+        let positions: BTreeMap<_, _> = self
+            .items
+            .iter()
+            .enumerate()
+            .filter_map(|(index, item)| {
+                if item["type"] != "function_call_output" {
+                    return None;
+                }
+                Some((item["id"].as_str()?, index))
+            })
+            .collect();
+        if positions.is_empty() {
+            return;
+        }
+        self.memory_outputs
+            .extend(session.tool_outputs().iter().filter_map(|output| {
+                let memory = memory_output(session, output)?;
+                let &index = positions.get(output.wire_id().as_str())?;
+                Some((index, memory))
+            }));
+    }
+
+    pub(crate) fn undelivered_memory_items(
+        &self,
+        session: &Session,
+    ) -> impl Iterator<Item = &Value> {
+        let calls: HashSet<_> = self
+            .memory_outputs
+            .iter()
+            .filter(|(_, output)| {
+                session.tool_tasks()[&output.task].delivery != RequestDelivery::Succeeded
+            })
+            .filter_map(|(index, _)| self.items[*index]["call_id"].as_str())
+            .collect();
+        self.items.iter().filter(move |item| {
+            matches!(
+                item["type"].as_str(),
+                Some("function_call" | "function_call_output")
+            ) && item["call_id"]
+                .as_str()
+                .is_some_and(|id| calls.contains(id))
+        })
+    }
+
     pub fn items(&self) -> &[Value] {
         &self.items
     }
 
     pub fn set_tools(&mut self, declarations: &[Value]) {
         self.tool_tokens = estimate::tool_tokens(declarations);
+    }
+
+    pub fn set_memory(
+        &mut self,
+        summary: Option<Arc<str>>,
+        mut render: impl FnMut(&MemoryToolOutput) -> String,
+    ) {
+        self.memory_summary = summary;
+        self.memory_tokens = self
+            .memory_summary
+            .as_deref()
+            .map_or(0, estimate::text_tokens);
+        self.memory_overrides.clear();
+        for (index, output) in &self.memory_outputs {
+            let base = &self.items[*index];
+            let mut item = base.clone();
+            item["output"] = json!(render(output));
+            self.memory_tokens += estimate::item_tokens(&item) - estimate::item_tokens(base);
+            self.memory_overrides.insert(*index, item);
+        }
+    }
+
+    pub fn memory_summary(&self) -> Option<&str> {
+        self.memory_summary.as_deref()
+    }
+
+    pub fn memory_overrides(&self) -> &BTreeMap<usize, Value> {
+        &self.memory_overrides
+    }
+
+    pub fn memory_tokens(&self) -> u64 {
+        self.memory_tokens
     }
 
     pub fn checkpoint_items(&self) -> &[Value] {
@@ -272,7 +443,7 @@ impl EffectiveContext {
         active_bytes: usize,
         queued_bytes: usize,
     ) -> ContextUsage {
-        let current = self.current_tokens();
+        let current = self.current_tokens() + self.memory_tokens;
         let pending_tokens = pending
             .into_iter()
             .map(|user| estimate::text_tokens(&user.text))
@@ -307,6 +478,31 @@ impl EffectiveContext {
             + (self.item_tokens - baseline.covered_tokens)
             + unreported_reasoning
     }
+}
+
+fn memory_output(session: &Session, output: &ToolOutput) -> Option<MemoryToolOutput> {
+    let task = &session.tool_tasks()[&output.origin.task];
+    Some(MemoryToolOutput {
+        tool: MemoryTool::from_name(&task.name)?,
+        turn: output.origin.turn,
+        result: Arc::clone(&output.result),
+        task: output.origin.task,
+    })
+}
+
+fn redact_memory_change(item: &mut Value) {
+    let arguments = item["arguments"]
+        .as_str()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok());
+    let mut safe = serde_json::Map::new();
+    if let Some(Value::Object(mut arguments)) = arguments {
+        for key in ["action", "id", "topic"] {
+            if let Some(Value::String(value)) = arguments.remove(key) {
+                safe.insert(key.to_owned(), Value::String(value));
+            }
+        }
+    }
+    item["arguments"] = Value::String(Value::Object(safe).to_string());
 }
 
 fn user_item(text: &str) -> Value {

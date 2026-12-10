@@ -3,9 +3,9 @@ pub(crate) mod dialogue;
 pub(crate) mod jobs;
 mod markdown;
 pub(crate) mod observation;
-mod recall;
 mod scan;
 pub(crate) mod schedule;
+mod summary;
 
 use agentelier_agent_records::now;
 use schemars::JsonSchema;
@@ -27,6 +27,7 @@ pub(crate) struct Memory {
 struct Publication {
     wiki: Arc<MemoryWiki>,
     scan: scan::ScanProgress,
+    summary: summary::PublishedSummary,
 }
 
 pub use scan::MemoryScanRange;
@@ -109,12 +110,14 @@ impl Memory {
     ) -> io::Result<Self> {
         let root = gpt_space.join("memory");
         let (wiki, scan) = markdown::read(&root)?;
+        let summary = summary::PublishedSummary::build(&wiki, now());
         Ok(Self {
             root,
             on_publish: Box::new(on_publish),
             published: Mutex::new(Publication {
                 wiki: Arc::new(wiki),
                 scan: scan.unwrap_or_default(),
+                summary,
             }),
         })
     }
@@ -157,6 +160,7 @@ impl Memory {
         wiki.validate()?;
         wiki.revision = Some(Uuid::new_v4());
         markdown::publish(&self.root, &wiki, published.wiki.revision, &scan)?;
+        published.summary.replace(&wiki, now());
         published.wiki = Arc::new(wiki);
         published.scan = scan;
         (self.on_publish)();

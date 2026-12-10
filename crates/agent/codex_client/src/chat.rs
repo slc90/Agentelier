@@ -216,7 +216,8 @@ pub struct RequestInput<'a> {
     pub developer_message: &'a str,
     pub tools: &'a [Value],
     pub items: &'a [Value],
-    pub recalled_memory: Option<&'a str>,
+    pub memory_summary: Option<&'a str>,
+    pub tool_output_overrides: Option<&'a std::collections::BTreeMap<usize, Value>>,
 }
 
 fn request_payload(
@@ -229,33 +230,29 @@ fn request_payload(
         "role": "developer",
         "content": [{"type": "input_text", "text": input.developer_message}],
     });
-    let items: Vec<_> = std::iter::once(&developer).chain(input.items).collect();
-    let mut payload = json!({
+    let memory = input.memory_summary.map(|text| {
+        json!({
+            "type": "message",
+            "role": "developer",
+            "content": [{"type": "input_text", "text": text}],
+        })
+    });
+    let history = input.items.iter().enumerate().map(|(index, item)| {
+        input
+            .tool_output_overrides
+            .and_then(|overrides| overrides.get(&index))
+            .unwrap_or(item)
+    });
+    let items: Vec<_> = std::iter::once(&developer)
+        .chain(memory.as_ref())
+        .chain(history)
+        .collect();
+    json!({
         "model":selected.model, "reasoning":{"effort":client.inference_effort(selected)},
         "service_tier": if selected.fast {"priority"} else {"default"},
         "tools":input.tools, "input":items, "stream":true, "store":false,
         "include":["reasoning.encrypted_content"],
-    });
-    if let Some(memory) = input.recalled_memory {
-        let items = payload["input"]
-            .as_array_mut()
-            .unwrap_or_else(|| panic!("Request input must be an array"));
-        #[cfg(debug_assertions)]
-        {
-            use std::hash::{DefaultHasher, Hash, Hasher};
-            let mut prefix = DefaultHasher::new();
-            for item in &*items {
-                item.to_string().hash(&mut prefix);
-            }
-            tracing::debug!(model = %selected.model, prefix_hash = prefix.finish(),
-                item_index = items.len(), role = "developer", "在请求末尾附加长期记忆");
-        }
-        items.push(json!({
-            "type":"message", "role":"developer",
-            "content":[{"type":"input_text", "text":memory}]
-        }));
-    }
-    payload
+    })
 }
 
 impl CodexClient {
@@ -273,7 +270,8 @@ impl CodexClient {
             developer_message: instructions,
             tools: &[],
             items: &items,
-            recalled_memory: None,
+            memory_summary: None,
+            tool_output_overrides: None,
         };
         let mut output = ReplyOutput::default();
         let payload = request_payload(self, selection, request);

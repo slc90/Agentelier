@@ -1,5 +1,6 @@
 use crate::{ChatEvent, Conversation};
 use agentelier_agent_codex_client::AccountBinding;
+use agentelier_agent_context::EffectiveContext;
 use agentelier_agent_models::ModelSelection;
 use agentelier_agent_session_store::{
     Artifact, ExecutionId, Reply, ReplyArtifact, ReplyArtifactDefinition, ResponseResult, Session,
@@ -36,12 +37,6 @@ pub struct McpToolTarget {
 pub struct ToolDeclarations {
     pub items: Vec<Value>,
     pub mcp_targets: HashMap<String, McpToolTarget>,
-}
-
-pub struct RecalledMemory {
-    pub ids: Vec<Uuid>,
-    pub clarification: Option<Uuid>,
-    pub text: String,
 }
 
 #[derive(Clone)]
@@ -207,13 +202,7 @@ pub trait ToolDispatcher {
         Cow::Borrowed("")
     }
 
-    fn recall(
-        &self,
-        _session: &Session,
-        _pending_users: &[String],
-    ) -> impl Future<Output = Option<RecalledMemory>> {
-        async { None }
-    }
+    fn refresh_memory(&self, _context: &mut EffectiveContext, _turn: TurnId) {}
 
     fn captures_history(&self, _invocation: &ToolInvocation) -> bool {
         false

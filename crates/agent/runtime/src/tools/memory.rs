@@ -1,42 +1,47 @@
 use super::{ToolDefinition, ToolResult};
 use crate::memory::{Memory, dialogue};
+use agentelier_agent_context::MemoryTool;
+use agentelier_agent_records::now;
 use agentelier_agent_session_store::{TaskExecution, TaskResources};
-use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{io, sync::Arc};
 
-pub(super) const GUIDANCE: &str = "When the user clearly asks to remember a reusable collaboration preference, confirms one, corrects one, or asks to withdraw one, apply it in this turn. Understand references from the conversation. Ask a focused question if the intended entry or scope is genuinely ambiguous. Quoted examples, one-off directions, project requirements and implementation details do not authorize a memory change. Read the global memory index and relevant topic before writing. Reuse an existing entry ID for the same preference, including pending observations and explicit re-confirmations. Call memory_change before reporting a change. Confirm only after the tool returns success. If the tool fails, report that the change did not take effect.";
+pub(super) const GUIDANCE: &str = "Use the long-term memory index as lookup clues. When a relevant detail or condition matters, call memory_inspect with the matching entry ID or topic. The user's current instructions take precedence. Continue with the conversation if a lookup fails.
+
+Use the confirmation view only in a relevant situation. Use pending observations to ask or interpret a confirmation question, never as defaults. You may ask at most one brief, concrete memory question in an exchange when the user's intent for future collaboration is unclear. Silence and one-time exceptions leave the memory unchanged.
+
+When the user clearly asks to remember a reusable preference, confirms one, corrects one, or withdraws one, apply it in this turn. Use the management view to verify the target and revision. Ask when the intended entry or scope is genuinely ambiguous. Quoted examples, one-off directions, project requirements and implementation details do not authorize a change. Reuse the existing ID when confirming, narrowing or withdrawing an entry. If the revision changed, read it again and verify the target. Report a change only after memory_change succeeds. If it fails, report that the change did not take effect.";
 
 pub(super) fn is_tool(name: &str) -> bool {
-    matches!(name, "memory_inspect" | "memory_change")
+    MemoryTool::from_name(name).is_some()
 }
 
 pub(super) fn inspect(memory: &Arc<Memory>) -> ToolDefinition {
-    #[derive(Deserialize)]
-    struct Arguments {
-        topic: Option<String>,
-    }
-
     let memory = Arc::clone(memory);
     ToolDefinition {
         declaration: json!({
             "type": "function",
-            "name": "memory_inspect",
-            "description": "Look up the current global memory revision and topics when interpreting an explicit memory request. Omit topic for the index. Pass an index topic ID to read its entries, including pending and withdrawn entries, so you can identify the intended item.",
+            "name": MemoryTool::Inspect.name(),
+            "description": "Read current long-term memory when you need details for the current task or when the user is managing a preference. Use exactly one of topic or id for a targeted read.",
             "parameters": {
                 "type": "object",
-                "properties": {"topic": {"type": ["string", "null"]}},
+                "properties": {
+                    "topic": {"type": ["string", "null"], "description": "Topic slug from the summary or index."},
+                    "id": {"type": ["string", "null"], "description": "Entry UUID from the summary or a lookup."},
+                    "view": {
+                        "type": "string", "enum": ["active", "confirmation", "management"], "default": "active",
+                        "description": "Active reads currently applicable entries. Confirmation looks for relevant pending observations or rechecks a targeted active preference. Management is for explicit memory requests and can locate inactive entries. Without a topic or ID, active and management return the topic index, and confirmation lists applicable pending observations."
+                    }
+                },
                 "additionalProperties": false
             }
         }),
         run: Arc::new(move |invocation, _, _| {
             let memory = Arc::clone(&memory);
             Box::pin(async move {
-                let output = serde_json::from_str::<Arguments>(&invocation.arguments)
+                let output = serde_json::from_str(&invocation.arguments)
                     .map_err(io::Error::from)
-                    .and_then(|params| {
-                        dialogue::inspect(&memory.snapshot(), params.topic.as_deref())
-                    });
+                    .and_then(|query| dialogue::inspect(&memory.snapshot(), query, now()));
                 result(output)
             })
         }),
@@ -48,7 +53,7 @@ pub(super) fn change(memory: &Arc<Memory>) -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type": "function",
-            "name": "memory_change",
+            "name": MemoryTool::Change.name(),
             "description": "Commit one clearly authorized global memory change. Use remember for a new preference, revise to confirm or correct an existing entry, and withdraw to disable an entry. Use the revision from memory_inspect and preserve the user's stated conditions.",
             "parameters": {
                 "type": "object",

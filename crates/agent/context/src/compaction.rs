@@ -43,7 +43,10 @@ pub fn rebuild_history(
     }
     retained.reverse();
     retained.push(summary);
+    // Results omitted from compaction still need delivery in the next ordinary request.
+    retained.extend(context.undelivered_memory_items(session).cloned());
     let mut replacement = EffectiveContext::from_items(retained);
+    replacement.bind_checkpoint_memory(session);
     replacement.restore_project_instructions(session);
     replacement
 }

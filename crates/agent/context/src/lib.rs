@@ -6,4 +6,6 @@ mod context;
 mod estimate;
 
 pub use compaction::rebuild_history;
-pub use context::{CHAT_DEVELOPER_MESSAGE, ContextUsage, EffectiveContext};
+pub use context::{
+    CHAT_DEVELOPER_MESSAGE, ContextUsage, EffectiveContext, MemoryTool, MemoryToolOutput,
+};

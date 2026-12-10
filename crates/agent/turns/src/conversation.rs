@@ -1,10 +1,10 @@
 use crate::{
-    QueuedUser, RecalledMemory, SkillSuggestion, ToolDestination, ToolDispatcher, TurnDestination,
+    QueuedUser, SkillSuggestion, ToolDestination, ToolDispatcher, TurnDestination,
     skills::TaskInstructions, tools,
 };
 use agentelier_agent_codex_client::{CodexClient, ReplyOutput, RequestInput};
 use agentelier_agent_context::{
-    CHAT_DEVELOPER_MESSAGE, ContextUsage, EffectiveContext, rebuild_history,
+    CHAT_DEVELOPER_MESSAGE, ContextUsage, EffectiveContext, MemoryTool, rebuild_history,
 };
 use agentelier_agent_models::{AssistantMessage, AssistantPhase, ModelCapacity};
 use agentelier_agent_session_store::{
@@ -14,6 +14,7 @@ use agentelier_agent_session_store::{
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
+    hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
     io,
     sync::{Arc, Mutex, MutexGuard, Weak},
     time::Instant,
@@ -22,8 +23,6 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 const COLLABORATION_GUIDANCE: &str = "\nWhen you delegate work, keep coordinating or post progress as commentary. Wait for all tasks you assigned this turn, including queued follow-ups. Use their saved results in your final answer, including relevant failures or interruptions.";
-const RECALL_PENDING_MESSAGES: usize = 4;
-const RECALL_MESSAGE_CHARS: usize = 1_500;
 
 pub enum SessionTarget {
     New(Arc<Session>),
@@ -146,18 +145,7 @@ pub struct ContextStatus {
 struct PreparedRequest {
     usage: ContextUsage,
     messages: Vec<MessageId>,
-    pending_for_recall: Vec<String>,
-}
-
-impl PreparedRequest {
-    fn include_recall(&mut self, memory: Option<&RecalledMemory>) -> u64 {
-        let tokens = memory.map_or(0, |memory| {
-            EffectiveContext::task_instruction_tokens(memory.text.len())
-        });
-        self.usage.current += tokens;
-        self.usage.projected += tokens;
-        tokens
-    }
+    submitted_at: Option<Instant>,
 }
 
 pub enum EnqueueError {
@@ -277,6 +265,7 @@ impl Conversation {
         store: &SessionStore,
         context: &EffectiveContext,
         request: MessageId,
+        include_memory: bool,
     ) -> Vec<TaskId> {
         let mut state = self.state();
         assert!(
@@ -293,7 +282,14 @@ impl Conversation {
         let outputs: Vec<_> = session
             .tool_outputs()
             .iter()
-            .filter(|output| included.contains(output.wire_id().as_str()))
+            .filter(|output| {
+                included.contains(output.wire_id().as_str())
+                    && (include_memory
+                        || !session
+                            .tool_tasks()
+                            .get(&output.origin.task)
+                            .is_some_and(|task| MemoryTool::from_name(&task.name).is_some()))
+            })
             .map(|output| output.origin.task)
             .collect();
         sessions::expect_execution(
@@ -527,11 +523,7 @@ impl SessionManager {
         PreparedRequest {
             usage,
             messages: queue.iter().map(|entry| entry.user.id).collect(),
-            pending_for_recall: queue
-                .iter()
-                .skip(queue.len().saturating_sub(RECALL_PENDING_MESSAGES))
-                .map(|entry| entry.user.text.chars().take(RECALL_MESSAGE_CHARS).collect())
-                .collect(),
+            submitted_at: queue.front().map(|entry| entry.submitted_at),
         }
     }
 
@@ -690,14 +682,7 @@ impl SessionManager {
             turn,
             operation_id,
         });
-        let select_memory = async |session: &Session, prepared: &PreparedRequest| {
-            tokio::select! {
-                biased;
-                () = shutdown.cancelled() => None,
-                () = stop.cancelled() => None,
-                memory = tools.recall(session, &prepared.pending_for_recall) => memory,
-            }
-        };
+        let mut awaiting_text_since = None;
         let ending = loop {
             let preparing = Instant::now();
             if stop.is_cancelled() {
@@ -733,17 +718,14 @@ impl SessionManager {
             } else {
                 HashSet::new()
             };
+            tools.refresh_memory(&mut context, turn);
             let mut prepared = self.prepare(id, &context, &instructions);
-            let recalling = Instant::now();
-            let mut memory = select_memory(&session, &prepared).await;
-            let recall_ms = recalling.elapsed().as_millis();
-            let mut recalled_tokens = prepared.include_recall(memory.as_ref());
             if stop.is_cancelled() || shutdown.is_cancelled() {
                 break self.stop_and_end(&active, &destination, tools).await;
             }
             tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
                 projected_tokens = prepared.usage.projected,
-                prepare_ms = recalling.duration_since(preparing).as_millis(), recall_ms,
+                prepare_ms = preparing.elapsed().as_millis(),
                 "已估算普通请求上下文");
             let requested = std::mem::take(&mut compaction).is_requested();
             let can_compact = (requested || prepared.usage.projected >= capacity.auto_compact)
@@ -771,7 +753,7 @@ impl SessionManager {
                     turn,
                     compaction,
                 });
-                let outputs = conversation.start_request(store, &context, compaction);
+                let outputs = conversation.start_request(store, &context, compaction, false);
                 let result = tokio::select! {
                     biased;
                     () = stop.cancelled() => {
@@ -780,7 +762,13 @@ impl SessionManager {
                         }
                         break self.stop_and_end(&active, &destination, tools).await;
                     }
-                    result = client.compact(&session.selection, request_input(&context, &declarations.items, CHAT_DEVELOPER_MESSAGE)) => result,
+                    result = client.compact(&session.selection, RequestInput {
+                        developer_message: CHAT_DEVELOPER_MESSAGE,
+                        tools: &declarations.items,
+                        items: context.items(),
+                        memory_summary: None,
+                        tool_output_overrides: None,
+                    }) => result,
                 };
                 let summary = match result {
                     Ok(summary) => summary,
@@ -808,6 +796,7 @@ impl SessionManager {
                 let mut replacement = rebuild_history(&context, summary, &session);
                 declarations = tools.declarations(&session.selection.model);
                 replacement.set_tools(&declarations.items);
+                tools.refresh_memory(&mut replacement, turn);
                 let after = replacement.measure([]).current;
                 let restriction =
                     (after >= capacity.auto_compact).then_some(SendRestriction::ContextAtCapacity);
@@ -858,9 +847,8 @@ impl SessionManager {
                 if gate_final {
                     included_delegations = context.include_delegation_results(&session, turn);
                 }
+                tools.refresh_memory(&mut context, turn);
                 prepared = self.prepare(id, &context, &instructions);
-                memory = select_memory(&session, &prepared).await;
-                recalled_tokens = prepared.include_recall(memory.as_ref());
             }
             if stop.is_cancelled() || shutdown.is_cancelled() {
                 break self.stop_and_end(&active, &destination, tools).await;
@@ -892,12 +880,12 @@ impl SessionManager {
                     .unwrap_or_else(|| panic!("Session {id} accepted users without a turn"))
                     .messages;
                 context.append(&accepted[accepted.len() - count..]);
+                awaiting_text_since = awaiting_text_since.or(prepared.submitted_at);
                 self.update_usage(
                     id,
                     context
                         .measure_with_task_instructions([], instructions.active_bytes(), 0)
-                        .current
-                        + recalled_tokens,
+                        .current,
                 );
                 deliver(ChatEvent::Accepted {
                     session: Arc::clone(&session),
@@ -931,21 +919,37 @@ impl SessionManager {
             } else {
                 format!("{developer_message}\n\n{guidance}{collaboration_guidance}").into()
             };
-            let included_outputs = conversation.start_request(store, &context, response);
+            let included_outputs = conversation.start_request(store, &context, response, true);
+            let summary_hash = context
+                .memory_summary()
+                .map(|summary| BuildHasherDefault::<DefaultHasher>::default().hash_one(summary));
+            let sent_at = Instant::now();
+            let mut saw_text = false;
+            let mut record_first_text = |text: &str| {
+                if !saw_text && !text.is_empty() {
+                    saw_text = true;
+                    tracing::debug!(session = %id, %response, ?summary_hash,
+                        request_to_first_text_ms = sent_at.elapsed().as_millis(),
+                        submission_to_first_text_ms = ?awaiting_text_since.take().map(|at| at.elapsed().as_millis()),
+                        "已交付普通请求的首段正文");
+                }
+            };
             let completion = tokio::select! {
                 biased;
                 () = shutdown.cancelled() => None,
                 () = stop.cancelled() => None,
                 result = async {
-                    tracing::debug!(operation_id, session = %id, turn = session.turns.len(), directory = ?session.directory,
+                    tracing::debug!(operation_id, session = %id, %response, turn = session.turns.len(), directory = ?session.directory,
                         model = selected.model, effort = selected.effort, fast = selected.fast, input_items = context.items().len(),
-                        ?included_delegations,
+                        ?included_delegations, ?summary_hash, memory_tokens = context.memory_tokens(),
                         "发送会话模型请求");
-                    let mut request = request_input(&context, &declarations.items, &developer_message);
-                    if let Some(memory) = &memory {
-                        request.recalled_memory = Some(&memory.text);
-                        tracing::debug!(session = %id, %response, entries = ?memory.ids, clarification = ?memory.clarification, recalled_tokens, "发送本次召回的记忆条目");
-                    }
+                    let request = RequestInput {
+                        developer_message: &developer_message,
+                        tools: &declarations.items,
+                        items: context.items(),
+                        memory_summary: context.memory_summary(),
+                        tool_output_overrides: Some(context.memory_overrides()),
+                    };
                     client.reply(selected, request, &mut output, |progress| {
                         let output = progress.output;
                         let messages: Vec<_> = output.messages()
@@ -957,6 +961,7 @@ impl SessionManager {
                         } else {
                             output.text()
                         };
+                        record_first_text(&assistant);
                         deliver(ChatEvent::Progress {
                             session: id, response,
                             assistant,
@@ -979,9 +984,8 @@ impl SessionManager {
             let messages = output.messages().cloned().collect();
             let (mut reply, mut status, end_turn) = match completion {
                 Some(Ok(completion)) => {
-                    if memory.is_some() {
-                        tracing::debug!(session = %id, %response, cached_tokens = ?completion.cached_input_tokens, "后端已返回含长期记忆的请求用量");
-                    }
+                    tracing::debug!(session = %id, %response, ?summary_hash,
+                        cached_tokens = ?completion.cached_input_tokens, "已收到普通请求的缓存用量");
                     (
                         Reply::new(
                             response,
@@ -1023,7 +1027,7 @@ impl SessionManager {
                 }
             };
             if reply.usage().is_some() {
-                reply.set_recalled_memory_tokens(recalled_tokens);
+                reply.set_memory_context_tokens(context.memory_tokens());
                 reply.set_task_instruction_tokens(EffectiveContext::task_instruction_tokens(
                     instructions.active_bytes(),
                 ));
@@ -1107,6 +1111,7 @@ impl SessionManager {
                     .measure_with_task_instructions([], instructions.active_bytes(), 0)
                     .current,
             );
+            record_first_text(&reply.text);
             deliver(ChatEvent::ResponseRecorded {
                 session: Arc::clone(&session),
                 response,
@@ -1258,18 +1263,5 @@ impl ActiveTurn<'_> {
             status,
             discarded: runtime.queue.drain(..).map(|entry| entry.user.id).collect(),
         }
-    }
-}
-
-fn request_input<'a>(
-    context: &'a EffectiveContext,
-    declarations: &'a [serde_json::Value],
-    developer_message: &'a str,
-) -> RequestInput<'a> {
-    RequestInput {
-        developer_message,
-        tools: declarations,
-        items: context.items(),
-        recalled_memory: None,
     }
 }

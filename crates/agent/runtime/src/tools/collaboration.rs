@@ -1,5 +1,6 @@
 use super::{Handler, ToolResult, ToolRuntime};
 use agentelier_agent_codex_client::CodexClient;
+use agentelier_agent_context::{EffectiveContext, MemoryTool};
 use agentelier_agent_models::{AssistantPhase, ModelSelection};
 use agentelier_agent_session_store::{
     CollaborationContent, CollaborationInput, Collaborator, DelegatedTask, DelegationKind,
@@ -7,8 +8,8 @@ use agentelier_agent_session_store::{
     TaskResources, TurnId, UserMessage,
 };
 use agentelier_agent_turns::{
-    QueuedUser, RecalledMemory, SessionManager, SessionTarget, ToolDeclarations, ToolDestination,
-    ToolDispatcher, ToolInvocation, TurnDestination,
+    QueuedUser, SessionManager, SessionTarget, ToolDeclarations, ToolDestination, ToolDispatcher,
+    ToolInvocation, TurnDestination,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -315,14 +316,24 @@ impl ToolDispatcher for SessionTools {
                 .is_ok_and(|arguments| arguments.inherit_history)
     }
 
-    async fn recall(&self, session: &Session, pending_users: &[String]) -> Option<RecalledMemory> {
+    fn refresh_memory(&self, context: &mut EffectiveContext, turn: TurnId) {
         if self.child.is_some() {
-            return None;
+            return;
         }
-        self.runtime
-            .memory
-            .recall(&self.control.client, session, pending_users)
-            .await
+        let (wiki, summary, at) = self.runtime.memory.chat_snapshot();
+        context.set_memory(summary, |output| {
+            let text = &output.result.text;
+            if output.result.execution != TaskExecution::Succeeded {
+                return text.clone();
+            }
+            use crate::memory::dialogue;
+            match output.tool {
+                MemoryTool::Inspect => {
+                    dialogue::refresh_inspection(&wiki, text, at, output.turn == turn)
+                }
+                MemoryTool::Change => dialogue::change_receipt(text),
+            }
+        });
     }
 
     fn gates_final_answer(&self) -> bool {
