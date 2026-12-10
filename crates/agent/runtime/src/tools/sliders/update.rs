@@ -2,9 +2,7 @@ use super::super::{
     ToolDefinition, ToolResult,
     world::{Dispatch, WorldOperation, send_request},
 };
-use agentelier_agent_session_store::{
-    ArtifactId, SessionId, SliderUpdate, SliderVersion, TaskExecution, TaskResources,
-};
+use agentelier_agent_session_store::{ArtifactId, SliderUpdate, TaskExecution, TaskResources};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -13,7 +11,6 @@ use std::sync::Arc;
 #[serde(deny_unknown_fields)]
 struct Arguments {
     artifact_id: String,
-    session_id: Option<SessionId>,
     expected_version: u32,
     changes: SliderUpdate,
 }
@@ -26,12 +23,11 @@ pub(crate) fn definition(dispatch: Dispatch) -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": "update_slider", "async": true, "strict": false,
-            "description": "Revise an existing interactive slider in place. Identify it by artifact ID and expected definition version from delivery or slider_value in world_execute. Supply only the properties you want to change. Omitted script and appearance properties carry forward. The app keeps the current effective value if it fits; supply changes.replacement_value when the new definition excludes it. Range changes may require new ticks or a new initial value. The original reply marker automatically shows the confirmed version, so do not emit a duplicate marker.",
+            "description": "Revise an interactive slider belonging to this conversation in place. Identify it by artifact ID and expected definition version from delivery or slider_value in world_execute. Supply only the properties you want to change. Omitted script and appearance properties carry forward. The app keeps the current effective value if it fits; supply changes.replacement_value when the new definition excludes it. Range changes may require new ticks or a new initial value. The original reply marker automatically shows the confirmed version, so do not emit a duplicate marker.",
             "parameters": {
                 "type": "object", "required": ["artifact_id", "expected_version", "changes"], "additionalProperties": false,
                 "properties": {
                     "artifact_id": {"type": "string", "description": "The art_... ID inside the original marker."},
-                    "session_id": {"type": "string", "description": "Owning session UUID when different from this chat."},
                     "expected_version": {"type": "integer", "minimum": 1},
                     "changes": {"type": "object", "additionalProperties": false, "properties": {
                         "input": input,
@@ -50,16 +46,12 @@ pub(crate) fn definition(dispatch: Dispatch) -> ToolDefinition {
                     let arguments: Arguments = serde_json::from_str(&invocation.arguments)
                         .map_err(|error| error.to_string())?;
                     let artifact = arguments.artifact_id.parse::<ArtifactId>()?;
-                    let target = SliderVersion {
-                        session: arguments.session_id.unwrap_or(origin.session),
-                        artifact,
-                        version: arguments.expected_version,
-                    };
                     send_request(
                         &dispatch,
                         origin,
                         WorldOperation::UpdateSlider {
-                            target,
+                            artifact,
+                            expected_version: arguments.expected_version,
                             update: Box::new(arguments.changes),
                         },
                         &cancel,

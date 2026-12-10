@@ -12,6 +12,9 @@ use bevy_remote::builtin_methods::{
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+#[derive(Component, Default, Clone, Copy)]
+pub struct InteractiveArtifactRoot;
+
 #[derive(Component, Clone, Copy)]
 pub struct MountedSlider {
     pub key: SliderVersion,
@@ -37,10 +40,19 @@ fn execute(
     operation: WorldOperation,
 ) -> Result<Value, String> {
     let result = match operation {
-        WorldOperation::SliderValue { session, artifact } => {
-            return slider_value(world, session.unwrap_or(origin), artifact);
+        WorldOperation::SliderValue { artifact } => {
+            return slider_value(world, origin, artifact);
         }
-        WorldOperation::UpdateSlider { target, update } => {
+        WorldOperation::UpdateSlider {
+            artifact,
+            expected_version,
+            update,
+        } => {
+            let target = SliderVersion {
+                session: origin,
+                artifact,
+                version: expected_version,
+            };
             return revise_slider(world, target, *update);
         }
         WorldOperation::Entities(spec) => {
@@ -53,25 +65,43 @@ fn execute(
             let components = spec.get("components").cloned().unwrap_or_else(|| json!([]));
             let with = spec.get("with").cloned().unwrap_or_else(|| json!([]));
             let without = spec.get("without").cloned().unwrap_or_else(|| json!([]));
-            process_remote_query_request(
+            let mut result = process_remote_query_request(
                 In(Some(json!({
                     "data": {"components": components}, "filter": {"with": with, "without": without}, "strict": true
                 }))),
                 world,
             )
+            .map_err(|error| error.message)?;
+            let rows = result
+                .as_array_mut()
+                .unwrap_or_else(|| panic!("World query must return rows"));
+            rows.retain(|row| {
+                let entity = row["entity"]
+                    .as_u64()
+                    .and_then(Entity::try_from_bits)
+                    .unwrap_or_else(|| panic!("World query row must contain an entity"));
+                !is_artifact_entity(world, entity)
+            });
+            return Ok(result);
         }
-        WorldOperation::Component { entity, path } => process_remote_get_components_request(
-            In(Some(
-                json!({"entity": entity, "components": [&path], "strict": true}),
-            )),
-            world,
-        )
-        .map(|mut result| {
-            result
-                .as_object_mut()
-                .and_then(|map| map.remove(&path))
-                .unwrap_or_else(|| panic!("World component response omitted {path}"))
-        }),
+        WorldOperation::Component { entity, path } => {
+            if Entity::try_from_bits(entity).is_some_and(|entity| is_artifact_entity(world, entity))
+            {
+                return Err("交互产物的状态只能通过所属会话的产物查询读取".to_owned());
+            }
+            process_remote_get_components_request(
+                In(Some(
+                    json!({"entity": entity, "components": [&path], "strict": true}),
+                )),
+                world,
+            )
+            .map(|mut result| {
+                result
+                    .as_object_mut()
+                    .and_then(|map| map.remove(&path))
+                    .unwrap_or_else(|| panic!("World component response omitted {path}"))
+            })
+        }
         WorldOperation::Resource(path) => {
             process_remote_get_resources_request(In(Some(json!({"resource": path}))), world).map(
                 |mut result| {
@@ -86,6 +116,18 @@ fn execute(
         WorldOperation::ResourceTypes => process_remote_list_resources_request(In(None), world),
     };
     result.map_err(|error| error.message)
+}
+
+fn is_artifact_entity(world: &World, mut entity: Entity) -> bool {
+    loop {
+        if world.get::<InteractiveArtifactRoot>(entity).is_some() {
+            return true;
+        }
+        let Some(parent) = world.get::<ChildOf>(entity) else {
+            return false;
+        };
+        entity = parent.parent();
+    }
 }
 
 fn revise_slider(

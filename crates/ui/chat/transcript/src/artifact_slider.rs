@@ -2,7 +2,7 @@ use crate::{artifacts::address_scene, transcript};
 use agentelier_bridge_connection::{
     ArtifactId, SessionId, SliderDefinition, SliderScript, SliderTick, SliderVersion,
 };
-use agentelier_ui_agent_host::MountedSlider;
+use agentelier_ui_agent_host::{InteractiveArtifactRoot, MountedSlider};
 use agentelier_ui_chat_session::{Chat, Records, SliderValueWrites};
 use bevy::{
     input_focus::{InputFocus, InputFocusVisible, tab_navigation::TabIndex},
@@ -84,6 +84,7 @@ pub(super) fn scene(reference: SliderReference, address: String) -> impl Scene {
     let result_address = format!("{address}/result");
     bsn! {
         Name("ChatArtifactSlider")
+        InteractiveArtifactRoot
         template(move |_| Ok(reference))
         SliderContent { entity: #SliderContent, result: #SliderResult, error: #SliderError }
         @address_scene(address)
