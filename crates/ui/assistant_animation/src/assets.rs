@@ -3,9 +3,13 @@ use crate::manifest::{
 };
 use agentelier_ui_sprite_animation::{Playback, SpriteClip};
 use bevy::{
-    asset::{AssetPath, LoadState},
+    asset::{AssetEventSystems, AssetPath, LoadState},
+    color::ColorToPacked,
+    image::ImageSampler,
     prelude::*,
+    render::render_resource::TextureFormat,
 };
+use image::{Rgba32FImage, imageops};
 use std::{collections::HashMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -134,8 +138,80 @@ impl Plugin for AssistantAnimationPlugin {
                     ]));
                 },
             )
+            .add_systems(PostUpdate, prepare_avatar.after(AssetEventSystems))
             .add_systems(Update, prepare);
     }
+}
+
+fn prepare_avatar(
+    assets: Res<AssistantAssets>,
+    mut images: ResMut<Assets<Image>>,
+    mut events: MessageReader<AssetEvent<Image>>,
+) {
+    let avatar = assets.avatar.id();
+    if !events
+        .read()
+        .any(|event| event.is_added(avatar) || event.is_modified(avatar))
+    {
+        return;
+    }
+    // Render extraction reads the prepared image from the asset change already emitted this frame.
+    if let Some(image) = images.get_mut_untracked(avatar)
+        && image.texture_descriptor.mip_level_count == 1
+    {
+        add_avatar_mipmaps(image);
+    }
+}
+
+fn add_avatar_mipmaps(image: &mut Image) {
+    let size = image.size();
+    assert_eq!(
+        image.texture_descriptor.format,
+        TextureFormat::Rgba8UnormSrgb
+    );
+    let data = image
+        .data
+        .as_mut()
+        .unwrap_or_else(|| panic!("Assistant avatar has no pixel data"));
+    // Filter in linear light with premultiplied alpha to preserve the transparent silhouette.
+    let pixels = data
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[r, g, b, a]| {
+            let color = LinearRgba::from(Srgba::rgba_u8(r, g, b, a));
+            let alpha = color.alpha;
+            [
+                color.red * alpha,
+                color.green * alpha,
+                color.blue * alpha,
+                alpha,
+            ]
+        })
+        .collect();
+    let source = Rgba32FImage::from_raw(size.x, size.y, pixels)
+        .unwrap_or_else(|| panic!("Invalid assistant avatar pixel buffer"));
+    let mut size = size;
+    while size != UVec2::ONE {
+        size = (size / 2).max(UVec2::ONE);
+        let level = imageops::resize(&source, size.x, size.y, imageops::FilterType::Lanczos3);
+        data.extend(level.pixels().flat_map(|pixel| {
+            let [red, green, blue, alpha] = pixel.0;
+            if alpha <= 0.0 {
+                [0; 4]
+            } else {
+                Srgba::from(LinearRgba::new(
+                    red / alpha,
+                    green / alpha,
+                    blue / alpha,
+                    alpha,
+                ))
+                .to_u8_array()
+            }
+        }));
+        image.texture_descriptor.mip_level_count += 1;
+    }
+    image.sampler = ImageSampler::linear();
 }
 
 fn prepare(

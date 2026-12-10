@@ -10,6 +10,7 @@ crate-type = ["rlib", "dylib"]
 [dependencies]
 agentelier_ui_sprite_animation = { path = "../sprite_animation" }
 bevy.workspace = true
+image.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
