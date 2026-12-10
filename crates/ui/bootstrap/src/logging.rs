@@ -14,38 +14,37 @@ pub(super) fn plugin() -> LogPlugin {
     // The SDK logs the entire server metadata, including instructions and inline icons.
     config.filter.push_str(",rmcp::service=warn");
     LogPlugin {
-        custom_layer: |app| {
-            Some(Box::new(
-                SvgIdentityTransformFilter.and_then(file_layer(app)),
-            ))
-        },
+        custom_layer: |app| Some(Box::new(DependencyWarningFilter.and_then(file_layer(app)))),
         ..config
     }
 }
 
-struct SvgIdentityTransformFilter;
+struct DependencyWarningFilter;
 
-impl Layer<Registry> for SvgIdentityTransformFilter {
+impl Layer<Registry> for DependencyWarningFilter {
     fn event_enabled(&self, event: &Event<'_>, _context: Context<'_, Registry>) -> bool {
         let metadata = event.metadata();
-        if *metadata.level() != Level::WARN || metadata.target() != "log" {
+        let target = metadata.target();
+        if *metadata.level() != Level::WARN || !matches!(target, "log" | "bevy_text::text_edit") {
             return true;
         }
-
-        // Merman emits this CSS value for label fallbacks. usvg warns, then uses the identity transform.
-        let mut warning = SvgWarning::default();
+        let mut warning = DependencyWarning::default();
         event.record(&mut warning);
-        !(warning.from_svg_parser && warning.identity_transform)
+        if target == "bevy_text::text_edit" {
+            return warning.message != "Failed to read clipboard for paste: ContentNotAvailable";
+        }
+        // Merman emits this CSS value for label fallbacks. usvg warns, then uses the identity transform.
+        !(warning.from_svg_parser && warning.message == "Failed to parse transform value: 'none'.")
     }
 }
 
 #[derive(Default)]
-struct SvgWarning {
+struct DependencyWarning {
     from_svg_parser: bool,
-    identity_transform: bool,
+    message: String,
 }
 
-impl Visit for SvgWarning {
+impl Visit for DependencyWarning {
     fn record_str(&mut self, field: &Field, value: &str) {
         if field.name() == "log.target" {
             self.from_svg_parser = value == "usvg::parser::svgtree";
@@ -54,8 +53,7 @@ impl Visit for SvgWarning {
 
     fn record_debug(&mut self, field: &Field, value: &dyn Debug) {
         if field.name() == "message" {
-            self.identity_transform =
-                format!("{value:?}") == "Failed to parse transform value: 'none'.";
+            self.message = format!("{value:?}");
         }
     }
 }
