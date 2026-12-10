@@ -37,6 +37,10 @@ fn operation(name: &str) -> Option<&str> {
     (namespace == NAMESPACE).then_some(name)
 }
 
+fn delegates(operation: &str) -> bool {
+    matches!(operation, "spawn_agent" | "followup_task")
+}
+
 const EXPLICIT_DELEGATION: &str = "Delegate only when the user requests delegation for the current task. Follow any requested division of work and give each child a concrete assignment. Keep edits to shared files in disjoint scopes.";
 const ULTRA_DELEGATION: &str = "Actively consider delegating independent work when it will improve speed or quality. Choose a concrete assignment for each child and continue your own work in parallel. Keep edits to shared files in disjoint scopes. The user's explicit instructions about whether and how to delegate take precedence.";
 
@@ -340,11 +344,10 @@ impl ToolDispatcher for SessionTools {
         self.child.is_none()
     }
 
-    fn admits_delegation(&self, invocation: &ToolInvocation) -> bool {
-        matches!(
-            operation(&invocation.task.name),
-            Some("spawn_agent" | "followup_task")
-        )
+    fn is_delegation_call(item: &Value) -> bool {
+        item["type"] == "function_call"
+            && item["namespace"] == NAMESPACE
+            && item["name"].as_str().is_some_and(delegates)
     }
 
     fn collaboration_failure(&self) -> Option<String> {
@@ -440,15 +443,18 @@ impl ToolDispatcher for SessionTools {
             Some(Arc::new(move |call, cancel, destination| {
                 let tools = tools.clone();
                 Box::pin(async move {
-                    let result = match operation(&call.task.name) {
-                        Some("spawn_agent") => tools.spawn(&call, &cancel, destination),
-                        Some("agent_status") => tools.status(&call, &destination),
-                        Some("send_message") => tools.send(&call, &cancel, &destination),
-                        Some("followup_task") => tools.follow_up(&call, &cancel, &destination),
-                        Some("wait_for_activity") => tools.wait(&call, &cancel, &destination).await,
-                        Some("interrupt_agent") => {
-                            tools.interrupt(&call, &cancel, &destination).await
+                    let operation = operation(&call.task.name)
+                        .unwrap_or_else(|| panic!("Invalid collaboration tool {}", call.task.name));
+                    let result = match operation {
+                        operation if destination.final_answer_started() && delegates(operation) => {
+                            Err("本次响应已开始向用户交付最终答复，无法接纳新的委派。".to_owned())
                         }
+                        "spawn_agent" => tools.spawn(&call, &cancel, destination),
+                        "agent_status" => tools.status(&call, &destination),
+                        "send_message" => tools.send(&call, &cancel, &destination),
+                        "followup_task" => tools.follow_up(&call, &cancel, &destination),
+                        "wait_for_activity" => tools.wait(&call, &cancel, &destination).await,
+                        "interrupt_agent" => tools.interrupt(&call, &cancel, &destination).await,
                         _ => panic!("Unknown collaboration tool {}", call.task.name),
                     };
                     tool_result(result)

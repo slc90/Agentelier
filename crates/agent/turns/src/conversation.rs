@@ -22,7 +22,7 @@ use std::{
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-const COLLABORATION_GUIDANCE: &str = "\nWhen you delegate work, keep coordinating or post progress as commentary. Wait for all tasks you assigned this turn, including queued follow-ups. Use their saved results in your final answer, including relevant failures or interruptions.";
+const COLLABORATION_GUIDANCE: &str = "\nWhen you delegate work, keep coordinating or post progress as commentary. Wait for all tasks you assigned this turn, including queued follow-ups. Use their saved results in your final answer, including relevant failures or interruptions. Start delegation before writing your final answer.";
 
 pub enum SessionTarget {
     New(Arc<Session>),
@@ -628,13 +628,13 @@ impl SessionManager {
             .await
     }
 
-    pub async fn run(
+    pub async fn run<T: ToolDispatcher>(
         &self,
         client: &CodexClient,
         store: &Arc<SessionStore>,
         target: SessionTarget,
         shutdown: &CancellationToken,
-        tools: &impl ToolDispatcher,
+        tools: &T,
         suggestions: Vec<SkillSuggestion>,
         deliver: Arc<dyn Fn(ChatEvent) + Send + Sync>,
     ) -> Option<(Arc<Session>, ReplyStatus)> {
@@ -920,6 +920,17 @@ impl SessionManager {
                 format!("{developer_message}\n\n{guidance}{collaboration_guidance}").into()
             };
             let included_outputs = conversation.start_request(store, &context, response, true);
+            let delegations_ready = |session: &Session| {
+                session
+                    .delegations()
+                    .iter()
+                    .filter(|task| task.parent_turn == turn)
+                    .all(|task| {
+                        task.status.is_terminal() && included_delegations.contains(&task.id)
+                    })
+            };
+            let may_stream_final = !gate_final || delegations_ready(&session);
+            let mut final_answer_started = false;
             let summary_hash = context
                 .memory_summary()
                 .map(|summary| BuildHasherDefault::<DefaultHasher>::default().hash_one(summary));
@@ -952,15 +963,16 @@ impl SessionManager {
                     };
                     client.reply(selected, request, &mut output, |progress| {
                         let output = progress.output;
+                        let show_final = !gate_final || final_answer_started
+                            || (may_stream_final && !output.function_calls().any(T::is_delegation_call));
                         let messages: Vec<_> = output.messages()
-                            .filter(|message| !gate_final || message.phase == Some(AssistantPhase::Commentary))
+                            .filter(|message| show_final || message.phase == Some(AssistantPhase::Commentary))
                             .cloned().collect();
-                        let assistant = if gate_final {
-                            messages.iter().filter(|message| !message.text.is_empty())
-                                .map(|message| message.text.as_str()).collect::<Vec<_>>().join("\n")
-                        } else {
-                            output.text()
-                        };
+                        final_answer_started |= gate_final && messages.iter().any(|message| {
+                            !message.text.is_empty() && message.phase != Some(AssistantPhase::Commentary)
+                        });
+                        let assistant = messages.iter().filter(|message| !message.text.is_empty())
+                            .map(|message| message.text.as_str()).collect::<Vec<_>>().join("\n");
                         record_first_text(&assistant);
                         deliver(ChatEvent::Progress {
                             session: id, response,
@@ -1058,18 +1070,15 @@ impl SessionManager {
                     !message.text.is_empty() && message.phase != Some(AssistantPhase::Commentary)
                 });
             let defer_final = gate_final
+                && !final_answer_started
                 && status == ReplyStatus::Completed
                 && proposes_final
-                && (!conversation
-                    .snapshot()
-                    .delegations()
-                    .iter()
-                    .filter(|task| task.parent_turn == turn)
-                    .all(|task| {
-                        task.status.is_terminal() && included_delegations.contains(&task.id)
-                    })
-                    || calls.iter().any(|call| tools.admits_delegation(call)));
-            if gate_final && (defer_final || status != ReplyStatus::Completed) {
+                && (!delegations_ready(&conversation.snapshot())
+                    || reply.context_items().iter().any(T::is_delegation_call));
+            if gate_final
+                && !final_answer_started
+                && (defer_final || status != ReplyStatus::Completed)
+            {
                 reply.withhold_final_text();
             }
             let request_history: Option<Arc<[serde_json::Value]>> = calls
@@ -1083,7 +1092,10 @@ impl SessionManager {
                     && status != ReplyStatus::Stopped
                 {
                     status = ReplyStatus::Stopped;
-                    reply.stop_before_publication();
+                    if !final_answer_started {
+                        reply.withhold_final_text();
+                    }
+                    reply.stop_at_boundary();
                     calls.clear();
                 }
                 conversation
@@ -1147,6 +1159,7 @@ impl SessionManager {
                         request_tools: Arc::clone(&request_tools),
                         request_history: request_history.clone(),
                         image_input,
+                        final_answer_started,
                         account: account.unwrap_or_else(|| {
                             panic!("Admitted tool call has no originating request authorization")
                         }),

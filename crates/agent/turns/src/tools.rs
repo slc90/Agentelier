@@ -46,6 +46,7 @@ pub struct ToolDestination {
     pub(crate) request_history: Option<Arc<[Value]>>,
     pub(crate) image_input: bool,
     pub(crate) account: AccountBinding,
+    pub(crate) final_answer_started: bool,
 }
 
 #[derive(Clone)]
@@ -71,6 +72,10 @@ impl ToolDestination {
 
     pub fn supports_image_input(&self) -> bool {
         self.image_input
+    }
+
+    pub fn final_answer_started(&self) -> bool {
+        self.final_answer_started
     }
 
     pub fn turn_destination(&self) -> TurnDestination {
@@ -212,7 +217,7 @@ pub trait ToolDispatcher {
         false
     }
 
-    fn admits_delegation(&self, _invocation: &ToolInvocation) -> bool {
+    fn is_delegation_call(_item: &Value) -> bool {
         false
     }
 

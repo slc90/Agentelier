@@ -376,8 +376,7 @@ impl Reply {
         });
     }
 
-    pub fn stop_before_publication(&mut self) {
-        self.withhold_final_text();
+    pub fn stop_at_boundary(&mut self) {
         if let ResponseResult::Completed(items) =
             std::mem::replace(&mut self.result, ResponseResult::Stopped)
         {

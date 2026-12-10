@@ -48,6 +48,7 @@ impl ReplyRetry {
 #[derive(Default)]
 pub struct ReplyOutput {
     items: BTreeMap<usize, Value>,
+    open_calls: BTreeMap<usize, Value>,
     messages: BTreeMap<usize, StreamedMessage>,
 }
 
@@ -72,6 +73,13 @@ impl ReplyOutput {
 
     pub fn messages(&self) -> impl Iterator<Item = &AssistantMessage> {
         self.messages.values().map(|entry| &entry.message)
+    }
+
+    pub fn function_calls(&self) -> impl Iterator<Item = &Value> {
+        self.items
+            .values()
+            .filter(|item| item["type"] == "function_call")
+            .chain(self.open_calls.values())
     }
 
     pub fn into_items(self) -> impl Iterator<Item = Value> {
@@ -432,16 +440,21 @@ async fn read_reply(
                 }
             }
             Some("response.output_item.added") if event["item"].is_object() => {
-                update_message(&event, output, report, false)?;
+                if event["item"]["type"] == "function_call" {
+                    let index = event_index(&event, "output_index")?;
+                    output.open_calls.insert(index, event["item"].take());
+                } else {
+                    update_message(&event, output, report, false)?;
+                }
             }
             Some("response.output_item.done") if event["item"].is_object() => {
                 update_message(&event, output, report, true)?;
                 if output.messages().any(|message| !message.text.is_empty()) {
                     boundary.mark_started();
                 }
-                output
-                    .items
-                    .insert(event_index(&event, "output_index")?, event["item"].take());
+                let index = event_index(&event, "output_index")?;
+                output.open_calls.remove(&index);
+                output.items.insert(index, event["item"].take());
             }
             Some("response.completed") => {
                 return Completion::from_event(&event, output, includes_reasoning, account)
