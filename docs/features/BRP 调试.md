@@ -23,7 +23,7 @@
 | `session.rename` | 会话重命名窗口、预填名称的输入框、保存、取消、标题栏关闭按钮和失败原因 |
 | `project.directory` | 工作目录设置窗口、待保存路径、浏览、清除、保存、取消和失败原因 |
 | `project.directory.picker` | 项目文件夹选择窗口、地址栏、目录列表、导航、确认和取消 |
-| `settings` | 设置窗口、归档管理按钮、缩放控件、下拉层、已绑定的选项和状态反馈 |
+| `settings` | 设置窗口、归档管理按钮、缩放控件、下拉层、已绑定的选项和状态反馈，Splash 开关 `splash.toggle` 及保存反馈 `splash.feedback` |
 | `settings.archive` | 归档管理窗口、名称搜索框、项目筛选器、分组和会话行 |
 | `login.directory` | 登录目录选择器、路径和搜索输入框、目录内容、导航、状态和确认或取消入口 |
 | `login.authorization` | 浏览器授权窗口、状态、链接控件和复制入口 |
@@ -63,6 +63,8 @@
 用 `brp_list_agent_tools` 查看方法名、参数与返回值，再用 `brp_execute` 调用。例如 `agentelier/settings_open` 打开设置或请求激活现有窗口，`agentelier/settings_set_scale` 接收 `{"scale_factor":1.25}` 并保存缩放。缩放仅接受 `1.0`、`1.25`、`1.5` 和 `2.0`，值不合规时返回参数错误，保存失败时返回错误并保留原比例。
 
 登录方法使用同一套目录选择、凭据检查、浏览器授权和取消流程。`agentelier/login_state` 返回账号和流程状态，确认目录后检查已有凭据的阶段为 `checking_credentials`，授权链接展示后为 `waiting_for_browser`。`agentelier/ui_focus` 返回当前 keyboard focus 对应的 Entity ID，`agentelier/agent_state` 返回后台 Agent 的生命周期状态。`agentelier/tray_status` 返回 Windows 托盘的初始化状态。`agentelier/app_close` 与托盘关机项共用正常退出请求，等待后台任务收尾后退出应用。
+
+`agentelier/settings_get_splash` 读取下次启动时是否播放 Splash。`agentelier/settings_set_splash` 接收 `{"enabled":false}` 这样的参数，保存开关状态并返回配置是否有变化。
 
 `agentelier/model_error_dismiss` 确认并关闭模型列表读取失败的 MessageBox。
 

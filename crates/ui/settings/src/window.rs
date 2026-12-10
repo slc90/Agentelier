@@ -31,11 +31,15 @@ use tracing::{error, info};
 
 #[cfg(feature = "brp")]
 mod brp;
+mod splash;
 
 const WINDOW_SIZE: (u32, u32) = (960, 520);
 const LABEL_WIDTH: f32 = 165.0;
 const CONTENT_PADDING: f32 = 20.0;
 const FIELD_GAP: f32 = 10.0;
+const FIELD_MIN_HEIGHT: f32 = 65.0;
+const CONTROL_ROW_HEIGHT: f32 = 38.0;
+const FEEDBACK_GAP: f32 = 6.0;
 const SCALE_FIELD_WIDTH: f32 = 150.0;
 const SELECTION_MARK_WIDTH: f32 = 2.0;
 const SELECTION_MARK_INSET: f32 = 4.0;
@@ -67,6 +71,7 @@ struct ScaleSelectionMark(f32);
 pub(super) fn install(app: &mut App) {
     app.register_widgetry_combo_box::<f32>()
         .unwrap_or_else(|error| panic!("Could not register the UI scale combo box: {error}"));
+    splash::install(app);
     let mut model = WidgetryListModel::default();
     for scale in ALLOWED_SCALE_FACTORS {
         model
@@ -117,7 +122,8 @@ fn open_settings(world: &mut World) -> bool {
     if let Some(root) = settings.window {
         return focus_settings(world, root);
     }
-    let root = spawn_scene(world, window(settings.scales))
+    let splash_enabled = !world.resource::<AppConfig>().skip_startup_splash();
+    let root = spawn_scene(world, window(settings.scales, splash_enabled))
         .unwrap_or_else(|error| panic!("Cannot open Settings: {error}"));
     world.resource_mut::<SettingsUi>().window = Some(root);
     true
@@ -147,7 +153,7 @@ fn focus_settings(world: &mut World, root: Entity) -> bool {
     true
 }
 
-fn window(scales: Entity) -> impl Scene {
+fn window(scales: Entity, splash_enabled: bool) -> impl Scene {
     bsn! {
         Name("SettingsWindow")
         template(|_| Ok(SettingsWindow))
@@ -166,55 +172,78 @@ fn window(scales: Entity) -> impl Scene {
                 Node { margin: UiRect::left(px(CONTENT_PADDING)) }
                 template(|_| Ok(Pickable::IGNORE))
             },
-            bsn_list! { @settings_content(scales) }
+            bsn_list! { @settings_content(scales, splash_enabled) }
         )
     }
 }
 
-fn settings_content(scales: Entity) -> impl Scene {
+fn settings_content(scales: Entity, splash_enabled: bool) -> impl Scene {
     bsn! {
         Node {
             width: percent(100), height: percent(100), padding: UiRect::all(px(CONTENT_PADDING)),
             flex_direction: FlexDirection::Column, row_gap: px(FIELD_GAP),
         }
         Children [
-            Node { align_items: AlignItems::Center }
-            Children [
-                @row_label("界面缩放")--
-                Name("SettingsScaleSelector")
-                @WidgetryComboBox::<f32> {
-                    @source: scales,
-                    @renderer: {WidgetryListViewRenderer::new(|scale: &f32| scale_option(*scale))},
+            @settings_field(
+                bsn_list! {
+                    @row_label("界面缩放")--
+                    Name("SettingsScaleSelector")
+                    @WidgetryComboBox::<f32> {
+                        @source: scales,
+                        @renderer: {WidgetryListViewRenderer::new(|scale: &f32| scale_option(*scale))},
+                    }
+                    template(|_| Ok(ScaleSelector))
+                    template(|_| Ok(AccessibleLabel::new("界面缩放")))
+                    Node { width: px(SCALE_FIELD_WIDTH) }
+                    on(change_scale)
+                },
+                bsn_list! {
+                    Name("SettingsScaleFeedback")
+                    template(|_| Ok(ScaleFeedback))
+                    Text("") WidgetryText
+                    TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
                 }
-                template(|_| Ok(ScaleSelector))
-                template(|_| Ok(AccessibleLabel::new("界面缩放")))
-                Node { width: px(SCALE_FIELD_WIDTH) }
-                on(change_scale)
-            ]--
-            Name("SettingsScaleFeedback")
-            template(|_| Ok(ScaleFeedback))
-            Text("") WidgetryText
-            TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }--
-            Node { align_items: AlignItems::Center }
-            Children [
-                @row_label("默认模型与推理设置")--
-                @model_controls("settings")
-                template(|_| Ok(DefaultModelField))
-                on(change_defaults)
-            ]--
-            Name("SettingsModelFeedback")
-            template(|_| Ok(ModelFeedback))
-            Node { margin: UiRect::left(px(LABEL_WIDTH)) }
-            Text("") WidgetryText
-            TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }--
-            Node { align_items: AlignItems::Center }
-            Children [
-                @row_label("已归档的聊天")--
-                Name("SettingsManageArchives")
-                @secondary_button(bsn_list! { Text("管理") WidgetryText })
-                template(|_| Ok(AccessibleLabel::new("管理已归档的聊天")))
-                on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { open_archive(world); }))
-            ]
+            )--
+            @settings_field(
+                bsn_list! {
+                    @row_label("默认模型与推理设置")--
+                    @model_controls("settings")
+                    template(|_| Ok(DefaultModelField))
+                    on(change_defaults)
+                },
+                bsn_list! {
+                    Name("SettingsModelFeedback")
+                    template(|_| Ok(ModelFeedback))
+                    Node { margin: UiRect::left(px(LABEL_WIDTH)) }
+                    Text("") WidgetryText
+                    TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
+                }
+            )--
+            @settings_field(
+                bsn_list! {
+                    @row_label("已归档的聊天")--
+                    Name("SettingsManageArchives")
+                    @secondary_button(bsn_list! { Text("管理") WidgetryText })
+                    template(|_| Ok(AccessibleLabel::new("管理已归档的聊天")))
+                    on(|_: On<Activate>, mut commands: Commands| commands.queue(|world: &mut World| { open_archive(world); }))
+                },
+                ()
+            )--
+            @splash::row(splash_enabled)
+        ]
+    }
+}
+
+fn settings_field(controls: impl SceneList, feedback: impl SceneList) -> impl Scene {
+    bsn! {
+        Node {
+            flex_direction: FlexDirection::Column, min_height: px(FIELD_MIN_HEIGHT),
+            row_gap: px(FEEDBACK_GAP), flex_shrink: 0.0,
+        }
+        Children [
+            Node { align_items: AlignItems::Center, min_height: px(CONTROL_ROW_HEIGHT) }
+            Children [{controls}]--
+            {feedback}
         ]
     }
 }

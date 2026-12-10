@@ -104,6 +104,17 @@ impl AppConfig {
         self.skip_startup_splash
     }
 
+    pub fn save_skip_startup_splash(&mut self, file: &ConfigFile, skip: bool) -> io::Result<bool> {
+        if self.skip_startup_splash == skip {
+            return Ok(false);
+        }
+        let mut proposed = self.clone();
+        proposed.skip_startup_splash = skip;
+        file.replace(&proposed)?;
+        *self = proposed;
+        Ok(true)
+    }
+
     #[cfg(feature = "brp")]
     pub fn brp_ports(&self) -> Option<(u16, u16)> {
         self.brp_enabled

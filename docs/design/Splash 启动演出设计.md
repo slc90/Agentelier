@@ -35,4 +35,4 @@ flowchart LR
 
 ## 跳过配置只改变启动画面
 
-Bootstrap 在创建窗口前读取全局配置 `skip_startup_splash`。启用时直接准备并显示主窗口，省去独立演出窗口和揭开过渡。点击 Splash 只结束当前这次演出，配置值继续决定下次启动的行为。两种跳过方式都走同一条 Agent Host 启动流程。
+设置窗口将「Splash」开关的关闭状态保存为 `skip_startup_splash`。Bootstrap 下次启动时读取配置。启用跳过时直接准备并显示主窗口，省去独立演出窗口和揭开过渡。点击 Splash 只结束当前这次演出，配置值继续决定下次启动的行为。两种跳过方式都走同一条 Agent Host 启动流程。
