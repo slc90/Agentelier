@@ -6,8 +6,7 @@ import bevy_ui_render::ui_vertex_output::UiVertexOutput;
 @group(1) @binding(2) var<uniform> base_srgb: vec4<f32>;
 @group(1) @binding(3) var<uniform> splash_mint: vec4<f32>;
 @group(1) @binding(4) var<uniform> portrait_progress: f32;
-@group(1) @binding(5) var<uniform> workspace_reveal: vec2<f32>;
-@group(1) @binding(6) var<uniform> sidebar_srgb: vec4<f32>;
+@group(1) @binding(5) var<uniform> workspace_reveal: f32;
 
 fn image_opacity(x: f32) -> f32 {
     let fade_begin = 0.28;
@@ -59,22 +58,14 @@ fn fragment(in: UiVertexOutput) -> @location(0) vec4<f32> {
     let srgb = linear_to_srgb(pixel.rgb);
     let workspace_color = mix(base_srgb.rgb, srgb, image_opacity(in.uv.x) * pixel.a);
     let portrait_color = mix(splash_mint.rgb, srgb, portrait_mask(image_uv) * pixel.a);
-    var color = mix(workspace_color, portrait_color, splash_mint.a);
-    var opacity = 1.0;
-    if workspace_reveal.x > 0.0 {
-        let sidebar = in.uv.x <= workspace_reveal.y;
-        let panel_position = select(
-            (in.uv.x - workspace_reveal.y) / (1.0 - workspace_reveal.y),
-            in.uv.x / workspace_reveal.y,
-            sidebar,
-        );
-        let reveal = select((workspace_reveal.x - 0.32) / 0.68, workspace_reveal.x / 0.68, sidebar);
-        let edge = 0.38 * (1.0 - panel_position) + 0.10 * (1.0 - in.uv.y);
-        let panel = smoothstep(edge, edge + 0.22, reveal);
-        let content = smoothstep(edge + 0.18, edge + 0.52, reveal);
-        color = mix(color, select(workspace_color, sidebar_srgb.rgb, sidebar), panel);
-        opacity = 1.0 - content;
-    }
+    let color = mix(workspace_color, portrait_color, splash_mint.a);
+    let reveal_feather = 0.10;
+    let reveal_slant = 0.12;
+    let reveal_curvature = 0.36;
+    let reveal_position = in.uv.x - in.uv.y * (reveal_slant + reveal_curvature * in.uv.y);
+    let reveal_end = -(reveal_slant + reveal_curvature + reveal_feather);
+    let reveal_edge = mix(1.0, reveal_end, workspace_reveal);
+    let opacity = 1.0 - smoothstep(reveal_edge, reveal_edge + reveal_feather, reveal_position);
     // The default UI material pipeline supplies pixel insets in left, top, right, bottom order.
     let distance = sd_inset_rounded_box(offset * in.size, in.size, in.border_radius_x, in.border_radius_y, in.border_widths);
     let coverage = 1.0 - smoothstep(-0.5, 0.5, distance);

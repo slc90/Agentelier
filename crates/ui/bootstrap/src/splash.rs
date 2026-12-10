@@ -7,7 +7,7 @@ mod native;
 
 use self::glyphs::{GlyphMaterial, Glyphs};
 use agentelier_ui_assets as assets;
-use agentelier_ui_shell::{SPLASH_MINT, WindowBackground, WorkspaceSidebar};
+use agentelier_ui_shell::{SPLASH_MINT, WindowBackground};
 use bevy::{
     camera::RenderTarget,
     ecs::system::NonSendMarker,
@@ -19,7 +19,7 @@ use bevy::{
     prelude::*,
     shader::Shader,
     sprite_render::Material2dPlugin,
-    ui::{UiGlobalTransform, UiSystems},
+    ui::UiSystems,
     window::{PrimaryWindow, RequestRedraw, WindowLevel, WindowPosition, WindowRef},
     winit::WINIT_WINDOWS,
 };
@@ -36,7 +36,7 @@ use winit::dpi::PhysicalPosition;
 
 const PORTRAIT_SECONDS: f64 = 0.55;
 const GLYPH_SECONDS: f64 = 0.80;
-const REVEAL_SECONDS: f64 = 0.65;
+const REVEAL_SECONDS: f64 = 2.15;
 
 pub(crate) struct StartupPresentationPlugin {
     pub(crate) skip_splash: bool,
@@ -453,17 +453,6 @@ fn finish(world: &mut World, startup: &mut StartupSplash) {
 }
 
 fn reveal_workspace(world: &mut World, startup: &StartupSplash, progress: f32) {
-    let (sidebar, transform) = world
-        .query_filtered::<(&ComputedNode, &UiGlobalTransform), With<WorkspaceSidebar>>()
-        .single(world)
-        .unwrap_or_else(|error| panic!("Missing startup sidebar geometry: {error}"));
-    let right = transform.translation.x + sidebar.size().x * 0.5;
-    let workspace_width = world
-        .get::<ComputedNode>(startup.main_root)
-        .unwrap_or_else(|| panic!("Missing startup workspace layout"))
-        .size()
-        .x;
-    let split = right / workspace_width;
     let material = world
         .get::<MaterialNode<WindowBackground>>(startup.root)
         .unwrap_or_else(|| panic!("Missing Splash material node"))
@@ -473,7 +462,7 @@ fn reveal_workspace(world: &mut World, startup: &StartupSplash, progress: f32) {
         .resource_mut::<Assets<WindowBackground>>()
         .get_mut(&material)
         .unwrap_or_else(|| panic!("Missing workspace reveal material"))
-        .reveal_workspace(progress, split);
+        .reveal_workspace(progress);
 }
 
 fn completed(event: On<SplashCompleted>, startup: Res<StartupSplash>, mut commands: Commands) {

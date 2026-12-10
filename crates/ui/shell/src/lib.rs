@@ -11,7 +11,6 @@ use bevy::prelude::*;
 
 pub use background::{SPLASH_MINT, WindowBackground};
 pub use main_window::main_window;
-pub use workspace::WorkspaceSidebar;
 
 pub struct ShellPlugin;
 
