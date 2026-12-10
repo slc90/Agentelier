@@ -21,7 +21,7 @@ agentelier_agent_models = { path = "../models" }
 agentelier_agent_projects = { path = "../projects" }
 agentelier_agent_records = { path = "../records" }
 ignore.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["gif", "webp"] }
 process-wrap.workspace = true
 pulldown-cmark.workspace = true
 reqwest.workspace = true
