@@ -77,7 +77,12 @@ impl Plugin for SessionDirectoryPlugin {
             .add_systems(PostStartup, selection::restore_feedback)
             .add_systems(
                 Update,
-                slider_values::before_shutdown.before(AgentHostSystems),
+                (
+                    slider_values::before_shutdown,
+                    reply_artifact_states::before_shutdown,
+                )
+                    .chain()
+                    .before(AgentHostSystems),
             )
             .add_systems(
                 Update,

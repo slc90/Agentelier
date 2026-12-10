@@ -1,6 +1,8 @@
 use agentelier_bridge_connection::{ReplyArtifactState, ReplyArtifactValue, ReplyArtifactVersion};
+use agentelier_ui_agent_host::AgentHost;
 use agentelier_ui_chat_session::{
-    ReplyArtifactStateWrite, ReplyArtifactStateWrites, ReplyArtifactWriteResult, SessionSystems,
+    Chat, ReplyArtifactStateWrite, ReplyArtifactStateWrites, ReplyArtifactWriteResult,
+    SessionSystems,
 };
 use bevy::{prelude::*, window::RequestRedraw};
 
@@ -41,6 +43,20 @@ pub(super) fn install(app: &mut App) {
         "Read effective and confirmed saved states of mounted reply artifacts.",
         states,
     );
+}
+
+pub(super) fn is_active(world: &World, owner: Entity) -> bool {
+    let Some(mount) = world.get::<MountedState>(owner) else {
+        return false;
+    };
+    let version = mount.version;
+    !world.resource::<AgentHost>().is_closing()
+        && world
+            .resource::<Chat>()
+            .session()
+            .filter(|session| session.id == version.session)
+            .and_then(|session| session.reply_artifact(version.artifact))
+            .is_some_and(|artifact| artifact.version == version.version)
 }
 
 pub(super) fn native_change(
@@ -85,6 +101,7 @@ pub(super) fn accept(
 
 fn completions(
     mut results: MessageReader<ReplyArtifactWriteResult>,
+    chat: Res<Chat>,
     mut mounts: Query<&mut MountedState>,
     mut labels: Query<(&mut Node, &mut Text)>,
     mut redraw: MessageWriter<RequestRedraw>,
@@ -94,7 +111,11 @@ fn completions(
         let Ok(mut mount) = mounts.get_mut(write.mount) else {
             continue;
         };
-        if mount.version != write.version {
+        if mount.version != write.version
+            || chat
+                .session()
+                .is_none_or(|session| session.id != write.version.session)
+        {
             continue;
         }
         if result.error.is_none() && write.sequence > mount.saved_sequence {

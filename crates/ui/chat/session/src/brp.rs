@@ -1,4 +1,4 @@
-use crate::{Chat, NamingRequests};
+use crate::{Chat, NamingRequests, ReplyArtifactStateWrites};
 use crate::{History, Records};
 use agentelier_bridge_connection::{ContextPhase, SendRestriction};
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
@@ -34,6 +34,16 @@ pub(super) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "chat_reply_state_writes",
+        "Read the pending reply artifact state count and whether its write batch is in flight.",
+        |In(params): Request, writes: Res<ReplyArtifactStateWrites>| {
+            params?;
+            let (pending, in_flight) = writes.progress();
+            Ok(ReplyStateWritesView { pending, in_flight })
+        },
+    );
+    register_method(
+        app,
         "chat_session_cache",
         "List the cached full session IDs from most recently opened to least recently opened.",
         |In(params): Request, chat: Res<Chat>| {
@@ -44,6 +54,12 @@ pub(super) fn install(app: &mut App) {
                 .collect::<Vec<_>>())
         },
     );
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ReplyStateWritesView {
+    pending: usize,
+    in_flight: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]

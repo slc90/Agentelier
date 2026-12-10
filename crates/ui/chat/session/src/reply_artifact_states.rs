@@ -1,10 +1,11 @@
 use crate::{Records, selection};
 use agentelier_bridge_connection::{
-    ReplyArtifactState, ReplyArtifactVersion, Session, SessionStore,
+    ReplyArtifactState, ReplyArtifactVersion, Session, SessionId, SessionStore,
 };
+use agentelier_ui_agent_host::AppShutdownRequested;
 use bevy::{
     prelude::*,
-    tasks::{IoTaskPool, Task, futures::check_ready},
+    tasks::{IoTaskPool, Task, block_on, futures::check_ready},
     window::RequestRedraw,
 };
 use std::{collections::HashMap, io, sync::Arc};
@@ -28,11 +29,64 @@ type SavedBatch = Vec<(ReplyArtifactStateWrite, io::Result<Option<Session>>)>;
 pub struct ReplyArtifactStateWrites {
     pending: HashMap<ReplyArtifactVersion, ReplyArtifactStateWrite>,
     active: Option<Task<SavedBatch>>,
+    closing: bool,
 }
 
 impl ReplyArtifactStateWrites {
     pub fn schedule(&mut self, write: ReplyArtifactStateWrite) {
-        self.pending.insert(write.version, write);
+        if !self.closing {
+            self.pending.insert(write.version, write);
+        }
+    }
+
+    #[cfg(feature = "brp")]
+    pub(super) fn progress(&self) -> (usize, bool) {
+        (self.pending.len(), self.active.is_some())
+    }
+}
+
+pub(super) fn before_shutdown(
+    mut requests: MessageReader<AppShutdownRequested>,
+    mut commands: Commands,
+) {
+    let requested = requests.read().next().is_some();
+    requests.clear();
+    if requested {
+        commands.queue(|world: &mut World| {
+            world.resource_mut::<ReplyArtifactStateWrites>().closing = true;
+            flush(world, None);
+        });
+    }
+}
+
+pub(super) fn flush(world: &mut World, session: Option<SessionId>) {
+    let (active, pending) = {
+        let mut writes = world.resource_mut::<ReplyArtifactStateWrites>();
+        let pending = if let Some(id) = session {
+            writes
+                .pending
+                .extract_if(|version, _| version.session == id)
+                .collect()
+        } else {
+            std::mem::take(&mut writes.pending)
+        };
+        (writes.active.take(), pending)
+    };
+    if active.is_none() && pending.is_empty() {
+        return;
+    }
+    tracing::debug!(
+        ?session,
+        pending = pending.len(),
+        in_flight = active.is_some(),
+        "会话离开前提交交互产物状态"
+    );
+    if let Some(active) = active {
+        apply(world, block_on(active));
+    }
+    if !pending.is_empty() {
+        let store = Arc::clone(world.resource::<Records>().sessions());
+        apply(world, save(&store, pending.into_values()));
     }
 }
 

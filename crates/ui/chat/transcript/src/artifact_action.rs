@@ -9,7 +9,6 @@ use agentelier_bridge_connection::{
     ReplyArtifactValue, ReplyArtifactValues, ReplyButtonCommand, ReplyButtonRole,
     ReplyPlaybackSpec,
 };
-use agentelier_ui_chat_session::Chat;
 use agentelier_ui_theme::secondary_button_color_overrides;
 use bevy::{
     input::{ButtonState, InputSystems, keyboard::KeyboardInput},
@@ -191,6 +190,9 @@ fn clicked(
 }
 
 fn enqueue_playback(world: &mut World, target: ActionTarget, command: ReplyButtonCommand) {
+    if !artifact_state::is_active(world, target.owner) {
+        return;
+    }
     let Some(mut actions) = world.get_mut::<LocalActions>(target.owner) else {
         return;
     };
@@ -251,6 +253,9 @@ fn key_events(
 }
 
 pub(super) fn enqueue(world: &mut World, owner: Entity, event: ReplyArtifactEvent) -> bool {
+    if !artifact_state::is_active(world, owner) {
+        return false;
+    }
     let Some(mut actions) = world.get_mut::<LocalActions>(owner) else {
         if let ReplyArtifactEvent::Change {
             parameter, value, ..
@@ -272,19 +277,12 @@ fn advance(world: &mut World) {
         .iter(world)
         .collect();
     for root in roots {
+        if !artifact_state::is_active(world, root) {
+            continue;
+        }
         let actions = world
             .get::<LocalActions>(root)
             .unwrap_or_else(|| panic!("Missing actions at {root}"));
-        let reference = mounted(world, root).version;
-        let active = world
-            .resource::<Chat>()
-            .session()
-            .filter(|session| session.id == reference.session)
-            .and_then(|session| session.reply_artifact(reference.artifact))
-            .is_some_and(|artifact| artifact.version == reference.version);
-        if !active {
-            continue;
-        }
         if actions
             .playback
             .as_ref()

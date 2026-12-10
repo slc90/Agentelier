@@ -213,6 +213,7 @@ pub(crate) fn reset(world: &mut World) {
 fn remember_view(world: &mut World, field: Entity) {
     if let Some(id) = world.resource::<Chat>().session().map(|session| session.id) {
         crate::slider_values::flush(world, Some(id));
+        crate::reply_artifact_states::flush(world, Some(id));
         SessionViews::save(world, id, field);
     }
 }
@@ -377,8 +378,13 @@ pub fn open(world: &mut World, id: SessionId) -> bool {
         return false;
     }
     world.resource_mut::<ChatActivity>().change_view();
-    restore_results(world, &mut session);
     remember_view(world, field);
+    if let Some(cached) = world.resource::<Chat>().cache.get(id)
+        && cached.is_at_least_as_recent_as(&session)
+    {
+        session = Arc::clone(cached);
+    }
+    restore_results(world, &mut session);
     let view = world.resource_mut::<SessionViews>().take(id);
     let mut chat = world.resource_mut::<Chat>();
     chat.open(session);
