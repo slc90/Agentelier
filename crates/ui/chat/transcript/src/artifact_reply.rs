@@ -1,14 +1,46 @@
-use crate::{artifacts::address_scene, transcript};
-use agentelier_bridge_connection::{ArtifactId, PreparedReplyArtifactNode, Session, SessionId};
+use crate::{artifact_animation::render_image, artifacts::address_scene, transcript};
+use agentelier_bridge_connection::{
+    ArtifactId, PreparedReplyArtifactNode, ReplyArtifact, Session, SessionId,
+};
+use agentelier_markdown::ResolvedImage;
 use agentelier_ui_agent_host::InteractiveArtifactRoot;
+use agentelier_ui_chat_session::Records;
 use agentelier_ui_theme::{REPLY_ARTIFACT_COLUMN_WIDTH, REPLY_ARTIFACT_GAP};
-use bevy::prelude::*;
+use bevy::{
+    prelude::*,
+    tasks::{IoTaskPool, Task, futures::check_ready},
+    window::RequestRedraw,
+};
+use bevy_widgetry::scene::WidgetrySceneCommandsExt;
+use image::DynamicImage;
+use std::{collections::BTreeMap, sync::Arc};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ReplyArtifactReference {
     pub session: SessionId,
     pub artifact: ArtifactId,
     pub version: u32,
+}
+
+#[derive(Component, Clone)]
+struct Preparation {
+    reference: ReplyArtifactReference,
+    artifact: Option<ReplyArtifact>,
+    font: Handle<Font>,
+    address: String,
+}
+
+#[derive(Component)]
+struct Loading(Task<Result<PreparedReplyArtifactNode, String>>);
+
+#[derive(Component, FromTemplate)]
+struct StatusLabel(Entity);
+
+pub(super) fn install(app: &mut App) {
+    app.add_systems(
+        Update,
+        (start, finish).chain().after(transcript::show_progress),
+    );
 }
 
 pub(super) fn scene(
@@ -18,45 +50,142 @@ pub(super) fn scene(
     address: String,
 ) -> impl Scene + use<> {
     let address = format!("{}/{}/{address}", reference.session, reference.artifact);
-    let definition = (session.id == reference.session)
+    let artifact = (session.id == reference.session)
         .then(|| session.reply_artifact(reference.artifact))
         .flatten()
         .filter(|artifact| artifact.version == reference.version)
-        .ok_or_else(|| "找不到所属会话的产物定义版本".to_owned())
-        .and_then(|artifact| artifact.prepare().map_err(|error| error.to_string()));
-    let (content, error): (Box<dyn Scene>, Option<String>) = match definition {
-        Ok(root) => (node_scene(root, font, &format!("{address}/root")), None),
-        Err(reason) => {
-            let message = format!("交互产物无法恢复：{reason}");
-            let label = message.clone();
-            (
-                Box::new(bsn! {
-                    Text(label) @transcript::message_ink()
-                    TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
-                    Node { width: percent(100), min_width: px(0) }
-                }),
-                Some(message),
-            )
-        }
+        .cloned();
+    let preparation = Preparation {
+        reference,
+        artifact,
+        font: font.clone(),
+        address: format!("{address}/root"),
     };
     bsn! {
         Name("ChatReplyArtifact")
         InteractiveArtifactRoot
         @address_scene(address)
-        @debug_mount(reference, error)
+        @debug_mount(reference)
+        template(move |_| Ok(preparation.clone()))
+        StatusLabel(#Status)
         Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column }
-        Children [@{content}]
+        Children [
+            #Status Text("正在准备交互产物…") @transcript::message_ink()
+            TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
+            Node { width: percent(100), min_width: px(0) }
+        ]
+    }
+}
+
+fn start(
+    added: Query<(Entity, &Preparation), Added<Preparation>>,
+    records: Res<Records>,
+    mut commands: Commands,
+) {
+    for (entity, preparation) in &added {
+        let store = Arc::clone(records.sessions());
+        let artifact = preparation.artifact.clone();
+        let reference = preparation.reference;
+        let task = IoTaskPool::get().spawn(async move {
+            artifact
+                .ok_or_else(|| "找不到所属会话的产物定义版本".to_owned())?
+                .prepare(&store, reference.session)
+                .map_err(|error| error.to_string())
+        });
+        commands.entity(entity).insert(Loading(task));
+    }
+}
+
+fn finish(
+    mut loading: Query<(Entity, &Preparation, &StatusLabel, &mut Loading)>,
+    mut labels: Query<&mut Text>,
+    mut images: ResMut<Assets<Image>>,
+    mut commands: Commands,
+    mut redraw: MessageWriter<RequestRedraw>,
+) {
+    for (entity, preparation, status, mut task) in &mut loading {
+        redraw.write(RequestRedraw);
+        let Some(result) = check_ready(&mut task.0) else {
+            continue;
+        };
+        match result {
+            Ok(root) => {
+                let mut view = ArtifactView {
+                    font: &preparation.font,
+                    images: &mut images,
+                    handles: BTreeMap::new(),
+                };
+                let content = node_scene(root, &mut view, &preparation.address, None);
+                let content = commands
+                    .spawn_scene_with_error_handler(bsn! { @{content} })
+                    .id();
+                commands.entity(status.0).despawn();
+                commands.entity(entity).add_child(content);
+                #[cfg(feature = "brp")]
+                commands.entity(entity).insert(DebugMount {
+                    reference: preparation.reference,
+                    error: None,
+                    loading: false,
+                });
+            }
+            Err(reason) => {
+                let message = format!("交互产物无法恢复：{reason}");
+                labels
+                    .get_mut(status.0)
+                    .unwrap_or_else(|error| panic!("Missing artifact status label: {error}"))
+                    .0 = message.clone();
+                #[cfg(feature = "brp")]
+                commands.entity(entity).insert(DebugMount {
+                    reference: preparation.reference,
+                    error: Some(message),
+                    loading: false,
+                });
+            }
+        }
+        commands
+            .entity(entity)
+            .remove::<(Loading, Preparation, StatusLabel)>();
+    }
+}
+
+struct ArtifactView<'a> {
+    font: &'a Handle<Font>,
+    images: &'a mut Assets<Image>,
+    handles: BTreeMap<String, ResolvedImage>,
+}
+
+impl ArtifactView<'_> {
+    fn image(&mut self, source: String, image: Arc<DynamicImage>) -> ResolvedImage {
+        self.handles
+            .entry(source)
+            .or_insert_with(|| {
+                let image = render_image(Arc::unwrap_or_clone(image));
+                let size = image.size_f32();
+                ResolvedImage {
+                    handle: self.images.add(image),
+                    size,
+                }
+            })
+            .clone()
     }
 }
 
 fn node_scene(
     node: PreparedReplyArtifactNode,
-    font: &Handle<Font>,
+    view: &mut ArtifactView,
     address: &str,
+    ink: Option<Color>,
 ) -> Box<dyn Scene> {
     match node {
-        PreparedReplyArtifactNode::Markdown(markdown) => {
-            let text = agentelier_markdown::scene(&markdown, font);
+        PreparedReplyArtifactNode::Markdown { markdown, images } => {
+            let images = images
+                .into_iter()
+                .map(|(source, image)| {
+                    let resolved = view.image(source.clone(), image);
+                    (source, resolved)
+                })
+                .collect();
+            let text = agentelier_markdown::artifact_scene(&markdown, view.font, ink, &images);
             Box::new(bsn! { @address_scene(address.to_owned()) @text })
         }
         PreparedReplyArtifactNode::Row(children) => {
@@ -70,7 +199,7 @@ fn node_scene(
                         } => preferred_width.unwrap_or(REPLY_ARTIFACT_COLUMN_WIDTH),
                         _ => REPLY_ARTIFACT_COLUMN_WIDTH,
                     };
-                    let scene = node_scene(child, font, &format!("{address}/{index}"));
+                    let scene = node_scene(child, view, &format!("{address}/{index}"), ink);
                     bsn! {
                         Node { flex_basis: px(width), min_width: px(0), max_width: percent(100),
                             flex_grow: 1.0 }
@@ -87,10 +216,38 @@ fn node_scene(
             })
         }
         PreparedReplyArtifactNode::Column { children, .. } => {
-            column_scene("ChatReplyArtifactColumn", children, font, address)
+            column_scene("ChatReplyArtifactColumn", children, view, address, ink)
         }
         PreparedReplyArtifactNode::List(children) => {
-            column_scene("ChatReplyArtifactList", children, font, address)
+            column_scene("ChatReplyArtifactList", children, view, address, ink)
+        }
+        PreparedReplyArtifactNode::Image { source, image, alt } => {
+            let image = agentelier_markdown::resolved_image_scene(
+                view.image(source, image),
+                alt.unwrap_or_default(),
+            );
+            Box::new(bsn! { @address_scene(address.to_owned()) @image })
+        }
+        PreparedReplyArtifactNode::Preview {
+            background: [r, g, b],
+            foreground: [fr, fg, fb],
+            content,
+        } => {
+            let background = Color::srgb_u8(r, g, b);
+            let foreground = Color::srgb_u8(fr, fg, fb);
+            let content = node_scene(
+                *content,
+                view,
+                &format!("{address}/content"),
+                Some(foreground),
+            );
+            Box::new(bsn! {
+                Name("ChatReplyArtifactPreview")
+                @address_scene(address.to_owned())
+                Node { width: percent(100), min_width: px(0), padding: UiRect::all(px(REPLY_ARTIFACT_GAP)) }
+                BackgroundColor(background)
+                Children [@{content}]
+            })
         }
     }
 }
@@ -98,13 +255,14 @@ fn node_scene(
 fn column_scene(
     name: &'static str,
     children: Vec<PreparedReplyArtifactNode>,
-    font: &Handle<Font>,
+    view: &mut ArtifactView,
     address: &str,
+    ink: Option<Color>,
 ) -> Box<dyn Scene> {
     let children = children
         .into_iter()
         .enumerate()
-        .map(|(index, child)| node_scene(child, font, &format!("{address}/{index}")))
+        .map(|(index, child)| node_scene(child, view, &format!("{address}/{index}"), ink))
         .collect::<Vec<_>>();
     Box::new(bsn! {
         Name(name)
@@ -120,12 +278,13 @@ fn column_scene(
 pub(super) struct DebugMount {
     pub reference: ReplyArtifactReference,
     pub error: Option<String>,
+    pub loading: bool,
 }
 
-fn debug_mount(_reference: ReplyArtifactReference, _error: Option<String>) -> impl Scene {
+fn debug_mount(_reference: ReplyArtifactReference) -> impl Scene {
     #[cfg(feature = "brp")]
     return bsn! {
-        template(move |_| Ok(DebugMount { reference: _reference, error: _error.clone() }))
+        template(move |_| Ok(DebugMount { reference: _reference, error: None, loading: true }))
     };
     #[cfg(not(feature = "brp"))]
     bsn! {}

@@ -81,6 +81,7 @@ struct ReplyArtifactView {
     artifact: String,
     version: u32,
     error: Option<String>,
+    loading: bool,
 }
 
 fn reply_artifacts(
@@ -96,6 +97,7 @@ fn reply_artifacts(
             artifact: mount.reference.artifact.to_string(),
             version: mount.reference.version,
             error: mount.error.clone(),
+            loading: mount.loading,
         })
         .collect())
 }

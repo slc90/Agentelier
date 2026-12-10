@@ -1,8 +1,13 @@
-use super::{ArtifactId, Entry, Session, SessionStore, TaskOrigin};
+use super::{ArtifactId, ArtifactMedia, Entry, Session, SessionId, SessionStore, TaskOrigin};
+use image::{DynamicImage, ImageReader};
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io};
+use std::{
+    collections::BTreeMap,
+    io::{self, BufReader},
+    sync::Arc,
+};
 
 const MAX_EXPANDED_NODES: usize = 4096;
 type ListItem = BTreeMap<String, String>;
@@ -18,7 +23,7 @@ pub struct ReplyArtifactDefinition {
 pub enum ReplyArtifactNode {
     Markdown {
         #[schemars(
-            description = "Displayable Markdown text with formatting and lists. Embedded images and raw HTML are unavailable here."
+            description = "Formatted Markdown. Embed a saved session image with an artifact:art_… reference or an attachment:… key."
         )]
         markdown: String,
     },
@@ -43,16 +48,90 @@ pub enum ReplyArtifactNode {
         )]
         template: Box<ReplyArtifactNode>,
     },
+    Image {
+        #[schemars(
+            description = "A saved image in this session, as artifact:art_… or attachment:… with the exact saved attachment key."
+        )]
+        source: String,
+        alt: Option<String>,
+    },
+    Preview {
+        #[schemars(description = "The preview background as #RRGGBB.")]
+        background: String,
+        #[schemars(description = "The preview text color as #RRGGBB.")]
+        foreground: String,
+        content: Box<ReplyArtifactNode>,
+    },
 }
 
 pub enum PreparedReplyArtifactNode {
-    Markdown(String),
+    Markdown {
+        markdown: String,
+        images: BTreeMap<String, Arc<DynamicImage>>,
+    },
     Row(Vec<PreparedReplyArtifactNode>),
     Column {
         preferred_width: Option<f32>,
         children: Vec<PreparedReplyArtifactNode>,
     },
     List(Vec<PreparedReplyArtifactNode>),
+    Image {
+        source: String,
+        image: Arc<DynamicImage>,
+        alt: Option<String>,
+    },
+    Preview {
+        background: [u8; 3],
+        foreground: [u8; 3],
+        content: Box<PreparedReplyArtifactNode>,
+    },
+}
+
+struct Preparation<'a> {
+    store: &'a SessionStore,
+    owner: SessionId,
+    remaining: usize,
+    images: BTreeMap<String, Arc<DynamicImage>>,
+}
+
+impl Preparation<'_> {
+    fn image(&mut self, source: &str) -> Result<Arc<DynamicImage>, String> {
+        if let Some(image) = self.images.get(source) {
+            return Ok(Arc::clone(image));
+        }
+        let file = if let Some(id) = source.strip_prefix("artifact:") {
+            let id: ArtifactId = id.parse()?;
+            let artifact = self
+                .store
+                .artifact(self.owner, id)
+                .map_err(|error| format!("无法读取会话媒体 {id}：{error}"))?
+                .ok_or_else(|| format!("所属会话没有媒体 {id}"))?;
+            if !matches!(artifact.media, ArtifactMedia::Image { .. }) {
+                return Err(format!("会话媒体 {id} 不是图片"));
+            }
+            self.store
+                .open_artifact(self.owner, id)
+                .map_err(|error| format!("无法读取会话图片 {id}：{error}"))?
+        } else if let Some(key) = source
+            .strip_prefix("attachment:")
+            .filter(|key| !key.is_empty())
+        {
+            self.store
+                .open_attachment(self.owner, key)
+                .map_err(|error| format!("无法读取会话附件 {key}：{error}"))?
+                .ok_or_else(|| format!("所属会话没有附件 {key}"))?
+        } else {
+            return Err("图片必须引用所属会话内的 artifact:art_… 或 attachment:…".to_owned());
+        };
+        let image = ImageReader::new(BufReader::new(file))
+            .with_guessed_format()
+            .map_err(|error| format!("无法识别图片 {source}：{error}"))?
+            .decode()
+            .map_err(|error| format!("无法解码图片 {source}：{error}"))?;
+        let image = Arc::new(image);
+        self.images.insert(source.to_owned(), Arc::clone(&image));
+        Ok(image)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -63,9 +142,19 @@ enum Item<'a> {
 }
 
 impl ReplyArtifactDefinition {
-    fn prepare(&self) -> Result<PreparedReplyArtifactNode, String> {
-        let mut remaining = MAX_EXPANDED_NODES;
-        self.root.prepare(Item::OutsideList, "root", &mut remaining)
+    fn prepare(
+        &self,
+        store: &SessionStore,
+        owner: SessionId,
+    ) -> Result<PreparedReplyArtifactNode, String> {
+        let mut preparation = Preparation {
+            store,
+            owner,
+            remaining: MAX_EXPANDED_NODES,
+            images: BTreeMap::new(),
+        };
+        self.root
+            .prepare(Item::OutsideList, "root", &mut preparation)
     }
 }
 
@@ -74,17 +163,18 @@ impl ReplyArtifactNode {
         &self,
         item: Item<'_>,
         path: &str,
-        remaining: &mut usize,
+        preparation: &mut Preparation<'_>,
     ) -> Result<PreparedReplyArtifactNode, String> {
-        *remaining = remaining
+        preparation.remaining = preparation
+            .remaining
             .checked_sub(1)
             .ok_or_else(|| format!("{path} 超出 {MAX_EXPANDED_NODES} 个节点的展开限制"))?;
-        let children_at = |children: &[Self], remaining: &mut usize| {
+        let children_at = |children: &[Self], preparation: &mut Preparation<'_>| {
             children
                 .iter()
                 .enumerate()
                 .map(|(index, child)| {
-                    child.prepare(item, &format!("{path}.children[{index}]"), remaining)
+                    child.prepare(item, &format!("{path}.children[{index}]"), preparation)
                 })
                 .collect::<Result<Vec<_>, _>>()
         };
@@ -92,12 +182,21 @@ impl ReplyArtifactNode {
             Self::Markdown { markdown } => {
                 let markdown = replace_item_fields(markdown, item)
                     .map_err(|error| format!("{path}.markdown：{error}"))?;
-                validate_markdown(&markdown)
-                    .map_err(|error| format!("{path}.markdown：{error}"))?;
-                Ok(PreparedReplyArtifactNode::Markdown(markdown))
+                let images = markdown_image_references(&markdown)
+                    .map_err(|error| format!("{path}.markdown：{error}"))?
+                    .into_iter()
+                    .map(|target| {
+                        preparation
+                            .image(&target)
+                            .map(|image| (target, image))
+                            .map_err(|error| format!("{path}.markdown：{error}"))
+                    })
+                    .collect::<Result<_, _>>()?;
+                Ok(PreparedReplyArtifactNode::Markdown { markdown, images })
             }
             Self::Row { children } => Ok(PreparedReplyArtifactNode::Row(children_at(
-                children, remaining,
+                children,
+                preparation,
             )?)),
             Self::Column {
                 preferred_width,
@@ -108,7 +207,7 @@ impl ReplyArtifactNode {
                 }
                 Ok(PreparedReplyArtifactNode::Column {
                     preferred_width: *preferred_width,
-                    children: children_at(children, remaining)?,
+                    children: children_at(children, preparation)?,
                 })
             }
             Self::List { items, template } => {
@@ -116,7 +215,7 @@ impl ReplyArtifactNode {
                     template.prepare(
                         Item::EmptyListTemplate,
                         &format!("{path}.template"),
-                        remaining,
+                        preparation,
                     )?;
                 }
                 let nodes = items
@@ -126,11 +225,37 @@ impl ReplyArtifactNode {
                         template.prepare(
                             Item::Present(row),
                             &format!("{path}.items[{index}]"),
-                            remaining,
+                            preparation,
                         )
                     })
                     .collect::<Result<_, _>>()?;
                 Ok(PreparedReplyArtifactNode::List(nodes))
+            }
+            Self::Image { source, alt } => {
+                let image = preparation
+                    .image(source)
+                    .map_err(|error| format!("{path}.source：{error}"))?;
+                Ok(PreparedReplyArtifactNode::Image {
+                    source: source.clone(),
+                    image,
+                    alt: alt.clone(),
+                })
+            }
+            Self::Preview {
+                background,
+                foreground,
+                content,
+            } => {
+                let background = preview_color(background)
+                    .map_err(|reason| format!("{path}.background：{reason}"))?;
+                let foreground = preview_color(foreground)
+                    .map_err(|reason| format!("{path}.foreground：{reason}"))?;
+                let content = content.prepare(item, &format!("{path}.content"), preparation)?;
+                Ok(PreparedReplyArtifactNode::Preview {
+                    background,
+                    foreground,
+                    content: Box::new(content),
+                })
             }
         }
     }
@@ -167,15 +292,29 @@ fn replace_item_fields(markdown: &str, item: Item<'_>) -> Result<String, String>
     Ok(result)
 }
 
-fn validate_markdown(markdown: &str) -> Result<(), &'static str> {
+fn preview_color(value: &str) -> Result<[u8; 3], &'static str> {
+    let reason = "颜色必须使用 #RRGGBB";
+    let hex = value
+        .strip_prefix('#')
+        .filter(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+        .ok_or(reason)?;
+    let channel = |start| u8::from_str_radix(&hex[start..start + 2], 16).map_err(|_| reason);
+    Ok([channel(0)?, channel(2)?, channel(4)?])
+}
+
+fn markdown_image_references(markdown: &str) -> Result<Vec<String>, &'static str> {
     let options = Options::ENABLE_STRIKETHROUGH
         | Options::ENABLE_TASKLISTS
         | Options::ENABLE_TABLES
         | Options::ENABLE_MATH;
     let mut visible = false;
+    let mut images = Vec::new();
     for event in Parser::new_ext(markdown, options) {
         match event {
-            Event::Start(Tag::Image { .. }) => return Err("不能嵌入图片"),
+            Event::Start(Tag::Image { dest_url, .. }) => {
+                visible = true;
+                images.push(dest_url.into_string());
+            }
             Event::Html(_) | Event::InlineHtml(_) => return Err("不能嵌入 HTML"),
             Event::Text(text)
             | Event::Code(text)
@@ -188,7 +327,7 @@ fn validate_markdown(markdown: &str) -> Result<(), &'static str> {
     if !visible {
         return Err("必须包含可显示的内容");
     }
-    Ok(())
+    Ok(images)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -202,12 +341,22 @@ pub struct ReplyArtifact {
 }
 
 impl ReplyArtifact {
-    pub fn prepare(&self) -> io::Result<PreparedReplyArtifactNode> {
+    pub fn prepare(
+        &self,
+        store: &SessionStore,
+        session: SessionId,
+    ) -> io::Result<PreparedReplyArtifactNode> {
+        if self.origin.session != session {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "产物定义不属于当前会话",
+            ));
+        }
         let definition: ReplyArtifactDefinition =
             serde_json::from_value(self.definition.clone())
                 .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
         definition
-            .prepare()
+            .prepare(store, session)
             .map_err(|reason| io::Error::new(io::ErrorKind::InvalidData, reason))
     }
 }
@@ -230,7 +379,7 @@ impl SessionStore {
             "Reply artifact belongs to another session"
         );
         definition
-            .prepare()
+            .prepare(self, session.id)
             .map_err(|reason| io::Error::new(io::ErrorKind::InvalidInput, reason))?;
         let artifact = ReplyArtifact {
             id: ArtifactId::new(),

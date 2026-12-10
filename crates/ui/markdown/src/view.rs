@@ -1,4 +1,5 @@
 use crate::{
+    image_reference::{ResolvedImage, resolved_image_scene},
     math,
     parse::{self, Block, Inline, InlineStyle, ListItem, Table},
 };
@@ -8,6 +9,7 @@ use bevy::text::{
 };
 use latex_rust::MathStyle;
 use pulldown_cmark::Alignment;
+use std::collections::BTreeMap;
 
 pub(super) const BODY_SIZE: f32 = 20.0;
 const HEADING_SIZES: [f32; 6] = [32.0, 28.0, 24.0, 22.0, 22.0, 22.0];
@@ -40,7 +42,46 @@ pub fn scene_range(
     range: std::ops::Range<usize>,
     font: &Handle<Font>,
 ) -> impl Scene + use<> {
-    let blocks = block_scenes(parse::document(source, range), font);
+    styled_scene(source, range, RenderStyle::ordinary(font))
+}
+
+pub fn artifact_scene(
+    source: &str,
+    font: &Handle<Font>,
+    ink: Option<Color>,
+    images: &BTreeMap<String, ResolvedImage>,
+) -> impl Scene + use<> {
+    let style = RenderStyle {
+        font,
+        ink: ink.unwrap_or(INK),
+        images: Some(images),
+    };
+    styled_scene(source, 0..source.len(), style)
+}
+
+#[derive(Clone, Copy)]
+struct RenderStyle<'a> {
+    font: &'a Handle<Font>,
+    ink: Color,
+    images: Option<&'a BTreeMap<String, ResolvedImage>>,
+}
+
+impl<'a> RenderStyle<'a> {
+    fn ordinary(font: &'a Handle<Font>) -> Self {
+        Self {
+            font,
+            ink: INK,
+            images: None,
+        }
+    }
+}
+
+fn styled_scene(
+    source: &str,
+    range: std::ops::Range<usize>,
+    style: RenderStyle,
+) -> impl Scene + use<> {
+    let blocks = block_scenes(parse::document(source, range), style);
     bsn! {
         Name("ChatMarkdown")
         @column()
@@ -54,7 +95,7 @@ fn column() -> impl Scene {
     }
 }
 
-fn block_scenes(blocks: Vec<Block>, font: &Handle<Font>) -> Vec<Box<dyn Scene>> {
+fn block_scenes(blocks: Vec<Block>, style: RenderStyle) -> Vec<Box<dyn Scene>> {
     let mut after_paragraph = false;
     blocks
         .into_iter()
@@ -69,26 +110,26 @@ fn block_scenes(blocks: Vec<Block>, font: &Handle<Font>) -> Vec<Box<dyn Scene>> 
                 BLOCK_GAP
             };
             after_paragraph = paragraph;
-            let content = block_scene(block, font);
+            let content = block_scene(block, style);
             Box::new(bsn! { @{content} Node { margin: UiRect::top(px(gap)) } }) as Box<dyn Scene>
         })
         .collect()
 }
 
-fn block_scene(block: Block, font: &Handle<Font>) -> Box<dyn Scene> {
+fn block_scene(block: Block, style: RenderStyle) -> Box<dyn Scene> {
     match block {
-        Block::Paragraph(runs) => paragraph(runs, font, BODY_SIZE, false),
+        Block::Paragraph(runs) => paragraph(runs, style, BODY_SIZE, false),
         Block::Heading(level, runs) => {
-            paragraph(runs, font, HEADING_SIZES[usize::from(level - 1)], true)
+            paragraph(runs, style, HEADING_SIZES[usize::from(level - 1)], true)
         }
-        Block::Literal(text) => literal(text, font),
+        Block::Literal(text) => literal_scene(text, style),
         Block::Formula { latex, original } => {
             math::render(&latex, DISPLAY_FORMULA_SIZE, MathStyle::Display)
-                .map_or_else(|| literal(original, font), math::display)
+                .map_or_else(|| literal_scene(original, style), math::display)
         }
-        Block::Code(text) => Box::new(crate::code::scene(text, font)),
-        Block::Mermaid(text) => Box::new(crate::diagram::scene(text, font)),
-        Block::Table(table) => table_scene(table, font),
+        Block::Code(text) => Box::new(crate::code::scene(text, style.font)),
+        Block::Mermaid(text) => Box::new(crate::diagram::scene(text, style.font)),
+        Block::Table(table) => table_scene(table, style),
         Block::Rule => Box::new(bsn! {
             Name("MarkdownRule")
             Node { width: percent(100), padding: UiRect::vertical(px(RULE_SPACE)) }
@@ -98,7 +139,7 @@ fn block_scene(block: Block, font: &Handle<Font>) -> Box<dyn Scene> {
             ]
         }),
         Block::Quote(blocks) => {
-            let blocks = block_scenes(blocks, font);
+            let blocks = block_scenes(blocks, style);
             Box::new(bsn! {
                 Name("MarkdownQuote")
                 @column()
@@ -112,11 +153,15 @@ fn block_scene(block: Block, font: &Handle<Font>) -> Box<dyn Scene> {
                 ]
             })
         }
-        Block::List { start, items } => list(start, items, font),
+        Block::List { start, items } => list(start, items, style),
     }
 }
 
 pub(super) fn literal(text: String, font: &Handle<Font>) -> Box<dyn Scene> {
+    literal_scene(text, RenderStyle::ordinary(font))
+}
+
+fn literal_scene(text: String, style: RenderStyle) -> Box<dyn Scene> {
     paragraph(
         vec![Inline {
             text,
@@ -125,13 +170,13 @@ pub(super) fn literal(text: String, font: &Handle<Font>) -> Box<dyn Scene> {
             latex: None,
             image: None,
         }],
-        font,
+        style,
         BODY_SIZE,
         false,
     )
 }
 
-fn list(start: Option<u64>, items: Vec<ListItem>, font: &Handle<Font>) -> Box<dyn Scene> {
+fn list(start: Option<u64>, items: Vec<ListItem>, style: RenderStyle) -> Box<dyn Scene> {
     let columns = vec![
         GridTrack::auto(),
         GridTrack::minmax(
@@ -142,17 +187,17 @@ fn list(start: Option<u64>, items: Vec<ListItem>, font: &Handle<Font>) -> Box<dy
     let mut children = Vec::<Box<dyn Scene>>::with_capacity(items.len() * 2);
     for (index, item) in items.into_iter().enumerate() {
         let marker = match item.checked {
-            Some(checked) => task_box(checked),
+            Some(checked) => task_box(checked, style.ink),
             None => list_marker(
                 start.map_or_else(
                     || "•".to_owned(),
                     |start| format!("{}.", u128::from(start) + index as u128),
                 ),
-                font,
+                style,
             ),
         };
         children.push(marker);
-        let blocks = block_scenes(item.blocks, font);
+        let blocks = block_scenes(item.blocks, style);
         children.push(Box::new(bsn! {
             Name("MarkdownListItem")
             @column()
@@ -167,23 +212,24 @@ fn list(start: Option<u64>, items: Vec<ListItem>, font: &Handle<Font>) -> Box<dy
     })
 }
 
-fn list_marker(marker: String, font: &Handle<Font>) -> Box<dyn Scene> {
-    let marker_font = text_font(font, BODY_SIZE, false, InlineStyle::default());
+fn list_marker(marker: String, style: RenderStyle) -> Box<dyn Scene> {
+    let ink = style.ink;
+    let marker_font = text_font(style.font, BODY_SIZE, false, InlineStyle::default());
     Box::new(bsn! {
         Name("MarkdownListMarker")
         Text(marker)
-        TextColor(INK)
+        TextColor(ink)
         template(move |_| Ok(marker_font.clone()))
         TextLayout { justify: Justify::Right, linebreak: LineBreak::NoWrap }
         Node { min_width: px(LIST_INDENT - MARKER_GAP), align_self: AlignSelf::Start }
     })
 }
 
-fn task_box(checked: bool) -> Box<dyn Scene> {
+fn task_box(checked: bool, ink: Color) -> Box<dyn Scene> {
     let (name, color) = if checked {
         ("MarkdownTaskChecked", INLINE_CODE)
     } else {
-        ("MarkdownTaskUnchecked", INK)
+        ("MarkdownTaskUnchecked", ink)
     };
     let check_width = px(TASK_BOX / 3.0);
     let check_height = px(TASK_BOX * 0.6);
@@ -207,11 +253,11 @@ fn task_box(checked: bool) -> Box<dyn Scene> {
     })
 }
 
-fn paragraph(runs: Vec<Inline>, font: &Handle<Font>, size: f32, heading: bool) -> Box<dyn Scene> {
-    text_flow(runs, font, size, heading, Justify::Left)
+fn paragraph(runs: Vec<Inline>, style: RenderStyle, size: f32, heading: bool) -> Box<dyn Scene> {
+    text_flow(runs, style, size, heading, Justify::Left)
 }
 
-fn table_scene(table: Table, font: &Handle<Font>) -> Box<dyn Scene> {
+fn table_scene(table: Table, style: RenderStyle) -> Box<dyn Scene> {
     let columns: Vec<_> = table
         .alignments
         .iter()
@@ -237,7 +283,7 @@ fn table_scene(table: Table, font: &Handle<Font>) -> Box<dyn Scene> {
                 Alignment::Center => Justify::Center,
                 Alignment::Right => Justify::Right,
             };
-            let text = text_flow(runs, font, BODY_SIZE, row == 0, justify);
+            let text = text_flow(runs, style, BODY_SIZE, row == 0, justify);
             cells.push(Box::new(bsn! {
                 Name("MarkdownTableCell")
                 Node { min_width: px(0), padding: UiRect::axes(px(CELL_INSET_X), px(CELL_INSET_Y)),
@@ -256,13 +302,13 @@ fn table_scene(table: Table, font: &Handle<Font>) -> Box<dyn Scene> {
 
 fn text_flow(
     runs: Vec<Inline>,
-    font: &Handle<Font>,
+    style: RenderStyle,
     size: f32,
     heading: bool,
     justify: Justify,
 ) -> Box<dyn Scene> {
     if !runs.iter().any(|run| run.image.is_some()) {
-        return text_line(runs, font, size, heading, justify);
+        return text_line(runs, style, size, heading, justify);
     }
     let mut reading = Vec::new();
     let mut parts = Vec::new();
@@ -271,19 +317,30 @@ fn text_flow(
             if !reading.is_empty() {
                 parts.push(text_line(
                     std::mem::take(&mut reading),
-                    font,
+                    style,
                     size,
                     heading,
                     justify,
                 ));
             }
-            parts.push(crate::image_reference::scene(image, font));
+            let scene = match style.images {
+                None => crate::image_reference::scene(image, style.font),
+                Some(images) => match images.get(&image.target) {
+                    Some(resolved) => {
+                        Box::new(resolved_image_scene(resolved.clone(), image.description))
+                    }
+                    None => {
+                        literal_scene(format!("找不到已准备的会话图片：{}", image.target), style)
+                    }
+                },
+            };
+            parts.push(scene);
         } else {
             reading.push(run);
         }
     }
     if !reading.is_empty() {
-        parts.push(text_line(reading, font, size, heading, justify));
+        parts.push(text_line(reading, style, size, heading, justify));
     }
     Box::new(bsn! {
         @column()
@@ -294,7 +351,7 @@ fn text_flow(
 
 fn text_line(
     runs: Vec<Inline>,
-    font: &Handle<Font>,
+    style: RenderStyle,
     size: f32,
     heading: bool,
     justify: Justify,
@@ -304,7 +361,8 @@ fn text_line(
     } else {
         "MarkdownParagraph"
     };
-    let root_font = text_font(font, size, heading, InlineStyle::default());
+    let ink = style.ink;
+    let root_font = text_font(style.font, size, heading, InlineStyle::default());
     let mut urls = Vec::<String>::new();
     let mut pictures = Vec::<Box<dyn Scene>>::new();
     let runs: Vec<_> = runs
@@ -340,9 +398,9 @@ fn text_line(
                 pictures.push(math::inline(index, picture));
                 return slot;
             }
-            let properties = text_font(font, size, heading, run.style);
+            let properties = text_font(style.font, size, heading, run.style);
             let text = run.text;
-            let color = if run.style.code { INLINE_CODE } else { INK };
+            let color = if run.style.code { INLINE_CODE } else { ink };
             let strike = run.style.strike.then_some(bsn! { Strikethrough });
             let link = run.link.map(|link| {
                 if !urls.contains(&link.target) {
@@ -369,7 +427,7 @@ fn text_line(
         Text("")
         TextLayout { justify, linebreak: LineBreak::WordOrCharacter }
         template(move |_| Ok(root_font.clone()))
-        TextColor(INK)
+        TextColor(ink)
         template(move |_| Ok(line_height))
         Node { width: percent(100), min_width: px(0), flex_shrink: 0.0, padding: UiRect::bottom(px(descent)) }
         @interaction

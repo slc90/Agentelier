@@ -8,6 +8,32 @@ pub struct ImageReference {
     pub description: String,
 }
 
+#[derive(Clone)]
+pub struct ResolvedImage {
+    pub handle: Handle<Image>,
+    pub size: Vec2,
+}
+
+pub fn resolved_image_scene(image: ResolvedImage, description: String) -> impl Scene {
+    let width = image.size.x;
+    let ratio = width / image.size.y;
+    let node = ImageNode {
+        image: image.handle,
+        ..default()
+    };
+    let label = (!description.is_empty()).then_some({
+        bsn! {
+            template(move |_| Ok(AccessibleLabel::new(description.clone())))
+        }
+    });
+    bsn! {
+        Name("ChatResolvedArtifactImage")
+        Node { width: px(width), max_width: percent(100), aspect_ratio: {Some(ratio)}, flex_shrink: 0.0 }
+        template(move |_| Ok(node.clone()))
+        @label
+    }
+}
+
 pub(super) fn scene(reference: ImageReference, font: &Handle<Font>) -> Box<dyn Scene> {
     let font = TextFont {
         font: FontSource::Handle(font.clone()),

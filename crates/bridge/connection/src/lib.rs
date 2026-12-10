@@ -7,13 +7,13 @@ use agentelier_agent_codex_oauth::CredentialStore;
 use std::path::Path;
 
 pub use agentelier_agent_projects::{Project, ProjectId, ProjectStore};
-pub use agentelier_agent_session_store::PreparedReplyArtifactNode;
 pub use agentelier_agent_session_store::SliderUpdate;
 pub use agentelier_agent_session_store::{
     Artifact, ArtifactId, ArtifactMedia, AttachmentCopy, AudioFormat, HistoryMessage, ImageFormat,
     MessageId, NameSource, Reply, ReplyStatus, ResponseResult, SendRestriction, Session, SessionId,
     SessionPrepareError, SessionStore, SessionSummary, Turn, TurnId, UserMessage,
 };
+pub use agentelier_agent_session_store::{PreparedReplyArtifactNode, ReplyArtifact};
 pub use agentelier_agent_session_store::{SliderDefinition, SliderScript, SliderVersion};
 pub use connection::Connection;
 

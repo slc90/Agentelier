@@ -43,6 +43,7 @@ impl Plugin for TranscriptPlugin {
         attachments::install(app);
         artifact_image::install(app);
         artifact_audio::install(app);
+        artifact_reply::install(app);
         artifact_slider::install(app);
         artifact_export::install(app);
         reading::install(app);

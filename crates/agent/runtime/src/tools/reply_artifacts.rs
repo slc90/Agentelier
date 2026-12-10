@@ -15,6 +15,8 @@ pub(super) fn catalog_entry() -> Value {
             {"kind": "row", "composition": "Render children in order and wrap to additional lines in a narrow chat."},
             {"kind": "column", "composition": "Stack children vertically. Supply an optional preferred_width for a column within a row."},
             {"kind": "list", "composition": "Render the same template once per item, in data order. Use {{item.field}} in Markdown inside the template to show an item field."},
+            {"kind": "image", "composition": "Use a saved image from the owning session. Use the same artifact:art_… or attachment:… reference as a Markdown image destination."},
+            {"kind": "preview", "composition": "Set #RRGGBB background and foreground for the preview content. Preview colors affect the preview surface and its ordinary text."},
         ],
         "parameters": artifact_catalog::parameters::<ReplyArtifactDefinition>(),
         "example": {"root": {"kind": "row", "children": [
