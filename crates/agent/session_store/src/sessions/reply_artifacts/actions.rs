@@ -154,6 +154,7 @@ impl ReplyArtifactScript {
         &self,
         accepted: &ReplyArtifactValues,
         event: &ReplyArtifactEvent,
+        elapsed_if_missing: Option<u64>,
     ) -> Result<ReplyArtifactOutput, String> {
         let mut proposed = accepted.clone();
         if let ReplyArtifactEvent::Change {
@@ -163,7 +164,7 @@ impl ReplyArtifactScript {
             self.validate(parameter, value)?;
             proposed.insert(parameter.clone(), value.clone());
         }
-        self.evaluate(accepted, proposed, event)
+        self.evaluate(accepted, proposed, event, elapsed_if_missing)
     }
 
     pub(super) fn evaluate(
@@ -171,14 +172,24 @@ impl ReplyArtifactScript {
         accepted: &ReplyArtifactValues,
         mut proposed: ReplyArtifactValues,
         event: &ReplyArtifactEvent,
+        elapsed_if_missing: Option<u64>,
     ) -> Result<ReplyArtifactOutput, String> {
         let convert = |value| rhai::serde::to_dynamic(value).map_err(|error| error.to_string());
+        let mut event = rhai::serde::to_dynamic(event)
+            .map_err(|error| error.to_string())?
+            .try_cast::<Map>()
+            .ok_or("无法构建 Rhai 交互事件")?;
+        if let Some(elapsed_ms) = elapsed_if_missing
+            && !event.contains_key("elapsed_ms")
+        {
+            event.insert(
+                "elapsed_ms".into(),
+                rhai::serde::to_dynamic(elapsed_ms).map_err(|error| error.to_string())?,
+            );
+        }
         let mut scope = Scope::new();
         scope
-            .push_constant(
-                "event",
-                rhai::serde::to_dynamic(event).map_err(|error| error.to_string())?,
-            )
+            .push_constant("event", event)
             .push_constant("state", convert(accepted)?)
             .push("params", convert(&proposed)?);
         if !self.canvases.is_empty() {

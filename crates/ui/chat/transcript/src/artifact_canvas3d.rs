@@ -1,10 +1,12 @@
+mod controls;
 mod labels;
 
 use crate::{artifact_action, artifacts::address_scene};
 use agentelier_bridge_connection::{
     Canvas3dDrawing, Canvas3dView, ProjectedSpatialGeometry, ProjectedSpatialItem,
 };
-use agentelier_ui_agent_host::InteractiveArtifactRoot;
+use agentelier_ui_agent_host::{InteractiveArtifactRoot, MountedReplyArtifact};
+use agentelier_ui_theme::REPLY_ARTIFACT_GAP;
 use bevy::{
     asset::RenderAssetUsages,
     camera::visibility::{RenderLayers, VisibilitySystems},
@@ -29,10 +31,16 @@ use bevy_widgetry_core::{
 struct SpatialCanvas {
     owner: Entity,
     id: String,
+    initial_view: Canvas3dView,
     view: Canvas3dView,
     font: Handle<Font>,
     scene: Option<SpatialScene>,
     visible: Option<SpatialContents>,
+}
+
+#[derive(Clone, Component, FromTemplate)]
+struct ResetView {
+    viewport: Entity,
 }
 
 struct SpatialScene {
@@ -138,7 +146,7 @@ pub(super) fn install(app: &mut App) {
     agentelier_ui_runtime::brp::register_method(
         app,
         "chat_reply_canvases_3d",
-        "Read the private scene, camera, render layer, texture and current geometry of each mounted spatial reply canvas.",
+        "Read the private scene, camera, render layer, texture, observing view and current geometry of each mounted spatial reply canvas.",
         spatial_states,
     );
 }
@@ -161,17 +169,30 @@ pub(super) fn scene(
     address: &str,
 ) -> impl Scene + use<> {
     let aspect = Some(2.0);
-    bsn! {
+    let viewport = bsn! {
         Name("ChatReplyCanvas3d")
-        Pickable::IGNORE
+        Pickable::default()
         Node {
             width: percent(100), min_width: px(0), max_width: percent(100),
             aspect_ratio: aspect, flex_shrink: 0.0, overflow: Overflow::clip()
         }
         @address_scene(address.to_owned())
         template(move |_| Ok(SpatialCanvas {
-            owner, id: id.clone(), view, font: font.clone(), scene: None, visible: None
+            owner, id: id.clone(), initial_view: view, view, font: font.clone(),
+            scene: None, visible: None
         }))
+        on(controls::drag)
+        on(controls::scroll)
+    };
+    bsn! {
+        Name("ChatReplySpatialPreview")
+        Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column,
+            row_gap: px(REPLY_ARTIFACT_GAP) }
+        Children [
+            #Viewport @viewport--
+            @controls::reset_button()
+            ResetView { viewport: #Viewport }
+        ]
     }
 }
 
@@ -194,7 +215,11 @@ pub(super) fn prepare(
         return Ok(None);
     }
     let projected = drawing.project()?;
-    let view = canvas.view;
+    let view = world
+        .get::<MountedReplyArtifact>(owner)
+        .and_then(|mount| mount.effective.camera_views.get(id))
+        .copied()
+        .unwrap_or(canvas.initial_view);
     let font = canvas.font.clone();
     let (scene, camera, layer) = match &canvas.scene {
         Some(scene) => (scene.scene, scene.camera, scene.layer),
@@ -270,8 +295,6 @@ fn bind_scene(
             Visibility::default(),
         ))
         .id();
-    let direction = observing_direction(view);
-    let position = Vec3::from_array(view.target) + view.distance * direction;
     let camera = world
         .spawn((
             Name::new("ChatReplyCanvas3dCamera"),
@@ -283,14 +306,10 @@ fn bind_scene(
                 clear_color: ClearColorConfig::Custom(Color::NONE),
                 ..default()
             },
-            Projection::Perspective(PerspectiveProjection {
-                near: (view.distance * 0.001).max(f32::MIN_POSITIVE),
-                far: (view.distance * 100.0).max(1000.0),
-                ..default()
-            }),
+            view_projection(view),
             Tonemapping::None,
             DebandDither::Disabled,
-            Transform::from_translation(position).looking_to(-direction, Vec3::Y),
+            view_transform(view),
             RenderLayers::none().with(layer),
             ChildOf(scene),
         ))
@@ -299,10 +318,11 @@ fn bind_scene(
         .bind(world, viewport, camera, scene)
         .map_err(|error| format!("无法关联三维视口：{error}"))?;
     world.entity_mut(viewport).insert(lease);
-    world
+    let mut canvas = world
         .get_mut::<SpatialCanvas>(viewport)
-        .unwrap_or_else(|| panic!("Missing spatial canvas at {viewport}"))
-        .scene = Some(SpatialScene {
+        .unwrap_or_else(|| panic!("Missing spatial canvas at {viewport}"));
+    canvas.view = view;
+    canvas.scene = Some(SpatialScene {
         scene,
         camera,
         layer,
@@ -311,10 +331,20 @@ fn bind_scene(
     Ok((scene, camera, layer))
 }
 
-fn observing_direction(view: Canvas3dView) -> Vec3 {
+fn view_transform(view: Canvas3dView) -> Transform {
     let (yaw_sin, yaw_cos) = view.yaw_degrees.rem_euclid(360.0).to_radians().sin_cos();
     let (pitch_sin, pitch_cos) = view.pitch_degrees.to_radians().sin_cos();
-    Vec3::new(yaw_sin * pitch_cos, pitch_sin, yaw_cos * pitch_cos)
+    let direction = Vec3::new(yaw_sin * pitch_cos, pitch_sin, yaw_cos * pitch_cos);
+    let position = Vec3::from_array(view.target) + view.distance * direction;
+    Transform::from_translation(position).looking_to(-direction, Vec3::Y)
+}
+
+fn view_projection(view: Canvas3dView) -> Projection {
+    Projection::Perspective(PerspectiveProjection {
+        near: (view.distance * 0.001).max(f32::MIN_POSITIVE),
+        far: (view.distance * 100.0).max(1000.0),
+        ..default()
+    })
 }
 
 fn spawn_item(

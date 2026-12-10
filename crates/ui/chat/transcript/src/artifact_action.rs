@@ -329,10 +329,8 @@ fn advance(world: &mut World) {
 }
 
 fn start(world: &mut World, root: Entity, now: Duration) {
-    let elapsed_ms = mounted(world, root)
-        .effective
-        .elapsed_ms
-        .unwrap_or_default();
+    let current_elapsed = mounted(world, root).effective.elapsed_ms;
+    let elapsed_ms = current_elapsed.unwrap_or_default();
     let mut actions = get_mut(world, root);
     let event = match actions.pending.pop_front() {
         Some(PendingAction::Event(event)) => event,
@@ -368,7 +366,8 @@ fn start(world: &mut World, root: Entity, now: Duration) {
         mounted(world, root).effective.values.clone()
     };
     let input = event.clone();
-    let task = AsyncComputeTaskPool::get().spawn(async move { script.run(&state, &input) });
+    let task = AsyncComputeTaskPool::get()
+        .spawn(async move { script.run(&state, &input, current_elapsed) });
     get_mut(world, root).running = Some(Running {
         event,
         task,
@@ -400,14 +399,12 @@ fn apply(
                 ReplyArtifactEvent::Reset { .. } => Some(0),
                 _ => mounted(world, root).effective.elapsed_ms,
             };
-            let previous = artifact_state::accept(
-                world,
-                root,
-                ReplyArtifactState {
-                    values: accepted.clone(),
-                    elapsed_ms,
-                },
-            );
+            let state = ReplyArtifactState {
+                values: accepted.clone(),
+                elapsed_ms,
+                camera_views: mounted(world, root).effective.camera_views.clone(),
+            };
+            let previous = artifact_state::accept(world, root, state);
             for (name, value) in accepted {
                 let changed = previous.values.get(&name) != Some(&value);
                 let sync_input = !pending.contains(&name)

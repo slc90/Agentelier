@@ -170,6 +170,7 @@ impl SessionStore {
                     &current.values,
                     values,
                     &ReplyArtifactEvent::Revise { elapsed_ms },
+                    None,
                 )?
                 .values;
         }
@@ -182,14 +183,28 @@ impl SessionStore {
                 "已生效参数 {name:?} 不符合新定义，请提供有效替换值或在 revise 事件中转换"
             ));
         }
-        let saved = ReplyArtifactState { values, elapsed_ms };
+        let saved = ReplyArtifactState {
+            values,
+            elapsed_ms,
+            camera_views: current
+                .camera_views
+                .iter()
+                .filter(|(id, _)| definition.root.has_spatial_canvas(id))
+                .map(|(id, view)| (id.clone(), *view))
+                .collect(),
+        };
         definition.validate_state(&saved)?;
         let effective = if let Some(script) = script {
             ReplyArtifactState {
                 values: script
-                    .run(&saved.values, &ReplyArtifactEvent::Restore { elapsed_ms })?
+                    .run(
+                        &saved.values,
+                        &ReplyArtifactEvent::Restore { elapsed_ms },
+                        None,
+                    )?
                     .values,
                 elapsed_ms,
+                camera_views: saved.camera_views.clone(),
             }
         } else {
             saved.clone()

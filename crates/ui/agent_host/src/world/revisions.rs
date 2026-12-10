@@ -140,5 +140,6 @@ fn commit(
         "version": revision.version.version,
         "effective_values": revision.effective.values,
         "elapsed_ms": revision.effective.elapsed_ms,
+        "camera_views": revision.effective.camera_views,
     }))
 }

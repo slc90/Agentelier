@@ -523,7 +523,11 @@ impl ReplyArtifactDefinition {
                     images,
                     declared_canvases.clone(),
                 )?;
-                let output = script.run(&defaults, &ReplyArtifactEvent::Mount)?;
+                let output = script.run(
+                    &defaults,
+                    &ReplyArtifactEvent::Mount,
+                    self.playback.map(|_| 0),
+                )?;
                 drawings.extend(output.drawings);
                 Ok::<_, String>((Arc::new(script), output.values))
             })
@@ -535,11 +539,13 @@ impl ReplyArtifactDefinition {
                     &ReplyArtifactEvent::Restore {
                         elapsed_ms: saved.elapsed_ms,
                     },
+                    None,
                 )?;
                 drawings.extend(output.drawings);
                 ReplyArtifactState {
                     values: output.values,
                     elapsed_ms: saved.elapsed_ms,
+                    camera_views: saved.camera_views.clone(),
                 }
             }
             (Some(saved), None) => saved.clone(),
@@ -548,6 +554,7 @@ impl ReplyArtifactDefinition {
                     .as_ref()
                     .map_or(defaults, |(_, values)| values.clone()),
                 elapsed_ms: self.playback.map(|_| 0),
+                camera_views: BTreeMap::new(),
             },
         };
         // Both static and script-driven views need a complete first drawing on mount or restore.
@@ -586,6 +593,13 @@ impl ReplyArtifactDefinition {
                 return Err(format!("已存参数 {name:?} 不符合当前定义"));
             }
         }
+        for (id, view) in &state.camera_views {
+            if !self.root.has_spatial_canvas(id) {
+                return Err(format!("已存视角引用了未声明的三维画布 {id:?}"));
+            }
+            view.validate()
+                .map_err(|reason| format!("已存三维画布 {id:?} 的视角：{reason}"))?;
+        }
         match (self.playback, state.elapsed_ms) {
             (None, None) => Ok(()),
             (Some(playback), Some(_)) if playback.period_ms > 0 => Ok(()),
@@ -595,6 +609,20 @@ impl ReplyArtifactDefinition {
 }
 
 impl ReplyArtifactNode {
+    fn has_spatial_canvas(&self, id: &str) -> bool {
+        match self {
+            Self::Canvas3d { id: own, .. } => own == id,
+            Self::Row { children } | Self::Column { children, .. } => {
+                children.iter().any(|child| child.has_spatial_canvas(id))
+            }
+            Self::Preview { content, .. } | Self::When { content, .. } => {
+                content.has_spatial_canvas(id)
+            }
+            Self::List { items, template } => !items.is_empty() && template.has_spatial_canvas(id),
+            _ => false,
+        }
+    }
+
     fn prepare(
         &self,
         item: Item<'_>,
@@ -967,6 +995,8 @@ pub struct ReplyArtifactVersion {
 pub struct ReplyArtifactState {
     pub values: ReplyArtifactValues,
     pub elapsed_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub camera_views: BTreeMap<String, Canvas3dView>,
 }
 
 impl ReplyArtifact {

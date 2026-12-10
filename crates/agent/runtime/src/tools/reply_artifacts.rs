@@ -43,7 +43,7 @@ pub(super) fn catalog_entry() -> Value {
             "output": "Return a map of valid parameter updates. Returning params keeps the native proposed values.",
             "materials": "image_size(source) reads dimensions of declared images already validated within this session.",
             "drawings": "For artifacts with canvases, assign a complete replacement batch to drawings[id] on any event. On mount and restore, generate from params and event.elapsed_ms when present. Use the node's kind, canvas2d or canvas3d, in each scripted batch. Return params as usual.",
-            "playback": "Set playback.period_ms for periodic tick events while playing. play, pause and reset are local button events with source and elapsed_ms. tick has elapsed_ms and delta_ms. reset starts with the values from mount and elapsed_ms zero. Set playback.play_after_reset to resume automatically after a successful reset."
+            "playback": "Set playback.period_ms for periodic tick events while playing. With playback configured, elapsed_ms is also available on mount and ordinary input events. Tick events also have delta_ms. Reset starts with the values from mount and elapsed_ms zero. Set playback.play_after_reset to resume automatically after a successful reset."
         },
         "canvas2d": {
             "axes": "X points right and Y points up. Supply finite increasing x and y bounds. The view clips geometry at its edges.",
@@ -66,6 +66,7 @@ pub(super) fn catalog_entry() -> Value {
         },
         "canvas3d": {
             "axes": "Use [x, y, z] task coordinates with Y up. The view orbits target at the given distance, yaw zero views from positive Z and positive pitch raises the viewpoint.",
+            "view": "The definition sets the first and reset views. The user can orbit, pan and zoom each viewport independently. These adjustments are saved with this artifact version. Drawing batches retain the user's view.",
             "items": "Use a unique id within each batch, #RRGGBB color and geometry. Point radius and line or arrow shaft radius use task units. An arrow can specify head_length and head_radius.",
             "geometries": ["point", "line", "path", "arrow", "mesh", "label"],
             "mesh": "Use vertices [[x,y,z], ...] and triangles [[a,b,c], ...]. Each triangle uses three zero-based vertex indices and must enclose a nonzero area. The mesh uses the item's color on both sides.",

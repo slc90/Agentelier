@@ -232,6 +232,7 @@ fn reply_state(
         "selected_values": selected,
         "effective_values": effective.values,
         "elapsed_ms": effective.elapsed_ms,
+        "camera_views": effective.camera_views,
     })
 }
 
