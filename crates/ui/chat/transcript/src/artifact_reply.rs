@@ -1,6 +1,11 @@
-use crate::{artifact_animation::render_image, artifacts::address_scene, transcript};
+use crate::{
+    artifact_animation::render_image,
+    artifact_number::{self, Numbers, Surface},
+    artifacts::address_scene,
+    transcript,
+};
 use agentelier_bridge_connection::{
-    ArtifactId, PreparedReplyArtifactNode, ReplyArtifact, Session, SessionId,
+    ArtifactId, PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, Session, SessionId,
 };
 use agentelier_markdown::ResolvedImage;
 use agentelier_ui_agent_host::InteractiveArtifactRoot;
@@ -31,7 +36,7 @@ struct Preparation {
 }
 
 #[derive(Component)]
-struct Loading(Task<Result<PreparedReplyArtifactNode, String>>);
+struct Loading(Task<Result<PreparedReplyArtifact, String>>);
 
 #[derive(Component, FromTemplate)]
 struct StatusLabel(Entity);
@@ -109,13 +114,17 @@ fn finish(
             continue;
         };
         match result {
-            Ok(root) => {
+            Ok(prepared) => {
+                let numbers = Numbers::new(prepared.parameters);
                 let mut view = ArtifactView {
                     font: &preparation.font,
                     images: &mut images,
                     handles: BTreeMap::new(),
+                    owner: entity,
+                    numbers: &numbers,
                 };
-                let content = node_scene(root, &mut view, &preparation.address, None);
+                let content = node_scene(prepared.root, &mut view, &preparation.address, None);
+                commands.entity(entity).insert(numbers);
                 let content = commands
                     .spawn_scene_with_error_handler(bsn! { @{content} })
                     .id();
@@ -152,6 +161,8 @@ struct ArtifactView<'a> {
     font: &'a Handle<Font>,
     images: &'a mut Assets<Image>,
     handles: BTreeMap<String, ResolvedImage>,
+    owner: Entity,
+    numbers: &'a Numbers,
 }
 
 impl ArtifactView<'_> {
@@ -249,6 +260,29 @@ fn node_scene(
                 Children [@{content}]
             })
         }
+        PreparedReplyArtifactNode::Slider(parameter) => artifact_number::control(
+            view.numbers,
+            view.owner,
+            parameter,
+            Surface::Slider,
+            address,
+        ),
+        PreparedReplyArtifactNode::NumberInput(parameter) => artifact_number::control(
+            view.numbers,
+            view.owner,
+            parameter,
+            Surface::NumberInput,
+            address,
+        ),
+        PreparedReplyArtifactNode::PreviewText { text, font_size } => artifact_number::text(
+            view.numbers,
+            view.owner,
+            text,
+            font_size,
+            view.font,
+            ink,
+            address,
+        ),
     }
 }
 

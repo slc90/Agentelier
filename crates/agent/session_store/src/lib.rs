@@ -17,7 +17,8 @@ pub use sessions::{
 };
 pub use sessions::{LoadedSlider, SliderArtifact, SliderDefinition, SliderVersion};
 pub use sessions::{
-    PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactDefinition, ReplyArtifactNode,
+    PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactDefinition,
+    ReplyArtifactNode, ReplyArtifactParameter,
 };
 pub use sessions::{SavedExchange, SavedTurn, SavedTurnRange};
 pub use sessions::{SliderRevision, SliderUpdate};

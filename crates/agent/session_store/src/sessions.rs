@@ -34,7 +34,8 @@ pub use collaboration::{
 };
 use journal::Entry;
 pub use reply_artifacts::{
-    PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactDefinition, ReplyArtifactNode,
+    PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactDefinition,
+    ReplyArtifactNode, ReplyArtifactParameter,
 };
 pub use sliders::{LoadedSlider, SliderArtifact, SliderDefinition, SliderVersion};
 pub use sliders::{SliderRevision, SliderUpdate};

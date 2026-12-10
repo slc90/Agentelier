@@ -17,8 +17,19 @@ pub(super) fn catalog_entry() -> Value {
             {"kind": "list", "composition": "Render the same template once per item, in data order. Use {{item.field}} in Markdown inside the template to show an item field."},
             {"kind": "image", "composition": "Use a saved image from the owning session. Use the same artifact:art_… or attachment:… reference as a Markdown image destination."},
             {"kind": "preview", "composition": "Set #RRGGBB background and foreground for the preview content. Preview colors affect the preview surface and its ordinary text."},
+            {"kind": "slider", "composition": "Bind a slider to a local number parameter. Drag and keyboard steps set the shared value."},
+            {"kind": "number_input", "composition": "Bind a numeric field to a local number parameter. A committed value must match its shared range and step."},
+            {"kind": "preview_text", "composition": "Use a positive local number parameter as the font size of preview text."},
         ],
         "parameters": artifact_catalog::parameters::<ReplyArtifactDefinition>(),
+        "numeric_binding_example": {
+            "parameters": {"size": {"kind": "number", "input": {"label": "Size", "min": 12, "max": 24, "step": 2, "initial": 16}}},
+            "root": {"kind": "column", "children": [
+                {"kind": "slider", "parameter": "size"},
+                {"kind": "number_input", "parameter": "size"},
+                {"kind": "preview_text", "text": "Preview sample", "font_size": "size"}
+            ]}
+        },
         "example": {"root": {"kind": "row", "children": [
             {"kind": "column", "children": [
                 {"kind": "markdown", "markdown": "**Option A**"},

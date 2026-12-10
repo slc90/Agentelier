@@ -1,4 +1,5 @@
 use super::{ArtifactId, ArtifactMedia, Entry, Session, SessionId, SessionStore, TaskOrigin};
+use crate::SliderInput;
 use image::{DynamicImage, ImageReader};
 use pulldown_cmark::{Event, Options, Parser, Tag};
 use schemars::JsonSchema;
@@ -15,7 +16,15 @@ type ListItem = BTreeMap<String, String>;
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ReplyArtifactDefinition {
+    #[serde(default)]
+    pub parameters: BTreeMap<String, ReplyArtifactParameter>,
     pub root: ReplyArtifactNode,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ReplyArtifactParameter {
+    Number { input: SliderInput },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -62,6 +71,30 @@ pub enum ReplyArtifactNode {
         foreground: String,
         content: Box<ReplyArtifactNode>,
     },
+    Slider {
+        #[schemars(
+            description = "A local number parameter. Its label, bounds, step and initial value are shared with other subscribers."
+        )]
+        parameter: String,
+    },
+    NumberInput {
+        #[schemars(
+            description = "A local number parameter. A typed draft changes the parameter only after a valid commit."
+        )]
+        parameter: String,
+    },
+    PreviewText {
+        text: String,
+        #[schemars(
+            description = "A local number parameter with a positive range, used as the text font size in logical pixels."
+        )]
+        font_size: String,
+    },
+}
+
+pub struct PreparedReplyArtifact {
+    pub root: PreparedReplyArtifactNode,
+    pub parameters: BTreeMap<String, ReplyArtifactParameter>,
 }
 
 pub enum PreparedReplyArtifactNode {
@@ -85,6 +118,12 @@ pub enum PreparedReplyArtifactNode {
         foreground: [u8; 3],
         content: Box<PreparedReplyArtifactNode>,
     },
+    Slider(String),
+    NumberInput(String),
+    PreviewText {
+        text: String,
+        font_size: String,
+    },
 }
 
 struct Preparation<'a> {
@@ -92,9 +131,17 @@ struct Preparation<'a> {
     owner: SessionId,
     remaining: usize,
     images: BTreeMap<String, Arc<DynamicImage>>,
+    parameters: &'a BTreeMap<String, ReplyArtifactParameter>,
 }
 
 impl Preparation<'_> {
+    fn number(&self, name: &str) -> Result<&SliderInput, String> {
+        match self.parameters.get(name) {
+            Some(ReplyArtifactParameter::Number { input }) => Ok(input),
+            None => Err(format!("没有名为 {name:?} 的数值参数")),
+        }
+    }
+
     fn image(&mut self, source: &str) -> Result<Arc<DynamicImage>, String> {
         if let Some(image) = self.images.get(source) {
             return Ok(Arc::clone(image));
@@ -146,15 +193,30 @@ impl ReplyArtifactDefinition {
         &self,
         store: &SessionStore,
         owner: SessionId,
-    ) -> Result<PreparedReplyArtifactNode, String> {
+    ) -> Result<PreparedReplyArtifact, String> {
+        for (name, parameter) in &self.parameters {
+            if name.trim().is_empty() {
+                return Err("参数名不能为空".to_owned());
+            }
+            let ReplyArtifactParameter::Number { input } = parameter;
+            input
+                .validate()
+                .map_err(|error| format!("parameters.{name}：{error}"))?;
+        }
         let mut preparation = Preparation {
             store,
             owner,
             remaining: MAX_EXPANDED_NODES,
             images: BTreeMap::new(),
+            parameters: &self.parameters,
         };
-        self.root
-            .prepare(Item::OutsideList, "root", &mut preparation)
+        let root = self
+            .root
+            .prepare(Item::OutsideList, "root", &mut preparation)?;
+        Ok(PreparedReplyArtifact {
+            root,
+            parameters: self.parameters.clone(),
+        })
     }
 }
 
@@ -257,6 +319,33 @@ impl ReplyArtifactNode {
                     content: Box::new(content),
                 })
             }
+            Self::Slider { parameter } => {
+                preparation
+                    .number(parameter)
+                    .map_err(|error| format!("{path}.parameter：{error}"))?;
+                Ok(PreparedReplyArtifactNode::Slider(parameter.clone()))
+            }
+            Self::NumberInput { parameter } => {
+                preparation
+                    .number(parameter)
+                    .map_err(|error| format!("{path}.parameter：{error}"))?;
+                Ok(PreparedReplyArtifactNode::NumberInput(parameter.clone()))
+            }
+            Self::PreviewText { text, font_size } => {
+                let input = preparation
+                    .number(font_size)
+                    .map_err(|error| format!("{path}.font_size：{error}"))?;
+                if input.min as f32 <= 0.0 {
+                    return Err(format!("{path}.font_size 的取值范围必须大于零"));
+                }
+                if text.trim().is_empty() {
+                    return Err(format!("{path}.text 必须包含可显示的内容"));
+                }
+                Ok(PreparedReplyArtifactNode::PreviewText {
+                    text: text.clone(),
+                    font_size: font_size.clone(),
+                })
+            }
         }
     }
 }
@@ -345,7 +434,7 @@ impl ReplyArtifact {
         &self,
         store: &SessionStore,
         session: SessionId,
-    ) -> io::Result<PreparedReplyArtifactNode> {
+    ) -> io::Result<PreparedReplyArtifact> {
         if self.origin.session != session {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,

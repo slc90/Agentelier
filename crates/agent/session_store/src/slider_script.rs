@@ -59,15 +59,16 @@ impl SliderInput {
     }
 
     pub fn nearest(&self, value: f64) -> f64 {
-        let from_min = (self.min + ((value - self.min) / self.step).round() * self.step)
-            .clamp(self.min, self.max);
-        let from_max = (self.max - ((self.max - value) / self.step).round() * self.step)
-            .clamp(self.min, self.max);
-        if (value - from_min).abs() <= (value - from_max).abs() {
-            from_min
-        } else {
-            from_max
-        }
+        nearest_grid_value(value, self.min, self.max, self.step)
+    }
+
+    pub fn widget_value(&self, value: f64) -> f32 {
+        nearest_grid_value(
+            f64::from(value as f32),
+            f64::from(self.min as f32),
+            f64::from(self.max as f32),
+            f64::from(self.step as f32),
+        ) as f32
     }
 
     pub fn selection_from_widget(&self, value: f32) -> f64 {
@@ -104,6 +105,16 @@ impl SliderInput {
         } else {
             nearest
         }
+    }
+}
+
+fn nearest_grid_value(value: f64, min: f64, max: f64, step: f64) -> f64 {
+    let from_min = (min + ((value - min) / step).round() * step).clamp(min, max);
+    let from_max = (max - ((max - value) / step).round() * step).clamp(min, max);
+    if (value - from_min).abs() <= (value - from_max).abs() {
+        from_min
+    } else {
+        from_max
     }
 }
 

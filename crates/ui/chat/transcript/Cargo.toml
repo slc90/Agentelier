@@ -32,6 +32,7 @@ bevy.workspace = true
 bevy_widgetry = { workspace = true, features = [
   "button",
   "file_dialog",
+  "number_input",
   "scroll_area",
   "slider",
 ] }

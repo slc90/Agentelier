@@ -5,6 +5,7 @@ mod artifact_animation;
 mod artifact_audio;
 mod artifact_export;
 mod artifact_image;
+mod artifact_number;
 mod artifact_playback;
 mod artifact_reply;
 mod artifact_slider;
@@ -43,6 +44,7 @@ impl Plugin for TranscriptPlugin {
         attachments::install(app);
         artifact_image::install(app);
         artifact_audio::install(app);
+        artifact_number::install(app);
         artifact_reply::install(app);
         artifact_slider::install(app);
         artifact_export::install(app);

@@ -13,7 +13,10 @@ pub use agentelier_agent_session_store::{
     MessageId, NameSource, Reply, ReplyStatus, ResponseResult, SendRestriction, Session, SessionId,
     SessionPrepareError, SessionStore, SessionSummary, Turn, TurnId, UserMessage,
 };
-pub use agentelier_agent_session_store::{PreparedReplyArtifactNode, ReplyArtifact};
+pub use agentelier_agent_session_store::{
+    PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactParameter,
+    SliderInput,
+};
 pub use agentelier_agent_session_store::{SliderDefinition, SliderScript, SliderVersion};
 pub use connection::Connection;
 
