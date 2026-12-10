@@ -79,6 +79,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
     });
 
     let loaded = load_config(executable.with_file_name("config").join("config.ron"));
+    let skip_splash = loaded.config.skip_startup_splash();
     app.insert_resource(
         WidgetryUiScale::new(loaded.config.scale_factor())
             .map_err(|failure| failure.into_bevy_error())?,
@@ -194,7 +195,8 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             agentelier_ui_navigation_sessions::SessionsPlugin,
             agentelier_ui_navigation_projects::ProjectsPlugin,
         ))
-        .add_plugins(splash::StartupSplashPlugin {
+        .add_plugins(splash::StartupPresentationPlugin {
+            skip_splash,
             start_in_background,
         })
         .add_systems(Startup, setup);

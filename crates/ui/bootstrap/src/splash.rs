@@ -1,5 +1,6 @@
 #[cfg(feature = "brp")]
 mod brp;
+mod direct;
 mod frame;
 mod glyphs;
 mod native;
@@ -37,9 +38,14 @@ const PORTRAIT_SECONDS: f64 = 0.55;
 const GLYPH_SECONDS: f64 = 0.80;
 const REVEAL_SECONDS: f64 = 0.65;
 
-pub(crate) struct StartupSplashPlugin {
+pub(crate) struct StartupPresentationPlugin {
+    pub(crate) skip_splash: bool,
     pub(crate) start_in_background: bool,
 }
+
+#[cfg(feature = "brp")]
+#[derive(Resource)]
+struct StartupCompleted;
 
 #[derive(Component)]
 pub(crate) struct MainWorkspace;
@@ -73,10 +79,16 @@ enum Playback {
     Handoff,
 }
 
-impl Plugin for StartupSplashPlugin {
+impl Plugin for StartupPresentationPlugin {
     fn build(&self, app: &mut App) {
         let start_in_background = self.start_in_background;
         frame::install(app);
+        #[cfg(feature = "brp")]
+        brp::install(app);
+        if self.skip_splash {
+            direct::install(app, start_in_background);
+            return;
+        }
         app.add_plugins((SplashPlugin, Material2dPlugin::<GlyphMaterial>::default()))
             .add_systems(
                 PostUpdate,
@@ -94,8 +106,6 @@ impl Plugin for StartupSplashPlugin {
             )
             .add_observer(shown)
             .add_observer(completed);
-        #[cfg(feature = "brp")]
-        brp::install(app);
     }
 }
 
@@ -359,7 +369,7 @@ fn advance_handoff(world: &mut World) {
             }
             Playback::WaitingForMain => {
                 if startup.main_ready && frame::ready(world, main, startup.main_root) {
-                    native::show_behind(world, main, splash);
+                    native::show(world, main, native::Placement::BehindSplash(splash));
                     startup.playback = Playback::WaitingForVisibleFrame;
                     frame::ready(world, main, startup.main_root);
                     debug!(?splash, ?main, "主窗口已有有效帧，已在启动窗口后方显示");
@@ -401,7 +411,7 @@ fn advance_handoff(world: &mut World) {
                         return;
                     }
                     if !workspace_visible(world, main) {
-                        native::show_behind(world, main, splash);
+                        native::show(world, main, native::Placement::BehindSplash(splash));
                         frame::ready(world, main, startup.main_root);
                         return;
                     }
@@ -466,18 +476,20 @@ fn reveal_workspace(world: &mut World, startup: &StartupSplash, progress: f32) {
         .reveal_workspace(progress, split);
 }
 
-fn completed(
-    event: On<SplashCompleted>,
-    startup: Res<StartupSplash>,
-    mut focus: ResMut<InputFocus>,
-    mut commands: Commands,
-) {
+fn completed(event: On<SplashCompleted>, startup: Res<StartupSplash>, mut commands: Commands) {
     assert_eq!(event.splash, startup.window);
     commands.entity(startup.root).despawn();
     commands.entity(startup.camera).despawn();
     commands.entity(startup.glyphs.camera).despawn();
-    commands.entity(startup.input_barrier).despawn();
-    focus.clear();
+    let input_barrier = startup.input_barrier;
+    commands.queue(move |world: &mut World| unblock_workspace_input(world, input_barrier));
     commands.remove_resource::<StartupSplash>();
     debug!(main = ?event.main, "主窗口有效帧已显示，启动窗口已回收");
+}
+
+fn unblock_workspace_input(world: &mut World, input_barrier: Entity) {
+    world.resource_mut::<InputFocus>().clear();
+    world.despawn(input_barrier);
+    #[cfg(feature = "brp")]
+    world.insert_resource(StartupCompleted);
 }

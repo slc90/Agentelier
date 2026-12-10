@@ -1,4 +1,4 @@
-use super::{Playback, StartupSplash};
+use super::{Playback, StartupCompleted, StartupSplash, direct::DirectStartup};
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method, track_named_entities};
 use bevy::{prelude::*, window::PrimaryWindow};
 use schemars::JsonSchema;
@@ -64,6 +64,8 @@ struct StartupState {
 fn state(
     In(params): Request,
     startup: Option<Res<StartupSplash>>,
+    direct: Option<Res<DirectStartup>>,
+    completed: Option<Res<StartupCompleted>>,
     main: Single<(Entity, &Window), With<PrimaryWindow>>,
     windows: Query<&Window>,
     time: Res<Time>,
@@ -72,8 +74,14 @@ fn state(
     let (entity, window) = *main;
     let main = WindowState::new(entity, window);
     let Some(startup) = startup else {
-        let phase = if main.visible {
+        let phase = if completed.is_some() {
             Phase::Interactive
+        } else if direct.is_some() {
+            if main.visible {
+                Phase::WaitingForVisibleFrame
+            } else {
+                Phase::WaitingForMain
+            }
         } else {
             Phase::Preparing
         };

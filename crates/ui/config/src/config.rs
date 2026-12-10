@@ -27,6 +27,8 @@ const BRP_PORT_RANGE: std::ops::RangeInclusive<u16> = 1024..=65534;
 #[serde(deny_unknown_fields)]
 pub struct AppConfig {
     scale_factor: f32,
+    #[serde(default)]
+    skip_startup_splash: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model_defaults: Option<ModelSelection>,
     #[cfg(feature = "brp")]
@@ -57,6 +59,7 @@ impl Default for AppConfig {
     fn default() -> Self {
         Self {
             scale_factor: DEFAULT_SCALE_FACTOR,
+            skip_startup_splash: false,
             model_defaults: None,
             #[cfg(feature = "brp")]
             brp_enabled: default_brp_enabled(),
@@ -95,6 +98,10 @@ impl AppConfig {
 
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
+    }
+
+    pub fn skip_startup_splash(&self) -> bool {
+        self.skip_startup_splash
     }
 
     #[cfg(feature = "brp")]

@@ -29,21 +29,32 @@ pub(super) fn focus(entity: Entity) {
     });
 }
 
-pub(super) fn show_behind(world: &mut World, main: Entity, splash: Entity) {
+pub(super) enum Placement {
+    BehindSplash(Entity),
+    Foreground,
+    Background,
+}
+
+pub(super) fn show(world: &mut World, main: Entity, placement: Placement) {
     let window = handle(world, main);
     window.EnableWindow(false);
     window
         .DwmSetWindowAttribute(DwmAttr::TransitionsForceDisabled(true))
         .unwrap_or_else(|error| panic!("Could not disable main window show transition: {error}"));
     let place = || {
+        let after = match placement {
+            Placement::BehindSplash(splash) => HwndPlace::Hwnd(handle(world, splash)),
+            Placement::Foreground => HwndPlace::Place(co::HWND_PLACE::TOP),
+            Placement::Background => HwndPlace::Place(co::HWND_PLACE::BOTTOM),
+        };
         window
             .SetWindowPos(
-                HwndPlace::Hwnd(handle(world, splash)),
+                after,
                 POINT::default(),
                 SIZE::default(),
                 co::SWP::NOMOVE | co::SWP::NOSIZE | co::SWP::NOACTIVATE | co::SWP::SHOWWINDOW,
             )
-            .unwrap_or_else(|error| panic!("Could not show main window behind the Splash: {error}"))
+            .unwrap_or_else(|error| panic!("Could not show main startup window {main}: {error}"))
     };
     place();
     // Cache visibility in Winit now, then restore the explicit Z order before extraction.
