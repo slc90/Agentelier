@@ -4,8 +4,10 @@ use agentelier_bridge_connection::{
 };
 use agentelier_ui_agent_host::InteractiveArtifactRoot;
 use bevy::{
+    asset::RenderAssetUsages,
     camera::visibility::{RenderLayers, VisibilitySystems},
     core_pipeline::tonemapping::{DebandDither, Tonemapping},
+    mesh::{Indices, PrimitiveTopology},
     prelude::*,
     render::{
         Render, RenderApp, RenderSystems,
@@ -273,14 +275,20 @@ fn spawn_item(
         ))
         .id();
     let [r, g, b] = item.color;
+    let surface = matches!(item.geometry, ProjectedSpatialGeometry::Mesh { .. });
     let material = world
         .resource_mut::<Assets<StandardMaterial>>()
         .add(StandardMaterial {
             base_color: Color::srgb_u8(r, g, b),
             unlit: true,
+            cull_mode: if surface {
+                None
+            } else {
+                StandardMaterial::default().cull_mode
+            },
             ..default()
         });
-    let mut part = |mesh: &Handle<Mesh>, transform: Transform| {
+    let part = |world: &mut World, mesh: &Handle<Mesh>, transform: Transform| {
         world.spawn((
             Mesh3d(mesh.clone()),
             MeshMaterial3d(material.clone()),
@@ -291,6 +299,7 @@ fn spawn_item(
     };
     match item.geometry {
         ProjectedSpatialGeometry::Point { at, radius } => part(
+            world,
             &meshes.point,
             Transform::from_translation(Vec3::from_array(at)).with_scale(Vec3::splat(radius)),
         ),
@@ -300,7 +309,11 @@ fn spawn_item(
                 let to = Vec3::from_array(pair[1]);
                 let delta = to - from;
                 let length = delta.length();
-                part(&meshes.shaft, segment(from, delta / length, length, radius));
+                part(
+                    world,
+                    &meshes.shaft,
+                    segment(from, delta / length, length, radius),
+                );
             }
         }
         ProjectedSpatialGeometry::Arrow {
@@ -317,10 +330,12 @@ fn spawn_item(
             let direction = delta / length;
             let shaft_length = length - head_length;
             part(
+                world,
                 &meshes.shaft,
                 segment(from, direction, shaft_length, radius),
             );
             part(
+                world,
                 &meshes.tip,
                 segment(
                     to - direction * head_length,
@@ -329,6 +344,16 @@ fn spawn_item(
                     head_radius,
                 ),
             );
+        }
+        ProjectedSpatialGeometry::Mesh { vertices, indices } => {
+            let surface = Mesh::new(
+                PrimitiveTopology::TriangleList,
+                RenderAssetUsages::RENDER_WORLD,
+            )
+            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vertices)
+            .with_inserted_indices(Indices::U32(indices));
+            let mesh = world.resource_mut::<Assets<Mesh>>().add(surface);
+            part(world, &mesh, Transform::default());
         }
     }
 }

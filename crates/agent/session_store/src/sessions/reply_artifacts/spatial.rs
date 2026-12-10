@@ -65,6 +65,11 @@ pub enum Canvas3dGeometry {
         head_length: Option<f32>,
         head_radius: Option<f32>,
     },
+    Mesh {
+        vertices: Vec<[f32; 3]>,
+        #[schemars(description = "Triangles expressed as three zero-based indices into vertices.")]
+        triangles: Vec<[u32; 3]>,
+    },
 }
 
 pub struct ProjectedSpatialItem {
@@ -88,6 +93,10 @@ pub enum ProjectedSpatialGeometry {
         radius: f32,
         head_length: f32,
         head_radius: f32,
+    },
+    Mesh {
+        vertices: Vec<[f32; 3]>,
+        indices: Vec<u32>,
     },
 }
 
@@ -117,12 +126,12 @@ impl Canvas3dDrawing {
 }
 
 impl Canvas3dGeometry {
-    fn project(&self) -> Result<ProjectedSpatialGeometry, &'static str> {
+    fn project(&self) -> Result<ProjectedSpatialGeometry, String> {
         let radius_value = |value| positive(value, "空间图元半径必须是有限的正数");
-        let path = |mut points: Vec<[f32; 3]>, radius| {
+        let path = |mut points: Vec<[f32; 3]>, radius| -> Result<_, String> {
             points.dedup();
             if points.len() < 2 {
-                return Err("空间线段或折线至少需要两个不同的点");
+                return Err("空间线段或折线至少需要两个不同的点".into());
             }
             for pair in points.windows(2) {
                 segment_length(pair[0], pair[1])?;
@@ -153,7 +162,7 @@ impl Canvas3dGeometry {
                     "箭头头部长必须是有限的正数",
                 )?;
                 if head_length >= length {
-                    return Err("箭头头部长必须小于箭头总长度");
+                    return Err("箭头头部长必须小于箭头总长度".into());
                 }
                 Ok(ProjectedSpatialGeometry::Arrow {
                     from: *from,
@@ -163,8 +172,46 @@ impl Canvas3dGeometry {
                     head_radius: radius_value(head_radius.unwrap_or(radius * 2.6))?,
                 })
             }
+            Self::Mesh {
+                vertices,
+                triangles,
+            } => project_mesh(vertices, triangles),
         }
     }
+}
+
+fn project_mesh(
+    vertices: &[[f32; 3]],
+    triangles: &[[u32; 3]],
+) -> Result<ProjectedSpatialGeometry, String> {
+    if vertices.len() < 3 || triangles.is_empty() {
+        return Err("网格至少需要三个顶点和一个三角面".into());
+    }
+    for (index, vertex) in vertices.iter().enumerate() {
+        position(*vertex).map_err(|reason| format!("网格顶点 {index}：{reason}"))?;
+    }
+    for (index, triangle) in triangles.iter().enumerate() {
+        let [a, b, c] = triangle.map(|vertex| vertices.get(vertex as usize).copied());
+        let [Some(a), Some(b), Some(c)] = [a, b, c] else {
+            return Err(format!(
+                "网格三角面 {index} 的顶点索引 {triangle:?} 超出 {} 个顶点的范围",
+                vertices.len()
+            ));
+        };
+        let [ax, ay, az] = a.map(f64::from);
+        let [bx, by, bz] = b.map(f64::from);
+        let [cx, cy, cz] = c.map(f64::from);
+        let [ux, uy, uz] = [bx - ax, by - ay, bz - az];
+        let [vx, vy, vz] = [cx - ax, cy - ay, cz - az];
+        let normal = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx];
+        if normal.iter().all(|component| *component == 0.0) {
+            return Err(format!("网格三角面 {index} 的三个顶点须围成非零面积"));
+        }
+    }
+    Ok(ProjectedSpatialGeometry::Mesh {
+        vertices: vertices.to_vec(),
+        indices: triangles.iter().flatten().copied().collect(),
+    })
 }
 
 fn position(point: [f32; 3]) -> Result<[f32; 3], &'static str> {

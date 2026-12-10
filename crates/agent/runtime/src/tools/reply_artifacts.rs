@@ -67,7 +67,8 @@ pub(super) fn catalog_entry() -> Value {
         "canvas3d": {
             "axes": "Use [x, y, z] task coordinates with Y up. The view orbits target at the given distance, yaw zero views from positive Z and positive pitch raises the viewpoint.",
             "items": "Use a unique id within each batch, #RRGGBB color and geometry. Point radius and line or arrow shaft radius use task units. An arrow can specify head_length and head_radius.",
-            "geometries": ["point", "line", "path", "arrow"],
+            "geometries": ["point", "line", "path", "arrow", "mesh"],
+            "mesh": "Use vertices [[x,y,z], ...] and triangles [[a,b,c], ...]. Each triangle uses three zero-based vertex indices and must enclose a nonzero area. The mesh uses the item's color on both sides.",
             "example": {
                 "root": {
                     "kind": "canvas3d", "id": "route",
@@ -75,7 +76,8 @@ pub(super) fn catalog_entry() -> Value {
                     "initial": {"items": [
                         {"id": "start", "color": "#825ACD", "geometry": {"kind": "point", "at": [-2, 0, 0]}},
                         {"id": "route", "color": "#D6762C", "geometry": {"kind": "path", "points": [[-2, 0, 0], [-1, 0, 1], [0, 1, 1]]}},
-                        {"id": "next", "color": "#246FC2", "geometry": {"kind": "arrow", "from": [0, 1, 1], "to": [2, 1.5, 0]}}
+                        {"id": "next", "color": "#246FC2", "geometry": {"kind": "arrow", "from": [0, 1, 1], "to": [2, 1.5, 0]}},
+                        {"id": "platform", "color": "#44AA88", "geometry": {"kind": "mesh", "vertices": [[0,0,-2],[2,0,-2],[2,1,0],[0,1,0]], "triangles": [[0,1,2],[0,2,3]]}}
                     ]}
                 }
             }
