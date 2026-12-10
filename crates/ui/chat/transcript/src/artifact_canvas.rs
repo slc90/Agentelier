@@ -1,16 +1,13 @@
+mod flat;
+
 use crate::{artifact_action, artifact_canvas3d, artifacts::address_scene};
-use agentelier_bridge_connection::{
-    CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,
-    ReplyArtifactDrawing, ReplyArtifactDrawings,
-};
+#[cfg(feature = "brp")]
+use agentelier_bridge_connection::Canvas2dDrawing;
+use agentelier_bridge_connection::{CANVAS_2D_SIZE, ReplyArtifactDrawing, ReplyArtifactDrawings};
 use agentelier_ui_agent_host::InteractiveArtifactRoot;
 use bevy::{prelude::*, ui::UiSystems, ui::widget::ViewportNode, window::RequestRedraw};
-use bevy_widgetry::canvas::{
-    CanvasDocument, CanvasEditToken, CanvasEllipse, CanvasLineCap, CanvasLineJoin, CanvasPaint,
-    CanvasPath, CanvasPathCommand, CanvasPlugin, CanvasRectangle, CanvasStroke, CanvasTextStyle,
-    CanvasView,
-};
-use bevy_widgetry::job::JobFailure;
+use bevy_widgetry::canvas::{CanvasPlugin, CanvasView};
+use flat::{CanvasContents, FlatBatch};
 use std::collections::BTreeMap;
 
 #[derive(Component)]
@@ -24,45 +21,22 @@ struct Canvas2d {
     zoom: f32,
 }
 
-struct CanvasContents {
-    document: Entity,
-    drawing: Canvas2dDrawing,
-}
-
 enum StagedDrawing {
-    Flat {
-        view: Entity,
-        contents: CanvasContents,
-    },
+    Flat(FlatBatch),
     Spatial(artifact_canvas3d::StagedSpatial),
 }
 
 impl StagedDrawing {
     fn discard(self, world: &mut World) {
         match self {
-            Self::Flat { contents, .. } => {
-                world.despawn(contents.document);
-            }
+            Self::Flat(flat) => flat.discard(world),
             Self::Spatial(spatial) => spatial.discard(world),
         }
     }
 
     fn show(self, world: &mut World) {
         match self {
-            Self::Flat { view, contents } => {
-                CanvasView::set_document_in_world(world, view, Some(contents.document))
-                    .unwrap_or_else(|error| {
-                        panic!("Cannot show canvas document at {view}: {error}")
-                    });
-                let previous = world
-                    .get_mut::<Canvas2d>(view)
-                    .unwrap_or_else(|| panic!("Missing reply canvas at {view}"))
-                    .visible
-                    .replace(contents);
-                if let Some(previous) = previous {
-                    world.despawn(previous.document);
-                }
-            }
+            Self::Flat(flat) => flat.show(world),
             Self::Spatial(spatial) => spatial.show(world),
         }
     }
@@ -149,7 +123,8 @@ pub(super) fn apply(
             ReplyArtifactDrawing::Canvas2d(drawing) => views
                 .get(&id)
                 .ok_or_else(|| format!("找不到二维回复画布 {id:?}"))
-                .and_then(|&view| prepare_flat(world, view, drawing)),
+                .and_then(|&view| flat::prepare(world, view, drawing))
+                .map(|batch| batch.map(StagedDrawing::Flat)),
             ReplyArtifactDrawing::Canvas3d(drawing) => {
                 artifact_canvas3d::prepare(world, owner, &id, drawing)
                     .map(|candidate| candidate.map(StagedDrawing::Spatial))
@@ -171,137 +146,6 @@ pub(super) fn apply(
     }
     world.write_message(RequestRedraw);
     Ok(())
-}
-
-fn prepare_flat(
-    world: &mut World,
-    view: Entity,
-    drawing: Canvas2dDrawing,
-) -> Result<Option<StagedDrawing>, String> {
-    if world
-        .get::<Canvas2d>(view)
-        .and_then(|canvas| canvas.visible.as_ref())
-        .is_some_and(|visible| visible.drawing == drawing)
-    {
-        return Ok(None);
-    }
-    build_document(world, view, drawing)
-        .map(|contents| Some(StagedDrawing::Flat { view, contents }))
-}
-
-fn build_document(
-    world: &mut World,
-    view: Entity,
-    drawing: Canvas2dDrawing,
-) -> Result<CanvasContents, String> {
-    let items = drawing.project()?;
-    let document = world
-        .spawn((
-            Name::new("ChatReplyCanvas2dDocument"),
-            CanvasDocument,
-            ChildOf(view),
-        ))
-        .id();
-    let created = CanvasDocument::edit(world, document, |world, edit| {
-        items.into_iter().try_for_each(|item| {
-            let ProjectedCanvasItem {
-                id,
-                color,
-                geometry,
-            } = item;
-            let entity = create_item(
-                world,
-                edit,
-                Color::srgb_u8(color[0], color[1], color[2]),
-                geometry,
-            )?;
-            world.entity_mut(entity).insert(Name::new(id));
-            Ok(())
-        })
-    });
-    match created {
-        Ok(()) => Ok(CanvasContents { document, drawing }),
-        Err(error) => {
-            world.despawn(document);
-            Err(format!("无法构造图元批次：{error}"))
-        }
-    }
-}
-
-fn create_item(
-    world: &mut World,
-    edit: CanvasEditToken,
-    color: Color,
-    geometry: ProjectedCanvasGeometry,
-) -> Result<Entity, JobFailure> {
-    let transform = |[x, y]: [f32; 2]| Transform::from_xyz(x, y, 0.0);
-    let fill = CanvasPaint {
-        fill: Some(color.into()),
-        ..default()
-    };
-    match geometry {
-        ProjectedCanvasGeometry::Ellipse { center, radii } => CanvasDocument::create_ellipse(
-            world,
-            edit,
-            CanvasEllipse {
-                radii: Vec2::from_array(radii),
-            },
-            transform(center),
-            fill,
-        ),
-        ProjectedCanvasGeometry::Rectangle { center, size } => {
-            let size = Vec2::from_array(size);
-            let geometry_size = size.max(Vec2::ONE);
-            CanvasDocument::create_rectangle(
-                world,
-                edit,
-                CanvasRectangle {
-                    size: geometry_size,
-                    corner_radius: 0.0,
-                },
-                transform(center).with_scale((size / geometry_size).extend(1.0)),
-                fill,
-            )
-        }
-        ProjectedCanvasGeometry::Path { points, width } => {
-            let mut points = points.into_iter().map(Vec2::from_array);
-            let first = points
-                .next()
-                .unwrap_or_else(|| panic!("Validated canvas path has no first point"));
-            let commands = std::iter::once(CanvasPathCommand::MoveTo(first))
-                .chain(points.map(CanvasPathCommand::LineTo))
-                .collect();
-            let stroke = CanvasStroke {
-                color,
-                width,
-                cap: CanvasLineCap::Round,
-                join: CanvasLineJoin::Round,
-            };
-            let paint = CanvasPaint {
-                fill: None,
-                stroke: Some(stroke),
-                ..default()
-            };
-            CanvasDocument::create_path(
-                world,
-                edit,
-                CanvasPath { commands },
-                Transform::IDENTITY,
-                paint,
-            )
-        }
-        ProjectedCanvasGeometry::Text { at, content, size } => CanvasDocument::create_text(
-            world,
-            edit,
-            CanvasTextStyle {
-                content,
-                font_size: size,
-                color,
-                ..default()
-            },
-            transform(at),
-        ),
-    }
 }
 
 fn fit_views(world: &mut World) {
@@ -343,8 +187,6 @@ struct CanvasState {
 fn canvas_states(
     In(params): agentelier_ui_runtime::brp::Request,
     views: Query<(Entity, &Canvas2d)>,
-    documents: Query<&Children, With<CanvasDocument>>,
-    items: Query<&Name, With<bevy_widgetry::canvas::CanvasItem>>,
 ) -> Result<Vec<CanvasState>, agentelier_ui_runtime::brp::BrpError> {
     params?;
     Ok(views
@@ -356,18 +198,7 @@ fn canvas_states(
                 owner: canvas.owner.to_bits(),
                 id: canvas.id.clone(),
                 document: visible.document.to_bits(),
-                items: documents
-                    .get(visible.document)
-                    .ok()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|entity| {
-                        items
-                            .get(*entity)
-                            .ok()
-                            .map(|name| (name.to_string(), entity.to_bits()))
-                    })
-                    .collect(),
+                items: visible.items(),
                 zoom: canvas.zoom,
                 drawing: visible.drawing.clone(),
             })
