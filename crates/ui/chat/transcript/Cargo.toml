@@ -33,8 +33,10 @@ bevy_widgetry = { workspace = true, features = [
   "button",
   "file_dialog",
   "number_input",
+  "radio_group",
   "scroll_area",
   "slider",
+  "toggle_button",
 ] }
 bevy_widgetry_asset.workspace = true
 image.workspace = true

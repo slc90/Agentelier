@@ -20,6 +20,9 @@ pub(super) fn catalog_entry() -> Value {
             {"kind": "slider", "composition": "Bind a slider to a local number parameter. Drag and keyboard steps set the shared value."},
             {"kind": "number_input", "composition": "Bind a numeric field to a local number parameter. A committed value must match its shared range and step."},
             {"kind": "preview_text", "composition": "Use a positive local number parameter as the font size of preview text."},
+            {"kind": "choice", "composition": "Select a named value from the local choice parameter's options. Individual options can be disabled."},
+            {"kind": "toggle", "composition": "Bind an on/off button to a local boolean parameter. Multiple toggles for the same parameter display the same accepted value."},
+            {"kind": "when", "composition": "Display content when a choice or boolean parameter equals the declared value. Conditions can be nested."},
         ],
         "parameters": artifact_catalog::parameters::<ReplyArtifactDefinition>(),
         "numeric_binding_example": {
@@ -28,6 +31,24 @@ pub(super) fn catalog_entry() -> Value {
                 {"kind": "slider", "parameter": "size"},
                 {"kind": "number_input", "parameter": "size"},
                 {"kind": "preview_text", "text": "Preview sample", "font_size": "size"}
+            ]}
+        },
+        "selection_example": {
+            "parameters": {
+                "candidate": {"kind": "choice", "label": "Candidate", "initial": "standard", "options": [
+                    {"value": "standard", "label": "Standard"},
+                    {"value": "compact", "label": "Compact"}
+                ]},
+                "details": {"kind": "boolean", "label": "Show details", "initial": false}
+            },
+            "root": {"kind": "column", "children": [
+                {"kind": "choice", "parameter": "candidate"},
+                {"kind": "toggle", "parameter": "details"},
+                {"kind": "when", "parameter": "candidate", "equals": "compact", "content": {
+                    "kind": "when", "parameter": "details", "equals": true, "content": {
+                        "kind": "markdown", "markdown": "**Compact layout details**"
+                    }
+                }}
             ]}
         },
         "example": {"root": {"kind": "row", "children": [

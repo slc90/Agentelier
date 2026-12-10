@@ -19,14 +19,23 @@ struct Number {
 }
 
 impl Numbers {
-    pub(super) fn new(parameters: BTreeMap<String, ReplyArtifactParameter>) -> Self {
+    pub(super) fn new(parameters: &BTreeMap<String, ReplyArtifactParameter>) -> Self {
         Self(
             parameters
-                .into_iter()
-                .map(|(name, parameter)| {
-                    let ReplyArtifactParameter::Number { input } = parameter;
-                    let value = input.initial;
-                    (name, Number { input, value })
+                .iter()
+                .filter_map(|(name, parameter)| {
+                    if let ReplyArtifactParameter::Number { input } = parameter {
+                        let value = input.initial;
+                        Some((
+                            name.clone(),
+                            Number {
+                                input: input.clone(),
+                                value,
+                            },
+                        ))
+                    } else {
+                        None
+                    }
                 })
                 .collect(),
         )

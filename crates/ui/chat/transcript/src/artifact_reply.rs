@@ -1,5 +1,6 @@
 use crate::{
     artifact_animation::render_image,
+    artifact_choice::{self, Selections},
     artifact_number::{self, Numbers, Surface},
     artifacts::address_scene,
     transcript,
@@ -115,16 +116,18 @@ fn finish(
         };
         match result {
             Ok(prepared) => {
-                let numbers = Numbers::new(prepared.parameters);
+                let numbers = Numbers::new(&prepared.parameters);
+                let selections = Selections::new(prepared.parameters);
                 let mut view = ArtifactView {
                     font: &preparation.font,
                     images: &mut images,
                     handles: BTreeMap::new(),
                     owner: entity,
                     numbers: &numbers,
+                    selections: &selections,
                 };
                 let content = node_scene(prepared.root, &mut view, &preparation.address, None);
-                commands.entity(entity).insert(numbers);
+                commands.entity(entity).insert((numbers, selections));
                 let content = commands
                     .spawn_scene_with_error_handler(bsn! { @{content} })
                     .id();
@@ -163,6 +166,7 @@ struct ArtifactView<'a> {
     handles: BTreeMap<String, ResolvedImage>,
     owner: Entity,
     numbers: &'a Numbers,
+    selections: &'a Selections,
 }
 
 impl ArtifactView<'_> {
@@ -212,9 +216,9 @@ fn node_scene(
                     };
                     let scene = node_scene(child, view, &format!("{address}/{index}"), ink);
                     bsn! {
+                        @{scene}
                         Node { flex_basis: px(width), min_width: px(0), max_width: percent(100),
                             flex_grow: 1.0 }
-                        Children [@{scene}]
                     }
                 })
                 .collect::<Vec<_>>();
@@ -283,6 +287,37 @@ fn node_scene(
             ink,
             address,
         ),
+        PreparedReplyArtifactNode::Choice(parameter) => Box::new(artifact_choice::choice(
+            view.selections,
+            view.owner,
+            parameter,
+            address,
+        )),
+        PreparedReplyArtifactNode::Toggle {
+            parameter,
+            disabled,
+        } => Box::new(artifact_choice::toggle(
+            view.selections,
+            view.owner,
+            parameter,
+            disabled,
+            address,
+        )),
+        PreparedReplyArtifactNode::When {
+            parameter,
+            equals,
+            content,
+        } => {
+            let content = node_scene(*content, view, &format!("{address}/content"), ink);
+            Box::new(artifact_choice::when(
+                view.selections,
+                view.owner,
+                parameter,
+                equals,
+                content,
+                address,
+            ))
+        }
     }
 }
 

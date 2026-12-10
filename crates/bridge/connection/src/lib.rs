@@ -14,8 +14,8 @@ pub use agentelier_agent_session_store::{
     SessionPrepareError, SessionStore, SessionSummary, Turn, TurnId, UserMessage,
 };
 pub use agentelier_agent_session_store::{
-    PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactParameter,
-    SliderInput,
+    PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactCondition,
+    ReplyArtifactOption, ReplyArtifactParameter, SliderInput,
 };
 pub use agentelier_agent_session_store::{SliderDefinition, SliderScript, SliderVersion};
 pub use connection::Connection;

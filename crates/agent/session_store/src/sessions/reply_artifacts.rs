@@ -5,7 +5,7 @@ use pulldown_cmark::{Event, Options, Parser, Tag};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     io::{self, BufReader},
     sync::Arc,
 };
@@ -24,7 +24,66 @@ pub struct ReplyArtifactDefinition {
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ReplyArtifactParameter {
-    Number { input: SliderInput },
+    Number {
+        input: SliderInput,
+    },
+    Choice {
+        label: String,
+        options: Vec<ReplyArtifactOption>,
+        initial: String,
+    },
+    Boolean {
+        label: String,
+        initial: bool,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReplyArtifactOption {
+    pub value: String,
+    pub label: String,
+    #[serde(default)]
+    pub disabled: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ReplyArtifactCondition {
+    Flag(bool),
+    Selected(String),
+}
+
+impl ReplyArtifactParameter {
+    fn validate(&self) -> Result<(), String> {
+        let label = match self {
+            Self::Number { input } => return input.validate().map_err(|error| error.to_string()),
+            Self::Choice {
+                label,
+                options,
+                initial,
+            } => {
+                let mut values = HashSet::with_capacity(options.len());
+                for option in options {
+                    if option.value.trim().is_empty() || option.label.trim().is_empty() {
+                        return Err("选项的值和标签不能为空".to_owned());
+                    }
+                    if !values.insert(option.value.as_str()) {
+                        return Err(format!("选项值 {:?} 重复", option.value));
+                    }
+                }
+                if !values.contains(initial.as_str()) {
+                    return Err(format!("初始选择 {initial:?} 必须在选项中"));
+                }
+                label
+            }
+            Self::Boolean { label, .. } => label,
+        };
+        if label.trim().is_empty() {
+            return Err("标签不能为空".to_owned());
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -90,6 +149,19 @@ pub enum ReplyArtifactNode {
         )]
         font_size: String,
     },
+    Choice {
+        parameter: String,
+    },
+    Toggle {
+        parameter: String,
+        #[serde(default)]
+        disabled: bool,
+    },
+    When {
+        parameter: String,
+        equals: ReplyArtifactCondition,
+        content: Box<ReplyArtifactNode>,
+    },
 }
 
 pub struct PreparedReplyArtifact {
@@ -124,6 +196,16 @@ pub enum PreparedReplyArtifactNode {
         text: String,
         font_size: String,
     },
+    Choice(String),
+    Toggle {
+        parameter: String,
+        disabled: bool,
+    },
+    When {
+        parameter: String,
+        equals: ReplyArtifactCondition,
+        content: Box<PreparedReplyArtifactNode>,
+    },
 }
 
 struct Preparation<'a> {
@@ -138,7 +220,7 @@ impl Preparation<'_> {
     fn number(&self, name: &str) -> Result<&SliderInput, String> {
         match self.parameters.get(name) {
             Some(ReplyArtifactParameter::Number { input }) => Ok(input),
-            None => Err(format!("没有名为 {name:?} 的数值参数")),
+            _ => Err(format!("没有名为 {name:?} 的数值参数")),
         }
     }
 
@@ -198,8 +280,7 @@ impl ReplyArtifactDefinition {
             if name.trim().is_empty() {
                 return Err("参数名不能为空".to_owned());
             }
-            let ReplyArtifactParameter::Number { input } = parameter;
-            input
+            parameter
                 .validate()
                 .map_err(|error| format!("parameters.{name}：{error}"))?;
         }
@@ -344,6 +425,57 @@ impl ReplyArtifactNode {
                 Ok(PreparedReplyArtifactNode::PreviewText {
                     text: text.clone(),
                     font_size: font_size.clone(),
+                })
+            }
+            Self::Choice { parameter } => {
+                if !matches!(
+                    preparation.parameters.get(parameter),
+                    Some(ReplyArtifactParameter::Choice { .. })
+                ) {
+                    return Err(format!("{path}.parameter 必须引用单选参数"));
+                }
+                Ok(PreparedReplyArtifactNode::Choice(parameter.clone()))
+            }
+            Self::Toggle {
+                parameter,
+                disabled,
+            } => {
+                if !matches!(
+                    preparation.parameters.get(parameter),
+                    Some(ReplyArtifactParameter::Boolean { .. })
+                ) {
+                    return Err(format!("{path}.parameter 必须引用布尔参数"));
+                }
+                Ok(PreparedReplyArtifactNode::Toggle {
+                    parameter: parameter.clone(),
+                    disabled: *disabled,
+                })
+            }
+            Self::When {
+                parameter,
+                equals,
+                content,
+            } => {
+                match (preparation.parameters.get(parameter), equals) {
+                    (
+                        Some(ReplyArtifactParameter::Boolean { .. }),
+                        ReplyArtifactCondition::Flag(_),
+                    ) => {}
+                    (
+                        Some(ReplyArtifactParameter::Choice { options, .. }),
+                        ReplyArtifactCondition::Selected(value),
+                    ) if options.iter().any(|option| option.value == *value) => {}
+                    _ => {
+                        return Err(format!(
+                            "{path}.equals 必须是参数 {parameter:?} 可取的比较值"
+                        ));
+                    }
+                }
+                let content = content.prepare(item, &format!("{path}.content"), preparation)?;
+                Ok(PreparedReplyArtifactNode::When {
+                    parameter: parameter.clone(),
+                    equals: equals.clone(),
+                    content: Box::new(content),
                 })
             }
         }
