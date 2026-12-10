@@ -25,13 +25,14 @@ pub(super) fn catalog_entry() -> Value {
             {"kind": "when", "composition": "Display content when a choice or boolean parameter equals the declared value. Conditions can be nested."},
             {"kind": "text_input", "composition": "Edit a local text parameter. Input changes the shared value immediately. Enter submits only within the artifact. Set a unique id for the source control if needed."},
             {"kind": "bound_text", "composition": "Display the current value of a local text parameter as ordinary text."},
-            {"kind": "button", "composition": "Run an artifact-local Rhai action. Set a unique id and choose primary or secondary intent."},
+            {"kind": "button", "composition": "Run an artifact-local Rhai action. Set a unique id and choose primary or secondary intent. A playback button uses command play, pause or reset."},
         ],
         "parameters": artifact_catalog::parameters::<ReplyArtifactDefinition>(),
         "script": {
             "input": "event is a map with kind and, for native events, source. Change events also have interaction, parameter and value. Submit events include parameter and value. Key events include key. state contains the last successful values. params includes the new input when present.",
             "output": "Return a map of valid parameter updates. Returning params keeps the native proposed values.",
-            "materials": "image_size(source) reads dimensions of declared images already validated within this session."
+            "materials": "image_size(source) reads dimensions of declared images already validated within this session.",
+            "playback": "Set playback.period_ms for periodic tick events while playing. play, pause and reset are local button events with source and elapsed_ms. tick has elapsed_ms and delta_ms. reset starts with the values from mount and elapsed_ms zero. Set playback.play_after_reset to resume automatically after a successful reset."
         },
         "numeric_binding_example": {
             "parameters": {"size": {"kind": "number", "input": {"label": "Size", "min": 12, "max": 24, "step": 2, "initial": 16}}},
@@ -73,6 +74,20 @@ pub(super) fn catalog_entry() -> Value {
                 {"kind": "bound_text", "parameter": "title"}
             ]},
             "script": "if event.kind == \"click\" { params.title = \"Next step\"; } params"
+        },
+        "playback_example": {
+            "parameters": {
+                "step": {"kind": "number", "input": {"label": "Step", "min": 0, "max": 100, "step": 1, "initial": 0}},
+                "caption": {"kind": "text", "label": "Caption", "initial": "Step 0"}
+            },
+            "playback": {"period_ms": 350, "play_after_reset": false},
+            "root": {"kind": "column", "children": [
+                {"kind": "button", "id": "play", "label": "Play", "command": "play"},
+                {"kind": "button", "id": "pause", "label": "Pause", "command": "pause", "role": "secondary"},
+                {"kind": "button", "id": "reset", "label": "Reset", "command": "reset", "role": "secondary"},
+                {"kind": "bound_text", "parameter": "caption"}
+            ]},
+            "script": "if event.kind == \"tick\" && state.step < 100.0 { params.step = state.step + 1.0; params.caption = \"Step \" + params.step.to_int().to_string(); } params"
         },
         "example": {"root": {"kind": "row", "children": [
             {"kind": "column", "children": [

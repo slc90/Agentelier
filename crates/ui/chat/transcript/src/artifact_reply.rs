@@ -144,6 +144,7 @@ fn finish(
                         status.action_error,
                         script,
                         state,
+                        prepared.playback,
                     ));
                 }
                 let content = commands
@@ -357,9 +358,11 @@ fn node_scene(
             label,
             result,
             role,
+            command,
             disabled,
         } => {
-            let button = artifact_action::button(view.owner, id, label, role, disabled, address);
+            let button =
+                artifact_action::button(view.owner, id, label, role, command, disabled, address);
             let feedback = result.map(|parameter| {
                 artifact_text::text(
                     view.texts,

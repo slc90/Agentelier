@@ -20,7 +20,7 @@ pub use sessions::{
     PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactCondition,
     ReplyArtifactDefinition, ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactNode,
     ReplyArtifactOption, ReplyArtifactParameter, ReplyArtifactScript, ReplyArtifactValue,
-    ReplyArtifactValues, ReplyButtonRole,
+    ReplyArtifactValues, ReplyButtonCommand, ReplyButtonRole, ReplyPlaybackSpec,
 };
 pub use sessions::{SavedExchange, SavedTurn, SavedTurnRange};
 pub use sessions::{SliderRevision, SliderUpdate};

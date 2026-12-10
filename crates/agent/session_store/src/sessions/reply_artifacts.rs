@@ -13,7 +13,7 @@ use std::{
 mod actions;
 pub use actions::{
     ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactScript, ReplyArtifactValue,
-    ReplyArtifactValues, ReplyButtonRole,
+    ReplyArtifactValues, ReplyButtonCommand, ReplyButtonRole, ReplyPlaybackSpec,
 };
 
 const MAX_EXPANDED_NODES: usize = 4096;
@@ -29,6 +29,7 @@ pub struct ReplyArtifactDefinition {
         description = "Optional local Rhai program. Read event, state and params, then return a map of parameter updates."
     )]
     pub script: Option<String>,
+    pub playback: Option<ReplyPlaybackSpec>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, JsonSchema)]
@@ -232,6 +233,8 @@ pub enum ReplyArtifactNode {
         #[serde(default)]
         role: ReplyButtonRole,
         #[serde(default)]
+        command: ReplyButtonCommand,
+        #[serde(default)]
         disabled: bool,
     },
 }
@@ -240,6 +243,7 @@ pub struct PreparedReplyArtifact {
     pub root: PreparedReplyArtifactNode,
     pub parameters: BTreeMap<String, ReplyArtifactParameter>,
     pub script: Option<(Arc<ReplyArtifactScript>, ReplyArtifactValues)>,
+    pub playback: Option<ReplyPlaybackSpec>,
 }
 
 pub enum PreparedReplyArtifactNode {
@@ -300,6 +304,7 @@ pub enum PreparedReplyArtifactNode {
         label: String,
         result: Option<String>,
         role: ReplyButtonRole,
+        command: ReplyButtonCommand,
         disabled: bool,
     },
 }
@@ -312,6 +317,7 @@ struct Preparation<'a> {
     parameters: &'a BTreeMap<String, ReplyArtifactParameter>,
     control_ids: HashSet<String>,
     scripted: bool,
+    playback: bool,
 }
 
 impl Preparation<'_> {
@@ -382,6 +388,11 @@ impl ReplyArtifactDefinition {
         store: &SessionStore,
         owner: SessionId,
     ) -> Result<PreparedReplyArtifact, String> {
+        if let Some(playback) = self.playback
+            && (self.script.is_none() || playback.period_ms == 0)
+        {
+            return Err("播放需要产物脚本和正数 period_ms".to_owned());
+        }
         for (name, parameter) in &self.parameters {
             if name.trim().is_empty() {
                 return Err("参数名不能为空".to_owned());
@@ -398,6 +409,7 @@ impl ReplyArtifactDefinition {
             parameters: &self.parameters,
             control_ids: HashSet::new(),
             scripted: self.script.is_some(),
+            playback: self.playback.is_some(),
         };
         let root = self
             .root
@@ -432,6 +444,7 @@ impl ReplyArtifactDefinition {
             root,
             parameters,
             script,
+            playback: self.playback,
         })
     }
 }
@@ -660,10 +673,14 @@ impl ReplyArtifactNode {
                 label,
                 result,
                 role,
+                command,
                 disabled,
             } => {
                 if !preparation.scripted {
                     return Err(format!("{path} 的按钮需要产物脚本"));
+                }
+                if !matches!(command, ReplyButtonCommand::Click) && !preparation.playback {
+                    return Err(format!("{path} 的播放命令需要产物播放配置"));
                 }
                 if label.trim().is_empty() {
                     return Err(format!("{path}.label 不能为空"));
@@ -682,6 +699,7 @@ impl ReplyArtifactNode {
                     label: label.clone(),
                     result: result.clone(),
                     role: *role,
+                    command: *command,
                     disabled: *disabled,
                 })
             }

@@ -45,6 +45,22 @@ pub enum ReplyArtifactEvent {
         parameter: String,
         value: String,
     },
+    Play {
+        source: String,
+        elapsed_ms: u64,
+    },
+    Pause {
+        source: String,
+        elapsed_ms: u64,
+    },
+    Reset {
+        source: String,
+        elapsed_ms: u64,
+    },
+    Tick {
+        elapsed_ms: u64,
+        delta_ms: u32,
+    },
 }
 
 impl ReplyArtifactEvent {
@@ -62,6 +78,25 @@ pub enum ReplyButtonRole {
     #[default]
     Primary,
     Secondary,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplyButtonCommand {
+    #[default]
+    Click,
+    Play,
+    Pause,
+    Reset,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ReplyPlaybackSpec {
+    #[schemars(range(min = 1))]
+    pub period_ms: u32,
+    #[serde(default)]
+    pub play_after_reset: bool,
 }
 
 pub struct ReplyArtifactScript {
