@@ -89,8 +89,14 @@ fn read_clipboard() -> Result<Option<String>, String> {
     if !is_format_avail((&FileList).into()) {
         return Ok(None);
     }
-    let paths: Vec<PathBuf> =
-        get(FileList).map_err(|error| format!("无法读取剪贴板文件列表（{error}）"))?;
+    let paths: Vec<PathBuf> = get(FileList).map_err(|error| {
+        // A clipboard owner can leave delayed data unavailable without setting a Win32 error.
+        if error.raw_code() == 0 {
+            "剪贴板未提供文件列表。".to_owned()
+        } else {
+            format!("无法读取剪贴板文件列表（{error}）")
+        }
+    })?;
     drop(clipboard);
     if paths.is_empty() {
         return Err("剪贴板文件列表为空或无法读取。".to_owned());
