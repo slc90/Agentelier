@@ -2,8 +2,9 @@ use super::{ToolDefinition, ToolResult, resolve_path};
 use agentelier_agent_session_store::{TaskExecution, TaskResources, ToolAttachment};
 use agentelier_agent_turns::ToolInvocation;
 use image::{
-    DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits,
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader,
     codecs::{jpeg::JpegEncoder, png::PngEncoder},
+    imageops::FilterType,
     metadata::Orientation,
 };
 use serde::Deserialize;
@@ -17,9 +18,10 @@ use std::{
 };
 use tokio_util::sync::CancellationToken;
 
-const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
-const MAX_IMAGE_EDGE: u32 = 4096;
-const MAX_DECODE_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_IMAGE_MIB: u64 = 79;
+const MAX_IMAGE_BYTES: u64 = MAX_IMAGE_MIB * 1024 * 1024;
+const MAX_DECODED_PIXELS: u64 = 10_240_000;
+const MAX_ATTACHMENT_EDGE: u32 = 2048;
 const JPEG_QUALITY: u8 = 90;
 
 pub(super) fn definition() -> ToolDefinition {
@@ -58,8 +60,11 @@ fn read(invocation: ToolInvocation, cancel: &CancellationToken) -> ToolResult {
             return Err("图像读取已取消。".to_owned());
         }
         let metadata = path.metadata().map_err(|error| error.to_string())?;
-        if !metadata.is_file() || metadata.len() > MAX_IMAGE_BYTES {
-            return Err("图像须为不超过 8 MiB 的普通文件。".to_owned());
+        if !metadata.is_file() {
+            return Err("图像路径须指向普通文件。".to_owned());
+        }
+        if metadata.len() > MAX_IMAGE_BYTES {
+            return Err(format!("输入图像超过 {MAX_IMAGE_MIB} MiB。"));
         }
         let mut bytes = Vec::new();
         File::open(path)
@@ -68,10 +73,20 @@ fn read(invocation: ToolInvocation, cancel: &CancellationToken) -> ToolResult {
             .read_to_end(&mut bytes)
             .map_err(|error| error.to_string())?;
         if bytes.len() as u64 > MAX_IMAGE_BYTES {
-            return Err("读取的图像超过 8 MiB。".to_owned());
+            return Err(format!("输入图像超过 {MAX_IMAGE_MIB} MiB。"));
         }
         let (image, encoding) = catch_unwind(|| decode_image(&bytes))
             .map_err(|_| "解码器拒绝了损坏的图像数据。".to_owned())??;
+        drop(bytes);
+        let image = if image.width().max(image.height()) > MAX_ATTACHMENT_EDGE {
+            image.resize(
+                MAX_ATTACHMENT_EDGE,
+                MAX_ATTACHMENT_EDGE,
+                FilterType::Triangle,
+            )
+        } else {
+            image
+        };
         let mime = encoding.mime();
         let details = json!({
             "width": image.width(),
@@ -86,6 +101,9 @@ fn read(invocation: ToolInvocation, cancel: &CancellationToken) -> ToolResult {
             }
         }
         .map_err(|error| format!("无法编码工具附件：{error}"))?;
+        if encoded.len() as u64 > MAX_IMAGE_BYTES {
+            return Err(format!("编码后的图像超过 {MAX_IMAGE_MIB} MiB。"));
+        }
         Ok((
             details,
             ToolAttachment {
@@ -130,7 +148,7 @@ impl AttachmentEncoding {
 }
 
 fn decode_image(bytes: &[u8]) -> Result<(DynamicImage, AttachmentEncoding), String> {
-    let mut reader = ImageReader::new(Cursor::new(bytes))
+    let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| error.to_string())?;
     let source = reader
@@ -141,16 +159,14 @@ fn decode_image(bytes: &[u8]) -> Result<(DynamicImage, AttachmentEncoding), Stri
         ImageFormat::Jpeg | ImageFormat::WebP => AttachmentEncoding::Jpeg,
         _ => return Err(format!("不支持的图像格式：{source:?}。")),
     };
-    let mut limits = Limits::default();
-    limits.max_image_width = Some(MAX_IMAGE_EDGE);
-    limits.max_image_height = Some(MAX_IMAGE_EDGE);
-    limits.max_alloc = Some(MAX_DECODE_BYTES);
-    reader.limits(limits.clone());
     let mut decoder = reader.into_decoder().map_err(|error| error.to_string())?;
-    limits
-        .reserve(decoder.total_bytes())
-        .and_then(|()| decoder.set_limits(limits))
-        .map_err(|error| error.to_string())?;
+    let (width, height) = decoder.dimensions();
+    let pixels = u64::from(width) * u64::from(height);
+    if pixels > MAX_DECODED_PIXELS {
+        return Err(format!(
+            "原图共有 {pixels} 像素，超过 {MAX_DECODED_PIXELS} 像素的上限。"
+        ));
+    }
     let orientation = if source == ImageFormat::Jpeg {
         decoder.orientation().map_err(|error| error.to_string())?
     } else {
