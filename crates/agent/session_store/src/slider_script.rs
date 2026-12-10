@@ -1,14 +1,27 @@
 use rhai::{AST, Dynamic, Engine, Map, Scope};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SliderInput {
+    #[schemars(
+        description = "Non-blank label displayed next to the current value.",
+        length(min = 1)
+    )]
     pub label: String,
+    #[schemars(description = "Inclusive lower bound, representable by the control.")]
     pub min: f64,
+    #[schemars(
+        description = "Inclusive upper bound. The range must be finite and strictly increasing in control precision."
+    )]
     pub max: f64,
+    #[schemars(description = "Finite positive increment from either endpoint.", extend("exclusiveMinimum" = 0))]
     pub step: f64,
+    #[schemars(
+        description = "One of the endpoints or a value in range reachable by applying step from either endpoint."
+    )]
     pub initial: f64,
 }
 

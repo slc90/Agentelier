@@ -1,7 +1,8 @@
-use super::{ToolDefinition, ToolResult};
+use super::{ToolDefinition, ToolResult, artifact_catalog};
 use agentelier_agent_session_store::{SliderDefinition, SliderInput, TaskExecution, TaskResources};
+use schemars::JsonSchema;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 mod update;
@@ -12,34 +13,38 @@ const SQUARE_EXAMPLE: &str = r#"let squared = (value * value * 100.0).round() / 
 let result = if squared == squared.floor() { squared.to_int().to_string() } else { squared.to_string() };
 params.label + "² = " + result"#;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct PublishArguments {
     input: SliderInput,
+    #[schemars(
+        description = "Rhai source taking the floating-point value and a params map with the input fields. Return a plain string."
+    )]
     script: String,
+}
+
+pub(super) fn catalog_entry() -> Value {
+    json!({
+        "kind": "standalone_slider",
+        "description": "A numerical input with a plain-text result. Drag or step with the left and right keys after focusing it. The script renders the initial value and each changed selection.",
+        "publish": PUBLISH,
+        "update": "update_slider",
+        "query": "slider_value(artifact_id)",
+        "composition": "Insert the returned marker in its own Markdown paragraph. This control has no children and cannot be nested.",
+        "parameters": artifact_catalog::parameters::<PublishArguments>(),
+        "example": {
+            "input": {"label": "a", "min": 0, "max": 2, "step": 0.1, "initial": 1.7},
+            "script": SQUARE_EXAMPLE
+        }
+    })
 }
 
 pub(super) fn definition() -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": PUBLISH, "async": true, "strict": false,
-            "description": "Publish an interactive numerical slider in this chat. Put its returned marker verbatim in its own ordinary Markdown paragraph at the desired spot. The script receives the floating point value and a params map (label, min, max, step, initial) and returns a plain string. Agentelier renders the control using its application theme. If publishing ultimately fails, explain the actual reason in your reply.",
-            "parameters": {
-                "type": "object", "required": ["input", "script"], "additionalProperties": false,
-                "properties": {
-                    "input": {
-                        "type": "object", "required": ["label", "min", "max", "step", "initial"], "additionalProperties": false,
-                        "properties": {
-                            "label": {"type": "string", "description": "Label displayed next to the current value."},
-                            "min": {"type": "number", "description": "Inclusive lower bound."},
-                            "max": {"type": "number", "description": "Inclusive upper bound, greater than min."},
-                            "step": {"type": "number", "exclusiveMinimum": 0, "description": "Distance between successive selectable values from either endpoint."},
-                            "initial": {"type": "number", "description": "An in-range selectable value used for the first calculation."}
-                        }
-                    },
-                    "script": {"type": "string", "description": format!("Rhai source. Working square example for label a and range 0 through 2: {SQUARE_EXAMPLE}")}
-                }
-            }
+            "description": "Publish an interactive numerical slider in this chat. For a working example, call artifact_catalog() in world_execute. Put the returned marker verbatim in its own ordinary Markdown paragraph. If publishing ultimately fails, explain the actual reason in your reply.",
+            "parameters": artifact_catalog::parameters::<PublishArguments>()
         }),
         run: Arc::new(|invocation, cancel, destination| {
             Box::pin(async move {

@@ -18,6 +18,7 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+mod artifact_catalog;
 mod artifacts;
 mod clock;
 mod collaboration;

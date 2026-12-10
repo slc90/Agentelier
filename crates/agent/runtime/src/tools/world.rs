@@ -53,6 +53,7 @@ pub(super) fn definition(dispatch: Dispatch) -> ToolDefinition {
                 "component(entity, path) and resource(path) return individual values. Results are Rhai arrays, maps, scalars or (). Each read runs on the app thread at the time of the request. ",
                 "When the user asks about the value of a slider already in the conversation, call slider_value(artifact_id) using the art_... ID in the original marker. ",
                 "The ID must belong to this conversation. The result includes version, effective value, selected_value and source (live or saved). Saved uses the initial value before the first save. ",
+                "Call artifact_catalog() to discover the native controls available for interactive replies and their composition rules. Keep actions close to the results they change. ",
                 "Entity example: let path = \"bevy_ecs::name::Name\"; let rows = entities(#{components: [path]}); if rows.is_empty() { () } else { component(rows[0].entity, path) }"
             ),
             "parameters": {"type": "object", "required": ["script"], "additionalProperties": false,
@@ -147,6 +148,10 @@ fn evaluate(
     let resource_types = Arc::clone(&request);
     engine.register_fn("resource_types", move || {
         resource_types(WorldOperation::ResourceTypes)
+    });
+    engine.register_fn("artifact_catalog", || {
+        let catalog = super::artifact_catalog::controls();
+        rhai::serde::to_dynamic(catalog).map_err(|error| script_error(error.to_string()))
     });
     engine.register_fn("slider_value", move |id: ImmutableString| {
         let artifact = id.parse().map_err(script_error)?;
