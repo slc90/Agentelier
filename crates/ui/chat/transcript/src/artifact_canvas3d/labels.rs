@@ -52,6 +52,35 @@ pub(super) fn scene(
     }
 }
 
+pub(super) fn update(
+    world: &mut World,
+    entity: Entity,
+    at: [f32; 3],
+    content: String,
+    [red, green, blue]: [u8; 3],
+    size: f32,
+) {
+    let mut label = world.entity_mut(entity);
+    let ink = Color::srgb_u8(red, green, blue);
+    label
+        .get_mut::<SpatialLabel>()
+        .unwrap_or_else(|| panic!("Missing spatial label at {entity}"))
+        .anchor = Vec3::from_array(at);
+    label
+        .get_mut::<Text>()
+        .unwrap_or_else(|| panic!("Missing spatial label text at {entity}"))
+        .set_if_neq(Text(content));
+    label
+        .get_mut::<TextColor>()
+        .unwrap_or_else(|| panic!("Missing spatial label ink at {entity}"))
+        .set_if_neq(TextColor(ink));
+    label
+        .get_mut::<TextFont>()
+        .unwrap_or_else(|| panic!("Missing spatial label font at {entity}"))
+        .map_unchanged(|font| &mut font.font_size)
+        .set_if_neq(size.into());
+}
+
 fn project_labels(
     mut labels: Query<(&mut SpatialLabel, &mut Node, &mut Visibility)>,
     cameras: Query<(&Camera, &GlobalTransform)>,

@@ -1,4 +1,5 @@
 mod controls;
+mod geometry;
 mod labels;
 
 use crate::{artifact_action, artifacts::address_scene};
@@ -8,10 +9,8 @@ use agentelier_bridge_connection::{
 use agentelier_ui_agent_host::{InteractiveArtifactRoot, MountedReplyArtifact};
 use agentelier_ui_theme::REPLY_ARTIFACT_GAP;
 use bevy::{
-    asset::RenderAssetUsages,
     camera::visibility::{RenderLayers, VisibilitySystems},
     core_pipeline::tonemapping::{DebandDither, Tonemapping},
-    mesh::{Indices, PrimitiveTopology},
     prelude::*,
     render::{
         Render, RenderApp, RenderSystems,
@@ -26,6 +25,8 @@ use bevy_widgetry_core::{
     offscreen::{OffscreenTarget, OffscreenUpdate, OffscreenViewport},
     scene::apply_scene,
 };
+use geometry::{GeometryLayer, RenderedGeometry};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 #[derive(Component)]
 struct SpatialCanvas {
@@ -51,17 +52,75 @@ struct SpatialScene {
 }
 
 struct SpatialContents {
-    root: Entity,
-    labels: Option<Entity>,
+    geometry: GeometryLayer,
+    labels: Entity,
+    items: BTreeMap<String, RenderedItem>,
     drawing: Canvas3dDrawing,
 }
 
-impl SpatialContents {
-    fn discard(self, world: &mut World) {
-        world.despawn(self.root);
-        if let Some(labels) = self.labels {
-            world.despawn(labels);
+enum RenderedItem {
+    Geometry(RenderedGeometry),
+    Label(Entity),
+}
+
+impl RenderedItem {
+    fn entity(&self) -> Entity {
+        match self {
+            Self::Geometry(shape) => shape.root(),
+            Self::Label(entity) => *entity,
         }
+    }
+}
+
+struct ItemChange {
+    item: ProjectedSpatialItem,
+    geometry_changed: bool,
+    staged_label: Option<Entity>,
+}
+
+impl SpatialContents {
+    fn apply(&mut self, world: &mut World, change: ItemChange) {
+        let ItemChange {
+            item,
+            geometry_changed,
+            staged_label,
+        } = change;
+        let ProjectedSpatialItem {
+            id,
+            color,
+            geometry,
+        } = item;
+        let previous = self.items.remove(&id);
+        let next = match geometry {
+            ProjectedSpatialGeometry::Label { at, content, size } => {
+                if let Some(RenderedItem::Label(entity)) = previous {
+                    labels::update(world, entity, at, content, color, size);
+                    RenderedItem::Label(entity)
+                } else {
+                    if let Some(previous) = previous {
+                        world.despawn(previous.entity());
+                    }
+                    RenderedItem::Label(
+                        staged_label.unwrap_or_else(|| panic!("Missing staged label {id:?}")),
+                    )
+                }
+            }
+            geometry => {
+                let mut shape = match previous {
+                    Some(RenderedItem::Geometry(shape)) => shape,
+                    other => {
+                        if let Some(other) = other {
+                            world.despawn(other.entity());
+                        }
+                        self.geometry.create(world, &id)
+                    }
+                };
+                self.geometry
+                    .update(world, &mut shape, color, geometry, geometry_changed);
+                RenderedItem::Geometry(shape)
+            }
+        };
+        self.items.insert(id, next);
     }
 }
 
@@ -74,47 +133,54 @@ struct PipelineWake(Box<dyn Fn() + Send + Sync>);
 
 pub(super) struct StagedSpatial {
     viewport: Entity,
-    contents: SpatialContents,
+    initial: Option<SpatialContents>,
+    changes: Vec<ItemChange>,
+    removed: Vec<String>,
+    drawing: Canvas3dDrawing,
 }
 
 impl StagedSpatial {
     pub(super) fn discard(self, world: &mut World) {
-        self.contents.discard(world);
+        for change in self.changes {
+            if let Some(label) = change.staged_label {
+                world.despawn(label);
+            }
+        }
+        if let Some(initial) = self.initial {
+            world.despawn(initial.geometry.root());
+            world.despawn(initial.labels);
+        }
     }
 
     pub(super) fn show(self, world: &mut World) {
-        world
-            .entity_mut(self.contents.root)
-            .insert(Visibility::Inherited);
-        if let Some(labels) = self.contents.labels {
-            world.entity_mut(labels).insert(Visibility::Inherited);
-        }
-        let previous = world
+        let mut contents = world
             .get_mut::<SpatialCanvas>(self.viewport)
             .unwrap_or_else(|| panic!("Missing spatial canvas at {}", self.viewport))
             .visible
-            .replace(self.contents);
-        if let Some(previous) = previous {
-            previous.discard(world);
+            .take()
+            .or(self.initial)
+            .unwrap_or_else(|| panic!("Missing spatial contents at {}", self.viewport));
+        for id in self.removed {
+            let item = contents
+                .items
+                .remove(&id)
+                .unwrap_or_else(|| panic!("Missing spatial item {id:?}"));
+            world.despawn(item.entity());
         }
-    }
-}
-
-#[derive(Clone, Resource)]
-struct SpatialMeshes {
-    point: Handle<Mesh>,
-    shaft: Handle<Mesh>,
-    tip: Handle<Mesh>,
-}
-
-impl FromWorld for SpatialMeshes {
-    fn from_world(world: &mut World) -> Self {
-        let mut assets = world.resource_mut::<Assets<Mesh>>();
-        Self {
-            point: assets.add(Sphere::new(1.0)),
-            shaft: assets.add(Cylinder::new(1.0, 1.0)),
-            tip: assets.add(Cone::new(1.0, 1.0)),
+        for change in self.changes {
+            contents.apply(world, change);
         }
+        contents
+            .geometry
+            .retain_materials(contents.items.values().filter_map(|item| match item {
+                RenderedItem::Geometry(shape) => Some(shape),
+                RenderedItem::Label(_) => None,
+            }));
+        contents.drawing = self.drawing;
+        world
+            .get_mut::<SpatialCanvas>(self.viewport)
+            .unwrap_or_else(|| panic!("Missing spatial canvas at {}", self.viewport))
+            .visible = Some(contents);
     }
 }
 
@@ -215,6 +281,39 @@ pub(super) fn prepare(
         return Ok(None);
     }
     let projected = drawing.project()?;
+    let previous: HashMap<_, _> = canvas
+        .visible
+        .iter()
+        .flat_map(|contents| {
+            contents
+                .drawing
+                .items
+                .iter()
+                .map(|item| (item.id.as_str(), item))
+        })
+        .collect();
+    let present: HashSet<_> = drawing.items.iter().map(|item| item.id.as_str()).collect();
+    let removed = previous
+        .keys()
+        .filter(|id| !present.contains(*id))
+        .map(|id| (*id).to_owned())
+        .collect();
+    let changes = projected
+        .into_iter()
+        .zip(&drawing.items)
+        .filter_map(|(item, raw)| {
+            let old = previous.get(raw.id.as_str()).copied();
+            if old == Some(raw) {
+                return None;
+            }
+            Some(ItemChange {
+                item,
+                geometry_changed: old.is_none_or(|old| old.geometry != raw.geometry),
+                staged_label: None,
+            })
+        })
+        .collect::<Vec<_>>();
+    let overlay = canvas.visible.as_ref().map(|contents| contents.labels);
     let view = world
         .get::<MountedReplyArtifact>(owner)
         .and_then(|mount| mount.effective.camera_views.get(id))
@@ -225,32 +324,9 @@ pub(super) fn prepare(
         Some(scene) => (scene.scene, scene.camera, scene.layer),
         None => bind_scene(world, viewport, view)?,
     };
-    let shared = world.get_resource_or_init::<SpatialMeshes>().clone();
-    let root = world
-        .spawn((
-            Name::new("ChatReplyCanvas3dGeometry"),
-            Transform::default(),
-            Visibility::Hidden,
-            ChildOf(scene),
-        ))
-        .id();
-    let label_scenes: Vec<_> = projected
-        .into_iter()
-        .filter_map(|item| match item.geometry {
-            ProjectedSpatialGeometry::Label { at, content, size } => Some(labels::scene(
-                camera, item.id, at, content, item.color, size, &font,
-            )),
-            _ => {
-                spawn_item(world, root, layer, &shared, item);
-                None
-            }
-        })
-        .collect();
-    let labels = if label_scenes.is_empty() {
-        None
-    } else {
+    let initial = if overlay.is_none() {
         let mut overlay = world.spawn_empty();
-        let layer = overlay.id();
+        let label_layer = overlay.id();
         if let Err(error) = apply_scene(
             &mut overlay,
             bsn! {
@@ -259,24 +335,58 @@ pub(super) fn prepare(
                 ChildOf(viewport)
                 Node { position_type: PositionType::Absolute,
                     left: px(0), right: px(0), top: px(0), bottom: px(0) }
-                Visibility::Hidden
-                Children [{label_scenes}]
             },
         ) {
-            world.despawn(root);
-            world.despawn(layer);
+            world.despawn(label_layer);
             return Err(format!("无法构建三维画布标签：{error}"));
         }
-        Some(layer)
+        Some(SpatialContents {
+            geometry: GeometryLayer::new(world, scene, layer),
+            labels: label_layer,
+            items: BTreeMap::new(),
+            drawing: Canvas3dDrawing { items: Vec::new() },
+        })
+    } else {
+        None
     };
-    Ok(Some(StagedSpatial {
+    let parent = overlay
+        .or_else(|| initial.as_ref().map(|contents| contents.labels))
+        .unwrap_or_else(|| panic!("Missing spatial label layer at {viewport}"));
+    let mut staged = StagedSpatial {
         viewport,
-        contents: SpatialContents {
-            root,
-            labels,
-            drawing,
-        },
-    }))
+        initial,
+        changes,
+        removed,
+        drawing,
+    };
+    for change in &mut staged.changes {
+        let ProjectedSpatialGeometry::Label { at, content, size } = &change.item.geometry else {
+            continue;
+        };
+        let existing = world
+            .get::<SpatialCanvas>(viewport)
+            .and_then(|canvas| canvas.visible.as_ref())
+            .and_then(|contents| contents.items.get(&change.item.id));
+        if matches!(existing, Some(RenderedItem::Label(_))) {
+            continue;
+        }
+        let mut entity = world.spawn(ChildOf(parent));
+        change.staged_label = Some(entity.id());
+        let scene = labels::scene(
+            camera,
+            change.item.id.clone(),
+            *at,
+            content.clone(),
+            change.item.color,
+            *size,
+            &font,
+        );
+        if let Err(error) = apply_scene(&mut entity, scene) {
+            staged.discard(world);
+            return Err(format!("无法构建三维画布标签：{error}"));
+        }
+    }
+    Ok(Some(staged))
 }
 
 fn bind_scene(
@@ -347,112 +457,6 @@ fn view_projection(view: Canvas3dView) -> Projection {
     })
 }
 
-fn spawn_item(
-    world: &mut World,
-    parent: Entity,
-    layer: usize,
-    meshes: &SpatialMeshes,
-    item: ProjectedSpatialItem,
-) {
-    let item_root = world
-        .spawn((
-            Name::new(item.id),
-            Transform::default(),
-            Visibility::default(),
-            ChildOf(parent),
-        ))
-        .id();
-    let [r, g, b] = item.color;
-    let surface = matches!(item.geometry, ProjectedSpatialGeometry::Mesh { .. });
-    let material = world
-        .resource_mut::<Assets<StandardMaterial>>()
-        .add(StandardMaterial {
-            base_color: Color::srgb_u8(r, g, b),
-            unlit: true,
-            cull_mode: if surface {
-                None
-            } else {
-                StandardMaterial::default().cull_mode
-            },
-            ..default()
-        });
-    let part = |world: &mut World, mesh: &Handle<Mesh>, transform: Transform| {
-        world.spawn((
-            Mesh3d(mesh.clone()),
-            MeshMaterial3d(material.clone()),
-            transform,
-            RenderLayers::none().with(layer),
-            ChildOf(item_root),
-        ));
-    };
-    match item.geometry {
-        ProjectedSpatialGeometry::Point { at, radius } => part(
-            world,
-            &meshes.point,
-            Transform::from_translation(Vec3::from_array(at)).with_scale(Vec3::splat(radius)),
-        ),
-        ProjectedSpatialGeometry::Path { points, radius } => {
-            for pair in points.windows(2) {
-                let from = Vec3::from_array(pair[0]);
-                let to = Vec3::from_array(pair[1]);
-                let delta = to - from;
-                let length = delta.length();
-                part(
-                    world,
-                    &meshes.shaft,
-                    segment(from, delta / length, length, radius),
-                );
-            }
-        }
-        ProjectedSpatialGeometry::Arrow {
-            from,
-            to,
-            radius,
-            head_length,
-            head_radius,
-        } => {
-            let from = Vec3::from_array(from);
-            let to = Vec3::from_array(to);
-            let delta = to - from;
-            let length = delta.length();
-            let direction = delta / length;
-            let shaft_length = length - head_length;
-            part(
-                world,
-                &meshes.shaft,
-                segment(from, direction, shaft_length, radius),
-            );
-            part(
-                world,
-                &meshes.tip,
-                segment(
-                    to - direction * head_length,
-                    direction,
-                    head_length,
-                    head_radius,
-                ),
-            );
-        }
-        ProjectedSpatialGeometry::Mesh { vertices, indices } => {
-            let surface = Mesh::new(
-                PrimitiveTopology::TriangleList,
-                RenderAssetUsages::RENDER_WORLD,
-            )
-            .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vertices)
-            .with_inserted_indices(Indices::U32(indices));
-            let mesh = world.resource_mut::<Assets<Mesh>>().add(surface);
-            part(world, &mesh, Transform::default());
-        }
-        ProjectedSpatialGeometry::Label { .. } => unreachable!("Labels belong to the UI overlay"),
-    }
-}
-
-fn segment(from: Vec3, direction: Vec3, length: f32, radius: f32) -> Transform {
-    Transform::from_translation(from + direction * (length * 0.5))
-        .with_rotation(Quat::from_rotation_arc(Vec3::Y, direction))
-        .with_scale(Vec3::new(radius, length, radius))
-}
-
 fn update_viewports(world: &mut World) {
     let viewports: Vec<_> = world
         .query_filtered::<Entity, (With<SpatialCanvas>, With<OffscreenViewport>)>()
@@ -497,6 +501,8 @@ struct SpatialState {
     camera: u64,
     scene: u64,
     geometry: u64,
+    items: BTreeMap<String, u64>,
+    materials: usize,
     layer: usize,
     texture: String,
     physical_size: Option<[u32; 2]>,
@@ -525,7 +531,13 @@ fn spatial_states(
                 id: canvas.id.clone(),
                 camera: scene.camera.to_bits(),
                 scene: scene.scene.to_bits(),
-                geometry: visible.root.to_bits(),
+                geometry: visible.geometry.root().to_bits(),
+                items: visible
+                    .items
+                    .iter()
+                    .map(|(id, item)| (id.clone(), item.entity().to_bits()))
+                    .collect(),
+                materials: visible.geometry.material_count(),
                 layer: scene.layer,
                 texture: format!("{:?}", image.id()),
                 physical_size: scene.size.map(|size| size.to_array()),
