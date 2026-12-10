@@ -3,15 +3,10 @@ use super::{
     ReplyArtifactParameter, ReplyArtifactState, ReplyArtifactValues, ReplyArtifactVersion,
     ReplyPlaybackSpec, Session, SessionStore,
 };
-use agentelier_agent_records::temporary_write;
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
-use std::{
-    collections::BTreeMap,
-    fs,
-    io::{self, Write},
-};
+use std::{collections::BTreeMap, io};
 use uuid::Uuid;
 
 #[derive(Deserialize, JsonSchema)]
@@ -102,11 +97,13 @@ impl SessionStore {
             Some(ReplyArtifactScriptUpdate::Replace { source }) => {
                 definition.script = Some(source.clone());
                 artifact.script_attachment = Some(Uuid::new_v4());
+                artifact.skill_script = None;
                 Some(source)
             }
             Some(ReplyArtifactScriptUpdate::Remove) => {
                 definition.script = None;
                 artifact.script_attachment = None;
+                artifact.skill_script = None;
                 None
             }
             None => None,
@@ -114,7 +111,7 @@ impl SessionStore {
         let (saved, effective) = self
             .revision_state(&definition, target, &current, update.replacement_values)
             .map_err(invalid_update)?;
-        if artifact.script_attachment.is_some() {
+        if artifact.script_attachment.is_some() || artifact.skill_script.is_some() {
             definition.script = None;
         }
         artifact.definition = serde_json::to_value(definition)?;
@@ -232,46 +229,21 @@ impl SessionStore {
                 "准备更新期间已存交互状态发生变化，请读取当前状态后重试",
             ));
         }
-        let mut new_attachment = None;
-        if let Some(source) = source {
-            let path = artifact
+        let new_attachment = source.as_ref().map(|_| {
+            artifact
                 .script_path(self)
-                .unwrap_or_else(|| panic!("Revised reply artifact has no script attachment path"));
-            let directory = path
-                .parent()
-                .unwrap_or_else(|| panic!("Reply artifact script attachment has no parent"));
-            let save = || {
-                fs::create_dir_all(directory)?;
-                temporary_write(directory, |file| file.write_all(source.as_bytes()))?
-                    .persist_noclobber(&path)
-                    .map_err(|error| error.error)?;
-                Ok::<_, io::Error>(())
-            };
-            save().map_err(|error| {
-                io::Error::new(error.kind(), format!("无法保存交互产物 Rhai 附件：{error}"))
-            })?;
-            new_attachment = Some(path);
-        }
+                .unwrap_or_else(|| panic!("Revised reply artifact has no script attachment path"))
+        });
         let version = ReplyArtifactVersion {
             version: artifact.version,
             ..target
         };
-        if let Err(error) =
-            self.commit_entry(&mut session, Entry::ReplyArtifactRevised { artifact })
-        {
-            if let Some(path) = new_attachment
-                && let Err(cleanup) = fs::remove_file(path)
-            {
-                return Err(io::Error::new(
-                    error.kind(),
-                    format!("无法保存交互产物新版本：{error}（清理候选附件失败：{cleanup}）"),
-                ));
-            }
-            return Err(io::Error::new(
-                error.kind(),
-                format!("无法保存交互产物新版本：{error}"),
-            ));
-        }
+        self.commit_artifact_definition(
+            &mut session,
+            Entry::ReplyArtifactRevised { artifact },
+            new_attachment.as_deref().zip(source.as_deref()),
+            "保存交互产物新版本",
+        )?;
         Ok(ReplyArtifactRevision {
             session,
             version,

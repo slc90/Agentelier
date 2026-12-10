@@ -43,9 +43,9 @@ pub use reply_artifacts::{
 pub use reply_artifacts::{
     PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactCondition,
     ReplyArtifactDefinition, ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactNode,
-    ReplyArtifactOption, ReplyArtifactParameter, ReplyArtifactScript, ReplyArtifactState,
-    ReplyArtifactValue, ReplyArtifactValues, ReplyArtifactVersion, ReplyButtonCommand,
-    ReplyButtonRole, ReplyPlaybackSpec,
+    ReplyArtifactOption, ReplyArtifactParameter, ReplyArtifactScript, ReplyArtifactSkillScript,
+    ReplyArtifactState, ReplyArtifactValue, ReplyArtifactValues, ReplyArtifactVersion,
+    ReplyButtonCommand, ReplyButtonRole, ReplyPlaybackSpec,
 };
 pub use reply_artifacts::{
     PreparedReplyArtifactRevision, ReplyArtifactRevision, ReplyArtifactUpdate,

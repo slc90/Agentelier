@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 mod actions;
 mod drawings;
+mod script_sources;
 mod spatial;
 mod update;
 pub use actions::{
@@ -25,6 +26,8 @@ pub use drawings::{
     CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,
     ReplyArtifactDrawing, ReplyArtifactDrawings,
 };
+pub use script_sources::ReplyArtifactSkillScript;
+use script_sources::SavedSkillScript;
 pub use spatial::{Canvas3dDrawing, Canvas3dView, ProjectedSpatialGeometry, ProjectedSpatialItem};
 pub use update::{PreparedReplyArtifactRevision, ReplyArtifactRevision, ReplyArtifactUpdate};
 
@@ -41,6 +44,11 @@ pub struct ReplyArtifactDefinition {
         description = "Optional local Rhai program. Read event, state and params, then return a map of parameter updates."
     )]
     pub script: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schemars(
+        description = "Use a Rhai entry from an installed Skill instead of an inline script."
+    )]
+    pub skill_script: Option<ReplyArtifactSkillScript>,
     pub playback: Option<ReplyPlaybackSpec>,
 }
 
@@ -981,6 +989,8 @@ pub struct ReplyArtifact {
     pub(super) saved_state: Option<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     script_attachment: Option<Uuid>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    skill_script: Option<SavedSkillScript>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
@@ -1018,29 +1028,6 @@ impl ReplyArtifact {
 
     fn definition(&self) -> io::Result<ReplyArtifactDefinition> {
         serde_json::from_value(self.definition.clone()).map_err(invalid_data)
-    }
-
-    fn load_definition(&self, store: &SessionStore) -> io::Result<ReplyArtifactDefinition> {
-        let mut definition = self.definition()?;
-        if let Some(path) = self.script_path(store) {
-            if definition.script.is_some() {
-                return Err(invalid_data("交互产物同时记录了内联脚本和脚本附件"));
-            }
-            definition.script = Some(std::fs::read_to_string(path).map_err(|error| {
-                io::Error::new(error.kind(), format!("无法读取交互产物 Rhai 附件：{error}"))
-            })?);
-        }
-        Ok(definition)
-    }
-
-    fn script_path(&self, store: &SessionStore) -> Option<std::path::PathBuf> {
-        let attachment = self.script_attachment?;
-        Some(
-            store
-                .session_dir(self.origin.session)
-                .join(super::attachments::ATTACHMENTS)
-                .join(format!("{}-{attachment}.rhai", self.id)),
-        )
     }
 
     fn saved_state(&self) -> io::Result<Option<ReplyArtifactState>> {
@@ -1081,15 +1068,29 @@ impl SessionStore {
         &self,
         session: &mut Session,
         origin: TaskOrigin,
-        definition: ReplyArtifactDefinition,
+        mut definition: ReplyArtifactDefinition,
+        resolved_skill_script: Option<String>,
     ) -> io::Result<ReplyArtifact> {
         assert_eq!(
             session.id, origin.session,
             "Reply artifact belongs to another session"
         );
+        let skill_script = match (definition.skill_script.take(), resolved_skill_script) {
+            (None, None) => None,
+            (Some(link), Some(source)) if definition.script.is_none() => {
+                definition.script = Some(source);
+                Some(SavedSkillScript::new(link))
+            }
+            _ => return Err(invalid_data("交互产物的内联脚本或 Skill 脚本来源不一致")),
+        };
         definition
             .prepare(self, session.id, None)
             .map_err(|reason| io::Error::new(io::ErrorKind::InvalidInput, reason))?;
+        let backup = if skill_script.is_some() {
+            definition.script.take()
+        } else {
+            None
+        };
         let artifact = ReplyArtifact {
             id: ArtifactId::new(),
             origin,
@@ -1097,15 +1098,18 @@ impl SessionStore {
             definition: serde_json::to_value(definition)?,
             saved_state: None,
             script_attachment: None,
+            skill_script,
         };
+        let backup_path = artifact.skill_backup_path(self);
         let _guard = self.lock();
-        self.commit_entry(
+        self.commit_artifact_definition(
             session,
             Entry::ReplyArtifactDefined {
                 artifact: artifact.clone(),
             },
-        )
-        .map_err(|error| io::Error::new(error.kind(), format!("无法保存交互产物：{error}")))?;
+            backup_path.as_deref().zip(backup.as_deref()),
+            "保存交互产物",
+        )?;
         Ok(artifact)
     }
 

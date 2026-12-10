@@ -96,8 +96,11 @@ impl TurnDestination {
         &self,
         origin: TaskOrigin,
         definition: ReplyArtifactDefinition,
+        resolved_skill_script: Option<String>,
     ) -> io::Result<ReplyArtifact> {
-        self.commit(|store, session| store.publish_reply_artifact(session, origin, definition))
+        self.commit(|store, session| {
+            store.publish_reply_artifact(session, origin, definition, resolved_skill_script)
+        })
     }
 
     pub fn publish_slider(

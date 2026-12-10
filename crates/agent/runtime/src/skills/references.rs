@@ -77,7 +77,11 @@ fn load(catalog: &SkillCatalog, name: &str) -> Result<SelectedSkill, SkillRefere
     })
 }
 
-fn lookup_reason(catalog: &SkillCatalog, name: &str, error: SkillLookupError<'_>) -> String {
+pub(super) fn lookup_reason(
+    catalog: &SkillCatalog,
+    name: &str,
+    error: SkillLookupError<'_>,
+) -> String {
     match error {
         SkillLookupError::NotFound => catalog
             .entries()

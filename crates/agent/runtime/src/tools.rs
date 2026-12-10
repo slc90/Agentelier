@@ -213,7 +213,7 @@ impl ToolRuntime {
             memory::change(memory),
         ];
         definitions.push(sliders::definition());
-        definitions.push(reply_artifacts::definition());
+        definitions.push(reply_artifacts::definition(skills));
         definitions.push(sliders::update_definition(Arc::clone(&world_requests)));
         definitions.push(world::definition(world_requests));
         definitions.extend(mcp::definitions(servers));

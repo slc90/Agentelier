@@ -1,4 +1,5 @@
 use super::{ToolDefinition, ToolResult, artifact_catalog};
+use crate::skills::library::SkillLibrary;
 use agentelier_agent_session_store::{
     ReplyArtifactDefinition, ReplyArtifactUpdate, TaskExecution, TaskResources,
 };
@@ -12,6 +13,10 @@ pub(super) fn catalog_entry() -> Value {
         "kind": "composition",
         "description": "Native layout and formatted text for a reply artifact.",
         "publish": PUBLISH,
+        "skill_script": {
+            "input": "Use an installed Skill's name and a script path relative to its directory. Omit the inline script field when using skill_script. Supply this reply's parameters, layout and any session image references as usual.",
+            "example": {"skill": "booth-demo", "path": "scripts/booth.rhai"}
+        },
         "read_state": "In world_execute, call reply_artifact_state(artifact_id) to read the selected and effective values in the artifact's owning conversation.",
         "update": {
             "call": "update_reply_artifact(artifact_id, expected_version, update) in world_execute",
@@ -153,21 +158,42 @@ pub(super) fn catalog_entry() -> Value {
     })
 }
 
-pub(super) fn definition() -> ToolDefinition {
+pub(super) fn definition(skills: &Arc<SkillLibrary>) -> ToolDefinition {
+    let skills = Arc::clone(skills);
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": PUBLISH, "async": true, "strict": false,
-            "description": "Publish a native reply artifact in this conversation. Call artifact_catalog() in world_execute for available nodes and examples. Insert the returned marker in its own Markdown paragraph. If publishing ultimately fails, explain the actual reason in your reply.",
+            "description": "Publish a native reply artifact in this conversation, optionally using skill_script from an installed Skill. Call artifact_catalog() in world_execute for nodes and examples. Insert the returned marker in its own Markdown paragraph. If publishing fails, explain the actual reason in your reply.",
             "parameters": artifact_catalog::parameters::<ReplyArtifactDefinition>()
         }),
-        run: Arc::new(|invocation, cancel, destination| {
+        run: Arc::new(move |invocation, cancel, destination| {
+            let skills = Arc::clone(&skills);
             Box::pin(async move {
                 tokio::task::spawn_blocking(move || {
                     let publish = || {
-                        let definition = serde_json::from_str(&invocation.arguments)
-                            .map_err(|error| format!("交互产物定义无效：{error}"))?;
+                        let definition: ReplyArtifactDefinition =
+                            serde_json::from_str(&invocation.arguments)
+                                .map_err(|error| format!("交互产物定义无效：{error}"))?;
+                        let source = if let Some(link) = &definition.skill_script {
+                            if definition.script.is_some() {
+                                return Err("交互产物只能指定一种脚本来源".to_owned());
+                            }
+                            Some(
+                                skills
+                                    .read_reply_script(link)
+                                    .map_err(|error| error.to_string())?
+                                    .ok_or_else(|| {
+                                        format!(
+                                            "找不到 Skill {:?} 或其脚本 {:?}",
+                                            link.skill, link.path
+                                        )
+                                    })?,
+                            )
+                        } else {
+                            None
+                        };
                         destination
-                            .publish_reply_artifact(invocation.task.origin, definition)
+                            .publish_reply_artifact(invocation.task.origin, definition, source)
                             .map_err(|error| error.to_string())
                     };
                     let (execution, text) = if cancel.is_cancelled() {

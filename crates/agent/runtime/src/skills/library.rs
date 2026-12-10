@@ -1,4 +1,7 @@
-use super::{BUILTIN_CREATOR_NAME, INSTRUCTIONS_FILE, SkillCatalog, read_entry};
+use super::{
+    BUILTIN_CREATOR_NAME, INSTRUCTIONS_FILE, SkillCatalog, SkillLookupError, read_entry, references,
+};
+use agentelier_agent_session_store::ReplyArtifactSkillScript;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -75,6 +78,72 @@ impl SkillLibrary {
     pub(crate) fn catalog(&self) -> io::Result<SkillCatalog> {
         let _guard = self.lock();
         self.scan()
+    }
+
+    pub(crate) fn read_reply_script(
+        &self,
+        entry: &ReplyArtifactSkillScript,
+    ) -> io::Result<Option<String>> {
+        let path = Path::new(&entry.path);
+        if !valid_resource_path(path) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "Skill {:?} 的脚本必须使用目录内的有效相对路径：{:?}",
+                    entry.skill, entry.path
+                ),
+            ));
+        }
+        let _guard = self.lock();
+        let catalog = self.scan()?;
+        let skill = match catalog.resolve(&entry.skill) {
+            Ok(skill) => skill,
+            Err(SkillLookupError::NotFound)
+                if !catalog.entries().iter().any(|candidate| {
+                    candidate.name.is_none()
+                        && candidate.directory.file_name() == Some(entry.skill.as_ref())
+                }) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!(
+                        "无法解析 Skill {:?}：{}",
+                        entry.skill,
+                        references::lookup_reason(&catalog, &entry.skill, error)
+                    ),
+                ));
+            }
+        };
+        let read_error = |error: io::Error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "无法读取 Skill {:?} 的脚本 {:?}：{error}",
+                    entry.skill, entry.path
+                ),
+            )
+        };
+        let ancestors: Vec<_> = path.ancestors().collect();
+        for relative in ancestors.into_iter().rev() {
+            let location = skill.directory.join(relative);
+            match fs::symlink_metadata(&location) {
+                Ok(metadata) if metadata.file_attributes() & REPARSE_POINT != 0 => {
+                    return Err(read_error(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!("Skill 脚本路径包含链接或重解析点 {}", location.display()),
+                    )));
+                }
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                Err(error) => return Err(read_error(error)),
+            }
+        }
+        fs::read_to_string(skill.directory.join(path))
+            .map(Some)
+            .map_err(read_error)
     }
 
     fn lock(&self) -> MutexGuard<'_, ()> {
