@@ -1,7 +1,7 @@
-use crate::{completion::ReferenceCompletion, directory, draft_files::DraftFiles};
+use crate::{completion::ReferenceCompletion, directory, draft_files::DraftFiles, draft_history};
 use agentelier_bridge_connection::{FileReference, SessionTarget, SubmitChatError, UserMessage};
 use agentelier_ui_agent_host::{AgentHost, ModelDirectory};
-use agentelier_ui_chat_session::{Chat, DraftView, ReadingPosition, ReadingView, submit};
+use agentelier_ui_chat_session::{Chat, ReadingPosition, ReadingView, submit};
 use bevy::{
     input::{
         ButtonState, InputSystems,
@@ -140,7 +140,7 @@ pub(crate) fn send_draft_with(
     let Some(field) = composer_entity(world) else {
         return false;
     };
-    let draft = (world.resource::<DraftView>().capture)(world, field);
+    let draft = draft_history::capture(world, field).draft;
     if draft.text.trim().is_empty() {
         return false;
     }
@@ -154,6 +154,7 @@ pub(crate) fn send_draft_with(
     WidgetryTextFieldHeadless::set_text_in_world(world, field, "")
         .unwrap_or_else(|error| panic!("Cannot clear submitted chat draft: {error}"));
     world.resource_mut::<DraftFiles>().0.clear();
+    *world.resource_mut::<draft_history::DraftHistory>() = default();
     let reading = *world.resource::<ReadingView>();
     (reading.restore)(world, ReadingPosition::Bottom);
     true

@@ -1,13 +1,14 @@
 use crate::{
     completion::{ReferenceCompletion, ReferenceKind},
     composer::{composer_entity, send_draft, send_draft_with, stop as stop_reply},
+    draft_history::DraftHistory,
 };
 use agentelier_bridge_connection::{AssistantMessage, ProjectId, ReplyStatus};
 use agentelier_ui_agent_host::{AgentHost, ModelDirectory, ModelEdit, brp::SelectionView};
 use agentelier_ui_chat_activity::ChatActivity;
 use agentelier_ui_chat_session::{Chat, ChatState, prepare};
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method, track_named_entities};
-use bevy::prelude::*;
+use bevy::{prelude::*, text::TextReadWriteMode, ui::InteractionDisabled};
 use bevy_widgetry::text_field::WidgetryTextFieldHeadless;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -51,6 +52,12 @@ pub(crate) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "chat_undo",
+        "Undo one edit of the current chat draft and restore its text, selection, and file references.",
+        undo,
+    );
+    register_method(
+        app,
         "chat_state",
         "Read the current chat selection and composer contents.",
         state,
@@ -76,6 +83,25 @@ fn new_chat(In(params): Request<PrepareParams>, world: &mut World) -> Result<boo
 fn send(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
     params?;
     Ok(send_draft(world))
+}
+
+fn undo(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
+    params?;
+    let Some(field) = composer_entity(world) else {
+        return Ok(false);
+    };
+    let editor_entity =
+        WidgetryTextFieldHeadless::editor_entity(world, field).map_err(BrpError::internal)?;
+    if world.get::<InteractionDisabled>(field).is_some()
+        || world.get::<InteractionDisabled>(editor_entity).is_some()
+        || world.get::<TextReadWriteMode>(editor_entity) != Some(&TextReadWriteMode::Editable)
+    {
+        return Ok(false);
+    }
+    world.resource_scope(|world, mut history: Mut<DraftHistory>| {
+        let editor = WidgetryTextFieldHeadless::editor(world, field).map_err(BrpError::internal)?;
+        Ok(history.request_undo(editor))
+    })
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -130,7 +156,9 @@ struct View {
     selection: Option<SelectionView>,
     subagent_selection: Option<SubagentView>,
     draft: String,
+    selection_anchor_byte: Option<usize>,
     caret_byte: Option<usize>,
+    can_undo: bool,
     file_references: Vec<FileReferenceView>,
     skill_completion: Option<CompletionView>,
     mcp_completion: Option<CompletionView>,
@@ -199,16 +227,18 @@ impl ResponseView {
 
 fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
     params?;
-    let (draft, caret_byte) = match composer_entity(world) {
+    let (draft, selection_anchor_byte, caret_byte) = match composer_entity(world) {
         Some(field) => {
             let editor =
                 WidgetryTextFieldHeadless::editor(world, field).map_err(BrpError::internal)?;
+            let selection = editor.editor().raw_selection();
             (
                 editor.value().to_string(),
-                Some(editor.editor().raw_selection().focus().index()),
+                Some(selection.anchor().index()),
+                Some(selection.focus().index()),
             )
         }
-        None => (String::new(), None),
+        None => (String::new(), None, None),
     };
     let completion =
         world
@@ -305,7 +335,9 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
             _ => None,
         },
         draft,
+        selection_anchor_byte,
         caret_byte,
+        can_undo: caret_byte.is_some() && world.resource::<DraftHistory>().can_undo(),
         file_references: world
             .resource::<crate::draft_files::DraftFiles>()
             .0

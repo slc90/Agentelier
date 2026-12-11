@@ -34,6 +34,7 @@ pub fn scene() -> impl Scene {
         Name("ChatComposer") template(|_| Ok(Composer))
         @WidgetryTextField { @multiline: true, @auto_size: {Some(AutoSize { min_rows: 2, max_rows: 6 })} }
         template(|_| Ok(AccessibleLabel::new("消息")))
+        on(crate::draft_history::undo_shortcut)
         Node { width: percent(100), min_width: px(0) }--
         Node { align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween,
             flex_wrap: FlexWrap::Wrap, column_gap: px(8), row_gap: px(7) }

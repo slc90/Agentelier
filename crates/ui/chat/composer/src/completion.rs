@@ -754,7 +754,6 @@ fn confirm_pending(world: &mut World) {
     } else {
         None
     };
-    let mut text = editor.value().to_string();
     if let ChoiceTarget::Mcp(id) = choice.target
         && !world
             .resource::<AgentHost>()
@@ -768,6 +767,8 @@ fn confirm_pending(world: &mut World) {
     {
         return;
     }
+    let before = crate::draft_history::capture(world, field);
+    let mut text = before.draft.text.clone();
     let replacement = if directory.is_some() {
         choice.name.to_string()
     } else {
@@ -817,5 +818,8 @@ fn confirm_pending(world: &mut World) {
         });
         files.0.sort_unstable_by_key(|file| file.range.start);
     }
+    world
+        .resource_mut::<crate::draft_history::DraftHistory>()
+        .record_confirmation(before);
     world.resource_mut::<ReferenceCompletion>().reset();
 }

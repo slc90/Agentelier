@@ -1,19 +1,33 @@
 use agentelier_bridge_connection::{FileReference, SessionId};
 use bevy::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 #[derive(Resource, Clone, Copy)]
 pub struct DraftView {
     pub editor: fn(&mut World) -> Option<Entity>,
     pub picking: fn(&World) -> bool,
-    pub capture: fn(&World, Entity) -> ChatDraft,
-    pub restore: fn(&mut World, Entity, ChatDraft),
+    pub save: fn(&mut World, Entity) -> SavedDraft,
+    pub restore: fn(&mut World, Entity, SavedDraft),
 }
 
 #[derive(Default)]
 pub struct ChatDraft {
     pub text: String,
     pub files: Vec<FileReference>,
+}
+
+#[derive(Default)]
+pub struct DraftSnapshot {
+    pub draft: ChatDraft,
+    pub anchor: usize,
+    pub caret: usize,
+    pub viewport_offset: Vec2,
+}
+
+#[derive(Default)]
+pub struct SavedDraft {
+    pub current: DraftSnapshot,
+    pub undo: VecDeque<DraftSnapshot>,
 }
 
 #[derive(Resource, Clone, Copy)]
@@ -34,7 +48,7 @@ pub(crate) struct SessionViews(HashMap<SessionId, SessionView>);
 
 #[derive(Default)]
 pub(crate) struct SessionView {
-    pub(crate) draft: ChatDraft,
+    pub(crate) draft: SavedDraft,
     pub(crate) position: ReadingPosition,
 }
 
@@ -43,7 +57,7 @@ impl SessionViews {
         let draft = *world.resource::<DraftView>();
         let reading = *world.resource::<ReadingView>();
         let view = SessionView {
-            draft: (draft.capture)(world, field),
+            draft: (draft.save)(world, field),
             position: (reading.capture)(world),
         };
         world.resource_mut::<Self>().0.insert(id, view);

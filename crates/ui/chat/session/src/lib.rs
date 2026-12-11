@@ -38,7 +38,7 @@ pub use selection::{
 };
 pub use slider_values::SliderValueWrites;
 pub use titles::NamingRequests;
-pub use view::{ChatDraft, DraftView, ReadingPosition, ReadingView};
+pub use view::{ChatDraft, DraftSnapshot, DraftView, ReadingPosition, ReadingView, SavedDraft};
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SessionSystems;
