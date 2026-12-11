@@ -146,6 +146,29 @@ impl OpenAiApi {
         Ok(bytes)
     }
 
+    pub(crate) async fn edit_image(
+        &self,
+        prompt: &str,
+        reference: &str,
+        turn: &str,
+    ) -> Result<Vec<u8>, ApiError> {
+        ImageOptions::default().validate(prompt)?;
+        let body = json!({
+            "model": ImageModel::Image2, "prompt": prompt,
+            "images": [{"image_url": reference}], "quality": "auto", "size": "auto", "output_format": "png",
+        });
+        tracing::info!(turn, model = %body["model"], "通过 OpenAI Images API 编辑图片");
+        let bytes = self
+            .image_bytes(self.post("images/edits").json(&body))
+            .await?;
+        if !matches!(image::guess_format(&bytes), Ok(image::ImageFormat::Png)) {
+            return Err(ApiError::Request(
+                "OpenAI 图片编辑服务未返回 PNG 原件。".into(),
+            ));
+        }
+        Ok(bytes)
+    }
+
     async fn image_bytes(&self, request: reqwest::RequestBuilder) -> Result<Vec<u8>, ApiError> {
         let response: ImageResponse = self.send(request).await?;
         let image = response

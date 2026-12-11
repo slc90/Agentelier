@@ -302,7 +302,7 @@ fn submit(
         .map_err(|error| format!("无法交付媒体：{error}"))
 }
 
-fn outcome(result: Result<Artifact, String>, cancel: &CancellationToken) -> ToolResult {
+pub(super) fn outcome(result: Result<Artifact, String>, cancel: &CancellationToken) -> ToolResult {
     let (execution, text) = match result {
         Ok(artifact) => (
             TaskExecution::Succeeded,

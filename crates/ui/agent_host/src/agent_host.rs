@@ -172,6 +172,22 @@ impl AgentHost {
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Agent 后台当前不可用"))
     }
 
+    pub fn submit_image_edit(
+        &self,
+        request: agentelier_bridge_connection::ImageEditRequest,
+    ) -> Result<agentelier_bridge_connection::MessageId, String> {
+        self.running_connection()
+            .map_err(|error| error.to_string())?
+            .submit_image_edit(request)
+    }
+
+    pub fn image_edit_status(
+        &self,
+        id: agentelier_bridge_connection::MessageId,
+    ) -> Option<agentelier_bridge_connection::ImageEditStatus> {
+        self.running_connection().ok()?.image_edit_status(id)
+    }
+
     pub fn sync_api_config(&self, config: &AppConfig) {
         self.connection().update_api_config(
             config.openai_api_enabled(),

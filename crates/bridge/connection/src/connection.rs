@@ -5,7 +5,9 @@ use crate::{
     SessionStore, SessionTarget, SkillCatalog, SkillReferenceError, SubmitChatError, SubmitError,
     UserMessage, WakeFailed,
 };
-use agentelier_agent_runtime::worker::{RequestCompaction, Worker, WorkerCommand};
+use agentelier_agent_runtime::worker::{
+    ImageEditRequest, ImageEditStatus, RequestCompaction, Worker, WorkerCommand,
+};
 use agentelier_bridge_delivery::ResultQueue;
 use std::{
     collections::HashMap,
@@ -106,6 +108,15 @@ impl Connection {
         text: &str,
     ) -> Result<Vec<SelectedSkill>, SkillReferenceError> {
         self.worker().resolve_skill_references(text)
+    }
+
+    pub fn submit_image_edit(&self, request: ImageEditRequest) -> Result<MessageId, String> {
+        self.worker()
+            .submit_image_edit(self.allocate_operation(), request)
+    }
+
+    pub fn image_edit_status(&self, id: MessageId) -> Option<ImageEditStatus> {
+        self.worker().image_edit_status(id)
     }
 
     pub fn update_api_config(&self, enabled: bool, login_directory: Option<PathBuf>) {

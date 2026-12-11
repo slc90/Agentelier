@@ -102,6 +102,18 @@ pub(crate) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "image_edit_submit",
+        "Start a text edit using a saved image in the specified source chat.",
+        image_edit_submit,
+    );
+    register_method(
+        app,
+        "image_edit_status",
+        "Read a submitted image edit by request UUID.",
+        image_edit_status,
+    );
+    register_method(
+        app,
         "agent_api_config",
         "Read the effective OpenAI API switch, login directory and configuration version.",
         api_config,
@@ -538,4 +550,78 @@ fn api_config(In(params): Request, host: Res<AgentHost>) -> Result<ApiConfigStat
         login_directory: snapshot.login_directory,
         version: snapshot.version,
     })
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ImageEditParams {
+    #[schemars(with = "String")]
+    session: agentelier_bridge_connection::SessionId,
+    source: ImageSourceParams,
+    prompt: String,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum ImageSourceParams {
+    Artifact { id: String },
+    Attachment { key: String },
+}
+
+fn image_edit_submit(
+    In(params): Request<ImageEditParams>,
+    host: Res<AgentHost>,
+) -> Result<String, BrpError> {
+    let params = params?;
+    use agentelier_bridge_connection::{ImageEditRequest, SessionImage, SessionImageSource};
+    let source = match params.source {
+        ImageSourceParams::Artifact { id } => SessionImageSource::Artifact {
+            id: id
+                .parse()
+                .map_err(agentelier_ui_runtime::brp::invalid_params)?,
+        },
+        ImageSourceParams::Attachment { key } => SessionImageSource::Attachment { key },
+    };
+    host.submit_image_edit(ImageEditRequest {
+        source: SessionImage {
+            session: params.session,
+            source,
+        },
+        prompt: params.prompt,
+    })
+    .map(|id| id.to_string())
+    .map_err(BrpError::internal)
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ImageEditStatusParams {
+    #[schemars(with = "String")]
+    request_id: agentelier_bridge_connection::MessageId,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+enum ImageEditStatusView {
+    Pending,
+    Running,
+    Succeeded { artifact: String },
+    Failed { reason: String },
+}
+
+fn image_edit_status(
+    In(params): Request<ImageEditStatusParams>,
+    host: Res<AgentHost>,
+) -> Result<Option<ImageEditStatusView>, BrpError> {
+    use agentelier_bridge_connection::ImageEditStatus as Status;
+    Ok(host
+        .image_edit_status(params?.request_id)
+        .map(|status| match status {
+            Status::Pending => ImageEditStatusView::Pending,
+            Status::Running => ImageEditStatusView::Running,
+            Status::Succeeded { artifact } => ImageEditStatusView::Succeeded {
+                artifact: artifact.to_string(),
+            },
+            Status::Failed { reason } => ImageEditStatusView::Failed { reason },
+        }))
 }

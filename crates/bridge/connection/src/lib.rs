@@ -39,8 +39,9 @@ pub use agentelier_agent_models::{
 pub use agentelier_agent_runtime::MemoryJobState;
 pub use agentelier_agent_runtime::MemoryScheduleStatus;
 pub use agentelier_agent_runtime::worker::{
-    ApiConfigSnapshot, ChatEvent, ContextPhase, ContextStatus, SessionTarget, SubmitChatError,
-    SubmitError, WorkerEvent as ConnectionEvent, WorldOperation, WorldReply, WorldRequest,
+    ApiConfigSnapshot, ChatEvent, ContextPhase, ContextStatus, ImageEditRequest, ImageEditStatus,
+    SessionTarget, SubmitChatError, SubmitError, WorkerEvent as ConnectionEvent, WorldOperation,
+    WorldReply, WorldRequest,
 };
 pub use agentelier_agent_runtime::{
     ChatFileCandidate, ChatFileQuery, ChatFileScope, ChatFileUpdate, FileReference,

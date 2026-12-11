@@ -1,5 +1,7 @@
 use crate::api_config::ApiConfig;
 pub use crate::api_config::ApiConfigSnapshot;
+use crate::image_edits::ImageEdits;
+pub use crate::image_edits::{ImageEditRequest, ImageEditStatus};
 use crate::{
     ChatFileQuery, ChatFileScope, ChatFileUpdate, McpCatalog, MemoryEdit, MemoryJobState,
     MemoryScanRange, MemoryScheduleStatus, MemoryWiki, SelectedSkill, SkillCatalog,
@@ -22,7 +24,9 @@ use agentelier_agent_account::{
 };
 use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_projects::ProjectStore;
-use agentelier_agent_session_store::{SendRestriction, SessionId, SessionStore, UserMessage};
+use agentelier_agent_session_store::{
+    MessageId, SendRestriction, SessionId, SessionStore, UserMessage,
+};
 use agentelier_agent_turns::{EnqueueError, QueuedUser, SessionManager, SkillSuggestion};
 use std::{
     collections::{HashMap, HashSet, hash_map::Entry},
@@ -78,6 +82,7 @@ pub enum WorkerEvent {
         update: ChatFileUpdate,
     },
     WorldRequested(WorldRequest),
+    ImageEditUpdated,
     OpenAiCreditsExhausted {
         version: u64,
     },
@@ -158,6 +163,7 @@ struct LoginSignal {
 
 struct Shared {
     api_config: Arc<ApiConfig>,
+    edits: Arc<ImageEdits>,
     account: AccountHandle,
     client: Arc<CodexClient>,
     logins: Mutex<HashMap<u64, LoginSignal>>,
@@ -190,6 +196,7 @@ impl Shared {
         let skills = Arc::new(SkillLibrary::new(gpt_space));
         let world_events = Arc::clone(&deliver);
         let api_events = Arc::clone(&deliver);
+        let edit_events = Arc::clone(&deliver);
         let mcp = Arc::new(McpServers::new(gpt_space, move || {
             deliver(WorkerEvent::McpCatalogChanged)
         }));
@@ -197,13 +204,20 @@ impl Shared {
         let api_config = Arc::new(ApiConfig::new(move |version| {
             api_events(WorkerEvent::OpenAiCreditsExhausted { version });
         }));
+        let edits = Arc::new(ImageEdits::new(
+            Arc::clone(&store),
+            Arc::clone(&api_config),
+            move || {
+                edit_events(WorkerEvent::ImageEditUpdated);
+            },
+        ));
         let tools = Arc::new(ToolRuntime::new(
             &skills,
             &mcp,
             &memory,
             gpt_space,
             &client,
-            &api_config,
+            &edits,
             Arc::new(move |request| world_events(WorkerEvent::WorldRequested(request))),
         ));
         let artifact_skills = Arc::clone(&skills);
@@ -212,6 +226,7 @@ impl Shared {
         });
         Ok(Self {
             api_config,
+            edits,
             client,
             account,
             logins: Mutex::default(),
@@ -423,6 +438,31 @@ impl Worker {
         Ok(ChatFileQuery::new(operation_id, cancellation))
     }
 
+    pub fn submit_image_edit(
+        &self,
+        operation_id: u64,
+        request: ImageEditRequest,
+    ) -> Result<MessageId, String> {
+        let session = request.source.session;
+        let user = self.shared.edits.register(request)?;
+        let id = user.id;
+        if let Err(error) = self.submit_chat(
+            operation_id,
+            SessionTarget::Existing(session),
+            user,
+            &[],
+            RequestCompaction::default(),
+        ) {
+            self.shared.edits.remove(id);
+            return Err(error.to_string());
+        }
+        Ok(id)
+    }
+
+    pub fn image_edit_status(&self, id: MessageId) -> Option<ImageEditStatus> {
+        self.shared.edits.status(id)
+    }
+
     pub fn submit_chat(
         &self,
         operation_id: u64,
@@ -470,17 +510,22 @@ impl Worker {
             chat_files::validate(scope, &self.shared.projects, &user.text, files)
                 .map_err(SubmitChatError::FileReference)?;
         }
-        let references = ReferenceText::new(&user.text, files);
-        let skills = references::resolve(references, || self.skill_catalog())
-            .map_err(SubmitChatError::SkillReference)?;
-        let mcp_references = self.shared.mcp.resolve_references(references);
+        let queued = if let Some(instructions) = self.shared.edits.instruction(user.id) {
+            QueuedUser::with_tool_instructions(user, instructions)
+        } else {
+            let references = ReferenceText::new(&user.text, files);
+            let skills = references::resolve(references, || self.skill_catalog())
+                .map_err(SubmitChatError::SkillReference)?;
+            let mcp_references = self.shared.mcp.resolve_references(references);
+            QueuedUser::new(user, skills, mcp_references)
+        };
         self.shared
             .sessions
             .enqueue(
                 &self.shared.store,
                 target,
                 operation_id,
-                QueuedUser::new(user, skills, mcp_references),
+                queued,
                 compaction,
                 |target| self.sender.send(WorkerCommand::SubmitChat(target)).is_ok(),
             )
@@ -735,7 +780,16 @@ fn dispatch(
                         suggestions,
                         {
                             let deliver = Arc::clone(&deliver);
-                            Arc::new(move |event| deliver(WorkerEvent::Chat(event)))
+                            let edits = Arc::clone(&shared.edits);
+                            Arc::new(move |event| {
+                                if let ChatEvent::Finished {
+                                    session, discarded, ..
+                                } = &event
+                                {
+                                    edits.finish_turn(session, discarded);
+                                }
+                                deliver(WorkerEvent::Chat(event));
+                            })
                         },
                     )
                     .await;

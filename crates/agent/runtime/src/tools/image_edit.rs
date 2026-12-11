@@ -1,0 +1,98 @@
+use super::{ToolDefinition, ToolResult, artifacts::outcome};
+use crate::{
+    image_edits::{ImageEdits, TOOL},
+    openai_api::{ApiRoute, OpenAiApi},
+    reference_image::ReferenceImage,
+};
+use agentelier_agent_session_store::MessageId;
+use agentelier_agent_turns::{ToolDestination, ToolInvocation};
+use serde::Deserialize;
+use serde_json::json;
+use std::sync::Arc;
+use tokio_util::sync::CancellationToken;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Arguments {
+    request_id: MessageId,
+}
+
+pub(super) fn definition(edits: &Arc<ImageEdits>) -> ToolDefinition {
+    let edits = Arc::clone(edits);
+    ToolDefinition {
+        declaration: json!({
+            "type": "function", "name": TOOL, "async": true, "strict": false,
+            "description": "Execute a pending edit submitted for a saved image in the current turn. Use the supplied request ID once and include the resulting artifact marker verbatim in its own ordinary Markdown paragraph.",
+            "parameters": {"type": "object", "required": ["request_id"], "additionalProperties": false,
+                "properties": {"request_id": {"type": "string", "description": "Image edit request ID supplied for this user message."}}}
+        }),
+        run: Arc::new(move |invocation, cancel, destination| {
+            let edits = Arc::clone(&edits);
+            Box::pin(async move { run(edits, invocation, cancel, destination).await })
+        }),
+    }
+}
+
+async fn run(
+    edits: Arc<ImageEdits>,
+    invocation: ToolInvocation,
+    cancel: CancellationToken,
+    destination: ToolDestination,
+) -> ToolResult {
+    let arguments: Arguments = match serde_json::from_str(&invocation.arguments) {
+        Ok(args) => args,
+        Err(error) => return outcome(Err(error.to_string()), &cancel),
+    };
+    let origin = invocation.task.origin;
+    let request = match edits.begin(arguments.request_id, &destination.snapshot(), origin.turn) {
+        Ok(request) => request,
+        Err(reason) => return outcome(Err(reason), &cancel),
+    };
+    let turn = origin.turn.to_string();
+    let store = Arc::clone(&edits.store);
+    let source = request.source;
+    let acquire = async {
+        let reference = tokio::task::spawn_blocking(move || ReferenceImage::read(&store, &source))
+            .await
+            .unwrap_or_else(|error| panic!("Image reference task failed: {error}"))?;
+        let route = OpenAiApi::route(&edits.api_config)
+            .await
+            .map_err(|error| error.to_string())?;
+        match route {
+            ApiRoute::Disabled => Err("OpenAI API 已关闭。".into()),
+            ApiRoute::OpenAi { api, .. } => api
+                .edit_image(&request.prompt, &reference.data_url(), &turn)
+                .await
+                .map_err(|error| format!("OpenAI 图片编辑失败：{error}")),
+        }
+    };
+    let bytes = tokio::select! {
+        biased;
+        () = cancel.cancelled() => Err("图片编辑已取消。".into()),
+        bytes = acquire => bytes,
+    };
+    let result = match bytes {
+        Ok(bytes) => {
+            let cancel = cancel.clone();
+            tokio::task::spawn_blocking(move || {
+                if cancel.is_cancelled() {
+                    return Err("图片编辑已取消。".into());
+                }
+                destination
+                    .submit_artifact(origin, None, bytes)
+                    .map_err(|error| format!("无法保存编辑结果：{error}"))
+            })
+            .await
+            .unwrap_or_else(|error| panic!("Edited image delivery failed: {error}"))
+        }
+        Err(error) => Err(error),
+    };
+    edits.finish(
+        arguments.request_id,
+        result
+            .as_ref()
+            .map(|artifact| artifact.id)
+            .map_err(Clone::clone),
+    );
+    outcome(result, &cancel)
+}

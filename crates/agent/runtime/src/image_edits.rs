@@ -1,0 +1,148 @@
+use crate::api_config::ApiConfig;
+use agentelier_agent_session_store::{
+    ArtifactId, HistoryMessage, MessageId, Session, SessionImage, SessionStore, TurnId, UserMessage,
+};
+use serde::Serialize;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, MutexGuard},
+};
+
+pub(crate) const TOOL: &str = "edit_session_image";
+
+pub struct ImageEditRequest {
+    pub source: SessionImage,
+    pub prompt: String,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum ImageEditStatus {
+    Pending,
+    Running,
+    Succeeded { artifact: ArtifactId },
+    Failed { reason: String },
+}
+
+enum EditState {
+    Pending(ImageEditRequest),
+    Running,
+    Finished(ImageEditStatus),
+}
+
+pub(crate) struct ImageEdits {
+    pub(crate) store: Arc<SessionStore>,
+    pub(crate) api_config: Arc<ApiConfig>,
+    jobs: Mutex<HashMap<MessageId, EditState>>,
+    wake: Box<dyn Fn() + Send + Sync>,
+}
+
+impl ImageEdits {
+    pub(crate) fn new(
+        store: Arc<SessionStore>,
+        api_config: Arc<ApiConfig>,
+        wake: impl Fn() + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            store,
+            api_config,
+            jobs: Mutex::default(),
+            wake: Box::new(wake),
+        }
+    }
+
+    pub(crate) fn register(&self, request: ImageEditRequest) -> Result<UserMessage, String> {
+        let prompt = request.prompt.trim();
+        if prompt.is_empty() {
+            return Err("请输入图片修改说明。".into());
+        }
+        let id = MessageId::new_v4();
+        let text = format!("编辑所选图片：{prompt}");
+        let previous = self.jobs().insert(id, EditState::Pending(request));
+        assert!(previous.is_none(), "Duplicate image edit request {id}");
+        Ok(UserMessage { id, text })
+    }
+
+    pub(crate) fn instruction(&self, id: MessageId) -> Option<String> {
+        self.jobs().contains_key(&id).then(|| format!(
+            "\nThe user submitted an image edit in Agentelier. Call {TOOL} once with request_id {id}. It contains the exact selected source image and user edit. If it succeeds, copy the returned artifact marker verbatim in its own ordinary Markdown paragraph. If it fails, describe the error in the reply.\n"
+        ))
+    }
+
+    pub(crate) fn begin(
+        &self,
+        id: MessageId,
+        session: &Session,
+        turn: TurnId,
+    ) -> Result<ImageEditRequest, String> {
+        let belongs_to_turn = session.turns.iter().any(|active| {
+            active.id == turn
+                && active
+                    .messages
+                    .iter()
+                    .any(|message| matches!(message, HistoryMessage::User(user) if user.id == id))
+        });
+        if !belongs_to_turn {
+            return Err("此图片编辑请求不属于当前轮次。".into());
+        }
+        let mut jobs = self.jobs();
+        let Some(state @ EditState::Pending(_)) = jobs.get_mut(&id) else {
+            return Err("找不到待执行的图片编辑请求，或该请求已处理。".into());
+        };
+        let EditState::Pending(request) = std::mem::replace(state, EditState::Running) else {
+            unreachable!("Image edit request changed under the lock");
+        };
+        assert_eq!(
+            request.source.session, session.id,
+            "Image edit source session changed"
+        );
+        Ok(request)
+    }
+
+    pub(crate) fn status(&self, id: MessageId) -> Option<ImageEditStatus> {
+        Some(match self.jobs().get(&id)? {
+            EditState::Pending(_) => ImageEditStatus::Pending,
+            EditState::Running => ImageEditStatus::Running,
+            EditState::Finished(status) => status.clone(),
+        })
+    }
+
+    pub(crate) fn remove(&self, id: MessageId) {
+        self.jobs().remove(&id);
+    }
+
+    pub(crate) fn finish(&self, id: MessageId, result: Result<ArtifactId, String>) {
+        let status = match result {
+            Ok(artifact) => ImageEditStatus::Succeeded { artifact },
+            Err(reason) => ImageEditStatus::Failed { reason },
+        };
+        self.jobs().insert(id, EditState::Finished(status));
+        (self.wake)();
+    }
+
+    pub(crate) fn finish_turn(&self, session: &Session, discarded: &[MessageId]) {
+        let mut jobs = self.jobs();
+        for id in discarded
+            .iter()
+            .copied()
+            .chain(session.turns.iter().flat_map(|turn| {
+                turn.messages.iter().filter_map(|message| match message {
+                    HistoryMessage::User(user) => Some(user.id),
+                    _ => None,
+                })
+            }))
+        {
+            if let Some(state @ (EditState::Pending(_) | EditState::Running)) = jobs.get_mut(&id) {
+                *state = EditState::Finished(ImageEditStatus::Failed {
+                    reason: "来源会话的轮次结束，图片编辑未完成。".into(),
+                });
+            }
+        }
+    }
+
+    fn jobs(&self) -> MutexGuard<'_, HashMap<MessageId, EditState>> {
+        self.jobs
+            .lock()
+            .unwrap_or_else(|_| panic!("Image edit state lock was poisoned"))
+    }
+}

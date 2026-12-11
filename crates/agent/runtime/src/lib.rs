@@ -3,9 +3,11 @@ compile_error!("This application supports Windows x64 only");
 
 mod api_config;
 mod chat_files;
+mod image_edits;
 mod mcp;
 mod memory;
 mod openai_api;
+mod reference_image;
 mod reference_text;
 mod skills;
 mod tools;

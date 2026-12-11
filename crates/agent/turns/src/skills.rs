@@ -32,6 +32,14 @@ pub struct QueuedUser {
 }
 
 impl QueuedUser {
+    pub fn with_tool_instructions(user: UserMessage, instructions: String) -> Self {
+        Self {
+            user,
+            submitted_at: Instant::now(),
+            instructions: Some(instructions),
+        }
+    }
+
     pub fn new(
         user: UserMessage,
         skills: Vec<SelectedSkill>,

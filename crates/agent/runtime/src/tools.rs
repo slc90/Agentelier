@@ -25,6 +25,7 @@ mod collaboration;
 pub(crate) use collaboration::SessionTools;
 mod computer;
 mod control;
+mod image_edit;
 mod mcp;
 mod memory;
 mod patch;
@@ -185,7 +186,7 @@ impl ToolRuntime {
         memory: &Arc<Memory>,
         gpt_space: &Path,
         client: &Arc<CodexClient>,
-        api_config: &Arc<crate::api_config::ApiConfig>,
+        edits: &Arc<crate::image_edits::ImageEdits>,
         world_requests: world::Dispatch,
     ) -> Self {
         let completed = Arc::new(Notify::new());
@@ -200,7 +201,8 @@ impl ToolRuntime {
             view_image::definition(),
             artifacts::local_definition(gpt_space),
             artifacts::web_definition(),
-            artifacts::generation_definition(client, api_config),
+            artifacts::generation_definition(client, &edits.api_config),
+            image_edit::definition(edits),
             computer::definition(&computer, &desktop),
             clock::current_definition(),
             clock::sleep_definition(),
