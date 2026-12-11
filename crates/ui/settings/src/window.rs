@@ -31,7 +31,8 @@ use tracing::{error, info};
 
 #[cfg(feature = "brp")]
 mod brp;
-mod splash;
+mod switches;
+use switches::SettingSwitch;
 
 const WINDOW_SIZE: (u32, u32) = (960, 520);
 const LABEL_WIDTH: f32 = 165.0;
@@ -71,7 +72,7 @@ struct ScaleSelectionMark(f32);
 pub(super) fn install(app: &mut App) {
     app.register_widgetry_combo_box::<f32>()
         .unwrap_or_else(|error| panic!("Could not register the UI scale combo box: {error}"));
-    splash::install(app);
+    switches::install(app);
     let mut model = WidgetryListModel::default();
     for scale in ALLOWED_SCALE_FACTORS {
         model
@@ -122,9 +123,14 @@ fn open_settings(world: &mut World) -> bool {
     if let Some(root) = settings.window {
         return focus_settings(world, root);
     }
-    let splash_enabled = !world.resource::<AppConfig>().skip_startup_splash();
-    let root = spawn_scene(world, window(settings.scales, splash_enabled))
-        .unwrap_or_else(|error| panic!("Cannot open Settings: {error}"));
+    let config = world.resource::<AppConfig>();
+    let scene = window(
+        settings.scales,
+        !config.skip_startup_splash(),
+        config.openai_api_enabled(),
+    );
+    let root =
+        spawn_scene(world, scene).unwrap_or_else(|error| panic!("Cannot open Settings: {error}"));
     world.resource_mut::<SettingsUi>().window = Some(root);
     true
 }
@@ -153,7 +159,7 @@ fn focus_settings(world: &mut World, root: Entity) -> bool {
     true
 }
 
-fn window(scales: Entity, splash_enabled: bool) -> impl Scene {
+fn window(scales: Entity, splash_enabled: bool, api_enabled: bool) -> impl Scene {
     bsn! {
         Name("SettingsWindow")
         template(|_| Ok(SettingsWindow))
@@ -172,12 +178,12 @@ fn window(scales: Entity, splash_enabled: bool) -> impl Scene {
                 Node { margin: UiRect::left(px(CONTENT_PADDING)) }
                 template(|_| Ok(Pickable::IGNORE))
             },
-            bsn_list! { @settings_content(scales, splash_enabled) }
+            bsn_list! { @settings_content(scales, splash_enabled, api_enabled) }
         )
     }
 }
 
-fn settings_content(scales: Entity, splash_enabled: bool) -> impl Scene {
+fn settings_content(scales: Entity, splash_enabled: bool, api_enabled: bool) -> impl Scene {
     bsn! {
         Node {
             width: percent(100), height: percent(100), padding: UiRect::all(px(CONTENT_PADDING)),
@@ -229,7 +235,8 @@ fn settings_content(scales: Entity, splash_enabled: bool) -> impl Scene {
                 },
                 ()
             )--
-            @splash::row(splash_enabled)
+            @switches::row(SettingSwitch::Splash, splash_enabled)--
+            @switches::row(SettingSwitch::OpenAiApi, api_enabled)
         ]
     }
 }

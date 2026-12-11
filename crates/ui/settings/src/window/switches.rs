@@ -1,4 +1,5 @@
 use super::{LABEL_WIDTH, row_label, settings_field};
+use agentelier_ui_agent_host::AgentHost;
 use agentelier_ui_config::{AppConfig, ConfigFile};
 use agentelier_ui_theme::{FOCUS, secondary_button_color_overrides};
 use bevy::{
@@ -18,17 +19,42 @@ use bevy_widgetry::{
 };
 use tracing::{error, info};
 
-const LABEL: &str = "Splash";
 const SWITCH_WIDTH: f32 = 46.0;
 const SWITCH_HEIGHT: f32 = 26.0;
 const SWITCH_PADDING: f32 = 3.0;
 const THUMB_SIZE: f32 = 18.0;
 
-#[derive(Component)]
-struct SplashSwitch;
+#[derive(Component, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SettingSwitch {
+    Splash,
+    OpenAiApi,
+}
+
+impl SettingSwitch {
+    fn enabled(self, config: &AppConfig) -> bool {
+        match self {
+            Self::Splash => !config.skip_startup_splash(),
+            Self::OpenAiApi => config.openai_api_enabled(),
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Splash => "Splash",
+            Self::OpenAiApi => "使用 OpenAI API",
+        }
+    }
+
+    fn names(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Splash => ("SettingsSplashToggle", "SettingsSplashFeedback"),
+            Self::OpenAiApi => ("SettingsOpenAiApiToggle", "SettingsOpenAiApiFeedback"),
+        }
+    }
+}
 
 #[derive(Component)]
-pub(super) struct SplashFeedback;
+pub(super) struct SwitchFeedback(SettingSwitch);
 
 pub(super) fn install(app: &mut App) {
     if !app.is_plugin_added::<WidgetryToggleButtonPlugin>() {
@@ -37,7 +63,9 @@ pub(super) fn install(app: &mut App) {
     app.add_systems(PostUpdate, sync_switch.before(UiSystems::Prepare));
 }
 
-pub(super) fn row(enabled: bool) -> impl Scene {
+pub(super) fn row(setting: SettingSwitch, enabled: bool) -> impl Scene {
+    let label = setting.label();
+    let (toggle_name, feedback_name) = setting.names();
     let secondary = secondary_button_color_overrides();
     let state =
         |style: WidgetryButtonStateColorOverrides| WidgetryToggleButtonStateColorOverrides {
@@ -54,11 +82,11 @@ pub(super) fn row(enabled: bool) -> impl Scene {
     };
     settings_field(
         bsn_list! {
-            @row_label(LABEL)--
-            Name("SettingsSplashToggle")
+            @row_label(label)--
+            Name({toggle_name})
             @WidgetryToggleButton { @selected: enabled, @colors: colors }
-            template(|_| Ok(SplashSwitch))
-            template(|_| Ok(AccessibleLabel::new(LABEL)))
+            template(move |_| Ok(setting))
+            template(move |_| Ok(AccessibleLabel::new(label)))
             template(|_| Ok(Outline::new(px(2), px(2), Color::NONE)))
             TabIndex(0)
             Node {
@@ -76,8 +104,8 @@ pub(super) fn row(enabled: bool) -> impl Scene {
             ]
         },
         bsn_list! {
-            Name("SettingsSplashFeedback")
-            template(|_| Ok(SplashFeedback))
+            Name({feedback_name})
+            template(move |_| Ok(SwitchFeedback(setting)))
             Node { margin: UiRect::left(px(LABEL_WIDTH)) }
             Text("") WidgetryText
             TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
@@ -89,15 +117,19 @@ fn sync_switch(
     config: Res<AppConfig>,
     theme: Res<WidgetryTheme>,
     focus: Res<InputFocus>,
-    mut switches: Query<
-        (Entity, Has<Checked>, &mut Node, &mut Outline, &Children),
-        With<SplashSwitch>,
-    >,
+    mut switches: Query<(
+        Entity,
+        &SettingSwitch,
+        Has<Checked>,
+        &mut Node,
+        &mut Outline,
+        &Children,
+    )>,
     mut thumbs: Query<&mut BackgroundColor>,
     mut commands: Commands,
 ) {
-    let enabled = !config.skip_startup_splash();
-    for (entity, checked, mut node, mut outline, children) in &mut switches {
+    for (entity, setting, checked, mut node, mut outline, children) in &mut switches {
+        let enabled = setting.enabled(&config);
         if checked != enabled {
             WidgetryToggleButtonHeadless::set_selected(&mut commands, entity, enabled);
         }
@@ -118,7 +150,7 @@ fn sync_switch(
             });
         let mut thumb = thumbs
             .get_mut(children[0])
-            .unwrap_or_else(|error| panic!("Missing Splash switch thumb: {error}"));
+            .unwrap_or_else(|error| panic!("Missing settings switch thumb: {error}"));
         thumb.set_if_neq(BackgroundColor(if enabled {
             theme.check_box.checked.normal.mark
         } else {
@@ -129,13 +161,19 @@ fn sync_switch(
 
 fn changed(
     event: On<WidgetryToggleButtonChanged>,
+    host: Res<AgentHost>,
+    settings: Query<&SettingSwitch>,
     file: Res<ConfigFile>,
     mut config: ResMut<AppConfig>,
-    mut feedback: Query<&mut Text, With<SplashFeedback>>,
+    mut feedback: Query<(&SwitchFeedback, &mut Text)>,
 ) {
-    let enabled = !config.skip_startup_splash();
-    if event.selected != enabled {
+    let setting = *settings
+        .get(event.entity)
+        .unwrap_or_else(|error| panic!("Missing setting switch: {error}"));
+    if !host.is_closing() && event.selected != setting.enabled(&config) {
         drop(save_enabled(
+            setting,
+            &host,
             &file,
             &mut config,
             event.selected,
@@ -145,22 +183,33 @@ fn changed(
 }
 
 pub(super) fn save_enabled(
+    setting: SettingSwitch,
+    host: &AgentHost,
     file: &ConfigFile,
     config: &mut AppConfig,
     enabled: bool,
-    feedback: &mut Query<&mut Text, With<SplashFeedback>>,
+    feedback: &mut Query<(&SwitchFeedback, &mut Text)>,
 ) -> std::io::Result<bool> {
-    let result = config.save_skip_startup_splash(file, !enabled);
-    match &result {
-        Ok(changed) => info!(enabled, changed, "已处理 Splash 设置"),
-        Err(error) => error!(enabled, %error, "保存 Splash 设置失败"),
+    let result = match setting {
+        SettingSwitch::Splash => config.save_skip_startup_splash(file, !enabled),
+        SettingSwitch::OpenAiApi => config.save_openai_api_enabled(file, enabled),
+    };
+    if matches!(result, Ok(true)) && setting == SettingSwitch::OpenAiApi {
+        host.sync_api_config(config);
     }
-    for mut text in feedback {
-        text.0 = result
-            .as_ref()
-            .err()
-            .map(|error| format!("无法保存 Splash 设置：{error}"))
-            .unwrap_or_default();
+    let label = setting.label();
+    match &result {
+        Ok(changed) => info!(label, enabled, changed, "已处理开关设置"),
+        Err(error) => error!(label, enabled, %error, "保存开关设置失败"),
+    }
+    for (field, mut text) in feedback {
+        if field.0 == setting {
+            text.0 = result
+                .as_ref()
+                .err()
+                .map(|error| format!("无法保存 {label} 设置：{error}"))
+                .unwrap_or_default();
+        }
     }
     result
 }

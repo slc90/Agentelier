@@ -89,13 +89,11 @@ impl Plugin for AgentHostPlugin {
             },
         )
         .unwrap_or_else(|error| panic!("Could not start Agent connection: {error}"));
+        let config = app.world().resource::<AppConfig>();
+        let directory = config.login_directory().map(ToOwned::to_owned);
+        connection.update_api_config(config.openai_api_enabled(), directory.clone());
         connection
-            .restore(
-                app.world()
-                    .resource::<AppConfig>()
-                    .login_directory()
-                    .map(ToOwned::to_owned),
-            )
+            .restore(directory)
             .unwrap_or_else(|error| panic!("Could not submit Agent startup restore: {error}"));
         debug!("已提交 Agent 启动恢复");
         app.insert_resource(AgentHost {
@@ -168,6 +166,13 @@ impl AgentHost {
         matches!(self.lifecycle, Lifecycle::Running)
             .then(|| self.connection())
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "Agent 后台当前不可用"))
+    }
+
+    pub fn sync_api_config(&self, config: &AppConfig) {
+        self.connection().update_api_config(
+            config.openai_api_enabled(),
+            config.login_directory().map(ToOwned::to_owned),
+        );
     }
 
     pub fn login(&self, directory: ConfirmedLoginDirectory) -> Result<u64, SubmitError> {

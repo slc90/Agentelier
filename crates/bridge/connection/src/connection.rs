@@ -1,8 +1,9 @@
 use crate::{
-    ChatEvent, ChatFileQuery, ChatFileScope, ConnectionEvent, ContextStatus, DeliveryError,
-    FileReference, McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus,
-    MemoryWiki, MessageId, ProjectStore, SelectedSkill, SessionId, SessionStore, SessionTarget,
-    SkillCatalog, SkillReferenceError, SubmitChatError, SubmitError, UserMessage, WakeFailed,
+    ApiConfigSnapshot, ChatEvent, ChatFileQuery, ChatFileScope, ConnectionEvent, ContextStatus,
+    DeliveryError, FileReference, McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange,
+    MemoryScheduleStatus, MemoryWiki, MessageId, ProjectStore, SelectedSkill, SessionId,
+    SessionStore, SessionTarget, SkillCatalog, SkillReferenceError, SubmitChatError, SubmitError,
+    UserMessage, WakeFailed,
 };
 use agentelier_agent_runtime::worker::{RequestCompaction, Worker, WorkerCommand};
 use agentelier_bridge_delivery::ResultQueue;
@@ -105,6 +106,14 @@ impl Connection {
         text: &str,
     ) -> Result<Vec<SelectedSkill>, SkillReferenceError> {
         self.worker().resolve_skill_references(text)
+    }
+
+    pub fn update_api_config(&self, enabled: bool, login_directory: Option<PathBuf>) {
+        self.worker().update_api_config(enabled, login_directory);
+    }
+
+    pub fn api_config(&self) -> ApiConfigSnapshot {
+        self.worker().api_config()
     }
 
     pub fn restore(&self, directory: Option<PathBuf>) -> Result<(), SubmitError> {

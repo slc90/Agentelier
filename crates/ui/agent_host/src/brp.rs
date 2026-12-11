@@ -102,6 +102,12 @@ pub(crate) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "agent_api_config",
+        "Read the effective OpenAI API switch, login directory and configuration version.",
+        api_config,
+    );
+    register_method(
+        app,
         "agent_state",
         "Read the background Agent's lifecycle state.",
         agent_state,
@@ -512,4 +518,24 @@ fn close_app(
     }
     requests.write(AppShutdownRequested::Brp);
     Ok(true)
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ApiConfigStatus {
+    enabled: bool,
+    login_directory: Option<PathBuf>,
+    version: u64,
+}
+
+fn api_config(In(params): Request, host: Res<AgentHost>) -> Result<ApiConfigStatus, BrpError> {
+    params?;
+    let snapshot = host
+        .running_connection()
+        .map_err(BrpError::internal)?
+        .api_config();
+    Ok(ApiConfigStatus {
+        enabled: snapshot.enabled,
+        login_directory: snapshot.login_directory,
+        version: snapshot.version,
+    })
 }

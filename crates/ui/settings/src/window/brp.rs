@@ -1,6 +1,6 @@
 use super::{
-    ScaleFeedback, ScaleSelector, SettingsUi, SettingsWindow, apply_scale, open_settings,
-    option_id, request_window_close, splash,
+    ScaleFeedback, ScaleSelector, SettingSwitch, SettingsUi, SettingsWindow, apply_scale,
+    open_settings, option_id, request_window_close, switches,
 };
 use agentelier_ui_agent_host::AgentHost;
 use agentelier_ui_config::{ALLOWED_SCALE_FACTORS, AppConfig, ConfigFile};
@@ -35,6 +35,8 @@ pub(super) fn install(app: &mut App) {
             ("SettingsModelFeedback", "model.feedback"),
             ("SettingsSplashToggle", "splash.toggle"),
             ("SettingsSplashFeedback", "splash.feedback"),
+            ("SettingsOpenAiApiToggle", "openai_api.toggle"),
+            ("SettingsOpenAiApiFeedback", "openai_api.feedback"),
         ],
     );
     app.add_systems(Last, (track_window, track_selector, track_scale_options));
@@ -82,6 +84,12 @@ pub(super) fn install(app: &mut App) {
         "settings_get_splash",
         "Read whether Splash is enabled for the next startup.",
         get_splash,
+    );
+    register_method(
+        app,
+        "settings_set_openai_api",
+        "Save the shared OpenAI API switch. Returns whether it changed.",
+        set_openai_api,
     );
     register_method(
         app,
@@ -214,22 +222,52 @@ fn get_splash(In(params): Request, config: Res<AppConfig>) -> Result<bool, BrpEr
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct SplashParams {
+struct SwitchParams {
     enabled: bool,
 }
 
 fn set_splash(
-    In(params): Request<SplashParams>,
+    In(params): Request<SwitchParams>,
     host: Res<AgentHost>,
     file: Res<ConfigFile>,
     mut config: ResMut<AppConfig>,
-    mut feedback: Query<&mut Text, With<splash::SplashFeedback>>,
+    mut feedback: Query<(&switches::SwitchFeedback, &mut Text)>,
 ) -> Result<bool, BrpError> {
     let enabled = params?.enabled;
     if host.is_closing() {
         return Ok(false);
     }
-    splash::save_enabled(&file, &mut config, enabled, &mut feedback).map_err(BrpError::internal)
+    switches::save_enabled(
+        SettingSwitch::Splash,
+        &host,
+        &file,
+        &mut config,
+        enabled,
+        &mut feedback,
+    )
+    .map_err(BrpError::internal)
+}
+
+fn set_openai_api(
+    In(params): Request<SwitchParams>,
+    host: Res<AgentHost>,
+    file: Res<ConfigFile>,
+    mut config: ResMut<AppConfig>,
+    mut feedback: Query<(&switches::SwitchFeedback, &mut Text)>,
+) -> Result<bool, BrpError> {
+    let enabled = params?.enabled;
+    if host.is_closing() {
+        return Ok(false);
+    }
+    switches::save_enabled(
+        SettingSwitch::OpenAiApi,
+        &host,
+        &file,
+        &mut config,
+        enabled,
+        &mut feedback,
+    )
+    .map_err(BrpError::internal)
 }
 
 #[derive(Deserialize, JsonSchema)]

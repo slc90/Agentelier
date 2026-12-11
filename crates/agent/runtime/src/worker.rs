@@ -1,3 +1,5 @@
+use crate::api_config::ApiConfig;
+pub use crate::api_config::ApiConfigSnapshot;
 use crate::{
     ChatFileQuery, ChatFileScope, ChatFileUpdate, McpCatalog, MemoryEdit, MemoryJobState,
     MemoryScanRange, MemoryScheduleStatus, MemoryWiki, SelectedSkill, SkillCatalog,
@@ -152,6 +154,7 @@ struct LoginSignal {
 }
 
 struct Shared {
+    api_config: ApiConfig,
     account: AccountHandle,
     client: Arc<CodexClient>,
     logins: Mutex<HashMap<u64, LoginSignal>>,
@@ -200,6 +203,7 @@ impl Shared {
             artifact_skills.read_reply_script(entry)
         });
         Ok(Self {
+            api_config: ApiConfig::new(),
             client,
             account,
             logins: Mutex::default(),
@@ -287,6 +291,14 @@ impl Worker {
             sender,
             thread: Some(thread),
         })
+    }
+
+    pub fn update_api_config(&self, enabled: bool, login_directory: Option<PathBuf>) {
+        self.shared.api_config.update(enabled, login_directory);
+    }
+
+    pub fn api_config(&self) -> ApiConfigSnapshot {
+        self.shared.api_config.snapshot()
     }
 
     pub fn mcp_catalog(&self) -> Result<Arc<McpCatalog>, String> {
