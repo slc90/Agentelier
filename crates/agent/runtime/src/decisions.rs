@@ -49,10 +49,41 @@ pub enum DecisionImageSource {
     Attachment { key: String },
 }
 
+const MAX_CHOICES: usize = 255;
+
+#[derive(Clone, Deserialize, Eq, Hash, PartialEq, Serialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ChoiceValue {
+    Text(String),
+    Boolean(bool),
+}
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ChoiceOption {
+    pub value: ChoiceValue,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+pub struct ChoiceProbability {
+    pub value: ChoiceValue,
+    pub probability: f64,
+}
+
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DecisionQuestion {
-    Predicate { name: String, instructions: String },
+    Predicate {
+        name: String,
+        instructions: String,
+    },
+    Choice {
+        name: String,
+        instructions: String,
+        choices: Vec<ChoiceOption>,
+    },
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -65,8 +96,19 @@ pub struct DecisionRequest {
 #[derive(Clone, Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DecisionAnswer {
-    Predicate { name: String, probability: f64 },
-    Refusal { name: String },
+    Predicate {
+        name: String,
+        probability: f64,
+    },
+    Refusal {
+        name: String,
+    },
+    Choice {
+        name: String,
+        choice: ChoiceValue,
+        probabilities: Vec<ChoiceProbability>,
+        confidence: f64,
+    },
 }
 
 #[derive(Clone, Serialize, JsonSchema)]
@@ -176,16 +218,50 @@ fn user_input(part: Value) -> Value {
 impl DecisionQuestion {
     fn header(&self) -> (&str, &str) {
         match self {
-            Self::Predicate { name, instructions } => (name, instructions),
+            Self::Predicate { name, instructions }
+            | Self::Choice {
+                name, instructions, ..
+            } => (name, instructions),
         }
     }
 
-    fn validate_answer(&self, answer: &DecisionAnswer) -> bool {
+    fn validate_options(&self) -> Result<(), String> {
+        let Self::Choice { name, choices, .. } = self else {
+            return Ok(());
+        };
+        if !(2..=MAX_CHOICES).contains(&choices.len()) {
+            return Err(format!("单选题 {name} 须有 2 到 {MAX_CHOICES} 个候选项。"));
+        }
+        let mut unique = HashSet::new();
+        if choices.iter().any(|choice| {
+            matches!(&choice.value, ChoiceValue::Text(text) if text.trim().is_empty())
+                || !unique.insert(&choice.value)
+        }) {
+            return Err(format!("单选题 {name} 的候选值须有效且互不重复。"));
+        }
+        Ok(())
+    }
+
+    fn validate_answer(&self, answer: &mut DecisionAnswer) -> bool {
         match (self, answer) {
             (Self::Predicate { .. }, DecisionAnswer::Predicate { probability, .. }) => {
                 valid_probability(*probability)
             }
+            (
+                Self::Choice { choices, .. },
+                DecisionAnswer::Choice {
+                    choice,
+                    probabilities,
+                    confidence,
+                    ..
+                },
+            ) => {
+                valid_probability(*confidence)
+                    && choices.iter().any(|option| option.value == *choice)
+                    && align_choices(choices, probabilities)
+            }
             (_, DecisionAnswer::Refusal { .. }) => true,
+            _ => false,
         }
     }
 }
@@ -193,9 +269,34 @@ impl DecisionQuestion {
 impl DecisionAnswer {
     fn name(&self) -> &str {
         match self {
-            Self::Predicate { name, .. } | Self::Refusal { name } => name,
+            Self::Predicate { name, .. } | Self::Choice { name, .. } | Self::Refusal { name } => {
+                name
+            }
         }
     }
+}
+
+fn align_choices(choices: &[ChoiceOption], probabilities: &mut Vec<ChoiceProbability>) -> bool {
+    if probabilities.len() != choices.len() {
+        return false;
+    }
+    let mut remaining = HashMap::with_capacity(probabilities.len());
+    for probability in probabilities.drain(..) {
+        if !valid_probability(probability.probability)
+            || remaining
+                .insert(probability.value.clone(), probability)
+                .is_some()
+        {
+            return false;
+        }
+    }
+    for choice in choices {
+        let Some(probability) = remaining.remove(&choice.value) else {
+            return false;
+        };
+        probabilities.push(probability);
+    }
+    true
 }
 
 fn valid_probability(value: f64) -> bool {
@@ -216,6 +317,7 @@ impl DecisionRequest {
             if instructions.trim().is_empty() {
                 return Err(format!("题目 {name} 须提供判断说明。"));
             }
+            question.validate_options()?;
         }
         Ok(())
     }
@@ -237,10 +339,10 @@ impl DecisionRequest {
                 return Ok(DecisionStatus::Disabled { reason: "OpenAI API 已关闭。".into() });
             };
             tracing::info!(%id, model = MODEL, questions = self.questions.len(), "已发送 Decisions 请求");
-            let response: ServiceResponse = api.send(api.post("decisions").json(&json!({
+            let mut response: ServiceResponse = api.send(api.post("decisions").json(&json!({
                 "model": MODEL, "input": input, "questions": self.questions,
             }))).await.map_err(safe_error)?;
-            if response.answers.len() != self.questions.len() || !self.questions.iter().zip(&response.answers)
+            if response.answers.len() != self.questions.len() || !self.questions.iter().zip(&mut response.answers)
                 .all(|(question, answer)| question.header().0 == answer.name() && question.validate_answer(answer))
             {
                 return Err("Decisions 响应与提交的题目或答案结构不符。".into());
