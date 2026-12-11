@@ -1,6 +1,6 @@
 use super::{ToolDefinition, ToolResult, artifacts::outcome};
 use crate::{
-    image_edits::{ImageEditOperation, ImageEdits, TOOL, paint_markup},
+    image_edits::{ImageEditOperation, ImageEdits, TOOL, paint_comments, paint_markup},
     openai_api::{ApiRoute, OpenAiApi, images::EditImage},
     reference_image::{ReferenceImage, data_url},
 };
@@ -57,19 +57,41 @@ async fn run(
     let source = request.source;
     let operation = request.operation;
     let acquire = async {
-        let (reference, markup) = tokio::task::spawn_blocking(move || {
+        let (reference, markup, prompt) = tokio::task::spawn_blocking(move || {
             let reference = ReferenceImage::read(&store, &source)?;
-            let markup = match operation {
-                ImageEditOperation::Text => None,
+            if !reference.direct && !matches!(operation, ImageEditOperation::Text) {
+                return Err("原件格式只支持文字编辑。".into());
+            }
+            let (width, height) = reference.size;
+            let (markup, prompt) = match operation {
+                ImageEditOperation::Text => (None, request.prompt),
                 ImageEditOperation::Markup { strokes } => {
-                    if !reference.direct {
-                        return Err("原件格式只支持文字编辑。".into());
+                    let prompt = format!(
+                        "根据独立标注层定位修改区域。最终成图请移除标注笔画。\n{}",
+                        request.prompt
+                    );
+                    (
+                        Some(png_data_url(paint_markup(width, height, &strokes))?),
+                        prompt,
+                    )
+                }
+                ImageEditOperation::Comments { comments } => {
+                    use std::fmt::Write as _;
+                    let mut prompt = format!(
+                        "根据独立标注层的编号对应位置修改，成图请移除标注。\n{}\n",
+                        request.prompt
+                    );
+                    for (index, comment) in comments.iter().enumerate() {
+                        writeln!(prompt, "{}. {}", index + 1, comment.text)
+                            .unwrap_or_else(|error| panic!("Cannot format image comment: {error}"));
                     }
-                    let (width, height) = reference.size;
-                    Some(png_data_url(paint_markup(width, height, &strokes))?)
+                    (
+                        Some(png_data_url(paint_comments(width, height, &comments))?),
+                        prompt,
+                    )
                 }
             };
-            Ok::<_, String>((reference, markup))
+            Ok::<_, String>((reference, markup, prompt))
         })
         .await
         .unwrap_or_else(|error| panic!("Image reference task failed: {error}"))?;
@@ -79,16 +101,11 @@ async fn run(
         match route {
             ApiRoute::Disabled => {
                 if markup.is_some() {
-                    return Err("使用标注需要开启 OpenAI API。".into());
+                    return Err("使用图片位置工具需要开启 OpenAI API。".into());
                 }
                 tracing::info!(turn, "通过 Codex 编辑图片");
                 let bytes = client
-                    .edit_image(
-                        destination.account(),
-                        &turn,
-                        &request.prompt,
-                        &reference.data_url(),
-                    )
+                    .edit_image(destination.account(), &turn, &prompt, &reference.data_url())
                     .await
                     .map_err(|error| format!("Codex 图片编辑失败：{error}"))?;
                 if !matches!(
@@ -104,7 +121,7 @@ async fn run(
             ApiRoute::OpenAi { api, .. } => api
                 .edit_image(
                     EditImage {
-                        prompt: &request.prompt,
+                        prompt: &prompt,
                         reference: &reference.data_url(),
                         markup,
                     },

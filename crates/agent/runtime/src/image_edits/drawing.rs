@@ -81,3 +81,67 @@ fn disc(canvas: &mut RgbaImage, x: i32, y: i32, radius: i32, color: Rgba<u8>) {
         }
     }
 }
+
+pub const MAX_IMAGE_COMMENTS: usize = 99;
+
+#[derive(Clone, Debug, Deserialize, JsonSchema, PartialEq)]
+pub struct ImageComment {
+    pub point: ImagePoint,
+    pub text: String,
+}
+
+pub(crate) fn validate_comments(comments: &[ImageComment]) -> Result<(), String> {
+    if comments.is_empty() || comments.len() > MAX_IMAGE_COMMENTS {
+        return Err(format!("请提供 1 到 {MAX_IMAGE_COMMENTS} 条位置评论。"));
+    }
+    if comments
+        .iter()
+        .any(|comment| !comment.point.valid() || comment.text.trim().is_empty())
+    {
+        return Err("每条位置评论都需要有效的图片坐标和文字。".into());
+    }
+    Ok(())
+}
+
+const DIGITS: [[u8; 5]; 10] = [
+    [7, 5, 5, 5, 7],
+    [2, 6, 2, 2, 7],
+    [7, 1, 7, 4, 7],
+    [7, 1, 7, 1, 7],
+    [5, 5, 7, 1, 1],
+    [7, 4, 7, 1, 7],
+    [7, 4, 7, 5, 7],
+    [7, 1, 2, 2, 2],
+    [7, 5, 7, 5, 7],
+    [7, 5, 7, 1, 7],
+];
+
+pub fn paint_comments(width: u32, height: u32, comments: &[ImageComment]) -> RgbaImage {
+    let mut canvas = RgbaImage::new(width, height);
+    let unit = ((width.min(height) as f32 * 0.003).round() as i32).max(1);
+    let radius = unit * 6;
+    for (index, comment) in comments.iter().enumerate() {
+        let x = (comment.point.x * width.saturating_sub(1) as f32).round() as i32;
+        let y = (comment.point.y * height.saturating_sub(1) as f32).round() as i32;
+        disc(&mut canvas, x, y, radius, MARKUP_COLOR);
+        let number = (index + 1).to_string();
+        let left = x - (number.len() as i32 * 4 - 1) * unit / 2;
+        let top = y - 5 * unit / 2;
+        for (slot, digit) in number.bytes().enumerate() {
+            for (row, bits) in DIGITS[usize::from(digit - b'0')].into_iter().enumerate() {
+                for col in 0..3 {
+                    if bits & (1 << (2 - col)) != 0 {
+                        let start_x = left + (slot as i32 * 4 + col) * unit;
+                        let start_y = top + row as i32 * unit;
+                        for gy in start_y.max(0)..(start_y + unit).min(height as i32) {
+                            for gx in start_x.max(0)..(start_x + unit).min(width as i32) {
+                                canvas.put_pixel(gx as u32, gy as u32, Rgba([255, 255, 255, 255]));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    canvas
+}

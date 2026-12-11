@@ -41,6 +41,12 @@ pub struct AgentHostSystems;
 #[derive(Message)]
 pub struct AgentMessage(pub ConnectionEvent);
 
+#[derive(Message)]
+pub struct ImageEditQueued {
+    pub session: SessionId,
+    pub user: UserMessage,
+}
+
 #[derive(Resource, Default)]
 pub enum ModelDirectory {
     #[default]
@@ -109,6 +115,7 @@ impl Plugin for AgentHostPlugin {
         .init_resource::<crate::ModelDefaults>()
         .init_resource::<crate::world::revisions::ReplyArtifactRevisions>()
         .add_message::<AgentMessage>()
+        .add_message::<ImageEditQueued>()
         .add_message::<AppShutdownRequested>()
         .add_systems(
             Update,
@@ -173,12 +180,18 @@ impl AgentHost {
     }
 
     pub fn submit_image_edit(
-        &self,
+        world: &mut World,
         request: agentelier_bridge_connection::ImageEditRequest,
     ) -> Result<agentelier_bridge_connection::MessageId, String> {
-        self.running_connection()
+        let session = request.source.session;
+        let user = world
+            .resource::<Self>()
+            .running_connection()
             .map_err(|error| error.to_string())?
-            .submit_image_edit(request)
+            .submit_image_edit(request)?;
+        let id = user.id;
+        world.write_message(ImageEditQueued { session, user });
+        Ok(id)
     }
 
     pub fn image_edit_status(

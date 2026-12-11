@@ -35,6 +35,8 @@ struct EditorParts {
     feedback: Entity,
     surface: Entity,
     toolbar: Entity,
+    comment_panel: Entity,
+    comment_field: Entity,
 }
 
 pub(super) fn install(app: &mut App) {
@@ -65,7 +67,7 @@ pub(super) fn open(world: &mut World, entry: Entity) -> Option<Entity> {
         bsn_list! {
             Name("ChatImageEditor")
             template(move |_| Ok(ImageEditor { source: source.clone(), pending: None, drawing: drawing::DrawingDraft::default(), tools_eligible }))
-            EditorParts { field: #Field, send: #Send, feedback: #Feedback, surface: #Surface, toolbar: #Toolbar }
+            EditorParts { field: #Field, send: #Send, feedback: #Feedback, surface: #Surface, toolbar: #Toolbar, comment_panel: #CommentPanel, comment_field: #CommentField }
             Node { width: percent(100), height: percent(100), min_height: px(0),
                 padding: UiRect::all(px(12)), row_gap: px(8), flex_direction: FlexDirection::Column }
             Children [
@@ -74,6 +76,14 @@ pub(super) fn open(world: &mut World, entry: Entity) -> Option<Entity> {
                 Node { width: percent(100), min_height: px(0), flex_grow: 1.0, flex_basis: px(0),
                     align_items: AlignItems::Center, justify_content: JustifyContent::Center, overflow: Overflow::clip() }
                 Children [ #Surface @image_surface(image, size, None, bsn_list! { @drawing::overlay() }) @drawing::input() ]--
+                #CommentPanel Name("ChatImageCommentPanel")
+                Node { display: Display::None, flex_shrink: 0.0 }
+                Children [
+                    #CommentField Name("ChatImageCommentField")
+                    @WidgetryTextField { @hint_text: {Some("选中图中位置后填写该处的评论".into())} }
+                    template(|_| Ok(AccessibleLabel::new("位置评论")))
+                    Node { width: percent(100) }
+                ]--
                 Node { column_gap: px(8), align_items: AlignItems::Center, flex_shrink: 0.0 }
                 Children [
                     #Field Name("ChatImageEditField")
@@ -124,23 +134,25 @@ fn submit(world: &mut World, editor: Entity) -> bool {
     let parts = *parts;
     let text = WidgetryTextFieldHeadless::text(world, parts.field)
         .unwrap_or_else(|error| panic!("Cannot read image edit draft: {error}"));
-    if text.trim().is_empty() {
-        set_feedback(world, parts.feedback, "请输入图片修改说明。".into());
-        return false;
-    }
-    let operation = match state.drawing.operation() {
+    let comment = WidgetryTextFieldHeadless::text(world, parts.comment_field)
+        .unwrap_or_else(|error| panic!("Cannot read image comment draft: {error}"));
+    let operation = match state.drawing.operation(&comment) {
         Ok(operation) => operation,
         Err(error) => {
             set_feedback(world, parts.feedback, error);
             return false;
         }
     };
+    if operation.requires_prompt() && text.trim().is_empty() {
+        set_feedback(world, parts.feedback, "请输入图片修改说明。".into());
+        return false;
+    }
     let request = ImageEditRequest {
         source: state.source.clone(),
         prompt: text.clone(),
         operation: operation.clone(),
     };
-    match world.resource::<AgentHost>().submit_image_edit(request) {
+    match AgentHost::submit_image_edit(world, request) {
         Ok(id) => {
             world
                 .get_mut::<ImageEditor>(editor)
@@ -313,6 +325,7 @@ mod brp {
             (editor, "content"),
             (parts.surface, "surface"),
             (parts.toolbar, "toolbar"),
+            (parts.comment_field, "comment"),
             (parts.field, "field"),
             (parts.send, "send"),
             (parts.feedback, "feedback"),

@@ -110,7 +110,7 @@ impl Connection {
         self.worker().resolve_skill_references(text)
     }
 
-    pub fn submit_image_edit(&self, request: ImageEditRequest) -> Result<MessageId, String> {
+    pub fn submit_image_edit(&self, request: ImageEditRequest) -> Result<UserMessage, String> {
         self.worker()
             .submit_image_edit(self.allocate_operation(), request)
     }

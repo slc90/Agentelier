@@ -2,7 +2,8 @@ use crate::api_config::ApiConfig;
 pub use crate::api_config::ApiConfigSnapshot;
 use crate::image_edits::ImageEdits;
 pub use crate::image_edits::{
-    ImageEditOperation, ImageEditRequest, ImageEditStatus, ImagePoint, ImageStroke, paint_markup,
+    ImageComment, ImageEditOperation, ImageEditRequest, ImageEditStatus, ImagePoint, ImageStroke,
+    MAX_IMAGE_COMMENTS, paint_comments, paint_markup,
 };
 use crate::{
     ChatFileQuery, ChatFileScope, ChatFileUpdate, McpCatalog, MemoryEdit, MemoryJobState,
@@ -444,21 +445,25 @@ impl Worker {
         &self,
         operation_id: u64,
         request: ImageEditRequest,
-    ) -> Result<MessageId, String> {
+    ) -> Result<UserMessage, String> {
         let session = request.source.session;
+        self.shared
+            .store
+            .chat_location(session)
+            .map_err(|error| format!("无法读取来源会话：{error}"))?;
         let user = self.shared.edits.register(request)?;
         let id = user.id;
         if let Err(error) = self.submit_chat(
             operation_id,
             SessionTarget::Existing(session),
-            user,
+            user.clone(),
             &[],
             RequestCompaction::default(),
         ) {
             self.shared.edits.remove(id);
             return Err(error.to_string());
         }
-        Ok(id)
+        Ok(user)
     }
 
     pub fn image_edit_status(&self, id: MessageId) -> Option<ImageEditStatus> {

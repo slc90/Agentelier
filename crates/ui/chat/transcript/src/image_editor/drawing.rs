@@ -1,5 +1,8 @@
 use super::{EditorParts, ImageEditor};
-use agentelier_bridge_connection::{ImageEditOperation, ImagePoint, ImageStroke, paint_markup};
+use agentelier_bridge_connection::{
+    ImageComment, ImageEditOperation, ImagePoint, ImageStroke, MAX_IMAGE_COMMENTS, paint_comments,
+    paint_markup,
+};
 use agentelier_ui_config::AppConfig;
 use agentelier_ui_theme::secondary_button;
 use bevy::{
@@ -12,39 +15,61 @@ use bevy::{
     ui::{ComputedNode, UiGlobalTransform},
     ui_widgets::Activate,
 };
-use bevy_widgetry::text::WidgetryText;
+use bevy_widgetry::{text::WidgetryText, text_field::WidgetryTextFieldHeadless};
 
 const PREVIEW_EDGE: f32 = 512.0;
 const MAX_DRAFT_STROKES: usize = 128;
 const MAX_DRAFT_POINTS: usize = 8192;
+const COMMENT_SELECT_RADIUS: f32 = 18.0;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 enum Mode {
     #[default]
     Text,
     Markup,
+    Comments,
 }
 
 #[derive(Default)]
 pub(super) struct DrawingDraft {
     mode: Mode,
     markup: Vec<ImageStroke>,
+    comments: Vec<ImageComment>,
+    selected: Option<usize>,
     active: Option<PointerId>,
     replace_next: bool,
 }
 
 impl DrawingDraft {
-    pub(super) fn operation(&self) -> Result<ImageEditOperation, String> {
+    pub(super) fn operation(&self, current_comment: &str) -> Result<ImageEditOperation, String> {
         match self.mode {
             Mode::Text => Ok(ImageEditOperation::Text),
             Mode::Markup if self.markup.is_empty() => Err("请先在图片上画出要修改的位置。".into()),
             Mode::Markup => Ok(ImageEditOperation::Markup {
                 strokes: self.markup.clone(),
             }),
+            Mode::Comments => {
+                let mut comments = self.comments.clone();
+                if let Some(index) = self.selected {
+                    comments[index].text = current_comment.trim().into();
+                }
+                if comments.is_empty()
+                    || comments
+                        .iter()
+                        .any(|comment| comment.text.trim().is_empty())
+                {
+                    return Err("请为每个已选位置填写评论，或撤销空白评论。".into());
+                }
+                Ok(ImageEditOperation::Comments { comments })
+            }
         }
     }
 
     pub(super) fn clear_sent(&mut self, operation: &ImageEditOperation) {
+        if matches!(operation, ImageEditOperation::Comments { .. }) {
+            self.comments.clear();
+            self.selected = None;
+        }
         if let ImageEditOperation::Markup { strokes } = operation
             && self.markup == *strokes
         {
@@ -74,7 +99,8 @@ pub(super) fn toolbar() -> impl Scene {
         Children [
             @button("文字", Control::Mode(Mode::Text))--
             @button("标注", Control::Mode(Mode::Markup))--
-            @button("撤销上一笔", Control::Undo)--
+            @button("添加评论", Control::Mode(Mode::Comments))--
+            @button("撤销", Control::Undo)--
             @button("重画上一笔", Control::Replace)
         ]
     }
@@ -109,14 +135,17 @@ fn activate(
     parents: Query<&ChildOf>,
     mut editors: Query<&mut ImageEditor>,
     config: Res<AppConfig>,
+    mut commands: Commands,
 ) {
-    let Some(mut editor) = parents
+    let Some(entity) = parents
         .iter_ancestors(event.entity)
         .find(|entity| editors.contains(*entity))
-        .and_then(|entity| editors.get_mut(entity).ok())
     else {
         return;
     };
+    let mut editor = editors
+        .get_mut(entity)
+        .unwrap_or_else(|error| panic!("Missing image editor: {error}"));
     if !editor.tools_eligible || !config.openai_api_enabled() || editor.pending.is_some() {
         return;
     }
@@ -128,6 +157,9 @@ fn activate(
             editor.drawing.mode = *mode;
             editor.drawing.active = None;
             editor.drawing.replace_next = false;
+        }
+        Control::Undo if editor.drawing.mode == Mode::Comments => {
+            commands.queue(move |world: &mut World| update_comment(world, entity, None));
         }
         Control::Undo => {
             editor.drawing.markup.pop();
@@ -159,6 +191,17 @@ fn sync_toolbar(
             .reborrow()
             .map_unchanged(|node| &mut node.display)
             .set_if_neq(display);
+        let comment_display = if enabled && editor.drawing.mode == Mode::Comments {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if let Ok(mut panel) = nodes.get_mut(parts.comment_panel) {
+            panel
+                .reborrow()
+                .map_unchanged(|node| &mut node.display)
+                .set_if_neq(comment_display);
+        }
         if !enabled && editor.drawing.mode != Mode::Text {
             editor.drawing.mode = Mode::Text;
         }
@@ -183,11 +226,24 @@ fn press(
     parents: Query<&ChildOf>,
     mut editors: Query<&mut ImageEditor>,
     config: Res<AppConfig>,
+    mut commands: Commands,
 ) {
     let Some(point) = image_point(event.entity, event.pointer.position, &surfaces) else {
         return;
     };
     if event.button != PointerButton::Primary || !config.openai_api_enabled() {
+        return;
+    }
+    if let Some(entity) = parents
+        .iter_ancestors(event.entity)
+        .find(|entity| editors.contains(*entity))
+        && editors.get(entity).is_ok_and(|editor| {
+            editor.tools_eligible
+                && editor.pending.is_none()
+                && editor.drawing.mode == Mode::Comments
+        })
+    {
+        commands.queue(move |world: &mut World| update_comment(world, entity, Some(point)));
         return;
     }
     if let Some(mut editor) = drawing_editor(event.entity, &parents, &mut editors) {
@@ -202,6 +258,56 @@ fn press(
             editor.drawing.active = Some(event.pointer.id);
         }
     }
+}
+
+fn update_comment(world: &mut World, entity: Entity, point: Option<ImagePoint>) {
+    let Some(parts) = world.get::<EditorParts>(entity).copied() else {
+        return;
+    };
+    let (node, current) = (
+        world
+            .get::<ComputedNode>(parts.surface)
+            .map_or(Vec2::ZERO, ComputedNode::size),
+        WidgetryTextFieldHeadless::text(world, parts.comment_field)
+            .unwrap_or_else(|error| panic!("Cannot read location comment: {error}")),
+    );
+    let mut editor = world
+        .get_mut::<ImageEditor>(entity)
+        .unwrap_or_else(|| panic!("Missing image editor"));
+    if editor.pending.is_some() || editor.drawing.mode != Mode::Comments {
+        return;
+    }
+    let draft = &mut editor.drawing;
+    if let Some(selected) = draft.selected {
+        draft.comments[selected].text = current;
+    }
+    draft.selected = if let Some(point) = point {
+        let selected = draft.comments.iter().position(|comment| {
+            let delta = Vec2::new(comment.point.x - point.x, comment.point.y - point.y) * node;
+            delta.length() <= COMMENT_SELECT_RADIUS
+        });
+        selected.or_else(|| {
+            if draft.comments.len() >= MAX_IMAGE_COMMENTS {
+                return None;
+            }
+            let index = draft.comments.len();
+            draft.comments.push(ImageComment {
+                point,
+                text: String::new(),
+            });
+            Some(index)
+        })
+    } else {
+        if let Some(index) = draft.selected {
+            draft.comments.remove(index);
+        }
+        draft.comments.len().checked_sub(1)
+    };
+    let next = draft
+        .selected
+        .map_or_else(String::new, |index| draft.comments[index].text.clone());
+    WidgetryTextFieldHeadless::set_text_in_world(world, parts.comment_field, &next)
+        .unwrap_or_else(|error| panic!("Cannot show location comment: {error}"));
 }
 
 fn drag(
@@ -296,7 +402,12 @@ fn render_drawing(
         let (mut overlay, mut node) = overlays
             .get_mut(children[0])
             .unwrap_or_else(|error| panic!("Missing image drawing overlay: {error}"));
-        if editor.drawing.mode == Mode::Text || editor.drawing.markup.is_empty() {
+        let empty = match editor.drawing.mode {
+            Mode::Text => true,
+            Mode::Markup => editor.drawing.markup.is_empty(),
+            Mode::Comments => editor.drawing.comments.is_empty(),
+        };
+        if empty {
             node.display = Display::None;
             continue;
         }
@@ -308,7 +419,11 @@ fn render_drawing(
             .round()
             .max(Vec2::ONE)
             .as_uvec2();
-        let pixels = paint_markup(size.x, size.y, &editor.drawing.markup);
+        let pixels = match editor.drawing.mode {
+            Mode::Markup => paint_markup(size.x, size.y, &editor.drawing.markup),
+            Mode::Comments => paint_comments(size.x, size.y, &editor.drawing.comments),
+            Mode::Text => unreachable!("Image drawing has no active overlay"),
+        };
         overlay.image = images.add(Image::from_dynamic(
             pixels.into(),
             true,

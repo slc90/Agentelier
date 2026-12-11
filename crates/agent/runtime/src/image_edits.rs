@@ -5,7 +5,9 @@ mod drawing;
 use agentelier_agent_session_store::{
     ArtifactId, HistoryMessage, MessageId, Session, SessionImage, SessionStore, TurnId, UserMessage,
 };
-pub use drawing::{ImagePoint, ImageStroke, paint_markup};
+pub use drawing::{
+    ImageComment, ImagePoint, ImageStroke, MAX_IMAGE_COMMENTS, paint_comments, paint_markup,
+};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -22,13 +24,21 @@ pub enum ImageEditOperation {
     Markup {
         strokes: Vec<ImageStroke>,
     },
+    Comments {
+        comments: Vec<ImageComment>,
+    },
 }
 
 impl ImageEditOperation {
+    pub fn requires_prompt(&self) -> bool {
+        matches!(self, Self::Text | Self::Markup { .. })
+    }
+
     fn validate(&self) -> Result<(), String> {
         match self {
             Self::Text => Ok(()),
             Self::Markup { strokes } => drawing::validate_strokes(strokes),
+            Self::Comments { comments } => drawing::validate_comments(comments),
         }
     }
 }
@@ -78,11 +88,15 @@ impl ImageEdits {
     pub(crate) fn register(&self, request: ImageEditRequest) -> Result<UserMessage, String> {
         request.operation.validate()?;
         let prompt = request.prompt.trim();
-        if prompt.is_empty() {
+        if request.operation.requires_prompt() && prompt.is_empty() {
             return Err("请输入图片修改说明。".into());
         }
         let id = MessageId::new_v4();
-        let text = format!("编辑所选图片：{prompt}");
+        let text = if prompt.is_empty() {
+            "按位置评论编辑所选图片。".into()
+        } else {
+            format!("编辑所选图片：{prompt}")
+        };
         let previous = self.jobs().insert(id, EditState::Pending(request));
         assert!(previous.is_none(), "Duplicate image edit request {id}");
         Ok(UserMessage { id, text })

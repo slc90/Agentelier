@@ -572,7 +572,7 @@ enum ImageSourceParams {
 
 fn image_edit_submit(
     In(params): Request<ImageEditParams>,
-    host: Res<AgentHost>,
+    world: &mut World,
 ) -> Result<String, BrpError> {
     let params = params?;
     use agentelier_bridge_connection::{ImageEditRequest, SessionImage, SessionImageSource};
@@ -584,14 +584,17 @@ fn image_edit_submit(
         },
         ImageSourceParams::Attachment { key } => SessionImageSource::Attachment { key },
     };
-    host.submit_image_edit(ImageEditRequest {
-        source: SessionImage {
-            session: params.session,
-            source,
+    AgentHost::submit_image_edit(
+        world,
+        ImageEditRequest {
+            source: SessionImage {
+                session: params.session,
+                source,
+            },
+            prompt: params.prompt,
+            operation: params.operation,
         },
-        prompt: params.prompt,
-        operation: params.operation,
-    })
+    )
     .map(|id| id.to_string())
     .map_err(BrpError::internal)
 }
