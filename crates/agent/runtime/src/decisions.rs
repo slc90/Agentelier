@@ -72,6 +72,23 @@ pub struct ChoiceProbability {
     pub probability: f64,
 }
 
+const MAX_SCORE_LEVELS: usize = 10;
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ScoreLevel {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+}
+
+#[derive(Clone, Deserialize, Serialize, JsonSchema)]
+pub struct ScoreProbability {
+    pub value: usize,
+    pub label: String,
+    pub probability: f64,
+}
+
 #[derive(Deserialize, Serialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DecisionQuestion {
@@ -83,6 +100,11 @@ pub enum DecisionQuestion {
         name: String,
         instructions: String,
         choices: Vec<ChoiceOption>,
+    },
+    Score {
+        name: String,
+        instructions: String,
+        levels: Vec<ScoreLevel>,
     },
 }
 
@@ -107,6 +129,12 @@ pub enum DecisionAnswer {
         name: String,
         choice: ChoiceValue,
         probabilities: Vec<ChoiceProbability>,
+        confidence: f64,
+    },
+    Score {
+        name: String,
+        score: f64,
+        probabilities: Vec<ScoreProbability>,
         confidence: f64,
     },
 }
@@ -221,13 +249,18 @@ impl DecisionQuestion {
             Self::Predicate { name, instructions }
             | Self::Choice {
                 name, instructions, ..
+            }
+            | Self::Score {
+                name, instructions, ..
             } => (name, instructions),
         }
     }
 
     fn validate_options(&self) -> Result<(), String> {
-        let Self::Choice { name, choices, .. } = self else {
-            return Ok(());
+        let (name, choices) = match self {
+            Self::Predicate { .. } => return Ok(()),
+            Self::Score { name, levels, .. } => return validate_levels(name, levels),
+            Self::Choice { name, choices, .. } => (name, choices),
         };
         if !(2..=MAX_CHOICES).contains(&choices.len()) {
             return Err(format!("单选题 {name} 须有 2 到 {MAX_CHOICES} 个候选项。"));
@@ -260,6 +293,19 @@ impl DecisionQuestion {
                     && choices.iter().any(|option| option.value == *choice)
                     && align_choices(choices, probabilities)
             }
+            (
+                Self::Score { levels, .. },
+                DecisionAnswer::Score {
+                    score,
+                    probabilities,
+                    confidence,
+                    ..
+                },
+            ) => {
+                valid_probability(*confidence)
+                    && (0.0..=(levels.len() - 1) as f64).contains(score)
+                    && align_levels(levels, probabilities)
+            }
             (_, DecisionAnswer::Refusal { .. }) => true,
             _ => false,
         }
@@ -269,11 +315,44 @@ impl DecisionQuestion {
 impl DecisionAnswer {
     fn name(&self) -> &str {
         match self {
-            Self::Predicate { name, .. } | Self::Choice { name, .. } | Self::Refusal { name } => {
-                name
-            }
+            Self::Predicate { name, .. }
+            | Self::Choice { name, .. }
+            | Self::Score { name, .. }
+            | Self::Refusal { name } => name,
         }
     }
+}
+
+fn validate_levels(name: &str, levels: &[ScoreLevel]) -> Result<(), String> {
+    if !(2..=MAX_SCORE_LEVELS).contains(&levels.len()) {
+        return Err(format!(
+            "评分题 {name} 须有 2 到 {MAX_SCORE_LEVELS} 个有序等级。"
+        ));
+    }
+    let mut labels = HashSet::new();
+    if levels
+        .iter()
+        .any(|level| level.label.trim().is_empty() || !labels.insert(level.label.trim()))
+    {
+        return Err(format!("评分题 {name} 的等级标签须有效且互不重复。"));
+    }
+    Ok(())
+}
+
+fn align_levels(levels: &[ScoreLevel], probabilities: &mut [ScoreProbability]) -> bool {
+    if probabilities.len() != levels.len() {
+        return false;
+    }
+    probabilities.sort_by_key(|probability| probability.value);
+    levels
+        .iter()
+        .zip(probabilities.iter())
+        .enumerate()
+        .all(|(index, (level, probability))| {
+            probability.value == index
+                && probability.label == level.label
+                && valid_probability(probability.probability)
+        })
 }
 
 fn align_choices(choices: &[ChoiceOption], probabilities: &mut Vec<ChoiceProbability>) -> bool {
