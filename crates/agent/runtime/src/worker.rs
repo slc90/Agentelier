@@ -802,7 +802,7 @@ fn dispatch(
                 let status = tokio::select! {
                     biased;
                     () = shared.shutdown.cancelled() => DecisionStatus::Failed { reason: "应用正在退出。".into() },
-                    status = request.decide(id, &shared.api_config) => status,
+                    status = request.decide(id, &shared.api_config, Arc::clone(&shared.store)) => status,
                 };
                 shared.decisions.finish(id, status);
             });

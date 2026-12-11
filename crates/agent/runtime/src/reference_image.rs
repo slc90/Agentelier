@@ -6,11 +6,11 @@ use image::{
 };
 use std::io::{BufReader, Cursor, Read};
 
-const MAX_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
+pub(crate) const MAX_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
 
 pub(crate) struct ReferenceImage {
     bytes: Vec<u8>,
-    mime: &'static str,
+    pub(crate) mime: &'static str,
     pub(crate) size: (u32, u32),
     pub(crate) direct: bool,
 }
@@ -26,10 +26,10 @@ impl ReferenceImage {
             .open(store)
             .and_then(|file| file.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes))
             .map_err(|error| format!("无法读取来源图片：{error}"))?;
-        Self::static_image(bytes, normalize)
+        Self::from_bytes(bytes, normalize)
     }
 
-    fn static_image(bytes: Vec<u8>, normalize: bool) -> Result<Self, String> {
+    pub(crate) fn from_bytes(bytes: Vec<u8>, normalize: bool) -> Result<Self, String> {
         if bytes.len() as u64 > MAX_IMAGE_BYTES {
             return Err("图片数据超过支持的大小。".into());
         }

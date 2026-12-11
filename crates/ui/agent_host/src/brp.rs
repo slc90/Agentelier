@@ -115,7 +115,7 @@ pub(crate) fn install(app: &mut App) {
     register_method(
         app,
         "decisions_submit",
-        "Submit shared text or JSON and named decision questions. Returns a request UUID.",
+        "Submit shared text, structured JSON, Base64 image data or a session image and named decision questions. Returns a request UUID.",
         decisions_submit,
     );
     register_method(

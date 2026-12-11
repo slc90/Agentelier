@@ -1,10 +1,16 @@
+use crate::reference_image::{MAX_IMAGE_BYTES, ReferenceImage};
 use crate::{
     api_config::ApiConfig,
     openai_api::{ApiError, ApiRoute, OpenAiApi},
 };
+use agentelier_agent_session_store::{
+    ArtifactId, SessionId, SessionImage, SessionImageSource, SessionStore,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::sync::Arc;
 use std::{
     collections::{HashMap, HashSet},
     sync::{Mutex, MutexGuard},
@@ -20,8 +26,27 @@ const MAX_JSON_VALUES: usize = 10_000;
 #[derive(Deserialize, JsonSchema)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum DecisionMaterial {
-    Text { text: String },
-    Json { data: Value },
+    Text {
+        text: String,
+    },
+    Json {
+        data: Value,
+    },
+    Image {
+        data: String,
+    },
+    SessionImage {
+        #[schemars(with = "String")]
+        session: SessionId,
+        source: DecisionImageSource,
+    },
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum DecisionImageSource {
+    Artifact { id: String },
+    Attachment { key: String },
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]
@@ -62,10 +87,33 @@ struct ServiceResponse {
 }
 
 impl DecisionMaterial {
-    fn input(self) -> Result<Value, String> {
+    fn input(self, store: &SessionStore) -> Result<Value, String> {
         match self {
             Self::Text { text } if text.trim().is_empty() => Err("待判断文本不能为空。".into()),
             Self::Text { text } => Ok(Value::String(text)),
+            Self::Image { data } => {
+                let max_encoded_bytes = MAX_IMAGE_BYTES.div_ceil(3) * 4;
+                if data.len() as u64 > max_encoded_bytes {
+                    return Err("显式图片超过支持的大小。".into());
+                }
+                let bytes = STANDARD
+                    .decode(data)
+                    .map_err(|_| "显式图片须使用有效的 Base64 编码。")?;
+                let image = ReferenceImage::from_bytes(bytes, false)?;
+                Ok(image_input(image, "explicit"))
+            }
+            Self::SessionImage { session, source } => {
+                let source = match source {
+                    DecisionImageSource::Artifact { id } => SessionImageSource::Artifact {
+                        id: id.parse::<ArtifactId>()?,
+                    },
+                    DecisionImageSource::Attachment { key } => {
+                        SessionImageSource::Attachment { key }
+                    }
+                };
+                let image = ReferenceImage::read(store, &SessionImage { session, source }, false)?;
+                Ok(image_input(image, "session"))
+            }
             Self::Json { data } => {
                 if !data.is_object()
                     && !data
@@ -105,6 +153,20 @@ fn valid_json(value: &Value, depth: usize, remaining: &mut usize) -> bool {
         }
         _ => true,
     }
+}
+
+fn image_input(image: ReferenceImage, source: &'static str) -> Value {
+    let (width, height) = image.size;
+    let url = image.data_url();
+    tracing::debug!(
+        source,
+        width,
+        height,
+        mime = image.mime,
+        encoded_bytes = url.len(),
+        "已解析 Decisions 图片材料"
+    );
+    user_input(json!({"type": "input_image", "image_url": url}))
 }
 
 fn user_input(part: Value) -> Value {
@@ -158,9 +220,18 @@ impl DecisionRequest {
         Ok(())
     }
 
-    pub(crate) async fn decide(self, id: Uuid, config: &ApiConfig) -> DecisionStatus {
+    pub(crate) async fn decide(
+        self,
+        id: Uuid,
+        config: &ApiConfig,
+        store: Arc<SessionStore>,
+    ) -> DecisionStatus {
         let result = async {
-            let input = self.material.input()?;
+            if !config.snapshot().enabled {
+                return Ok(DecisionStatus::Disabled { reason: "OpenAI API 已关闭。".into() });
+            }
+            let input = tokio::task::spawn_blocking(move || self.material.input(&store))
+                .await.unwrap_or_else(|error| panic!("Decisions input task failed: {error}"))?;
             let route = OpenAiApi::route(config).await.map_err(safe_error)?;
             let ApiRoute::OpenAi { api, .. } = route else {
                 return Ok(DecisionStatus::Disabled { reason: "OpenAI API 已关闭。".into() });
