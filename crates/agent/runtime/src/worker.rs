@@ -78,6 +78,9 @@ pub enum WorkerEvent {
         update: ChatFileUpdate,
     },
     WorldRequested(WorldRequest),
+    OpenAiCreditsExhausted {
+        version: u64,
+    },
     SessionNamed {
         session_id: SessionId,
         operation_id: u64,
@@ -186,11 +189,14 @@ impl Shared {
         let memory_schedule = MemorySchedule::open(gpt_space)?;
         let skills = Arc::new(SkillLibrary::new(gpt_space));
         let world_events = Arc::clone(&deliver);
+        let api_events = Arc::clone(&deliver);
         let mcp = Arc::new(McpServers::new(gpt_space, move || {
             deliver(WorkerEvent::McpCatalogChanged)
         }));
         let client = Arc::new(CodexClient::new(account.clone()));
-        let api_config = Arc::new(ApiConfig::new());
+        let api_config = Arc::new(ApiConfig::new(move |version| {
+            api_events(WorkerEvent::OpenAiCreditsExhausted { version });
+        }));
         let tools = Arc::new(ToolRuntime::new(
             &skills,
             &mcp,

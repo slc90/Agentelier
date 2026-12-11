@@ -1,7 +1,7 @@
 use super::{ToolDefinition, ToolResult, resolve_path};
 use crate::{
     api_config::ApiConfig,
-    openai_api::{OpenAiApi, images::ImageOptions},
+    openai_api::{ApiRoute, OpenAiApi, images::ImageOptions},
 };
 use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_session_store::{Artifact, TaskExecution, TaskOrigin, TaskResources};
@@ -141,20 +141,32 @@ async fn generate(
     if arguments.prompt.trim().is_empty() {
         return Err("图片生成描述不能为空。".to_owned());
     }
-    let config = api_config.snapshot();
-    let bytes = if config.enabled {
-        let api = OpenAiApi::new(&config)
-            .await
-            .map_err(|error| error.to_string())?;
-        api.generate_image(&arguments.prompt, &arguments.openai, turn)
-            .await
-            .map_err(|error| format!("OpenAI 图片生成失败：{error}"))?
-    } else {
-        tracing::info!(turn, "通过 Codex 生成图片");
-        client
-            .generate_image(account, turn, &arguments.prompt)
-            .await
-            .map_err(|error| format!("Codex 图片生成失败：{error}"))?
+    let route = OpenAiApi::route(api_config)
+        .await
+        .map_err(|error| error.to_string())?;
+    let bytes = match route {
+        ApiRoute::Disabled => codex_image(client, account, turn, &arguments.prompt).await?,
+        ApiRoute::OpenAi { version, api } => {
+            match api
+                .generate_image(&arguments.prompt, &arguments.openai, turn)
+                .await
+            {
+                Ok(bytes) => bytes,
+                Err(error) if error.code() == Some("credit_balance_exhausted") => {
+                    tracing::info!(
+                        turn,
+                        version,
+                        code = "credit_balance_exhausted",
+                        "OpenAI 文生图额度耗尽，原轮次改用 Codex"
+                    );
+                    api_config.exhaust(version);
+                    codex_image(client, account, turn, &arguments.prompt)
+                        .await
+                        .map_err(|error| format!("余额耗尽，回退失败：{error}"))?
+                }
+                Err(error) => return Err(format!("OpenAI 图片生成失败：{error}")),
+            }
+        }
     };
     if !matches!(
         image::guess_format(&bytes),
@@ -163,6 +175,19 @@ async fn generate(
         return Err("图片生成服务未返回 PNG 或 JPEG 原件。".to_owned());
     }
     Ok((bytes, arguments.name))
+}
+
+async fn codex_image(
+    client: &CodexClient,
+    account: agentelier_agent_codex_client::AccountBinding,
+    turn: &str,
+    prompt: &str,
+) -> Result<Vec<u8>, String> {
+    tracing::info!(turn, "通过 Codex 生成图片");
+    client
+        .generate_image(account, turn, prompt)
+        .await
+        .map_err(|error| format!("Codex 图片生成失败：{error}"))
 }
 
 async fn remote(

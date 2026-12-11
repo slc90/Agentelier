@@ -10,7 +10,7 @@ pub use world::{InteractiveArtifactRoot, MountedReplyArtifact, MountedSlider, Re
 
 pub use agent_host::{
     AgentHost, AgentHostPlugin, AgentHostSystems, AgentMessage, AppShutdownRequested,
-    ModelDirectory,
+    ModelDirectory, OpenAiApiSaveError,
 };
 pub use agentelier_bridge_connection::{Model, ModelEdit, ModelSelection, SubagentSelection};
 pub use model_defaults::ModelDefaults;

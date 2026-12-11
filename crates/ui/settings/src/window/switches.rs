@@ -1,5 +1,5 @@
 use super::{LABEL_WIDTH, row_label, settings_field};
-use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_agent_host::{AgentHost, OpenAiApiSaveError};
 use agentelier_ui_config::{AppConfig, ConfigFile};
 use agentelier_ui_theme::{FOCUS, secondary_button_color_overrides};
 use bevy::{
@@ -60,7 +60,10 @@ pub(super) fn install(app: &mut App) {
     if !app.is_plugin_added::<WidgetryToggleButtonPlugin>() {
         app.add_plugins(WidgetryToggleButtonPlugin);
     }
-    app.add_systems(PostUpdate, sync_switch.before(UiSystems::Prepare));
+    app.add_systems(
+        PostUpdate,
+        (sync_switch, sync_api_feedback).before(UiSystems::Prepare),
+    );
 }
 
 pub(super) fn row(setting: SettingSwitch, enabled: bool) -> impl Scene {
@@ -165,45 +168,60 @@ fn changed(
     settings: Query<&SettingSwitch>,
     file: Res<ConfigFile>,
     mut config: ResMut<AppConfig>,
+    mut api_feedback: ResMut<OpenAiApiSaveError>,
     mut feedback: Query<(&SwitchFeedback, &mut Text)>,
 ) {
     let setting = *settings
         .get(event.entity)
         .unwrap_or_else(|error| panic!("Missing setting switch: {error}"));
     if !host.is_closing() && event.selected != setting.enabled(&config) {
-        drop(save_enabled(
-            setting,
-            &host,
-            &file,
-            &mut config,
-            event.selected,
-            &mut feedback,
-        ));
+        match setting {
+            SettingSwitch::Splash => {
+                drop(save_splash_enabled(
+                    &file,
+                    &mut config,
+                    event.selected,
+                    &mut feedback,
+                ));
+            }
+            SettingSwitch::OpenAiApi => {
+                drop(host.save_openai_api_enabled(
+                    &mut config,
+                    &file,
+                    &mut api_feedback,
+                    event.selected,
+                ));
+            }
+        }
     }
 }
 
-pub(super) fn save_enabled(
-    setting: SettingSwitch,
-    host: &AgentHost,
+fn sync_api_feedback(
+    error: Res<OpenAiApiSaveError>,
+    mut feedback: Query<(&SwitchFeedback, &mut Text)>,
+) {
+    let reason = error.0.as_deref().unwrap_or_default();
+    for (field, mut text) in &mut feedback {
+        if field.0 == SettingSwitch::OpenAiApi && text.0 != reason {
+            text.0 = reason.to_owned();
+        }
+    }
+}
+
+pub(super) fn save_splash_enabled(
     file: &ConfigFile,
     config: &mut AppConfig,
     enabled: bool,
     feedback: &mut Query<(&SwitchFeedback, &mut Text)>,
 ) -> std::io::Result<bool> {
-    let result = match setting {
-        SettingSwitch::Splash => config.save_skip_startup_splash(file, !enabled),
-        SettingSwitch::OpenAiApi => config.save_openai_api_enabled(file, enabled),
-    };
-    if matches!(result, Ok(true)) && setting == SettingSwitch::OpenAiApi {
-        host.sync_api_config(config);
-    }
-    let label = setting.label();
+    let result = config.save_skip_startup_splash(file, !enabled);
+    let label = SettingSwitch::Splash.label();
     match &result {
         Ok(changed) => info!(label, enabled, changed, "已处理开关设置"),
         Err(error) => error!(label, enabled, %error, "保存开关设置失败"),
     }
     for (field, mut text) in feedback {
-        if field.0 == setting {
+        if field.0 == SettingSwitch::Splash {
             text.0 = result
                 .as_ref()
                 .err()

@@ -1,8 +1,8 @@
 use super::{
-    ScaleFeedback, ScaleSelector, SettingSwitch, SettingsUi, SettingsWindow, apply_scale,
-    open_settings, option_id, request_window_close, switches,
+    ScaleFeedback, ScaleSelector, SettingsUi, SettingsWindow, apply_scale, open_settings,
+    option_id, request_window_close, switches,
 };
-use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_agent_host::{AgentHost, OpenAiApiSaveError};
 use agentelier_ui_config::{ALLOWED_SCALE_FACTORS, AppConfig, ConfigFile};
 use agentelier_ui_runtime::brp::{
     BrpEntity, BrpError, BrpRegistrationPlugin, Request, invalid_params, register_method,
@@ -237,15 +237,8 @@ fn set_splash(
     if host.is_closing() {
         return Ok(false);
     }
-    switches::save_enabled(
-        SettingSwitch::Splash,
-        &host,
-        &file,
-        &mut config,
-        enabled,
-        &mut feedback,
-    )
-    .map_err(BrpError::internal)
+    switches::save_splash_enabled(&file, &mut config, enabled, &mut feedback)
+        .map_err(BrpError::internal)
 }
 
 fn set_openai_api(
@@ -253,21 +246,14 @@ fn set_openai_api(
     host: Res<AgentHost>,
     file: Res<ConfigFile>,
     mut config: ResMut<AppConfig>,
-    mut feedback: Query<(&switches::SwitchFeedback, &mut Text)>,
+    mut feedback: ResMut<OpenAiApiSaveError>,
 ) -> Result<bool, BrpError> {
     let enabled = params?.enabled;
     if host.is_closing() {
         return Ok(false);
     }
-    switches::save_enabled(
-        SettingSwitch::OpenAiApi,
-        &host,
-        &file,
-        &mut config,
-        enabled,
-        &mut feedback,
-    )
-    .map_err(BrpError::internal)
+    host.save_openai_api_enabled(&mut config, &file, &mut feedback, enabled)
+        .map_err(BrpError::internal)
 }
 
 #[derive(Deserialize, JsonSchema)]

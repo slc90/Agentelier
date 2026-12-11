@@ -102,6 +102,11 @@ impl AppConfig {
         Ok(true)
     }
 
+    pub fn persist_openai_api_disabled(&mut self, file: &ConfigFile) -> io::Result<()> {
+        self.openai_api_enabled = false;
+        file.replace(self)
+    }
+
     pub fn model_defaults(&self) -> Option<&ModelSelection> {
         self.model_defaults.as_ref()
     }

@@ -3,7 +3,7 @@ use agentelier_bridge_connection::{
     FileReference, McpCatalog, MemoryWiki, Model, ProjectStore, SessionId, SessionStore,
     SessionTarget, SkillCatalog, SubmitChatError, SubmitError, UserMessage, WakeFailed,
 };
-use agentelier_ui_config::{AppConfig, ConfirmedLoginDirectory};
+use agentelier_ui_config::{AppConfig, ConfigFile, ConfirmedLoginDirectory};
 use agentelier_ui_runtime::diagnostics;
 use bevy::{
     prelude::*,
@@ -57,6 +57,9 @@ pub enum AppShutdownRequested {
     Brp,
 }
 
+#[derive(Resource, Default)]
+pub struct OpenAiApiSaveError(pub Option<String>);
+
 #[derive(Resource)]
 pub struct AgentHost {
     store: Arc<SessionStore>,
@@ -102,6 +105,7 @@ impl Plugin for AgentHostPlugin {
             lifecycle: Lifecycle::Running,
         })
         .init_resource::<ModelDirectory>()
+        .init_resource::<OpenAiApiSaveError>()
         .init_resource::<crate::ModelDefaults>()
         .init_resource::<crate::world::revisions::ReplyArtifactRevisions>()
         .add_message::<AgentMessage>()
@@ -173,6 +177,29 @@ impl AgentHost {
             config.openai_api_enabled(),
             config.login_directory().map(ToOwned::to_owned),
         );
+    }
+
+    pub fn save_openai_api_enabled(
+        &self,
+        config: &mut AppConfig,
+        file: &ConfigFile,
+        feedback: &mut OpenAiApiSaveError,
+        enabled: bool,
+    ) -> io::Result<bool> {
+        let result = config.save_openai_api_enabled(file, enabled);
+        match &result {
+            Ok(changed) => {
+                if *changed || self.connection().api_config().enabled != enabled {
+                    self.sync_api_config(config);
+                }
+                feedback.0 = None;
+            }
+            Err(error) => {
+                feedback.0 = Some(format!("无法保存 OpenAI API 设置：{error}"));
+                error!(enabled, %error, "保存 OpenAI API 设置失败");
+            }
+        }
+        result
     }
 
     pub fn login(&self, directory: ConfirmedLoginDirectory) -> Result<u64, SubmitError> {
@@ -309,6 +336,12 @@ fn receive(
     host.drain_batch(
         |event| {
             let event = match event {
+                ConnectionEvent::OpenAiCreditsExhausted { version } => {
+                    commands.queue(move |world: &mut World| {
+                        persist_automatic_api_shutdown(world, version)
+                    });
+                    return;
+                }
                 ConnectionEvent::WorldRequested(request) => {
                     commands.queue(move |world: &mut World| crate::world::receive(request, world));
                     return;
@@ -350,6 +383,30 @@ fn receive(
         return Err(diagnostics::operation(DeliveryError::WakeFailed));
     }
     Ok(())
+}
+
+fn persist_automatic_api_shutdown(world: &mut World, version: u64) {
+    let Some(connection) = world.resource::<AgentHost>().connection.as_ref() else {
+        return;
+    };
+    let current = connection.api_config();
+    if current.version != version || current.enabled {
+        return;
+    }
+    let result = world.resource_scope(|world, mut config: Mut<AppConfig>| {
+        config.persist_openai_api_disabled(world.resource::<ConfigFile>())
+    });
+    let mut feedback = world.resource_mut::<OpenAiApiSaveError>();
+    feedback.0 = match result {
+        Ok(()) => {
+            info!(version, "OpenAI API 已因文生图额度耗尽而关闭");
+            None
+        }
+        Err(error) => {
+            error!(version, %error, "OpenAI API 已关闭，但保存配置失败");
+            Some(format!("OpenAI API 已关闭，无法保存设置：{error}"))
+        }
+    };
 }
 
 fn begin_shutdown(mut host: ResMut<AgentHost>, mut requests: MessageReader<AppShutdownRequested>) {

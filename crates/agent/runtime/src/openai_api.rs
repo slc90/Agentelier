@@ -1,4 +1,4 @@
-use crate::api_config::ApiConfigSnapshot;
+use crate::api_config::{ApiConfig, ApiConfigSnapshot};
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{fmt, time::Duration};
@@ -23,6 +23,20 @@ pub(crate) enum ApiError {
         code: Option<String>,
         message: Option<String>,
     },
+}
+
+pub(crate) enum ApiRoute {
+    Disabled,
+    OpenAi { version: u64, api: OpenAiApi },
+}
+
+impl ApiError {
+    pub(crate) fn code(&self) -> Option<&str> {
+        match self {
+            Self::Service { code, .. } => code.as_deref(),
+            Self::Request(_) => None,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -59,7 +73,24 @@ impl fmt::Display for ApiError {
 }
 
 impl OpenAiApi {
-    pub(crate) async fn new(config: &ApiConfigSnapshot) -> Result<Self, ApiError> {
+    pub(crate) async fn route(config: &ApiConfig) -> Result<ApiRoute, ApiError> {
+        loop {
+            let snapshot = config.snapshot();
+            if !snapshot.enabled {
+                return Ok(ApiRoute::Disabled);
+            }
+            let api = Self::new(&snapshot).await;
+            let current = config.snapshot();
+            if current.version == snapshot.version && current.enabled {
+                return api.map(|api| ApiRoute::OpenAi {
+                    version: snapshot.version,
+                    api,
+                });
+            }
+        }
+    }
+
+    async fn new(config: &ApiConfigSnapshot) -> Result<Self, ApiError> {
         let directory = config
             .login_directory
             .as_ref()
