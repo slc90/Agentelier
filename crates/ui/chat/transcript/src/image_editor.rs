@@ -24,7 +24,7 @@ struct ImageEditor {
 
 struct PendingEdit {
     id: MessageId,
-    text: String,
+    text: Option<String>,
     operation: ImageEditOperation,
 }
 
@@ -147,9 +147,41 @@ fn submit(world: &mut World, editor: Entity) -> bool {
         set_feedback(world, parts.feedback, "请输入图片修改说明。".into());
         return false;
     }
+    submit_operation(world, editor, Some(text), operation)
+}
+
+fn submit_shortcut(world: &mut World, editor: Entity, operation: ImageEditOperation) -> bool {
+    let allowed = world
+        .resource::<agentelier_ui_config::AppConfig>()
+        .openai_api_enabled()
+        && world
+            .get::<ImageEditor>(editor)
+            .is_some_and(|state| state.tools_eligible);
+    allowed && submit_operation(world, editor, None, operation)
+}
+
+fn submit_operation(
+    world: &mut World,
+    editor: Entity,
+    text: Option<String>,
+    operation: ImageEditOperation,
+) -> bool {
+    let Some(state) = world.get::<ImageEditor>(editor) else {
+        return false;
+    };
+    let closing = std::iter::successors(Some(editor), |entity| {
+        world.get::<ChildOf>(*entity).map(ChildOf::parent)
+    })
+    .any(|entity| world.get::<WindowClosePhase>(entity).is_some());
+    if state.pending.is_some() || closing {
+        return false;
+    }
+    let parts = *world
+        .get::<EditorParts>(editor)
+        .unwrap_or_else(|| panic!("Image editor has no controls"));
     let request = ImageEditRequest {
         source: state.source.clone(),
-        prompt: text.clone(),
+        prompt: text.clone().unwrap_or_default(),
         operation: operation.clone(),
     };
     match AgentHost::submit_image_edit(world, request) {
@@ -203,7 +235,7 @@ fn update_pending(world: &mut World) {
                     .clear_sent(&pending.operation);
                 let current = WidgetryTextFieldHeadless::text(world, parts.field)
                     .unwrap_or_else(|error| panic!("Cannot read image edit draft: {error}"));
-                if current == pending.text {
+                if pending.text.as_deref() == Some(current.as_str()) {
                     WidgetryTextFieldHeadless::set_text_in_world(world, parts.field, "")
                         .unwrap_or_else(|error| {
                             panic!("Cannot clear submitted edit draft: {error}")

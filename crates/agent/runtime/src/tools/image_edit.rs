@@ -61,6 +61,7 @@ async fn run(
     let operation = request.operation;
     let requires_api = !matches!(operation, ImageEditOperation::Text);
     let acquire = async {
+        let transparent = matches!(operation, ImageEditOperation::RemoveBackground);
         let (reference, guide, prompt) = tokio::task::spawn_blocking(move || {
             let reference = ReferenceImage::read(
                 &store,
@@ -73,6 +74,10 @@ async fn run(
             let (width, height) = reference.size;
             let (guide, prompt) = match operation {
                 ImageEditOperation::Text => (None, request.prompt),
+                ImageEditOperation::RemoveBackground => (
+                    None,
+                    "移除所有背景，保留主体完整、原本的位置和边缘细节。将背景像素设为透明。".into(),
+                ),
                 ImageEditOperation::Markup { strokes } => {
                     let prompt = format!(
                         "根据独立标注层定位修改区域。最终成图请移除标注笔画。\n{}",
@@ -148,6 +153,7 @@ async fn run(
                         prompt: &prompt,
                         reference: &reference.data_url(),
                         guide,
+                        transparent,
                     },
                     &turn,
                 )

@@ -27,6 +27,7 @@ pub enum ImageEditOperation {
     Markup {
         strokes: Vec<ImageStroke>,
     },
+    RemoveBackground,
     Erase {
         strokes: Vec<ImageStroke>,
     },
@@ -42,7 +43,7 @@ impl ImageEditOperation {
 
     fn validate(&self) -> Result<(), String> {
         match self {
-            Self::Text => Ok(()),
+            Self::Text | Self::RemoveBackground => Ok(()),
             Self::Markup { strokes } | Self::Erase { strokes } => {
                 drawing::validate_strokes(strokes)
             }
@@ -100,7 +101,9 @@ impl ImageEdits {
             return Err("请输入图片修改说明。".into());
         }
         let id = MessageId::new_v4();
-        let text = if prompt.is_empty() {
+        let text = if matches!(request.operation, ImageEditOperation::RemoveBackground) {
+            "移除所选图片的背景。".into()
+        } else if prompt.is_empty() {
             match request.operation {
                 ImageEditOperation::Erase { .. } => "擦除所选区域并补齐图片。".into(),
                 _ => "按位置评论编辑所选图片。".into(),

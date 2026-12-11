@@ -125,6 +125,7 @@ pub(crate) struct EditImage<'a> {
     pub prompt: &'a str,
     pub reference: &'a str,
     pub guide: Option<EditGuide>,
+    pub transparent: bool,
 }
 
 impl OpenAiApi {
@@ -163,7 +164,7 @@ impl OpenAiApi {
         turn: &str,
     ) -> Result<Vec<u8>, ApiError> {
         ImageOptions::default().validate(edit.prompt)?;
-        let model = if matches!(edit.guide, Some(EditGuide::Markup(_))) {
+        let model = if edit.transparent || matches!(edit.guide, Some(EditGuide::Markup(_))) {
             ImageModel::Image25Sunburst
         } else {
             ImageModel::Image2
@@ -172,6 +173,9 @@ impl OpenAiApi {
             "model": model, "prompt": edit.prompt,
             "images": [{"image_url": edit.reference}], "quality": "auto", "size": "auto", "output_format": "png",
         });
+        if edit.transparent {
+            body["background"] = json!("transparent");
+        }
         if let Some(guide) = edit.guide {
             let (field, image_url) = match guide {
                 EditGuide::Markup(data) => ("markup", data),
@@ -187,6 +191,15 @@ impl OpenAiApi {
             return Err(ApiError::Request(
                 "OpenAI 图片编辑服务未返回 PNG 原件。".into(),
             ));
+        }
+        if edit.transparent {
+            let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+                .map_err(|error| ApiError::Request(format!("无法校验去背景结果：{error}")))?;
+            if !image.color().has_alpha()
+                || !image.to_rgba8().pixels().any(|pixel| pixel[3] < u8::MAX)
+            {
+                return Err(ApiError::Request("图片服务未返回带透明背景的图片。".into()));
+            }
         }
         Ok(bytes)
     }

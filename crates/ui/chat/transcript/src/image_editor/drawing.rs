@@ -102,6 +102,7 @@ enum Control {
     Mode(Mode),
     Undo,
     Replace,
+    RemoveBackground,
 }
 
 #[derive(Component)]
@@ -120,6 +121,7 @@ pub(super) fn toolbar() -> impl Scene {
             @button("标注", Control::Mode(Mode::Markup))--
             @button("添加评论", Control::Mode(Mode::Comments))--
             @button("擦除", Control::Mode(Mode::Erase))--
+            @button("移除背景", Control::RemoveBackground)--
             @button("撤销", Control::Undo)--
             @button("重画上一笔", Control::Replace)
         ]
@@ -173,6 +175,11 @@ fn activate(
         .get(event.entity)
         .unwrap_or_else(|error| panic!("Missing image tool: {error}"));
     match control {
+        Control::RemoveBackground => {
+            commands.queue(move |world: &mut World| {
+                super::submit_shortcut(world, entity, ImageEditOperation::RemoveBackground);
+            });
+        }
         Control::Mode(mode) => {
             editor.drawing.mode = *mode;
             editor.drawing.active = None;
