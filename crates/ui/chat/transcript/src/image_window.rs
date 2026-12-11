@@ -100,17 +100,17 @@ fn open_preview(world: &mut World, entry: Entity) -> Option<Entity> {
         entry,
         "图片预览",
         bsn_list! {
-            Name("ChatImagePreviewCanvas") template(|_| Ok(Preview))
+            Name("ChatImagePreviewCanvas")
             Node {
                 width: percent(100), height: percent(100), min_height: px(0),
                 align_items: AlignItems::Center, justify_content: JustifyContent::Center, overflow: Overflow::clip(),
             }
-            on(close_on_blank)
             Children [
                 @image_surface(image, size, animation, ())
             ]
         },
     )?;
+    world.entity_mut(root).insert(Preview);
     tracing::debug!(session = %original.session, ?root, "已打开图片预览");
     #[cfg(feature = "brp")]
     brp::register_window(world, root, &original);
@@ -228,27 +228,10 @@ fn fit_images(
     }
 }
 
-fn close_on_blank(
-    event: On<PointerClick>,
-    previews: Query<(), With<Preview>>,
-    roots: Query<(), (With<ImageWindow>, Without<WindowClosePhase>)>,
-    parents: Query<&ChildOf>,
-    mut commands: Commands,
-) {
-    if event.button == PointerButton::Primary
-        && previews.contains(event.entity)
-        && let Some(root) = parents
-            .iter_ancestors(event.entity)
-            .find(|entity| roots.contains(*entity))
-    {
-        commands.entity(root).insert(WindowClosePhase::Requested);
-    }
-}
-
 fn close_windows(
     mut close: MessageReader<WindowCloseRequested>,
     mut keys: MessageReader<KeyboardInput>,
-    roots: Query<(Entity, &ImageWindow), Without<WindowClosePhase>>,
+    roots: Query<(Entity, &ImageWindow, Has<Preview>), Without<WindowClosePhase>>,
     windows: Query<&Window>,
     mut commands: Commands,
 ) {
@@ -258,9 +241,10 @@ fn close_windows(
         .filter(|key| key.key_code == KeyCode::Escape && key.state == ButtonState::Pressed)
         .map(|key| key.window)
         .collect();
-    for (root, binding) in &roots {
+    for (root, binding, preview) in &roots {
         if requested.contains(&binding.native)
-            || (escape.contains(&binding.native)
+            || (!preview
+                && escape.contains(&binding.native)
                 && windows
                     .get(binding.native)
                     .is_ok_and(|window| window.focused))
@@ -284,7 +268,9 @@ fn remove_window(
 #[cfg(feature = "brp")]
 mod brp {
     use super::*;
-    use agentelier_ui_runtime::brp::{BrpEntity, BrpError, Request, register_method};
+    use agentelier_ui_runtime::brp::{
+        BrpEntity, BrpError, Request, register_close_button_at, register_method,
+    };
     use schemars::JsonSchema;
     use serde::Deserialize;
 
@@ -340,5 +326,6 @@ mod brp {
         world
             .entity_mut(native)
             .insert(BrpEntity::new("image", format!("{key}/native")));
+        register_close_button_at(world, root, BrpEntity::new("image", format!("{key}/close")));
     }
 }

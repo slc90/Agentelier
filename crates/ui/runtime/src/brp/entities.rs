@@ -27,6 +27,10 @@ impl BrpEntity {
 }
 
 pub fn register_close_button(world: &mut World, root: Entity, scope: &'static str) {
+    register_close_button_at(world, root, BrpEntity::new(scope, "window.close"));
+}
+
+pub fn register_close_button_at(world: &mut World, root: Entity, address: BrpEntity) {
     let close_icon = BuiltinIcon::WindowClose.path();
     let button = world
         .query::<(&WidgetryIcon, &ChildOf)>()
@@ -41,9 +45,7 @@ pub fn register_close_button(world: &mut World, root: Entity, scope: &'static st
                 .any(|entity| entity == root)
         })
         .unwrap_or_else(|| panic!("Window {root} has no Widgetry close button"));
-    world
-        .entity_mut(button)
-        .insert(BrpEntity::new(scope, "window.close"));
+    world.entity_mut(button).insert(address);
 }
 
 #[derive(Default, Resource)]
