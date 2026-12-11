@@ -36,6 +36,8 @@ const CONTROLS: WidgetryWindowControlsConfig = WidgetryWindowControlsConfig {
 pub(super) struct ImageEntry {
     pub source: SessionImage,
     pub surface: Entity,
+    pub animated: bool,
+    pub format: image::ImageFormat,
 }
 
 #[derive(Component)]

@@ -1,6 +1,6 @@
-use crate::{artifacts::MediaBlock, transcript};
+use crate::{artifacts::MediaBlock, image_editor, image_window::ImageEntry, transcript};
 use agentelier_bridge_connection::{
-    ArtifactId, ArtifactMedia, AudioFormat, ImageFormat, SessionId,
+    ArtifactId, ArtifactMedia, AudioFormat, ImageFormat, SessionId, SessionImage,
 };
 use agentelier_ui_chat_session::{Chat, Records};
 use agentelier_ui_runtime::window::fixed_window;
@@ -34,14 +34,22 @@ const SAVE_MENU_HOVER: Color = Color::srgb_u8(0x56, 0x6A, 0x58);
 pub(super) const DIALOG_NAME: &str = "ChatArtifactSaveDialog";
 
 #[derive(Clone, Copy, Component)]
-struct SaveMenu(Entity);
+pub(super) struct SaveMenu(Entity);
 
-#[derive(Clone, Copy, Component)]
+#[derive(Clone, Component)]
 struct SaveDialog {
     source: Entity,
     session: SessionId,
-    artifact: ArtifactId,
+    target: SaveTarget,
 }
+
+#[derive(Clone)]
+enum SaveTarget {
+    Artifact(ArtifactId),
+    Attachment(SessionImage),
+}
+
+type SourceFilter = Or<(With<MediaBlock>, With<ImageEntry>)>;
 
 #[derive(Component)]
 struct ExportWork {
@@ -74,10 +82,17 @@ pub(super) fn install(app: &mut App) {
     );
 }
 
-fn context_menu(
+pub(super) fn context_menu(
     mut event: On<PointerClick>,
     parents: Query<&ChildOf>,
-    media: Query<(&MediaBlock, &ComputedUiTargetCamera)>,
+    media: Query<
+        (
+            &ComputedUiTargetCamera,
+            Option<&MediaBlock>,
+            Option<&ImageEntry>,
+        ),
+        SourceFilter,
+    >,
     primary: Query<&Window, With<PrimaryWindow>>,
     menus: Query<Entity, With<SaveMenu>>,
     mut commands: Commands,
@@ -85,20 +100,16 @@ fn context_menu(
     if event.button != PointerButton::Secondary {
         return;
     }
-    let Some((entity, block, camera)) = std::iter::once(event.entity)
+    let Some((entity, (camera, block, image))) = std::iter::once(event.entity)
         .chain(parents.iter_ancestors(event.entity))
-        .find_map(|entity| {
-            media
-                .get(entity)
-                .ok()
-                .map(|(block, camera)| (entity, block, camera))
-        })
+        .find_map(|entity| media.get(entity).ok().map(|source| (entity, source)))
     else {
         return;
     };
-    if block.0.is_none() {
+    if image.is_none() && block.is_none_or(|block| block.0.is_none()) {
         return;
     }
+    let editable = image.is_some_and(image_editor::can_open);
     let Some(camera) = camera.get() else {
         return;
     };
@@ -113,16 +124,25 @@ fn context_menu(
         Vec2::ZERO,
         Vec2::new(
             window.width() - menu::WIDTH,
-            window.height() - menu::SINGLE_ITEM_HEIGHT,
+            window.height()
+                - menu::SINGLE_ITEM_HEIGHT
+                - if editable { menu::ITEM_HEIGHT } else { 0.0 },
         )
         .max(Vec2::ZERO),
     );
-    commands.spawn_scene_with_error_handler(menu(entity, camera, origin));
+    commands.spawn_scene_with_error_handler(menu(entity, camera, origin, editable));
 }
 
-fn menu(source: Entity, camera: Entity, origin: Vec2) -> impl Scene {
+fn menu(source: Entity, camera: Entity, origin: Vec2, editable: bool) -> impl Scene {
     let mut colors = flat_button_colors();
     colors.hovered.background = Some(SAVE_MENU_HOVER);
+    let edit_item = editable.then_some(bsn! {
+        Name("ChatEditArtifact")
+        @flat_button_scene(JustifyContent::Start, bsn_list! { @label("编辑图片") }, colors.clone())
+        Node { height: px(menu::ITEM_HEIGHT), min_height: px(menu::ITEM_HEIGHT),
+            padding: UiRect::horizontal(px(menu::ITEM_INSET)), border: UiRect::ZERO }
+        on(activate_edit)
+    });
     bsn! {
         Name("ChatArtifactSaveMenuLayer") GlobalZIndex(MENU_LAYER)
         template(move |_| Ok(SaveMenu(source)))
@@ -133,6 +153,7 @@ fn menu(source: Entity, camera: Entity, origin: Vec2) -> impl Scene {
             on(dismiss)--
             Name("ChatArtifactSaveMenu")
             @menu::panel(bsn_list! {
+                @{edit_item}--
                 Name("ChatSaveArtifact")
                 @flat_button_scene(JustifyContent::Start, bsn_list! { @label("另存为") }, colors)
                 Node { height: px(menu::ITEM_HEIGHT), min_height: px(menu::ITEM_HEIGHT),
@@ -154,7 +175,7 @@ fn dismiss(event: On<PointerPress>, parents: Query<&ChildOf>, mut commands: Comm
 
 fn dismiss_stale(
     menus: Query<(Entity, &SaveMenu)>,
-    media: Query<(), With<MediaBlock>>,
+    media: Query<(), SourceFilter>,
     keys: Res<ButtonInput<KeyCode>>,
     mut commands: Commands,
 ) {
@@ -165,16 +186,37 @@ fn dismiss_stale(
     }
 }
 
+fn activate_edit(
+    event: On<Activate>,
+    parents: Query<&ChildOf>,
+    menus: Query<&SaveMenu>,
+    mut commands: Commands,
+) {
+    let (layer, source) = menu_source(event.entity, &parents, &menus);
+    commands.entity(layer).despawn();
+    commands.queue(move |world: &mut World| {
+        image_editor::open(world, source);
+    });
+}
+
+fn menu_source(
+    entity: Entity,
+    parents: &Query<&ChildOf>,
+    menus: &Query<&SaveMenu>,
+) -> (Entity, Entity) {
+    parents
+        .iter_ancestors(entity)
+        .find_map(|entity| menus.get(entity).ok().map(|menu| (entity, menu.0)))
+        .unwrap_or_else(|| panic!("Image menu item has no source"))
+}
+
 fn activate(
     event: On<Activate>,
     parents: Query<&ChildOf>,
     menus: Query<&SaveMenu>,
     mut commands: Commands,
 ) {
-    let (layer, source) = parents
-        .iter_ancestors(event.entity)
-        .find_map(|entity| menus.get(entity).ok().map(|menu| (entity, menu.0)))
-        .unwrap_or_else(|| panic!("Save item has no media menu"));
+    let (layer, source) = menu_source(event.entity, &parents, &menus);
     commands.entity(layer).despawn();
     commands.queue(move |world: &mut World| {
         open_dialog(world, source);
@@ -190,21 +232,35 @@ pub(super) fn open_dialog(world: &mut World, source: Entity) -> bool {
     {
         return false;
     }
-    let Some(artifact) = world
+    let artifact = world
         .get::<MediaBlock>(source)
-        .and_then(|block| block.0.as_ref())
-    else {
+        .and_then(|block| block.0.as_ref());
+    let image = world.get::<ImageEntry>(source);
+    let (session, title, extension, target) = if let Some(artifact) = artifact {
+        let title = match artifact.media {
+            ArtifactMedia::Image { .. } => "图片另存为",
+            ArtifactMedia::Audio { .. } => "音频另存为",
+        };
+        (
+            artifact.origin.session,
+            title,
+            extension(artifact.media),
+            SaveTarget::Artifact(artifact.id),
+        )
+    } else if let Some(image) = image {
+        (
+            image.source.session,
+            "图片另存为",
+            image.format.extensions_str()[0],
+            SaveTarget::Attachment(image.source.clone()),
+        )
+    } else {
         return false;
     };
-    let title = match artifact.media {
-        ArtifactMedia::Image { .. } => "图片另存为",
-        ArtifactMedia::Audio { .. } => "音频另存为",
-    };
-    let extension = extension(artifact.media);
     let dialog = SaveDialog {
         source,
-        session: artifact.origin.session,
-        artifact: artifact.id,
+        session,
+        target,
     };
     let primary = world
         .query_filtered::<Entity, With<PrimaryWindow>>()
@@ -232,7 +288,7 @@ pub(super) fn open_dialog(world: &mut World, source: Entity) -> bool {
                     .unwrap_or_else(|| panic!("Export status has no layout"))
                     .display = Display::Flex;
             }
-            tracing::error!(artifact = %dialog.artifact, %error, "无法打开产物保存窗口");
+            tracing::error!(%error, "无法打开产物保存窗口");
             return false;
         }
     };
@@ -244,7 +300,7 @@ pub(super) fn open_dialog(world: &mut World, source: Entity) -> bool {
     };
     world.commands().spawn_scene_with_error_handler(bsn! {
         Name(DIALOG_NAME)
-        template(move |_| Ok(dialog))
+        template(move |_| Ok(dialog.clone()))
         @WidgetryFileDialog {
             @mode: WidgetryFileDialogMode::SaveFile,
             @filters: {vec![filter]},
@@ -281,12 +337,12 @@ fn extension(media: ArtifactMedia) -> &'static str {
 fn confirmed(
     event: On<WidgetryFileDialogResultEvent>,
     dialogs: Query<&SaveDialog>,
-    media: Query<&Children, With<MediaBlock>>,
+    media: Query<&Children, SourceFilter>,
     mut statuses: Query<(&mut Text, &mut Node), With<ExportStatus>>,
     records: Res<Records>,
     mut commands: Commands,
 ) {
-    let Ok(&dialog) = dialogs.get(event.entity) else {
+    let Ok(dialog) = dialogs.get(event.entity) else {
         return;
     };
     let path = match &event.result {
@@ -296,15 +352,24 @@ fn confirmed(
     };
     set_status(dialog.source, None, &media, &mut statuses);
     let store = Arc::clone(records.sessions());
-    let task = IoTaskPool::get()
-        .spawn(async move { store.export_artifact(dialog.session, dialog.artifact, &path) });
-    commands.spawn(ExportWork { dialog, task });
-    tracing::info!(session = %dialog.session, artifact = %dialog.artifact, "已发起会话产物另存");
+    let target = dialog.target.clone();
+    let session = dialog.session;
+    let task = IoTaskPool::get().spawn(async move {
+        match target {
+            SaveTarget::Artifact(id) => store.export_artifact(session, id, &path),
+            SaveTarget::Attachment(image) => image.export(&store, &path),
+        }
+    });
+    commands.spawn(ExportWork {
+        dialog: dialog.clone(),
+        task,
+    });
+    tracing::info!(%session, "已发起会话原件另存");
 }
 
 fn finish(
     mut work: Query<(Entity, &mut ExportWork)>,
-    media: Query<&Children, With<MediaBlock>>,
+    media: Query<&Children, SourceFilter>,
     mut statuses: Query<(&mut Text, &mut Node), With<ExportStatus>>,
     mut redraw: MessageWriter<RequestRedraw>,
     mut commands: Commands,
@@ -314,13 +379,13 @@ fn finish(
         let Some(result) = check_ready(&mut work.task) else {
             continue;
         };
-        let dialog = work.dialog;
+        let dialog = &work.dialog;
         match result {
             Ok(()) => {
-                tracing::info!(session = %dialog.session, artifact = %dialog.artifact, "已另存会话产物原件")
+                tracing::info!(session = %dialog.session, "已另存会话产物原件")
             }
             Err(error) => {
-                tracing::error!(session = %dialog.session, artifact = %dialog.artifact, %error, "会话产物另存失败");
+                tracing::error!(session = %dialog.session, %error, "会话产物另存失败");
                 set_status(
                     dialog.source,
                     Some(format!("另存失败：{error}")),
@@ -336,7 +401,7 @@ fn finish(
 fn set_status(
     source: Entity,
     error: Option<String>,
-    media: &Query<&Children, With<MediaBlock>>,
+    media: &Query<&Children, SourceFilter>,
     statuses: &mut Query<(&mut Text, &mut Node), With<ExportStatus>>,
 ) {
     if let Ok(children) = media.get(source) {

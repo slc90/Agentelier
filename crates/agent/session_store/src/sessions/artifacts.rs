@@ -64,6 +64,10 @@ pub struct SessionImage {
 }
 
 impl SessionImage {
+    pub fn export(&self, store: &SessionStore, target: &Path) -> io::Result<()> {
+        export_original(self.open(store)?, target)
+    }
+
     pub fn open(&self, store: &SessionStore) -> io::Result<File> {
         match &self.source {
             SessionImageSource::Artifact { id } => {
@@ -200,16 +204,10 @@ impl SessionStore {
         id: ArtifactId,
         target: &Path,
     ) -> io::Result<()> {
-        let mut original = self
+        let original = self
             .open_artifact(session, id)
             .map_err(|error| io::Error::new(error.kind(), format!("无法读取产物原件：{error}")))?;
-        let parent = target
-            .parent()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "保存路径没有目标目录。"))?;
-        temporary_write(parent, |file| io::copy(&mut original, file).map(|_| ()))?
-            .persist(target)
-            .map_err(|error| error.error)?;
-        Ok(())
+        export_original(original, target)
     }
 
     pub fn artifact_waveform(&self, artifact: &Artifact, bars: usize) -> io::Result<Vec<f32>> {
@@ -364,4 +362,14 @@ fn decode_audio(
 
 fn invalid(reason: impl fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason.to_string())
+}
+
+fn export_original(mut original: File, target: &Path) -> io::Result<()> {
+    let parent = target
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "保存路径没有目标目录。"))?;
+    temporary_write(parent, |file| io::copy(&mut original, file).map(|_| ()))?
+        .persist(target)
+        .map_err(|error| error.error)?;
+    Ok(())
 }

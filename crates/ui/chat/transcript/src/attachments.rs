@@ -15,6 +15,7 @@ use bevy::{
     tasks::{IoTaskPool, Task, futures::check_ready},
     window::RequestRedraw,
 };
+use bevy_widgetry::scene::WidgetrySceneCommandsExt;
 use reqwest::blocking::Client;
 use std::{
     fs::File,
@@ -112,22 +113,29 @@ fn finish(
         let Some(result) = check_ready(task) else {
             continue;
         };
-        if let Some((_format, decoded)) = result {
+        if let Some((format, decoded)) = result {
             let (image, size, animation) = decoded.mount(&mut images, time.elapsed());
             node.width = Val::Px(size.x);
             node.max_width = Val::Percent(100.0);
             node.aspect_ratio = Some(size.x / size.y);
             commands.entity(children[0]).despawn();
+            let feedback = commands
+                .spawn_scene_with_error_handler(crate::artifact_export::status())
+                .id();
             let mut entry = commands.entity(entity);
+            entry.add_child(feedback);
             entry
                 .insert((
                     image,
                     ImageEntry {
                         source: source.0.clone(),
                         surface: entity,
+                        animated: animation.is_some(),
+                        format,
                     },
                 ))
-                .observe(preview_click);
+                .observe(preview_click)
+                .observe(crate::artifact_export::context_menu);
             if let Some(animation) = animation {
                 entry.insert(animation);
             }

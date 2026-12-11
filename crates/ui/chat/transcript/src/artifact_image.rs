@@ -13,7 +13,7 @@ use bevy::{
 };
 use bevy_widgetry::scene::WidgetrySceneCommandsExt;
 use image::{
-    AnimationDecoder, ImageReader,
+    AnimationDecoder, ImageDecoder, ImageReader,
     codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder},
 };
 use std::{
@@ -79,7 +79,7 @@ fn finish(
             .get_mut(children[0])
             .unwrap_or_else(|error| panic!("Missing artifact image status: {error}"));
         match result {
-            Ok((_format, decoded)) => {
+            Ok((format, decoded)) => {
                 let (image, size, animation) = decoded.mount(&mut images, time.elapsed());
                 node.width = px(size.x);
                 label_node.display = Display::None;
@@ -104,6 +104,8 @@ fn finish(
                             source: SessionImageSource::Artifact { id: artifact.id },
                         },
                         surface,
+                        animated: animation.is_some(),
+                        format,
                     })
                     .observe(preview_click);
                 if let Some(animation) = animation {
@@ -194,7 +196,10 @@ fn decode_image(
     limits.max_image_height = Some(MAX_IMAGE_EDGE);
     limits.max_alloc = Some(MAX_DECODE_BYTES);
     reader.limits(limits);
-    let image = reader.decode().map_err(decode_error)?;
+    let mut decoder = reader.into_decoder().map_err(decode_error)?;
+    let orientation = decoder.orientation().map_err(decode_error)?;
+    let mut image = image::DynamicImage::from_decoder(decoder).map_err(decode_error)?;
+    image.apply_orientation(orientation);
     Ok(DecodedImage::Static(render_image(image)))
 }
 
