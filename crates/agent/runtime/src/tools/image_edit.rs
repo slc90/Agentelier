@@ -4,6 +4,7 @@ use crate::{
     openai_api::{ApiRoute, OpenAiApi},
     reference_image::ReferenceImage,
 };
+use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_session_store::MessageId;
 use agentelier_agent_turns::{ToolDestination, ToolInvocation};
 use serde::Deserialize;
@@ -17,8 +18,9 @@ struct Arguments {
     request_id: MessageId,
 }
 
-pub(super) fn definition(edits: &Arc<ImageEdits>) -> ToolDefinition {
+pub(super) fn definition(edits: &Arc<ImageEdits>, client: &Arc<CodexClient>) -> ToolDefinition {
     let edits = Arc::clone(edits);
+    let client = Arc::clone(client);
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": TOOL, "async": true, "strict": false,
@@ -28,13 +30,15 @@ pub(super) fn definition(edits: &Arc<ImageEdits>) -> ToolDefinition {
         }),
         run: Arc::new(move |invocation, cancel, destination| {
             let edits = Arc::clone(&edits);
-            Box::pin(async move { run(edits, invocation, cancel, destination).await })
+            let client = Arc::clone(&client);
+            Box::pin(async move { run(edits, client, invocation, cancel, destination).await })
         }),
     }
 }
 
 async fn run(
     edits: Arc<ImageEdits>,
+    client: Arc<CodexClient>,
     invocation: ToolInvocation,
     cancel: CancellationToken,
     destination: ToolDestination,
@@ -59,7 +63,27 @@ async fn run(
             .await
             .map_err(|error| error.to_string())?;
         match route {
-            ApiRoute::Disabled => Err("OpenAI API 已关闭。".into()),
+            ApiRoute::Disabled => {
+                tracing::info!(turn, "通过 Codex 编辑图片");
+                let bytes = client
+                    .edit_image(
+                        destination.account(),
+                        &turn,
+                        &request.prompt,
+                        &reference.data_url(),
+                    )
+                    .await
+                    .map_err(|error| format!("Codex 图片编辑失败：{error}"))?;
+                if !matches!(
+                    image::guess_format(&bytes),
+                    Ok(image::ImageFormat::Png
+                        | image::ImageFormat::Jpeg
+                        | image::ImageFormat::WebP)
+                ) {
+                    return Err("Codex 编辑服务未返回受支持的图片原件。".into());
+                }
+                Ok(bytes)
+            }
             ApiRoute::OpenAi { api, .. } => api
                 .edit_image(&request.prompt, &reference.data_url(), &turn)
                 .await
