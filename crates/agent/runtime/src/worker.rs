@@ -154,7 +154,7 @@ struct LoginSignal {
 }
 
 struct Shared {
-    api_config: ApiConfig,
+    api_config: Arc<ApiConfig>,
     account: AccountHandle,
     client: Arc<CodexClient>,
     logins: Mutex<HashMap<u64, LoginSignal>>,
@@ -190,12 +190,14 @@ impl Shared {
             deliver(WorkerEvent::McpCatalogChanged)
         }));
         let client = Arc::new(CodexClient::new(account.clone()));
+        let api_config = Arc::new(ApiConfig::new());
         let tools = Arc::new(ToolRuntime::new(
             &skills,
             &mcp,
             &memory,
             gpt_space,
             &client,
+            &api_config,
             Arc::new(move |request| world_events(WorkerEvent::WorldRequested(request))),
         ));
         let artifact_skills = Arc::clone(&skills);
@@ -203,7 +205,7 @@ impl Shared {
             artifact_skills.read_reply_script(entry)
         });
         Ok(Self {
-            api_config: ApiConfig::new(),
+            api_config,
             client,
             account,
             logins: Mutex::default(),

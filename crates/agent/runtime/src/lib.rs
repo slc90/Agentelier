@@ -5,6 +5,7 @@ mod api_config;
 mod chat_files;
 mod mcp;
 mod memory;
+mod openai_api;
 mod reference_text;
 mod skills;
 mod tools;

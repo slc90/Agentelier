@@ -185,6 +185,7 @@ impl ToolRuntime {
         memory: &Arc<Memory>,
         gpt_space: &Path,
         client: &Arc<CodexClient>,
+        api_config: &Arc<crate::api_config::ApiConfig>,
         world_requests: world::Dispatch,
     ) -> Self {
         let completed = Arc::new(Notify::new());
@@ -199,7 +200,7 @@ impl ToolRuntime {
             view_image::definition(),
             artifacts::local_definition(gpt_space),
             artifacts::web_definition(),
-            artifacts::generation_definition(client),
+            artifacts::generation_definition(client, api_config),
             computer::definition(&computer, &desktop),
             clock::current_definition(),
             clock::sleep_definition(),

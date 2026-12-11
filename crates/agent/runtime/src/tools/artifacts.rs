@@ -1,4 +1,8 @@
 use super::{ToolDefinition, ToolResult, resolve_path};
+use crate::{
+    api_config::ApiConfig,
+    openai_api::{OpenAiApi, images::ImageOptions},
+};
 use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_session_store::{Artifact, TaskExecution, TaskOrigin, TaskResources};
 use agentelier_agent_turns::{ToolDestination, ToolInvocation};
@@ -69,8 +73,12 @@ pub(super) fn web_definition() -> ToolDefinition {
     }
 }
 
-pub(super) fn generation_definition(client: &Arc<CodexClient>) -> ToolDefinition {
+pub(super) fn generation_definition(
+    client: &Arc<CodexClient>,
+    api_config: &Arc<ApiConfig>,
+) -> ToolDefinition {
     let client = Arc::clone(client);
+    let api_config = Arc::clone(api_config);
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": GENERATE, "async": true, "strict": false,
@@ -79,15 +87,33 @@ pub(super) fn generation_definition(client: &Arc<CodexClient>) -> ToolDefinition
                 "type": "object", "required": ["prompt"], "additionalProperties": false,
                 "properties": {
                     "prompt": {"type": "string", "description": "Description of the image to generate."},
-                    "name": {"type": "string", "description": "Optional display name for the generated image."}
+                    "name": {"type": "string", "description": "Optional display name for the generated image."},
+                    "openai": {
+                        "type": "object", "additionalProperties": false,
+                        "description": "Optional generation settings used by OpenAI Images API when enabled. Include the requested visual intent in the prompt for both services.",
+                        "properties": {
+                            "model": {"type": "string", "enum": ["gpt-image-2", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare", "gpt-image-2.6-sunburst", "gpt-image-2.6-flare"]},
+                            "size": {"type": "string", "description": "auto (default) or WIDTHxHEIGHT, for example 1536x1024."},
+                            "quality": {"type": "string", "enum": ["auto", "low", "medium", "high", "xhigh", "max"]},
+                            "background": {"type": "string", "enum": ["auto", "opaque", "transparent"]},
+                            "output_format": {"type": "string", "enum": ["png", "jpeg"]}
+                        }
+                    }
                 }
             }
         }),
         run: Arc::new(move |invocation, cancel, destination| {
             let client = Arc::clone(&client);
+            let api_config = Arc::clone(&api_config);
             Box::pin(async move {
                 let turn = invocation.task.origin.turn.to_string();
-                let source = generate(&client, destination.account(), &turn, &invocation.arguments);
+                let source = generate(
+                    &client,
+                    &api_config,
+                    destination.account(),
+                    &turn,
+                    &invocation.arguments,
+                );
                 remote(invocation.task.origin, destination, cancel, source).await
             })
         }),
@@ -99,10 +125,13 @@ pub(super) fn generation_definition(client: &Arc<CodexClient>) -> ToolDefinition
 struct GenerateArguments {
     prompt: String,
     name: Option<String>,
+    #[serde(default)]
+    openai: ImageOptions,
 }
 
 async fn generate(
     client: &CodexClient,
+    api_config: &ApiConfig,
     account: agentelier_agent_codex_client::AccountBinding,
     turn: &str,
     raw: &str,
@@ -112,10 +141,21 @@ async fn generate(
     if arguments.prompt.trim().is_empty() {
         return Err("图片生成描述不能为空。".to_owned());
     }
-    let bytes = client
-        .generate_image(account, turn, &arguments.prompt)
-        .await
-        .map_err(|error| format!("图片生成失败：{error}"))?;
+    let config = api_config.snapshot();
+    let bytes = if config.enabled {
+        let api = OpenAiApi::new(&config)
+            .await
+            .map_err(|error| error.to_string())?;
+        api.generate_image(&arguments.prompt, &arguments.openai, turn)
+            .await
+            .map_err(|error| format!("OpenAI 图片生成失败：{error}"))?
+    } else {
+        tracing::info!(turn, "通过 Codex 生成图片");
+        client
+            .generate_image(account, turn, &arguments.prompt)
+            .await
+            .map_err(|error| format!("Codex 图片生成失败：{error}"))?
+    };
     if !matches!(
         image::guess_format(&bytes),
         Ok(image::ImageFormat::Png | image::ImageFormat::Jpeg)
