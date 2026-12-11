@@ -14,6 +14,8 @@ pub use agentelier_agent_session_store::{
 use std::path::Path;
 
 pub use agentelier_agent_projects::{Project, ProjectId, ProjectStore};
+#[cfg(feature = "brp")]
+pub use agentelier_agent_runtime::decisions::{DecisionRequest, DecisionStatus};
 pub use agentelier_agent_session_store::SliderUpdate;
 pub use agentelier_agent_session_store::{
     Artifact, ArtifactId, ArtifactMedia, AttachmentCopy, AudioFormat, HistoryMessage, ImageFormat,

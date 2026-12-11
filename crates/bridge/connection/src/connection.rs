@@ -119,6 +119,16 @@ impl Connection {
         self.worker().image_edit_status(id)
     }
 
+    #[cfg(feature = "brp")]
+    pub fn submit_decision(&self, request: crate::DecisionRequest) -> Result<MessageId, String> {
+        self.worker().submit_decision(request)
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn decision_result(&self, id: MessageId) -> Option<crate::DecisionStatus> {
+        self.worker().decision_result(id)
+    }
+
     pub fn update_api_config(&self, enabled: bool, login_directory: Option<PathBuf>) {
         self.worker().update_api_config(enabled, login_directory);
     }

@@ -114,6 +114,18 @@ pub(crate) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "decisions_submit",
+        "Submit shared text or JSON and named decision questions. Returns a request UUID.",
+        decisions_submit,
+    );
+    register_method(
+        app,
+        "decisions_result",
+        "Read a decision request's state or ordered answers by UUID.",
+        decisions_result,
+    );
+    register_method(
+        app,
         "agent_api_config",
         "Read the effective OpenAI API switch, login directory and configuration version.",
         api_config,
@@ -630,4 +642,32 @@ fn image_edit_status(
             },
             Status::Failed { reason } => ImageEditStatusView::Failed { reason },
         }))
+}
+
+fn decisions_submit(
+    In(params): Request<agentelier_bridge_connection::DecisionRequest>,
+    host: Res<AgentHost>,
+) -> Result<String, BrpError> {
+    host.running_connection()
+        .map_err(BrpError::internal)?
+        .submit_decision(params?)
+        .map(|id| id.to_string())
+        .map_err(agentelier_ui_runtime::brp::invalid_params)
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DecisionResultParams {
+    #[schemars(with = "String")]
+    request_id: agentelier_bridge_connection::MessageId,
+}
+
+fn decisions_result(
+    In(params): Request<DecisionResultParams>,
+    host: Res<AgentHost>,
+) -> Result<Option<agentelier_bridge_connection::DecisionStatus>, BrpError> {
+    Ok(host
+        .running_connection()
+        .map_err(BrpError::internal)?
+        .decision_result(params?.request_id))
 }

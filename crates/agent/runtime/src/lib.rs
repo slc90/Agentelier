@@ -3,6 +3,8 @@ compile_error!("This application supports Windows x64 only");
 
 mod api_config;
 mod chat_files;
+#[cfg(feature = "brp")]
+pub mod decisions;
 mod image_edits;
 mod mcp;
 mod memory;
