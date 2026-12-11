@@ -723,6 +723,7 @@ dependencies = [
  "agentelier_ui_theme",
  "bevy",
  "bevy_widgetry",
+ "bevy_widgetry_asset",
 ]
 
 [[package]]

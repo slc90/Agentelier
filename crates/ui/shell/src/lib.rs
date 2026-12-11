@@ -18,6 +18,8 @@ impl Plugin for ShellPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(UiMaterialPlugin::<WindowBackground>::default());
         #[cfg(feature = "brp")]
+        app.register_type::<workspace::SidebarToggle>();
+        #[cfg(feature = "brp")]
         agentelier_ui_runtime::brp::track_named_entities(
             app,
             "main",
@@ -25,6 +27,7 @@ impl Plugin for ShellPlugin {
                 ("MainTitleBar", "window.title_bar"),
                 ("Workspace", "workspace.root"),
                 ("WorkspaceSidebar", "workspace.sidebar"),
+                ("WorkspaceSidebarToggle", "workspace.sidebar_toggle"),
                 ("WorkspaceContent", "workspace.content"),
             ],
         );

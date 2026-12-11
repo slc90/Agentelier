@@ -15,6 +15,7 @@ agentelier_ui_theme = { path = "../theme" }
 agentelier_ui_runtime = { path = "../runtime" }
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = ["button"] }
+bevy_widgetry_asset.workspace = true
 
 [lints]
 workspace = true

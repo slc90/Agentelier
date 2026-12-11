@@ -16,7 +16,7 @@
 
 | 作用域 | 可定位的 UI |
 | --- | --- |
-| `main` | 主窗口、工作区、登录和设置入口 |
+| `main` | 主窗口、工作区、会话侧栏切换按钮 `workspace.sidebar_toggle`、登录和设置入口 |
 | `chat` | 侧边栏滚动区、项目区开关、创建入口、项目行 `project/<项目标识>`、行内操作菜单 `project/<项目标识>/menu`、重命名项 `project/<项目标识>/rename`、新聊天按钮 `project/<项目标识>/new`、组内列表 `project/<项目标识>/sessions` 和会话行 `session/<会话标识>` |
 | `project.create` | 创建项目窗口、名称输入框、创建、取消、标题栏关闭按钮和失败原因 |
 | `project.rename` | 重命名窗口、预填当前名称的输入框、保存、取消、标题栏关闭按钮和失败原因 |
