@@ -298,7 +298,11 @@ fn submit(world: &mut World, editor: Entity) -> bool {
     let parts = *world
         .get::<EditorParts>(editor)
         .unwrap_or_else(|| panic!("Image editor has no controls"));
-    let operation = match state.drawing.operation() {
+    let markup_enabled = state.tools_eligible
+        && world
+            .resource::<agentelier_ui_config::AppConfig>()
+            .openai_api_enabled();
+    let operation = match state.drawing.operation(markup_enabled) {
         Ok(operation) => operation,
         Err(error) => {
             set_feedback(world, parts.feedback, error);

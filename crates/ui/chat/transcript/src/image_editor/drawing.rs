@@ -138,8 +138,9 @@ impl DrawingDraft {
         }
     }
 
-    pub(super) fn operation(&self) -> Result<ImageEditOperation, String> {
+    pub(super) fn operation(&self, markup_enabled: bool) -> Result<ImageEditOperation, String> {
         match self.mode {
+            Mode::Text if markup_enabled => Ok(self.markup.operation().unwrap_or_default()),
             Mode::Text => Ok(ImageEditOperation::Text),
             Mode::Markup => self
                 .markup
