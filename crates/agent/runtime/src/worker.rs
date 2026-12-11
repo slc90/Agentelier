@@ -1,7 +1,9 @@
 use crate::api_config::ApiConfig;
 pub use crate::api_config::ApiConfigSnapshot;
 use crate::image_edits::ImageEdits;
-pub use crate::image_edits::{ImageEditRequest, ImageEditStatus};
+pub use crate::image_edits::{
+    ImageEditOperation, ImageEditRequest, ImageEditStatus, ImagePoint, ImageStroke, paint_markup,
+};
 use crate::{
     ChatFileQuery, ChatFileScope, ChatFileUpdate, McpCatalog, MemoryEdit, MemoryJobState,
     MemoryScanRange, MemoryScheduleStatus, MemoryWiki, SelectedSkill, SkillCatalog,

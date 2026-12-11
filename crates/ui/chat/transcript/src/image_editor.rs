@@ -1,5 +1,9 @@
+mod drawing;
+
 use crate::image_window::{ImageEntry, entry_image, image_surface, open_image_window};
-use agentelier_bridge_connection::{ImageEditRequest, ImageEditStatus, MessageId, SessionImage};
+use agentelier_bridge_connection::{
+    ImageEditOperation, ImageEditRequest, ImageEditStatus, MessageId, SessionImage,
+};
 use agentelier_ui_agent_host::{AgentHost, AgentHostSystems};
 use agentelier_ui_runtime::window::WindowClosePhase;
 use agentelier_ui_theme::secondary_button;
@@ -14,11 +18,14 @@ use bevy_widgetry::{
 struct ImageEditor {
     source: SessionImage,
     pending: Option<PendingEdit>,
+    drawing: drawing::DrawingDraft,
+    tools_eligible: bool,
 }
 
 struct PendingEdit {
     id: MessageId,
     text: String,
+    operation: ImageEditOperation,
 }
 
 #[derive(Component, FromTemplate, Clone, Copy)]
@@ -26,9 +33,12 @@ struct EditorParts {
     field: Entity,
     send: Entity,
     feedback: Entity,
+    surface: Entity,
+    toolbar: Entity,
 }
 
 pub(super) fn install(app: &mut App) {
+    drawing::install(app);
     app.add_systems(
         Update,
         (update_pending, sync_send).chain().after(AgentHostSystems),
@@ -44,21 +54,26 @@ pub(super) fn open(world: &mut World, entry: Entity) -> Option<Entity> {
     }
     let source = entry_image.source.clone();
     let size = image.rect?.size();
+    let tools_eligible = matches!(
+        entry_image.format,
+        image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP
+    );
     let root = open_image_window(
         world,
         entry,
         "编辑图片",
         bsn_list! {
             Name("ChatImageEditor")
-            template(move |_| Ok(ImageEditor { source: source.clone(), pending: None }))
-            EditorParts { field: #Field, send: #Send, feedback: #Feedback }
+            template(move |_| Ok(ImageEditor { source: source.clone(), pending: None, drawing: drawing::DrawingDraft::default(), tools_eligible }))
+            EditorParts { field: #Field, send: #Send, feedback: #Feedback, surface: #Surface, toolbar: #Toolbar }
             Node { width: percent(100), height: percent(100), min_height: px(0),
                 padding: UiRect::all(px(12)), row_gap: px(8), flex_direction: FlexDirection::Column }
             Children [
+                #Toolbar @drawing::toolbar()--
                 Name("ChatImageEditorCanvas")
                 Node { width: percent(100), min_height: px(0), flex_grow: 1.0, flex_basis: px(0),
                     align_items: AlignItems::Center, justify_content: JustifyContent::Center, overflow: Overflow::clip() }
-                Children [ @image_surface(image, size, None) ]--
+                Children [ #Surface @image_surface(image, size, None, bsn_list! { @drawing::overlay() }) @drawing::input() ]--
                 Node { column_gap: px(8), align_items: AlignItems::Center, flex_shrink: 0.0 }
                 Children [
                     #Field Name("ChatImageEditField")
@@ -113,16 +128,28 @@ fn submit(world: &mut World, editor: Entity) -> bool {
         set_feedback(world, parts.feedback, "请输入图片修改说明。".into());
         return false;
     }
+    let operation = match state.drawing.operation() {
+        Ok(operation) => operation,
+        Err(error) => {
+            set_feedback(world, parts.feedback, error);
+            return false;
+        }
+    };
     let request = ImageEditRequest {
         source: state.source.clone(),
         prompt: text.clone(),
+        operation: operation.clone(),
     };
     match world.resource::<AgentHost>().submit_image_edit(request) {
         Ok(id) => {
             world
                 .get_mut::<ImageEditor>(editor)
                 .unwrap_or_else(|| panic!("Image editor disappeared"))
-                .pending = Some(PendingEdit { id, text });
+                .pending = Some(PendingEdit {
+                id,
+                text,
+                operation,
+            });
             set_feedback(world, parts.feedback, "正在编辑图片…".into());
             true
         }
@@ -157,6 +184,11 @@ fn update_pending(world: &mut World) {
         let parts = *parts;
         let result = match status {
             ImageEditStatus::Succeeded { .. } => {
+                world
+                    .get_mut::<ImageEditor>(entity)
+                    .unwrap_or_else(|| panic!("Image editor disappeared"))
+                    .drawing
+                    .clear_sent(&pending.operation);
                 let current = WidgetryTextFieldHeadless::text(world, parts.field)
                     .unwrap_or_else(|error| panic!("Cannot read image edit draft: {error}"));
                 if current == pending.text {
@@ -253,10 +285,34 @@ mod brp {
             .unwrap_or_else(|| panic!("Missing editor native window"))
             .native;
         let prefix = format!("editor/{}/{}", state.source.session, root.to_bits());
+        let controls: Vec<_> = world
+            .get::<Children>(parts.toolbar)
+            .into_iter()
+            .flatten()
+            .copied()
+            .map(|entity| {
+                let name = world
+                    .get::<Name>(entity)
+                    .unwrap_or_else(|| panic!("Unnamed image tool"));
+                (
+                    entity,
+                    name.as_str()
+                        .trim_start_matches("ChatImageEditor")
+                        .to_owned(),
+                )
+            })
+            .collect();
+        for (entity, name) in controls {
+            world
+                .entity_mut(entity)
+                .insert(BrpEntity::new("image", format!("{prefix}/tool/{name}")));
+        }
         for (entity, key) in [
             (root, "root"),
             (native, "native"),
             (editor, "content"),
+            (parts.surface, "surface"),
+            (parts.toolbar, "toolbar"),
             (parts.field, "field"),
             (parts.send, "send"),
             (parts.feedback, "feedback"),

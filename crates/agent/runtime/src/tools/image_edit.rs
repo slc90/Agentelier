@@ -1,15 +1,15 @@
 use super::{ToolDefinition, ToolResult, artifacts::outcome};
 use crate::{
-    image_edits::{ImageEdits, TOOL},
-    openai_api::{ApiRoute, OpenAiApi},
-    reference_image::ReferenceImage,
+    image_edits::{ImageEditOperation, ImageEdits, TOOL, paint_markup},
+    openai_api::{ApiRoute, OpenAiApi, images::EditImage},
+    reference_image::{ReferenceImage, data_url},
 };
 use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_session_store::MessageId;
 use agentelier_agent_turns::{ToolDestination, ToolInvocation};
 use serde::Deserialize;
 use serde_json::json;
-use std::sync::Arc;
+use std::{io::Cursor, sync::Arc};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Deserialize)]
@@ -55,15 +55,32 @@ async fn run(
     let turn = origin.turn.to_string();
     let store = Arc::clone(&edits.store);
     let source = request.source;
+    let operation = request.operation;
     let acquire = async {
-        let reference = tokio::task::spawn_blocking(move || ReferenceImage::read(&store, &source))
-            .await
-            .unwrap_or_else(|error| panic!("Image reference task failed: {error}"))?;
+        let (reference, markup) = tokio::task::spawn_blocking(move || {
+            let reference = ReferenceImage::read(&store, &source)?;
+            let markup = match operation {
+                ImageEditOperation::Text => None,
+                ImageEditOperation::Markup { strokes } => {
+                    if !reference.direct {
+                        return Err("原件格式只支持文字编辑。".into());
+                    }
+                    let (width, height) = reference.size;
+                    Some(png_data_url(paint_markup(width, height, &strokes))?)
+                }
+            };
+            Ok::<_, String>((reference, markup))
+        })
+        .await
+        .unwrap_or_else(|error| panic!("Image reference task failed: {error}"))?;
         let route = OpenAiApi::route(&edits.api_config)
             .await
             .map_err(|error| error.to_string())?;
         match route {
             ApiRoute::Disabled => {
+                if markup.is_some() {
+                    return Err("使用标注需要开启 OpenAI API。".into());
+                }
                 tracing::info!(turn, "通过 Codex 编辑图片");
                 let bytes = client
                     .edit_image(
@@ -85,7 +102,14 @@ async fn run(
                 Ok(bytes)
             }
             ApiRoute::OpenAi { api, .. } => api
-                .edit_image(&request.prompt, &reference.data_url(), &turn)
+                .edit_image(
+                    EditImage {
+                        prompt: &request.prompt,
+                        reference: &reference.data_url(),
+                        markup,
+                    },
+                    &turn,
+                )
                 .await
                 .map_err(|error| format!("OpenAI 图片编辑失败：{error}")),
         }
@@ -119,4 +143,12 @@ async fn run(
             .map_err(Clone::clone),
     );
     outcome(result, &cancel)
+}
+
+fn png_data_url(canvas: image::RgbaImage) -> Result<String, String> {
+    let mut bytes = Cursor::new(Vec::new());
+    canvas
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .map_err(|error| format!("无法编码图片选区：{error}"))?;
+    Ok(data_url("image/png", bytes.get_ref()))
 }

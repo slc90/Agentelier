@@ -11,6 +11,8 @@ const MAX_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
 pub(crate) struct ReferenceImage {
     bytes: Vec<u8>,
     mime: &'static str,
+    pub(crate) size: (u32, u32),
+    pub(crate) direct: bool,
 }
 
 impl ReferenceImage {
@@ -68,10 +70,16 @@ impl ReferenceImage {
             ImageFormat::Bmp => return Self::png(image),
             _ => unreachable!("Unsupported reference image format reached MIME selection"),
         };
-        Ok(Self { bytes, mime })
+        Ok(Self {
+            bytes,
+            mime,
+            size: (image.width(), image.height()),
+            direct: true,
+        })
     }
 
     fn png(image: image::DynamicImage) -> Result<Self, String> {
+        let size = (image.width(), image.height());
         let mut output = Cursor::new(Vec::new());
         image
             .write_to(&mut output, ImageFormat::Png)
@@ -79,6 +87,8 @@ impl ReferenceImage {
         Ok(Self {
             bytes: output.into_inner(),
             mime: "image/png",
+            size,
+            direct: false,
         })
     }
 

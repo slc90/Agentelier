@@ -1,7 +1,11 @@
 use crate::api_config::ApiConfig;
+use schemars::JsonSchema;
+use serde::Deserialize;
+mod drawing;
 use agentelier_agent_session_store::{
     ArtifactId, HistoryMessage, MessageId, Session, SessionImage, SessionStore, TurnId, UserMessage,
 };
+pub use drawing::{ImagePoint, ImageStroke, paint_markup};
 use serde::Serialize;
 use std::{
     collections::HashMap,
@@ -10,9 +14,29 @@ use std::{
 
 pub(crate) const TOOL: &str = "edit_session_image";
 
+#[derive(Clone, Default, Deserialize, JsonSchema, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ImageEditOperation {
+    #[default]
+    Text,
+    Markup {
+        strokes: Vec<ImageStroke>,
+    },
+}
+
+impl ImageEditOperation {
+    fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Text => Ok(()),
+            Self::Markup { strokes } => drawing::validate_strokes(strokes),
+        }
+    }
+}
+
 pub struct ImageEditRequest {
     pub source: SessionImage,
     pub prompt: String,
+    pub operation: ImageEditOperation,
 }
 
 #[derive(Clone, Serialize)]
@@ -52,6 +76,7 @@ impl ImageEdits {
     }
 
     pub(crate) fn register(&self, request: ImageEditRequest) -> Result<UserMessage, String> {
+        request.operation.validate()?;
         let prompt = request.prompt.trim();
         if prompt.is_empty() {
             return Err("请输入图片修改说明。".into());

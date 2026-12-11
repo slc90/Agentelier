@@ -559,6 +559,8 @@ struct ImageEditParams {
     session: agentelier_bridge_connection::SessionId,
     source: ImageSourceParams,
     prompt: String,
+    #[serde(default)]
+    operation: agentelier_bridge_connection::ImageEditOperation,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -588,6 +590,7 @@ fn image_edit_submit(
             source,
         },
         prompt: params.prompt,
+        operation: params.operation,
     })
     .map(|id| id.to_string())
     .map_err(BrpError::internal)

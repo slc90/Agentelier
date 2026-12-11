@@ -116,6 +116,12 @@ fn valid_size(size: &str) -> bool {
         && PIXEL_RANGE.contains(&(u64::from(width) * u64::from(height)))
 }
 
+pub(crate) struct EditImage<'a> {
+    pub prompt: &'a str,
+    pub reference: &'a str,
+    pub markup: Option<String>,
+}
+
 impl OpenAiApi {
     pub(crate) async fn generate_image(
         &self,
@@ -148,15 +154,22 @@ impl OpenAiApi {
 
     pub(crate) async fn edit_image(
         &self,
-        prompt: &str,
-        reference: &str,
+        edit: EditImage<'_>,
         turn: &str,
     ) -> Result<Vec<u8>, ApiError> {
-        ImageOptions::default().validate(prompt)?;
-        let body = json!({
-            "model": ImageModel::Image2, "prompt": prompt,
-            "images": [{"image_url": reference}], "quality": "auto", "size": "auto", "output_format": "png",
+        ImageOptions::default().validate(edit.prompt)?;
+        let model = if edit.markup.is_some() {
+            ImageModel::Image25Sunburst
+        } else {
+            ImageModel::Image2
+        };
+        let mut body = json!({
+            "model": model, "prompt": edit.prompt,
+            "images": [{"image_url": edit.reference}], "quality": "auto", "size": "auto", "output_format": "png",
         });
+        if let Some(markup) = edit.markup {
+            body["markup"] = json!({"image_url": markup});
+        }
         tracing::info!(turn, model = %body["model"], "通过 OpenAI Images API 编辑图片");
         let bytes = self
             .image_bytes(self.post("images/edits").json(&body))

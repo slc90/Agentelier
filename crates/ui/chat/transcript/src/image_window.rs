@@ -107,7 +107,7 @@ fn open_preview(world: &mut World, entry: Entity) -> Option<Entity> {
             }
             on(close_on_blank)
             Children [
-                @image_surface(image, size, animation)
+                @image_surface(image, size, animation, ())
             ]
         },
     )?;
@@ -126,6 +126,7 @@ pub(super) fn image_surface(
     image: ImageNode,
     size: Vec2,
     animation: Option<Animation>,
+    overlay: impl SceneList,
 ) -> impl Scene {
     bsn! {
         Name("ChatImageWindowSurface")
@@ -133,6 +134,7 @@ pub(super) fn image_surface(
         template(move |_| Ok(image.clone()))
         template(move |_| Ok(ImageFit(size)))
         @{animation.map(|animation| bsn! { template(move |_| Ok(animation.clone())) })}
+        Children [{overlay}]
     }
 }
 
