@@ -40,6 +40,8 @@ bevy_widgetry = { workspace = true, features = [
   "slider",
   "text_field",
   "toggle_button",
+  "ui_scale",
+  "window",
 ] }
 bevy_widgetry_asset.workspace = true
 bevy_widgetry_core.workspace = true

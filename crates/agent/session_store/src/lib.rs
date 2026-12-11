@@ -11,9 +11,10 @@ pub use sessions::{
     CollaborationInput, Collaborator, ContextEvent, ContextSource, DelegatedTask, DelegationKind,
     DelegationStatus, ExecutionId, HistoryMessage, ImageFormat, MessageId, NameSource, ProcessExit,
     Reply, ReplyStatus, RequestDelivery, ResponseResult, ResultPersistence, SendRestriction,
-    Session, SessionId, SessionPrepareError, SessionStore, SessionSummary, TaskExecution, TaskId,
-    TaskOrigin, TaskResources, ToolAttachment, ToolCompletion, ToolHistoryPosition, ToolOutput,
-    ToolResult, ToolTask, Turn, TurnId, UserMessage, expect_execution,
+    Session, SessionId, SessionImage, SessionImageSource, SessionPrepareError, SessionStore,
+    SessionSummary, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment,
+    ToolCompletion, ToolHistoryPosition, ToolOutput, ToolResult, ToolTask, Turn, TurnId,
+    UserMessage, expect_execution,
 };
 pub use sessions::{
     CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,

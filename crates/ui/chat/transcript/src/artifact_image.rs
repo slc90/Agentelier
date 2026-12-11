@@ -1,9 +1,10 @@
 use crate::{
-    artifact_animation::{self, Animation, DecodedImage, render_image},
+    artifact_animation::{self, DecodedImage, render_image},
     artifacts::MediaBlock,
+    image_window::{ImageEntry, preview_click},
     transcript,
 };
-use agentelier_bridge_connection::{Artifact, ArtifactMedia, ImageFormat, SessionStore};
+use agentelier_bridge_connection::{ArtifactMedia, SessionImage, SessionImageSource};
 use agentelier_ui_chat_session::Records;
 use bevy::{
     prelude::*,
@@ -16,13 +17,13 @@ use image::{
     codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder},
 };
 use std::{
-    io::{BufReader, Seek},
+    io::{BufRead, BufReader, Seek},
     sync::Arc,
 };
 
 #[derive(Component)]
 pub(super) enum ImageLoad {
-    Loading(Task<Result<DecodedImage, String>>),
+    Loading(Task<Result<(image::ImageFormat, DecodedImage), String>>),
     Ready,
     Failed,
 }
@@ -43,25 +44,30 @@ fn start(
 ) {
     for (entity, block) in &added {
         if let Some(artifact) = &block.0
-            && let ArtifactMedia::Image { format } = artifact.media
+            && matches!(artifact.media, ArtifactMedia::Image { .. })
         {
-            let artifact = artifact.clone();
+            let source = SessionImage {
+                session: artifact.origin.session,
+                source: SessionImageSource::Artifact { id: artifact.id },
+            };
             let store = Arc::clone(records.sessions());
-            let task = IoTaskPool::get().spawn(async move { load(&store, &artifact, format) });
+            let task = IoTaskPool::get().spawn(async move {
+                decode(BufReader::new(source.open(&store).map_err(decode_error)?))
+            });
             commands.entity(entity).insert(ImageLoad::Loading(task));
         }
     }
 }
 
 fn finish(
-    mut loading: Query<(Entity, &Children, &mut Node, &mut ImageLoad)>,
+    mut loading: Query<(Entity, &MediaBlock, &Children, &mut Node, &mut ImageLoad)>,
     mut labels: Query<(&mut Text, &mut Node), Without<ImageLoad>>,
     mut images: ResMut<Assets<Image>>,
     time: Res<Time<Real>>,
     mut commands: Commands,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    for (entity, children, mut node, mut state) in &mut loading {
+    for (entity, block, children, mut node, mut state) in &mut loading {
         let ImageLoad::Loading(task) = &mut *state else {
             continue;
         };
@@ -73,32 +79,10 @@ fn finish(
             .get_mut(children[0])
             .unwrap_or_else(|error| panic!("Missing artifact image status: {error}"));
         match result {
-            Ok(decoded) => {
-                let (image, size, animation) = match decoded {
-                    DecodedImage::Static(image) => {
-                        let size = image.size_f32();
-                        (images.add(image), size, None)
-                    }
-                    DecodedImage::Animated { frames, plays } => {
-                        let size = frames[0].0.size_f32();
-                        let frames: Vec<_> = frames
-                            .into_iter()
-                            .map(|(frame, end)| (images.add(frame), end))
-                            .collect();
-                        (
-                            frames[0].0.clone(),
-                            size,
-                            Some(Animation::new(frames, plays, time.elapsed())),
-                        )
-                    }
-                };
+            Ok((_format, decoded)) => {
+                let (image, size, animation) = decoded.mount(&mut images, time.elapsed());
                 node.width = px(size.x);
                 label_node.display = Display::None;
-                let image = ImageNode {
-                    image,
-                    rect: Some(Rect::from_corners(Vec2::ZERO, size)),
-                    ..default()
-                };
                 let ratio = size.x / size.y;
                 let surface = commands
                     .spawn_scene_with_error_handler(bsn! {
@@ -108,6 +92,20 @@ fn finish(
                     })
                     .id();
                 commands.entity(entity).insert_children(1, &[surface]);
+                let artifact = block
+                    .0
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("Loaded a missing image artifact"));
+                commands
+                    .entity(entity)
+                    .insert(ImageEntry {
+                        source: SessionImage {
+                            session: artifact.origin.session,
+                            source: SessionImageSource::Artifact { id: artifact.id },
+                        },
+                        surface,
+                    })
+                    .observe(preview_click);
                 if let Some(animation) = animation {
                     commands.entity(surface).insert(animation);
                 }
@@ -121,18 +119,22 @@ fn finish(
     }
 }
 
-fn load(
-    store: &SessionStore,
-    artifact: &Artifact,
-    format: ImageFormat,
+pub(super) fn decode(
+    mut original: impl BufRead + Seek,
+) -> Result<(image::ImageFormat, DecodedImage), String> {
+    let format =
+        image::guess_format(original.fill_buf().map_err(decode_error)?).map_err(decode_error)?;
+    let decoded = decode_image(original, format)?;
+    Ok((format, decoded))
+}
+
+fn decode_image(
+    mut original: impl BufRead + Seek,
+    format: image::ImageFormat,
 ) -> Result<DecodedImage, String> {
-    let original = store
-        .open_artifact(artifact.origin.session, artifact.id)
-        .map_err(|error| error.to_string())?;
-    let mut original = BufReader::new(original);
     let format = match format {
-        ImageFormat::Jpeg => image::ImageFormat::Jpeg,
-        ImageFormat::Png => {
+        image::ImageFormat::Jpeg => image::ImageFormat::Jpeg,
+        image::ImageFormat::Png => {
             let control = png::Decoder::new(&mut original)
                 .read_info()
                 .map_err(decode_error)?
@@ -151,7 +153,7 @@ fn load(
             }
             image::ImageFormat::Png
         }
-        ImageFormat::Webp => {
+        image::ImageFormat::WebP => {
             let loops = {
                 let decoder = image_webp::WebPDecoder::new(&mut original).map_err(decode_error)?;
                 decoder.is_animated().then(|| decoder.loop_count())
@@ -168,7 +170,7 @@ fn load(
             }
             image::ImageFormat::WebP
         }
-        ImageFormat::Gif => {
+        image::ImageFormat::Gif => {
             let repeat = gif::DecodeOptions::new()
                 .read_info(&mut original)
                 .map_err(decode_error)?
@@ -181,11 +183,18 @@ fn load(
             let decoder = GifDecoder::new(original).map_err(decode_error)?;
             return DecodedImage::from_frames(decoder.into_frames(), plays).map_err(decode_error);
         }
-        ImageFormat::Bmp => image::ImageFormat::Bmp,
+        image::ImageFormat::Bmp => image::ImageFormat::Bmp,
+        _ => return Err("不支持的图片格式。".into()),
     };
-    let image = ImageReader::with_format(original, format)
-        .decode()
-        .map_err(decode_error)?;
+    const MAX_IMAGE_EDGE: u32 = 8192;
+    const MAX_DECODE_BYTES: u64 = 128 * 1024 * 1024;
+    let mut reader = ImageReader::with_format(original, format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_EDGE);
+    limits.max_image_height = Some(MAX_IMAGE_EDGE);
+    limits.max_alloc = Some(MAX_DECODE_BYTES);
+    reader.limits(limits);
+    let image = reader.decode().map_err(decode_error)?;
     Ok(DecodedImage::Static(render_image(image)))
 }
 

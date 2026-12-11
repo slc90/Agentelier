@@ -50,6 +50,43 @@ impl FromStr for ArtifactId {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum SessionImageSource {
+    Artifact { id: ArtifactId },
+    Attachment { key: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub struct SessionImage {
+    pub session: SessionId,
+    pub source: SessionImageSource,
+}
+
+impl SessionImage {
+    pub fn open(&self, store: &SessionStore) -> io::Result<File> {
+        match &self.source {
+            SessionImageSource::Artifact { id } => {
+                let artifact = store.artifact(self.session, *id)?.ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::NotFound, "来源会话中没有该图片产物。")
+                })?;
+                if !matches!(artifact.media, ArtifactMedia::Image { .. }) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "来源产物不是图片。",
+                    ));
+                }
+                store.open_artifact(self.session, *id)
+            }
+            SessionImageSource::Attachment { key } => {
+                store.open_attachment(self.session, key)?.ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::NotFound, "来源会话中没有该图片附件。")
+                })
+            }
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ImageFormat {

@@ -18,7 +18,8 @@ pub use agentelier_agent_session_store::SliderUpdate;
 pub use agentelier_agent_session_store::{
     Artifact, ArtifactId, ArtifactMedia, AttachmentCopy, AudioFormat, HistoryMessage, ImageFormat,
     MessageId, NameSource, Reply, ReplyStatus, ResponseResult, SendRestriction, Session, SessionId,
-    SessionPrepareError, SessionStore, SessionSummary, Turn, TurnId, UserMessage,
+    SessionImage, SessionImageSource, SessionPrepareError, SessionStore, SessionSummary, Turn,
+    TurnId, UserMessage,
 };
 pub use agentelier_agent_session_store::{
     PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactCondition,

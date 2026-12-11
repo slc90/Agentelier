@@ -1,9 +1,16 @@
-use crate::{projection::EntryKey, transcript};
-use agentelier_bridge_connection::{AttachmentCopy, SessionId, SessionStore};
+use crate::{
+    artifact_animation::DecodedImage,
+    artifact_image::decode,
+    image_window::{ImageEntry, preview_click},
+    projection::EntryKey,
+    transcript,
+};
+use agentelier_bridge_connection::{
+    AttachmentCopy, SessionId, SessionImage, SessionImageSource, SessionStore,
+};
 use agentelier_markdown::ImageReference;
 use agentelier_ui_chat_session::{Chat, Records, SessionSystems};
 use bevy::{
-    asset::RenderAssetUsages,
     prelude::*,
     tasks::{IoTaskPool, Task, futures::check_ready},
     window::RequestRedraw,
@@ -11,7 +18,7 @@ use bevy::{
 use reqwest::blocking::Client;
 use std::{
     fs::File,
-    io::{Cursor, Read},
+    io::{BufReader, Cursor, Read},
     path::{Component as PathComponent, Path, PathBuf, Prefix},
     sync::{Arc, OnceLock},
     time::Duration,
@@ -19,14 +26,15 @@ use std::{
 use url::Url;
 
 const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024;
-const MAX_IMAGE_EDGE: u32 = 8192;
-const MAX_DECODE_BYTES: u64 = 128 * 1024 * 1024;
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(15);
 static REMOTE_IMAGES: OnceLock<Option<Client>> = OnceLock::new();
 
 #[derive(Component)]
+struct AttachmentSource(SessionImage);
+
+#[derive(Component)]
 pub(super) enum AttachmentLoad {
-    Loading(Task<Option<Image>>),
+    Loading(Task<Option<(image::ImageFormat, DecodedImage)>>),
     Ready,
     Missing,
 }
@@ -65,13 +73,19 @@ fn start(
             .filter(|current| current.id == session)
             .unwrap_or_else(|| panic!("Markdown image belongs to a different session"));
         let directory = current.directory.clone();
+        let source = SessionImage {
+            session,
+            source: SessionImageSource::Attachment {
+                key: reference.target.clone(),
+            },
+        };
         let target = reference.target.clone();
         let store = Arc::clone(records.sessions());
         let task = IoTaskPool::get()
             .spawn(async move { load_image(&store, session, &target, directory.as_deref()) });
         commands
             .entity(entity)
-            .insert(AttachmentLoad::Loading(task));
+            .insert((AttachmentLoad::Loading(task), AttachmentSource(source)));
     }
 }
 
@@ -79,16 +93,18 @@ fn finish(
     mut requests: Query<(
         Entity,
         &ImageReference,
+        &AttachmentSource,
         &Children,
         &mut Node,
         &mut AttachmentLoad,
     )>,
     mut labels: Query<&mut Text>,
     mut images: ResMut<Assets<Image>>,
+    time: Res<Time<Real>>,
     mut commands: Commands,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    for (entity, reference, children, mut node, mut request) in &mut requests {
+    for (entity, reference, source, children, mut node, mut request) in &mut requests {
         let AttachmentLoad::Loading(task) = &mut *request else {
             continue;
         };
@@ -96,18 +112,25 @@ fn finish(
         let Some(result) = check_ready(task) else {
             continue;
         };
-        if let Some(image) = result {
-            let size = image.size_f32();
-            let handle = images.add(image);
+        if let Some((_format, decoded)) = result {
+            let (image, size, animation) = decoded.mount(&mut images, time.elapsed());
             node.width = Val::Px(size.x);
             node.max_width = Val::Percent(100.0);
+            node.aspect_ratio = Some(size.x / size.y);
             commands.entity(children[0]).despawn();
-            commands.entity(entity).insert(ImageNode {
-                image: handle,
-                // Measure the entire image even after its pixels move to the render world.
-                rect: Some(Rect::from_corners(Vec2::ZERO, size)),
-                ..default()
-            });
+            let mut entry = commands.entity(entity);
+            entry
+                .insert((
+                    image,
+                    ImageEntry {
+                        source: source.0.clone(),
+                        surface: entity,
+                    },
+                ))
+                .observe(preview_click);
+            if let Some(animation) = animation {
+                entry.insert(animation);
+            }
             *request = AttachmentLoad::Ready;
         } else {
             let label = if reference.description.trim().is_empty() {
@@ -129,15 +152,17 @@ fn load_image(
     session: SessionId,
     target: &str,
     directory: Option<&Path>,
-) -> Option<Image> {
+) -> Option<(image::ImageFormat, DecodedImage)> {
     if let Some(attachment) = store.open_attachment(session, target).ok()? {
-        return decode(&read_capped(attachment)?);
+        return decode(BufReader::new(Cursor::new(read_capped(attachment)?))).ok();
     }
     let bytes = source_bytes(target, directory)?;
-    let image = decode(&bytes)?;
+    let image = decode(BufReader::new(Cursor::new(&bytes))).ok()?;
     match store.save_attachment(session, target, &bytes).ok()? {
         AttachmentCopy::Stored => Some(image),
-        AttachmentCopy::Existing(attachment) => decode(&read_capped(attachment)?),
+        AttachmentCopy::Existing(attachment) => {
+            decode(BufReader::new(Cursor::new(read_capped(attachment)?))).ok()
+        }
     }
 }
 
@@ -199,27 +224,4 @@ fn read_capped(reader: impl Read) -> Option<Vec<u8>> {
         .read_to_end(&mut bytes)
         .ok()?;
     (bytes.len() as u64 <= MAX_IMAGE_BYTES).then_some(bytes)
-}
-
-fn decode(bytes: &[u8]) -> Option<Image> {
-    let mut reader = image::ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .ok()?;
-    if !matches!(
-        reader.format(),
-        Some(image::ImageFormat::Png | image::ImageFormat::Jpeg)
-    ) {
-        return None;
-    }
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(MAX_IMAGE_EDGE);
-    limits.max_image_height = Some(MAX_IMAGE_EDGE);
-    limits.max_alloc = Some(MAX_DECODE_BYTES);
-    reader.limits(limits);
-    let image = reader.decode().ok()?;
-    Some(Image::from_dynamic(
-        image,
-        true,
-        RenderAssetUsages::RENDER_WORLD,
-    ))
 }

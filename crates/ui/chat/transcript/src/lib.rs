@@ -22,6 +22,7 @@ mod body;
 #[cfg(feature = "brp")]
 mod brp;
 mod copy;
+mod image_window;
 mod projection;
 mod reading;
 mod transcript;
@@ -48,6 +49,7 @@ impl Plugin for TranscriptPlugin {
         );
         assistant::install(app);
         attachments::install(app);
+        image_window::install(app);
         artifact_image::install(app);
         artifact_audio::install(app);
         artifact_action::install(app);

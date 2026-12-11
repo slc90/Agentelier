@@ -25,7 +25,9 @@ mod reply_artifacts;
 mod sliders;
 mod summary;
 mod tools;
-pub use artifacts::{Artifact, ArtifactId, ArtifactMedia, AudioFormat, ImageFormat};
+pub use artifacts::{
+    Artifact, ArtifactId, ArtifactMedia, AudioFormat, ImageFormat, SessionImage, SessionImageSource,
+};
 pub use attachments::AttachmentCopy;
 pub use checkpoint::{ContextEvent, ContextSource};
 pub use collaboration::{

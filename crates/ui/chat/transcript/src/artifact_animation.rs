@@ -11,6 +11,40 @@ pub(super) enum DecodedImage {
 }
 
 impl DecodedImage {
+    pub fn mount(
+        self,
+        images: &mut Assets<Image>,
+        started: Duration,
+    ) -> (ImageNode, Vec2, Option<Animation>) {
+        let (image, size, animation) = match self {
+            Self::Static(image) => {
+                let size = image.size_f32();
+                (images.add(image), size, None)
+            }
+            Self::Animated { frames, plays } => {
+                let size = frames[0].0.size_f32();
+                let frames: Vec<_> = frames
+                    .into_iter()
+                    .map(|(frame, end)| (images.add(frame), end))
+                    .collect();
+                (
+                    frames[0].0.clone(),
+                    size,
+                    Some(Animation::new(frames, plays, started)),
+                )
+            }
+        };
+        (
+            ImageNode {
+                image,
+                rect: Some(Rect::from_corners(Vec2::ZERO, size)),
+                ..default()
+            },
+            size,
+            animation,
+        )
+    }
+
     pub fn from_frames(frames: Frames<'_>, plays: Option<u32>) -> ImageResult<Self> {
         let mut timeline = Vec::new();
         let mut end = Duration::ZERO;
@@ -37,7 +71,7 @@ pub(super) fn render_image(image: DynamicImage) -> Image {
     Image::from_dynamic(image, true, RenderAssetUsages::RENDER_WORLD)
 }
 
-#[derive(Component)]
+#[derive(Component, Clone)]
 pub(super) struct Animation {
     frames: Vec<(Handle<Image>, Duration)>,
     plays: Option<u32>,
@@ -59,6 +93,11 @@ impl Animation {
             frame: 0,
             finished: false,
         }
+    }
+
+    pub fn restart(&self, started: Duration, image: &mut ImageNode) -> Self {
+        image.image = self.frames[0].0.clone();
+        Self::new(self.frames.clone(), self.plays, started)
     }
 
     #[cfg(feature = "brp")]
