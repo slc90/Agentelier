@@ -62,6 +62,10 @@ async fn run(
     let requires_api = !matches!(operation, ImageEditOperation::Text);
     let acquire = async {
         let transparent = matches!(operation, ImageEditOperation::RemoveBackground);
+        let size = match operation {
+            ImageEditOperation::Reframe { ratio } => Some(ratio.size()),
+            _ => None,
+        };
         let (reference, guide, prompt) = tokio::task::spawn_blocking(move || {
             let reference = ReferenceImage::read(
                 &store,
@@ -74,6 +78,10 @@ async fn run(
             let (width, height) = reference.size;
             let (guide, prompt) = match operation {
                 ImageEditOperation::Text => (None, request.prompt),
+                ImageEditOperation::Reframe { ratio } => (
+                    None,
+                    format!("根据 {} 的目标宽高比重新安排画面。保留原图主体及视觉风格，按需要重构取景与背景。", ratio.label()),
+                ),
                 ImageEditOperation::RemoveBackground => (
                     None,
                     "移除所有背景，保留主体完整、原本的位置和边缘细节。将背景像素设为透明。".into(),
@@ -154,6 +162,7 @@ async fn run(
                         reference: &reference.data_url(),
                         guide,
                         transparent,
+                        size,
                     },
                     &turn,
                 )

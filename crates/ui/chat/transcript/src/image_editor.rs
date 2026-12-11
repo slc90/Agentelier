@@ -37,6 +37,7 @@ struct EditorParts {
     toolbar: Entity,
     comment_panel: Entity,
     comment_field: Entity,
+    ratio_menu: Entity,
 }
 
 pub(super) fn install(app: &mut App) {
@@ -67,11 +68,12 @@ pub(super) fn open(world: &mut World, entry: Entity) -> Option<Entity> {
         bsn_list! {
             Name("ChatImageEditor")
             template(move |_| Ok(ImageEditor { source: source.clone(), pending: None, drawing: drawing::DrawingDraft::default(), tools_eligible }))
-            EditorParts { field: #Field, send: #Send, feedback: #Feedback, surface: #Surface, toolbar: #Toolbar, comment_panel: #CommentPanel, comment_field: #CommentField }
+            EditorParts { field: #Field, send: #Send, feedback: #Feedback, surface: #Surface, toolbar: #Toolbar, comment_panel: #CommentPanel, comment_field: #CommentField, ratio_menu: #RatioMenu }
             Node { width: percent(100), height: percent(100), min_height: px(0),
                 padding: UiRect::all(px(12)), row_gap: px(8), flex_direction: FlexDirection::Column }
             Children [
-                #Toolbar @drawing::toolbar()--
+                 #Toolbar @drawing::toolbar()--
+                #RatioMenu @drawing::ratio_menu()--
                 Name("ChatImageEditorCanvas")
                 Node { width: percent(100), min_height: px(0), flex_grow: 1.0, flex_basis: px(0),
                     align_items: AlignItems::Center, justify_content: JustifyContent::Center, overflow: Overflow::clip() }
@@ -332,6 +334,7 @@ mod brp {
         let controls: Vec<_> = world
             .get::<Children>(parts.toolbar)
             .into_iter()
+            .chain(world.get::<Children>(parts.ratio_menu))
             .flatten()
             .copied()
             .map(|entity| {
@@ -357,6 +360,7 @@ mod brp {
             (editor, "content"),
             (parts.surface, "surface"),
             (parts.toolbar, "toolbar"),
+            (parts.ratio_menu, "ratios"),
             (parts.comment_field, "comment"),
             (parts.field, "field"),
             (parts.send, "send"),

@@ -126,6 +126,7 @@ pub(crate) struct EditImage<'a> {
     pub reference: &'a str,
     pub guide: Option<EditGuide>,
     pub transparent: bool,
+    pub size: Option<(u32, u32)>,
 }
 
 impl OpenAiApi {
@@ -163,7 +164,12 @@ impl OpenAiApi {
         edit: EditImage<'_>,
         turn: &str,
     ) -> Result<Vec<u8>, ApiError> {
-        ImageOptions::default().validate(edit.prompt)?;
+        let size = edit.size.map(|(width, height)| format!("{width}x{height}"));
+        let options = ImageOptions {
+            size,
+            ..Default::default()
+        };
+        options.validate(edit.prompt)?;
         let model = if edit.transparent || matches!(edit.guide, Some(EditGuide::Markup(_))) {
             ImageModel::Image25Sunburst
         } else {
@@ -171,7 +177,7 @@ impl OpenAiApi {
         };
         let mut body = json!({
             "model": model, "prompt": edit.prompt,
-            "images": [{"image_url": edit.reference}], "quality": "auto", "size": "auto", "output_format": "png",
+            "images": [{"image_url": edit.reference}], "quality": "auto", "size": options.size.as_deref().unwrap_or("auto"), "output_format": "png",
         });
         if edit.transparent {
             body["background"] = json!("transparent");
@@ -191,6 +197,19 @@ impl OpenAiApi {
             return Err(ApiError::Request(
                 "OpenAI 图片编辑服务未返回 PNG 原件。".into(),
             ));
+        }
+        if let Some(expected) = edit.size {
+            let size = image::ImageReader::with_format(
+                std::io::Cursor::new(&bytes),
+                image::ImageFormat::Png,
+            )
+            .into_dimensions()
+            .map_err(|error| ApiError::Request(format!("无法校验构图尺寸：{error}")))?;
+            if size != expected {
+                return Err(ApiError::Request(
+                    "图片服务返回的尺寸与选定比例不符。".into(),
+                ));
+            }
         }
         if edit.transparent {
             let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)

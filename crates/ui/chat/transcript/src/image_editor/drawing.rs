@@ -1,7 +1,7 @@
 use super::{EditorParts, ImageEditor};
 use agentelier_bridge_connection::{
-    ImageComment, ImageEditOperation, ImagePoint, ImageStroke, MAX_IMAGE_COMMENTS, paint_comments,
-    paint_erase_preview, paint_markup,
+    ImageComment, ImageEditOperation, ImagePoint, ImageRatio, ImageStroke, MAX_IMAGE_COMMENTS,
+    paint_comments, paint_erase_preview, paint_markup,
 };
 use agentelier_ui_config::AppConfig;
 use agentelier_ui_theme::secondary_button;
@@ -38,6 +38,7 @@ pub(super) struct DrawingDraft {
     erase: Vec<ImageStroke>,
     comments: Vec<ImageComment>,
     selected: Option<usize>,
+    ratio_open: bool,
     active: Option<PointerId>,
     replace_next: bool,
 }
@@ -103,6 +104,8 @@ enum Control {
     Undo,
     Replace,
     RemoveBackground,
+    ResizeMenu,
+    Reframe(ImageRatio),
 }
 
 #[derive(Component)]
@@ -122,10 +125,30 @@ pub(super) fn toolbar() -> impl Scene {
             @button("添加评论", Control::Mode(Mode::Comments))--
             @button("擦除", Control::Mode(Mode::Erase))--
             @button("移除背景", Control::RemoveBackground)--
+            @button("调整大小", Control::ResizeMenu)--
             @button("撤销", Control::Undo)--
             @button("重画上一笔", Control::Replace)
         ]
     }
+}
+
+pub(super) fn ratio_menu() -> impl Scene {
+    bsn! {
+        Name("ChatImageAspectRatios")
+        Node { display: Display::None, flex_shrink: 0.0, column_gap: px(8), flex_wrap: FlexWrap::Wrap }
+        Children [
+            @ratio_button(ImageRatio::Square)--
+            @ratio_button(ImageRatio::Portrait)--
+            @ratio_button(ImageRatio::Landscape)--
+            @ratio_button(ImageRatio::Wide)--
+            @ratio_button(ImageRatio::Tall)--
+            @button("取消", Control::ResizeMenu)
+        ]
+    }
+}
+
+fn ratio_button(ratio: ImageRatio) -> impl Scene {
+    button(ratio.label(), Control::Reframe(ratio))
 }
 
 fn button(label: &'static str, control: Control) -> impl Scene {
@@ -175,6 +198,16 @@ fn activate(
         .get(event.entity)
         .unwrap_or_else(|error| panic!("Missing image tool: {error}"));
     match control {
+        Control::ResizeMenu => editor.drawing.ratio_open = !editor.drawing.ratio_open,
+        Control::Reframe(ratio) => {
+            if editor.drawing.ratio_open {
+                editor.drawing.ratio_open = false;
+                let ratio = *ratio;
+                commands.queue(move |world: &mut World| {
+                    super::submit_shortcut(world, entity, ImageEditOperation::Reframe { ratio });
+                });
+            }
+        }
         Control::RemoveBackground => {
             commands.queue(move |world: &mut World| {
                 super::submit_shortcut(world, entity, ImageEditOperation::RemoveBackground);
@@ -233,6 +266,20 @@ fn sync_toolbar(
                 .reborrow()
                 .map_unchanged(|node| &mut node.display)
                 .set_if_neq(comment_display);
+        }
+        if !enabled && editor.drawing.ratio_open {
+            editor.drawing.ratio_open = false;
+        }
+        let ratio_display = if enabled && editor.drawing.ratio_open {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if let Ok(mut ratio_menu) = nodes.get_mut(parts.ratio_menu) {
+            ratio_menu
+                .reborrow()
+                .map_unchanged(|node| &mut node.display)
+                .set_if_neq(ratio_display);
         }
         if !enabled && editor.drawing.mode != Mode::Text {
             editor.drawing.mode = Mode::Text;

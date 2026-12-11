@@ -28,6 +28,9 @@ pub enum ImageEditOperation {
         strokes: Vec<ImageStroke>,
     },
     RemoveBackground,
+    Reframe {
+        ratio: ImageRatio,
+    },
     Erase {
         strokes: Vec<ImageStroke>,
     },
@@ -43,11 +46,43 @@ impl ImageEditOperation {
 
     fn validate(&self) -> Result<(), String> {
         match self {
-            Self::Text | Self::RemoveBackground => Ok(()),
+            Self::Text | Self::RemoveBackground | Self::Reframe { .. } => Ok(()),
             Self::Markup { strokes } | Self::Erase { strokes } => {
                 drawing::validate_strokes(strokes)
             }
             Self::Comments { comments } => drawing::validate_comments(comments),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum ImageRatio {
+    Square,
+    Portrait,
+    Landscape,
+    Wide,
+    Tall,
+}
+
+impl ImageRatio {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Square => "1:1",
+            Self::Portrait => "2:3",
+            Self::Landscape => "3:2",
+            Self::Wide => "16:9",
+            Self::Tall => "9:16",
+        }
+    }
+
+    pub(crate) const fn size(self) -> (u32, u32) {
+        match self {
+            Self::Square => (1024, 1024),
+            Self::Portrait => (1024, 1536),
+            Self::Landscape => (1536, 1024),
+            Self::Wide => (1536, 864),
+            Self::Tall => (864, 1536),
         }
     }
 }
@@ -103,6 +138,8 @@ impl ImageEdits {
         let id = MessageId::new_v4();
         let text = if matches!(request.operation, ImageEditOperation::RemoveBackground) {
             "移除所选图片的背景。".into()
+        } else if let ImageEditOperation::Reframe { ratio } = request.operation {
+            format!("将所选图片调整为 {} 构图。", ratio.label())
         } else if prompt.is_empty() {
             match request.operation {
                 ImageEditOperation::Erase { .. } => "擦除所选区域并补齐图片。".into(),
