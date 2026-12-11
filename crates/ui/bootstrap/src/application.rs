@@ -1,4 +1,6 @@
-use crate::{splash, window_startup};
+use crate::splash;
+#[cfg(feature = "brp")]
+use crate::window_startup;
 use agentelier_ui_agent_host::AgentHostPlugin;
 use agentelier_ui_assets as assets;
 use agentelier_ui_avatar::{AvatarPlugin, title_avatar};
@@ -14,7 +16,7 @@ use agentelier_ui_runtime::brp::{
 };
 use agentelier_ui_runtime::diagnostics;
 use agentelier_ui_settings::{OpenSettings, SettingsPlugin};
-use agentelier_ui_shell::{ShellPlugin, main_window};
+use agentelier_ui_shell::{ShellPlugin, main_window, primary_window};
 use agentelier_ui_skills_window::{OpenSkills, SkillsWindowPlugin};
 use bevy::log::LogPlugin;
 use bevy::ui_widgets::Activate;
@@ -99,7 +101,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             .disable::<LogPlugin>()
             .set(assets::asset_plugin())
             .set(WindowPlugin {
-                primary_window: Some(window_startup::primary_window()),
+                primary_window: Some(primary_window()),
                 close_when_requested: false,
                 exit_condition: ExitCondition::DontExit,
                 ..default()
@@ -153,7 +155,11 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
                 ("MemoryEntry", "memory.entry"),
             ],
         );
-        track_named_entities(&mut app, "chat", &[("NewChat", "new")]);
+        track_named_entities(
+            &mut app,
+            "chat",
+            &[("NewChat", "new"), ("ChatArea", "area")],
+        );
     }
     app.add_plugins(agentelier_ui_system_tray::SystemTrayPlugin::new(
         assets::SYSTEM_TRAY_ICON,

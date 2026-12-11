@@ -1,8 +1,44 @@
-use crate::{background::WindowBackground, workspace::workspace};
-use agentelier_ui_runtime::window::FIXED_WINDOW_CONTROLS;
+use crate::{
+    background::WindowBackground,
+    workspace::{window_resize_constraints, workspace},
+};
 use agentelier_ui_theme as theme;
-use bevy::{input_focus::tab_navigation::TabGroup, prelude::*, scene::Ready, shader::Shader};
-use bevy_widgetry::window::{WidgetryWindowBackground, widgetry_window};
+use bevy::{
+    input_focus::tab_navigation::TabGroup,
+    prelude::*,
+    scene::Ready,
+    shader::Shader,
+    window::{EnabledButtons, MonitorSelection, WindowPosition, WindowResolution},
+};
+use bevy_widgetry::window::{
+    WidgetryWindowBackground, WidgetryWindowControlsConfig, prepare_native_window, widgetry_window,
+};
+
+const CONTROLS: WidgetryWindowControlsConfig = WidgetryWindowControlsConfig {
+    resizable: true,
+    double_click_maximize: false,
+    minimize_visible: false,
+    maximize_visible: false,
+    close_visible: true,
+};
+
+pub fn primary_window() -> Window {
+    prepare_native_window(Window {
+        title: "agentelier".into(),
+        resolution: WindowResolution::new(1920, 1080),
+        position: WindowPosition::Centered(MonitorSelection::Primary),
+        resize_constraints: window_resize_constraints(),
+        resizable: CONTROLS.resizable,
+        enabled_buttons: EnabledButtons {
+            minimize: false,
+            maximize: false,
+            close: true,
+        },
+        focused: false,
+        visible: false,
+        ..default()
+    })
+}
 
 pub fn main_window(
     target: Entity,
@@ -17,7 +53,7 @@ pub fn main_window(
         @widgetry_window(
             target,
             camera,
-            FIXED_WINDOW_CONTROLS,
+            CONTROLS,
             WidgetryWindowBackground::Theme,
             theme::main_window_colors(),
             bsn_list! {

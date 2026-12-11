@@ -5,6 +5,7 @@ use bevy::{
     prelude::*,
     ui::{GridPlacement, Val2},
     ui_widgets::Activate,
+    window::{PrimaryWindow, WindowResizeConstraints},
 };
 use bevy_widgetry::{button::WidgetryButton, icon::WidgetryIcon};
 use bevy_widgetry_asset::BuiltinIcon;
@@ -12,6 +13,11 @@ use bevy_widgetry_asset::BuiltinIcon;
 const SIDEBAR_SHARE: f32 = 1.0;
 const CONTENT_SHARE: f32 = 3.0;
 const DIVIDER_WIDTH: f32 = 1.0;
+const CHAT_MIN_WIDTH: f32 = 629.0;
+const CHAT_MIN_HEIGHT: f32 = 916.0;
+// Match the Widgetry window frame and title bar when converting from chat to client size.
+const WINDOW_BORDER_WIDTH: f32 = 1.0;
+const TITLE_BAR_HEIGHT: f32 = 36.0;
 // Match the inside of Widgetry's 8 px window corner and 1 px frame border.
 const SIDEBAR_CORNER_RADIUS: f32 = 7.0;
 const TOGGLE_INSET: f32 = 2.0;
@@ -30,6 +36,23 @@ pub(super) struct SidebarToggle {
 
 #[derive(Component, Clone, Default)]
 struct SidebarToggleChevron;
+
+pub(super) fn window_resize_constraints() -> WindowResizeConstraints {
+    WindowResizeConstraints {
+        min_width: minimum_window_width(false),
+        min_height: CHAT_MIN_HEIGHT + TITLE_BAR_HEIGHT + 2.0 * WINDOW_BORDER_WIDTH,
+        ..default()
+    }
+}
+
+fn minimum_window_width(sidebar_collapsed: bool) -> f32 {
+    let workspace_width = if sidebar_collapsed {
+        CHAT_MIN_WIDTH
+    } else {
+        CHAT_MIN_WIDTH * (SIDEBAR_SHARE + CONTENT_SHARE) / CONTENT_SHARE + DIVIDER_WIDTH
+    };
+    (workspace_width + 2.0 * WINDOW_BORDER_WIDTH).ceil()
+}
 
 pub(super) fn workspace(sidebar: impl SceneList, content: impl SceneList) -> impl Scene {
     let toggle_colors = flat_colors(
@@ -97,6 +120,7 @@ fn toggle_sidebar(
     mut visibility: Query<&mut Visibility>,
     children: Query<&Children>,
     mut icons: Query<&mut UiTransform, With<SidebarToggleChevron>>,
+    mut window: Single<&mut Window, With<PrimaryWindow>>,
 ) {
     let mut toggle = toggles
         .get_mut(event.entity)
@@ -131,6 +155,7 @@ fn toggle_sidebar(
             Rot2::PI,
         )
     };
+    window.resize_constraints.min_width = minimum_window_width(toggle.collapsed);
     sidebar.display = display;
     divider.display = display;
     content.grid_column = placement;
