@@ -14,6 +14,7 @@ mod replies;
 mod reply_artifact_states;
 mod selection;
 mod slider_values;
+mod status;
 mod titles;
 mod view;
 
@@ -37,6 +38,7 @@ pub use selection::{
     submit,
 };
 pub use slider_values::SliderValueWrites;
+pub use status::{ContextTokens, StatusReport, show_status};
 pub use titles::NamingRequests;
 pub use view::{ChatDraft, DraftSnapshot, DraftView, ReadingPosition, ReadingView, SavedDraft};
 

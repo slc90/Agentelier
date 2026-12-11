@@ -1,3 +1,4 @@
+use crate::CodexUsageCache;
 use agentelier_bridge_connection::{
     AccountState, ChatFileQuery, ChatFileScope, Connection, ConnectionEvent, DeliveryError,
     FileReference, McpCatalog, MemoryWiki, Model, ProjectStore, SessionId, SessionStore,
@@ -111,6 +112,7 @@ impl Plugin for AgentHostPlugin {
             lifecycle: Lifecycle::Running,
         })
         .init_resource::<ModelDirectory>()
+        .init_resource::<CodexUsageCache>()
         .init_resource::<OpenAiApiSaveError>()
         .init_resource::<crate::ModelDefaults>()
         .init_resource::<crate::world::revisions::ReplyArtifactRevisions>()
@@ -249,6 +251,13 @@ impl AgentHost {
         self.connection().query_chat_files(scope)
     }
 
+    pub(crate) fn load_codex_usage(&self) -> Result<u64, SubmitError> {
+        if self.is_closing() {
+            return Err(SubmitError::Closed);
+        }
+        self.connection().load_codex_usage()
+    }
+
     pub fn submit_chat(
         &self,
         target: SessionTarget,
@@ -301,14 +310,12 @@ impl AgentHost {
         }
     }
 
-    #[cfg(feature = "brp")]
     pub fn session_context(
         &self,
-        store: &SessionStore,
         id: SessionId,
     ) -> std::io::Result<Option<agentelier_bridge_connection::ContextStatus>> {
         match &self.connection {
-            Some(connection) => connection.session_context(store, id),
+            Some(connection) => connection.session_context(&self.store, id),
             None => Ok(None),
         }
     }
@@ -357,6 +364,7 @@ impl AgentHost {
 fn receive(
     host: Res<AgentHost>,
     mut directory: ResMut<ModelDirectory>,
+    mut usage: ResMut<CodexUsageCache>,
     proxy: Res<EventLoopProxyWrapper>,
     mut messages: MessageWriter<AgentMessage>,
     mut commands: Commands,
@@ -378,16 +386,24 @@ fn receive(
                 event => event,
             };
             match &event {
-                ConnectionEvent::Restored(AccountState::SignedIn(_))
-                | ConnectionEvent::AccountChanged(AccountState::SignedIn(_))
-                    if matches!(*directory, ModelDirectory::WaitingForAccount)
-                        && !host.is_closing() =>
-                {
-                    *directory = ModelDirectory::Loading;
-                    debug!("开始读取本次运行的模型目录");
-                    if let Err(error) = host.connection().load_models() {
-                        *directory = ModelDirectory::Failed(error.to_string());
+                ConnectionEvent::Restored(account) | ConnectionEvent::AccountChanged(account) => {
+                    usage.account_changed(account, &host);
+                    if matches!(account, AccountState::SignedIn(_))
+                        && matches!(*directory, ModelDirectory::WaitingForAccount)
+                        && !host.is_closing()
+                    {
+                        *directory = ModelDirectory::Loading;
+                        debug!("开始读取本次运行的模型目录");
+                        if let Err(error) = host.connection().load_models() {
+                            *directory = ModelDirectory::Failed(error.to_string());
+                        }
                     }
+                }
+                ConnectionEvent::CodexUsageLoaded {
+                    operation_id,
+                    result,
+                } => {
+                    usage.complete(*operation_id, result.as_ref().ok().copied());
                 }
                 ConnectionEvent::ModelsLoaded(Ok(models)) => {
                     *directory = ModelDirectory::Ready(models.clone());

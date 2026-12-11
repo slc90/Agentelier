@@ -19,6 +19,7 @@ pub struct Chat {
     feedback: String,
     draft_feedback: Option<DraftFeedback>,
     session_open_revision: u64,
+    status: Option<crate::StatusReport>,
 }
 
 struct DraftFeedback {
@@ -86,6 +87,19 @@ impl Chat {
         self.session_open_revision += 1;
         self.cache.opened(session);
         self.draft_feedback = None;
+        self.status = None;
+    }
+
+    pub fn status(&self) -> Option<&crate::StatusReport> {
+        self.status.as_ref()
+    }
+
+    pub fn dismiss_status(&mut self) {
+        self.status = None;
+    }
+
+    pub(super) fn set_status(&mut self, report: crate::StatusReport) {
+        self.status = Some(report);
     }
 
     pub fn session_open_revision(&self) -> u64 {
@@ -213,6 +227,7 @@ fn show_draft(
     };
     chat.feedback.clear();
     chat.draft_feedback = None;
+    chat.dismiss_status();
     view::restore(world, field, SessionView::default());
 }
 

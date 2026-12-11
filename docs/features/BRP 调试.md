@@ -52,7 +52,9 @@
 
 `agentelier/chat_transcript` 中的 `preparing` 表示助手行正在等待会话发出首个回复请求。该行的实体和头像沿用到实际回复首行。
 
-`agentelier/chat_session_context` 接收会话 `id`。它返回固定模型及上下文容量、执行阶段和持久发送限制。只有 Agent 已为当次执行恢复上下文时，`current_tokens` 才返回数值。查询无需切换到该会话。
+`agentelier/chat_session_context` 接收会话 `id`。它返回固定模型、上下文容量、执行阶段、持久发送限制和本次运行中最近一次计量的 `current_tokens`。查询无需切换到该会话。
+
+在聊天框输入 `/` 时，在 `chat` 作用域中用 `command_completion` 和 `command_completion/status` 定位补全面板和候选。`agentelier/chat_state` 的 `command_completion` 返回当前命令候选。发送 `/status` 后，用 `status`、`status.context`、`status.five_hour` 和 `status.week` 定位状态卡和进度条。`agentelier/chat_status_report` 返回当前可见的读数和填充比例，以及额度查询操作标识、加载与缓存状态。
 
 `agentelier/chat_compact` 提交当前输入框的草稿。在当前打开的已有会话空闲时，Agent 先压缩已保存的上下文，再接纳草稿并发出普通请求。返回 `true` 表示提交已受理，可以通过 `chat_session_context` 和 `chat_compaction_motion` 查看后续进度。空草稿、新会话和忙碌会话会返回 `false`。
 

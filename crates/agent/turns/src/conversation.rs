@@ -121,7 +121,6 @@ struct SessionRuntime {
     queue: VecDeque<QueuedUser>,
     queued_users: watch::Sender<bool>,
     phase: ContextPhase,
-    current_tokens: Option<u64>,
     compaction: RequestCompaction,
 }
 
@@ -334,6 +333,7 @@ impl Conversation {
 #[derive(Default)]
 pub struct SessionManager {
     sessions: Mutex<HashMap<SessionId, SessionRuntime>>,
+    context_usage: Mutex<HashMap<SessionId, u64>>,
     conversations: Mutex<HashMap<SessionId, Weak<Conversation>>>,
 }
 
@@ -413,7 +413,6 @@ impl SessionManager {
                     queue: VecDeque::from([user]),
                     queued_users: watch::channel(true).0,
                     phase: ContextPhase::Preparing,
-                    current_tokens: None,
                     compaction,
                 });
                 Ok(())
@@ -487,19 +486,26 @@ impl SessionManager {
             .phase = phase;
     }
 
+    fn context_usage(&self) -> MutexGuard<'_, HashMap<SessionId, u64>> {
+        self.context_usage
+            .lock()
+            .unwrap_or_else(|_| panic!("Session context usage lock was poisoned"))
+    }
+
     fn update_usage(&self, id: SessionId, current_tokens: u64) {
-        self.sessions()
-            .get_mut(&id)
-            .unwrap_or_else(|| panic!("Active session {id} disappeared"))
-            .current_tokens = Some(current_tokens);
+        self.context_usage().insert(id, current_tokens);
+    }
+
+    pub fn forget_context(&self, id: SessionId) {
+        self.context_usage().remove(&id);
     }
 
     pub fn context_state(&self, id: SessionId) -> (ContextPhase, Option<u64>) {
-        self.sessions()
+        let phase = self
+            .sessions()
             .get(&id)
-            .map_or((ContextPhase::Idle, None), |runtime| {
-                (runtime.phase, runtime.current_tokens)
-            })
+            .map_or(ContextPhase::Idle, |runtime| runtime.phase);
+        (phase, self.context_usage().get(&id).copied())
     }
 
     fn prepare(
@@ -519,7 +525,7 @@ impl SessionManager {
             instructions.active_bytes(),
             instructions.queued_bytes(queue),
         );
-        runtime.current_tokens = Some(usage.current);
+        self.update_usage(id, usage.current);
         PreparedRequest {
             usage,
             messages: queue.iter().map(|entry| entry.user.id).collect(),
@@ -611,7 +617,6 @@ impl SessionManager {
                 queue: VecDeque::from([user]),
                 queued_users: watch::channel(true).0,
                 phase: ContextPhase::Preparing,
-                current_tokens: None,
                 compaction: RequestCompaction::Automatic,
             },
         );

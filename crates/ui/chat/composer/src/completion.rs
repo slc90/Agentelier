@@ -1,5 +1,5 @@
 use crate::{
-    composer::{Composer, composer_entity},
+    composer::{Composer, STATUS_COMMAND, composer_entity},
     draft_files::DraftFiles,
 };
 use agentelier_bridge_connection::{
@@ -40,18 +40,20 @@ const POPUP_BORDER: f32 = 1.0;
 const HIGHLIGHT: Color = Color::srgb_u8(0x4C, 0x65, 0x57);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum ReferenceKind {
+pub(crate) enum CompletionKind {
     Skill,
     Mcp,
     File,
+    Command,
 }
 
-impl ReferenceKind {
+impl CompletionKind {
     fn marker(self) -> char {
         match self {
             Self::Skill => '$',
             Self::Mcp => '#',
             Self::File => '@',
+            Self::Command => '/',
         }
     }
 
@@ -64,24 +66,25 @@ impl ReferenceKind {
                     && !ch.is_whitespace()
                     && !matches!(ch, '<' | '>' | '"' | '|' | '?' | '*' | ':')
             }
+            Self::Command => ch.is_ascii_alphabetic(),
         }
     }
 }
 
 #[derive(Resource, Default)]
-pub(crate) struct ReferenceCompletion {
-    query: Option<ReferenceQuery>,
+pub(crate) struct ComposerCompletion {
+    query: Option<CompletionQuery>,
     choices: Vec<Choice>,
     selected: usize,
     dismissed: bool,
     catalog: Option<Arc<McpCatalog>>,
     files: Option<FileSearch>,
-    confirmation: Option<(ReferenceQuery, Choice)>,
+    confirmation: Option<(CompletionQuery, Choice)>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
-struct ReferenceQuery {
-    kind: ReferenceKind,
+struct CompletionQuery {
+    kind: CompletionKind,
     range: Range<usize>,
     prefix: String,
 }
@@ -97,6 +100,7 @@ enum ChoiceTarget {
     Skill,
     Mcp(Uuid),
     File(u64),
+    Command,
 }
 
 impl ChoiceTarget {
@@ -106,6 +110,7 @@ impl ChoiceTarget {
             Self::Skill => "skill_completion",
             Self::Mcp(_) => "mcp_completion",
             Self::File(_) => "file_completion",
+            Self::Command => "command_completion",
         }
     }
 }
@@ -149,7 +154,7 @@ struct Candidate {
 }
 
 pub(super) fn install(app: &mut App) {
-    app.init_resource::<ReferenceCompletion>().add_systems(
+    app.init_resource::<ComposerCompletion>().add_systems(
         PostUpdate,
         (confirm_pending, update_query, sync_popup, highlight)
             .chain()
@@ -157,7 +162,7 @@ pub(super) fn install(app: &mut App) {
     );
 }
 
-impl ReferenceCompletion {
+impl ComposerCompletion {
     pub(super) fn reset(&mut self) {
         *self = Self::default();
     }
@@ -225,7 +230,7 @@ impl ReferenceCompletion {
     }
 
     #[cfg(feature = "brp")]
-    pub(super) fn choices(&self) -> Option<(ReferenceKind, &str, Vec<String>, &str)> {
+    pub(super) fn choices(&self) -> Option<(CompletionKind, &str, Vec<String>, &str)> {
         let query = self.query.as_ref()?;
         Some((
             query.kind,
@@ -239,7 +244,7 @@ impl ReferenceCompletion {
     }
 }
 
-fn query_at(text: &str, caret: usize, kind: ReferenceKind) -> Option<ReferenceQuery> {
+fn query_at(text: &str, caret: usize, kind: CompletionKind) -> Option<CompletionQuery> {
     let (offset, marker) = text[..caret]
         .char_indices()
         .rev()
@@ -247,24 +252,8 @@ fn query_at(text: &str, caret: usize, kind: ReferenceKind) -> Option<ReferenceQu
     if marker != kind.marker() {
         return None;
     }
-    let valid = match kind {
-        ReferenceKind::Mcp => is_mcp_reference_start(text, offset),
-        ReferenceKind::File => text[..offset]
-            .chars()
-            .next_back()
-            .is_none_or(|ch| ch.is_whitespace() || matches!(ch, '(' | '[' | '{' | '"' | '\'')),
-        ReferenceKind::Skill => text.as_bytes()[..offset]
-            .iter()
-            .rev()
-            .take_while(|&&byte| byte == b'\\')
-            .count()
-            .is_multiple_of(2),
-    };
-    if !valid {
-        return None;
-    }
     let suffix = &text[caret..];
-    let end = if kind == ReferenceKind::File {
+    let end = if kind == CompletionKind::File {
         caret
     } else {
         caret
@@ -272,7 +261,26 @@ fn query_at(text: &str, caret: usize, kind: ReferenceKind) -> Option<ReferenceQu
                 .find(|ch| !kind.name_character(ch))
                 .unwrap_or(suffix.len())
     };
-    Some(ReferenceQuery {
+    let valid = match kind {
+        CompletionKind::Mcp => is_mcp_reference_start(text, offset),
+        CompletionKind::File => text[..offset]
+            .chars()
+            .next_back()
+            .is_none_or(|ch| ch.is_whitespace() || matches!(ch, '(' | '[' | '{' | '"' | '\'')),
+        CompletionKind::Skill => text.as_bytes()[..offset]
+            .iter()
+            .rev()
+            .take_while(|&&byte| byte == b'\\')
+            .count()
+            .is_multiple_of(2),
+        CompletionKind::Command => {
+            text[..offset].trim().is_empty() && text[end..].trim().is_empty()
+        }
+    };
+    if !valid {
+        return None;
+    }
+    Some(CompletionQuery {
         kind,
         range: offset..end,
         prefix: text[offset + 1..caret].to_owned(),
@@ -283,7 +291,7 @@ fn editor_query(
     editor: &EditableText,
     allow_files: bool,
     files: &DraftFiles,
-) -> Option<ReferenceQuery> {
+) -> Option<CompletionQuery> {
     let selection = editor.editor().raw_selection();
     if editor.is_composing() || !selection.text_range().is_empty() {
         return None;
@@ -291,10 +299,11 @@ fn editor_query(
     let text = editor.value().to_string();
     let caret = selection.focus().index();
     allow_files
-        .then(|| query_at(&text, caret, ReferenceKind::File))
+        .then(|| query_at(&text, caret, CompletionKind::File))
         .flatten()
-        .or_else(|| query_at(&text, caret, ReferenceKind::Skill))
-        .or_else(|| query_at(&text, caret, ReferenceKind::Mcp))
+        .or_else(|| query_at(&text, caret, CompletionKind::Skill))
+        .or_else(|| query_at(&text, caret, CompletionKind::Mcp))
+        .or_else(|| query_at(&text, caret, CompletionKind::Command))
         .filter(|query| {
             !files
                 .0
@@ -311,7 +320,7 @@ fn update_query(
     chat: Res<Chat>,
     files: Res<DraftFiles>,
     mut messages: MessageReader<AgentMessage>,
-    mut completion: ResMut<ReferenceCompletion>,
+    mut completion: ResMut<ComposerCompletion>,
 ) {
     let scope = chat.file_scope();
     let query = fields
@@ -326,7 +335,7 @@ fn update_query(
         });
     let file_query = query
         .as_ref()
-        .filter(|query| query.kind == ReferenceKind::File)
+        .filter(|query| query.kind == CompletionKind::File)
         .map(|query| query.range.start)
         .zip(scope);
     let keep_search = completion
@@ -359,7 +368,7 @@ fn update_query(
         return;
     }
     match query.kind {
-        ReferenceKind::Skill if changed => match host.skill_catalog() {
+        CompletionKind::Skill if changed => match host.skill_catalog() {
             Ok(catalog) => {
                 completion.choices = catalog
                     .complete(&query.prefix)
@@ -372,8 +381,17 @@ fn update_query(
             }
             Err(error) => tracing::error!(%error, "无法读取 Skill 候选"),
         },
-        ReferenceKind::Skill => {}
-        ReferenceKind::Mcp => {
+        CompletionKind::Command if changed => {
+            let prefix = format!("/{}", query.prefix.to_ascii_lowercase());
+            if STATUS_COMMAND.starts_with(&prefix) {
+                completion.choices.push(Choice {
+                    name: STATUS_COMMAND.into(),
+                    target: ChoiceTarget::Command,
+                });
+            }
+        }
+        CompletionKind::Skill | CompletionKind::Command => {}
+        CompletionKind::Mcp => {
             let catalog = host.mcp_catalog().ok();
             let unchanged = match (&catalog, &completion.catalog) {
                 (Some(current), Some(previous)) => Arc::ptr_eq(current, previous),
@@ -405,7 +423,7 @@ fn update_query(
                 .unwrap_or(0);
             completion.catalog = catalog;
         }
-        ReferenceKind::File => {
+        CompletionKind::File => {
             let (_, scope) =
                 file_query.unwrap_or_else(|| panic!("File query has no chat directory"));
             if completion.files.is_none()
@@ -423,7 +441,7 @@ fn update_query(
 }
 
 fn update_file_choices<'a>(
-    completion: &mut ReferenceCompletion,
+    completion: &mut ComposerCompletion,
     prefix: &str,
     changed: bool,
     messages: impl Iterator<Item = &'a AgentMessage>,
@@ -525,7 +543,7 @@ fn keep_editor_focus(mut event: On<AcquireFocus>) {
 }
 
 fn sync_popup(
-    completion: Res<ReferenceCompletion>,
+    completion: Res<ComposerCompletion>,
     mut popups: Query<(Entity, &mut Popup, &mut Node), Without<Rows>>,
     mut rows: Query<(Entity, &ChildOf, &mut Node), With<Rows>>,
     mut scroll_nodes: Query<(&mut Node, &mut Visibility), (Without<Popup>, Without<Rows>)>,
@@ -666,6 +684,7 @@ fn sync_popup(
         #[cfg(feature = "brp")]
         let address = match candidate.choice.target {
             ChoiceTarget::Mcp(id) => format!("mcp_completion/{id}"),
+            ChoiceTarget::Command => format!("command_completion{}", candidate.choice.name),
             target => format!("{}/{}", target.key(), candidate.choice.name),
         };
         let row = bsn! {
@@ -692,7 +711,7 @@ fn sync_popup(
 }
 
 fn highlight(
-    completion: Res<ReferenceCompletion>,
+    completion: Res<ComposerCompletion>,
     mut rows: Query<(&Candidate, &mut BackgroundColor)>,
 ) {
     for (candidate, mut color) in &mut rows {
@@ -705,12 +724,12 @@ fn highlight(
 fn click(
     event: On<PointerClick>,
     rows: Query<&Candidate>,
-    mut completion: ResMut<ReferenceCompletion>,
+    mut completion: ResMut<ComposerCompletion>,
 ) {
     if event.button == PointerButton::Primary {
         let choice = rows
             .get(event.entity)
-            .unwrap_or_else(|error| panic!("Missing reference candidate: {error}"))
+            .unwrap_or_else(|error| panic!("Missing completion candidate: {error}"))
             .choice
             .clone();
         completion.queue_confirmation(choice);
@@ -719,7 +738,7 @@ fn click(
 
 fn confirm_pending(world: &mut World) {
     let Some((queued_query, choice)) = world
-        .resource_mut::<ReferenceCompletion>()
+        .resource_mut::<ComposerCompletion>()
         .confirmation
         .take()
     else {
@@ -734,7 +753,7 @@ fn confirm_pending(world: &mut World) {
     let Some(query) = editor_query(editor, scope.is_some(), world.resource::<DraftFiles>()) else {
         return;
     };
-    let completion = world.resource::<ReferenceCompletion>();
+    let completion = world.resource::<ComposerCompletion>();
     if query != queued_query
         || completion.query.as_ref() != Some(&query)
         || !completion.choices.contains(&choice)
@@ -769,10 +788,11 @@ fn confirm_pending(world: &mut World) {
     }
     let before = crate::draft_history::capture(world, field);
     let mut text = before.draft.text.clone();
-    let replacement = if directory.is_some() {
-        choice.name.to_string()
-    } else {
-        format!("{}{}", query.kind.marker(), choice.name)
+    let replacement = match choice.target {
+        ChoiceTarget::File(_) | ChoiceTarget::Command => choice.name.to_string(),
+        ChoiceTarget::Skill | ChoiceTarget::Mcp(_) => {
+            format!("{}{}", query.kind.marker(), choice.name)
+        }
     };
     let start = query.range.start;
     let name_end = start + replacement.len();
@@ -786,7 +806,7 @@ fn confirm_pending(world: &mut World) {
     let entity = WidgetryTextFieldHeadless::editor_entity(world, field)
         .unwrap_or_else(|error| panic!("Missing composer editor: {error}"));
     WidgetryTextFieldHeadless::set_text_in_world(world, field, &text)
-        .unwrap_or_else(|error| panic!("Cannot insert reference: {error}"));
+        .unwrap_or_else(|error| panic!("Cannot insert completion candidate: {error}"));
     world.resource_scope(|world, mut font: Mut<FontCx>| {
         world.resource_scope(|world, mut layout: Mut<LayoutCx>| {
             let mut editor = world
@@ -821,5 +841,5 @@ fn confirm_pending(world: &mut World) {
     world
         .resource_mut::<crate::draft_history::DraftHistory>()
         .record_confirmation(before);
-    world.resource_mut::<ReferenceCompletion>().reset();
+    world.resource_mut::<ComposerCompletion>().reset();
 }

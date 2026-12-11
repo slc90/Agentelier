@@ -1,5 +1,5 @@
 use crate::{
-    completion::ReferenceCompletion, composer::Composer, draft_files::DraftFiles, file_paste,
+    completion::ComposerCompletion, composer::Composer, draft_files::DraftFiles, file_paste,
 };
 use agentelier_ui_chat_session::{Chat, ChatDraft, DraftSnapshot, SavedDraft};
 use bevy::{
@@ -135,7 +135,7 @@ fn apply_edits(
     mut editors: Query<(&mut EditableText, &TextReadWriteMode), Without<InteractionDisabled>>,
     mut history: ResMut<DraftHistory>,
     mut files: ResMut<DraftFiles>,
-    mut completion: ResMut<ReferenceCompletion>,
+    mut completion: ResMut<ComposerCompletion>,
     mut chat: ResMut<Chat>,
     mut context: EditorContext,
 ) {
@@ -299,7 +299,7 @@ pub(super) fn save(world: &mut World, field: Entity) -> SavedDraft {
 }
 
 pub(super) fn restore(world: &mut World, field: Entity, saved: SavedDraft) {
-    world.resource_mut::<ReferenceCompletion>().reset();
+    world.resource_mut::<ComposerCompletion>().reset();
     *world.resource_mut::<DraftHistory>() = DraftHistory {
         past: saved.undo,
         ..default()

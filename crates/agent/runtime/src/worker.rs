@@ -47,6 +47,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
 pub use crate::tools::world::{WorldOperation, WorldReply, WorldRequest};
+pub use agentelier_agent_codex_client::{CodexUsage, CodexUsageWindow};
 pub use agentelier_agent_turns::{
     ChatEvent, ContextPhase, ContextStatus, RequestCompaction, SessionTarget,
 };
@@ -79,6 +80,9 @@ pub enum WorkerCommand {
         first_message: String,
     },
     LoadModels,
+    LoadCodexUsage {
+        operation_id: u64,
+    },
     Restore(Option<PathBuf>),
     Login {
         operation_id: u64,
@@ -104,6 +108,10 @@ pub enum WorkerEvent {
         result: Result<String, String>,
     },
     ModelsLoaded(Result<Vec<agentelier_agent_models::Model>, String>),
+    CodexUsageLoaded {
+        operation_id: u64,
+        result: Result<CodexUsage, String>,
+    },
     Restored(AccountState),
     AuthorizationLink {
         operation_id: u64,
@@ -597,6 +605,7 @@ impl Worker {
         let _submissions = self.shared.logins();
         self.check_session_idle(id)?;
         store.delete(id)?;
+        self.shared.sessions.forget_context(id);
         self.shared.tools.forget_session(id);
         Ok(())
     }
@@ -892,6 +901,39 @@ fn dispatch(
                         deliver(WorkerEvent::ModelsLoaded(result));
                     }
                 }
+            });
+        }
+        WorkerCommand::LoadCodexUsage { operation_id } => {
+            let shared = Arc::clone(shared);
+            tasks.spawn(async move {
+                tracing::info!(operation_id, "开始读取 Codex 账号额度");
+                let before = shared.account.account_state();
+                let mut result = tokio::select! {
+                    biased;
+                    () = shared.shutdown.cancelled() => {
+                        debug!(operation_id, "退出时取消 Codex 账号额度读取");
+                        return;
+                    }
+                    result = shared.client.account_usage() => result,
+                };
+                let after = shared.account.account_state();
+                if before != after {
+                    deliver(WorkerEvent::AccountChanged(after));
+                    result = Err("读取额度期间 Codex 登录已变化".to_owned());
+                }
+                match &result {
+                    Ok(usage) => tracing::info!(
+                        operation_id,
+                        five_hour = usage.five_hour.is_some(),
+                        week = usage.week.is_some(),
+                        "已读取 Codex 账号额度"
+                    ),
+                    Err(error) => tracing::error!(operation_id, %error, "读取 Codex 账号额度失败"),
+                }
+                deliver(WorkerEvent::CodexUsageLoaded {
+                    operation_id,
+                    result,
+                });
             });
         }
         WorkerCommand::Restore(directory) => {

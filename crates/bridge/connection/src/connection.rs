@@ -145,6 +145,13 @@ impl Connection {
         self.worker().submit(WorkerCommand::LoadModels)
     }
 
+    pub fn load_codex_usage(&self) -> Result<u64, SubmitError> {
+        let operation_id = self.allocate_operation();
+        self.worker()
+            .submit(WorkerCommand::LoadCodexUsage { operation_id })?;
+        Ok(operation_id)
+    }
+
     fn allocate_operation(&self) -> u64 {
         self.next_operation
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))

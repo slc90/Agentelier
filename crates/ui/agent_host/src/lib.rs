@@ -4,6 +4,7 @@ compile_error!("This application supports Windows x64 only");
 mod agent_host;
 #[cfg(feature = "brp")]
 pub mod brp;
+mod codex_usage;
 mod model_defaults;
 mod world;
 pub use world::{InteractiveArtifactRoot, MountedReplyArtifact, MountedSlider, ReplyArtifactView};
@@ -13,4 +14,5 @@ pub use agent_host::{
     ImageEditQueued, ModelDirectory, OpenAiApiSaveError,
 };
 pub use agentelier_bridge_connection::{Model, ModelEdit, ModelSelection, SubagentSelection};
+pub use codex_usage::CodexUsageCache;
 pub use model_defaults::ModelDefaults;

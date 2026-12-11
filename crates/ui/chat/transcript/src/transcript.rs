@@ -62,6 +62,8 @@ const MESSAGE_TEXT: Color = Color::srgb_u8(0x24, 0x24, 0x24);
 const MESSAGE_BODY: usize = 1;
 const REPLY_MOTION: usize = 2;
 const COMPACTION_MOTION: usize = 1;
+const TRANSCRIPT_PADDING: f32 = 14.0;
+const TRANSCRIPT_ROW_GAP: f32 = 10.0;
 
 pub(super) fn show_progress(
     requests: Res<ChatActivity>,
@@ -126,8 +128,15 @@ pub fn scene() -> impl Scene {
         @WidgetryScrollArea {
             @scrollbar_visibility: scrollbar_visibility,
             @children: bsn_list! {
-                Name("ChatTranscript") template(|_| Ok(Transcript::default()))
-                Node { width: percent(100), padding: UiRect::all(px(14)), flex_direction: FlexDirection::Column, row_gap: px(10) }
+                Node {
+                    width: percent(100), padding: UiRect::all(px(TRANSCRIPT_PADDING)),
+                    flex_direction: FlexDirection::Column, row_gap: px(TRANSCRIPT_ROW_GAP),
+                }
+                Children [
+                    Name("ChatTranscript") template(|_| Ok(Transcript::default()))
+                    Node { width: percent(100), flex_direction: FlexDirection::Column, row_gap: px(TRANSCRIPT_ROW_GAP) }--
+                    @crate::status::scene()
+                ]
             }
         }
         Node { flex_grow: 1.0, min_height: px(0), width: percent(100) }

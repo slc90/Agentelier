@@ -26,6 +26,7 @@ mod image_editor;
 mod image_window;
 mod projection;
 mod reading;
+mod status;
 mod transcript;
 
 use agentelier_ui_chat_session::SessionSystems;
@@ -65,6 +66,7 @@ impl Plugin for TranscriptPlugin {
         artifact_text::install(app);
         artifact_export::install(app);
         reading::install(app);
+        status::install(app);
         #[cfg(feature = "brp")]
         brp::install(app);
     }

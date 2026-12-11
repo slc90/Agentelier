@@ -1,5 +1,4 @@
-use crate::{Chat, NamingRequests, ReplyArtifactStateWrites};
-use crate::{History, Records};
+use crate::{Chat, History, NamingRequests, ReplyArtifactStateWrites};
 use agentelier_bridge_connection::{ContextPhase, SendRestriction};
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method};
@@ -82,10 +81,9 @@ struct ContextView {
 fn context(
     In(params): Request<SessionParams>,
     host: Res<agentelier_ui_agent_host::AgentHost>,
-    records: Res<Records>,
 ) -> Result<Option<ContextView>, BrpError> {
     let status = host
-        .session_context(records.sessions(), params?.id)
+        .session_context(params?.id)
         .map_err(BrpError::internal)?;
     Ok(status.map(|status| ContextView {
         model: status.model,

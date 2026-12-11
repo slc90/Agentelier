@@ -1,5 +1,5 @@
 use crate::{
-    completion::{ReferenceCompletion, ReferenceKind},
+    completion::{CompletionKind, ComposerCompletion},
     composer::{composer_entity, send_draft, send_draft_with, stop as stop_reply},
     draft_history::DraftHistory,
 };
@@ -163,6 +163,7 @@ struct View {
     skill_completion: Option<CompletionView>,
     mcp_completion: Option<CompletionView>,
     file_completion: Option<CompletionView>,
+    command_completion: Option<CompletionView>,
     file_search: Option<FileSearchView>,
     feedback: String,
 }
@@ -242,7 +243,7 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
     };
     let completion =
         world
-            .resource::<ReferenceCompletion>()
+            .resource::<ComposerCompletion>()
             .choices()
             .map(|(kind, query, names, selected)| {
                 (
@@ -254,11 +255,12 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
                     },
                 )
             });
-    let (skill_completion, mcp_completion, file_completion) = match completion {
-        Some((ReferenceKind::Skill, view)) => (Some(view), None, None),
-        Some((ReferenceKind::Mcp, view)) => (None, Some(view), None),
-        Some((ReferenceKind::File, view)) => (None, None, Some(view)),
-        None => (None, None, None),
+    let (skill_completion, mcp_completion, file_completion, command_completion) = match completion {
+        Some((CompletionKind::Skill, view)) => (Some(view), None, None, None),
+        Some((CompletionKind::Mcp, view)) => (None, Some(view), None, None),
+        Some((CompletionKind::File, view)) => (None, None, Some(view), None),
+        Some((CompletionKind::Command, view)) => (None, None, None, Some(view)),
+        None => (None, None, None, None),
     };
     let chat = world.resource::<Chat>();
     let session = chat.session();
@@ -352,8 +354,9 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         skill_completion,
         mcp_completion,
         file_completion,
+        command_completion,
         file_search: world
-            .resource::<ReferenceCompletion>()
+            .resource::<ComposerCompletion>()
             .file_search_state()
             .map(|(showing_cache, complete)| FileSearchView {
                 showing_cache,

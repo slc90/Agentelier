@@ -1,7 +1,7 @@
-use crate::{completion::ReferenceCompletion, directory, draft_files::DraftFiles, draft_history};
+use crate::{completion::ComposerCompletion, directory, draft_files::DraftFiles, draft_history};
 use agentelier_bridge_connection::{FileReference, SessionTarget, SubmitChatError, UserMessage};
 use agentelier_ui_agent_host::{AgentHost, ModelDirectory};
-use agentelier_ui_chat_session::{Chat, ReadingPosition, ReadingView, submit};
+use agentelier_ui_chat_session::{Chat, ReadingPosition, ReadingView, show_status, submit};
 use bevy::{
     input::{
         ButtonState, InputSystems,
@@ -16,6 +16,8 @@ use bevy_widgetry::text_field::WidgetryTextFieldHeadless;
 
 #[derive(Component)]
 pub(crate) struct Composer;
+
+pub(super) const STATUS_COMMAND: &str = "/status";
 
 #[derive(Message)]
 struct Send;
@@ -39,7 +41,7 @@ fn capture_shortcuts(
     fields: Query<&WidgetryTextFieldHeadless, With<Composer>>,
     editors: Query<&EditableText>,
     mut send: MessageWriter<Send>,
-    mut completion: ResMut<ReferenceCompletion>,
+    mut completion: ResMut<ComposerCompletion>,
     chat: Res<Chat>,
     host: Res<AgentHost>,
 ) {
@@ -131,24 +133,26 @@ pub(crate) fn send_draft_with(
         &[FileReference],
     ) -> Result<(), SubmitChatError>,
 ) -> bool {
-    if directory::picking(world)
-        || world.resource::<AgentHost>().is_closing()
-        || !matches!(world.resource::<ModelDirectory>(), ModelDirectory::Ready(_))
-    {
+    if directory::picking(world) || world.resource::<AgentHost>().is_closing() {
         return false;
     }
     let Some(field) = composer_entity(world) else {
         return false;
     };
     let draft = draft_history::capture(world, field).draft;
-    if draft.text.trim().is_empty() {
-        return false;
-    }
-
-    if !submit(world, draft, |world, target, user, files| {
-        send(world.resource::<AgentHost>(), target, user, files)
-    }) {
-        return false;
+    match draft.text.trim() {
+        "" => return false,
+        STATUS_COMMAND => show_status(world),
+        _ => {
+            if !matches!(world.resource::<ModelDirectory>(), ModelDirectory::Ready(_))
+                || !submit(world, draft, |world, target, user, files| {
+                    send(world.resource::<AgentHost>(), target, user, files)
+                })
+            {
+                return false;
+            }
+            world.resource_mut::<Chat>().dismiss_status();
+        }
     }
 
     WidgetryTextFieldHeadless::set_text_in_world(world, field, "")
