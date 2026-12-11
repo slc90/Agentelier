@@ -28,6 +28,7 @@ pub fn main_window_icon() -> Result<impl Plugin, WindowFailure> {
 
 pub fn install(app: &mut App) {
     assistant::install(app);
+    install_image_editor_icons(app);
     embedded_asset!(app, "assets/backgrounds/main-window-background.png");
     embedded_asset!(app, "assets/backgrounds/window-background.wesl");
     embedded_asset!(app, "assets/backgrounds/splash-glyphs.wesl");
@@ -43,6 +44,72 @@ pub fn install(app: &mut App) {
     embedded_asset!(app, "assets/navigation/memory.svg");
     embedded_asset!(app, "assets/model/fast-on.svg");
     embedded_asset!(app, "assets/model/fast-off.svg");
+}
+
+#[derive(Clone, Copy)]
+pub enum ImageEditorIcon {
+    Pen,
+    Comment,
+    Background,
+    Eraser,
+    Resize,
+    Select,
+    Text,
+    Shape,
+    Undo,
+    Redo,
+    Close,
+    Square,
+    Portrait,
+    Story,
+    Landscape,
+    Wide,
+    Circle,
+}
+
+impl ImageEditorIcon {
+    pub fn path(self) -> AssetPath<'static> {
+        let path = match self {
+            Self::Pen => embedded_path!("assets/image-editor/pen.svg"),
+            Self::Comment => embedded_path!("assets/image-editor/comment.svg"),
+            Self::Background => embedded_path!("assets/image-editor/background.svg"),
+            Self::Eraser => embedded_path!("assets/image-editor/eraser.svg"),
+            Self::Resize => embedded_path!("assets/image-editor/resize.svg"),
+            Self::Select => embedded_path!("assets/image-editor/select.svg"),
+            Self::Text => embedded_path!("assets/image-editor/text.svg"),
+            Self::Shape => embedded_path!("assets/image-editor/shape.svg"),
+            Self::Undo => embedded_path!("assets/image-editor/undo.svg"),
+            Self::Redo => embedded_path!("assets/image-editor/redo.svg"),
+            Self::Close => embedded_path!("assets/image-editor/close.svg"),
+            Self::Square => embedded_path!("assets/image-editor/square.svg"),
+            Self::Portrait => embedded_path!("assets/image-editor/portrait.svg"),
+            Self::Story => embedded_path!("assets/image-editor/story.svg"),
+            Self::Landscape => embedded_path!("assets/image-editor/landscape.svg"),
+            Self::Wide => embedded_path!("assets/image-editor/wide.svg"),
+            Self::Circle => embedded_path!("assets/image-editor/circle.svg"),
+        };
+        AssetPath::from_path_buf(path).with_source("embedded")
+    }
+}
+
+fn install_image_editor_icons(app: &mut App) {
+    embedded_asset!(app, "assets/image-editor/pen.svg");
+    embedded_asset!(app, "assets/image-editor/comment.svg");
+    embedded_asset!(app, "assets/image-editor/background.svg");
+    embedded_asset!(app, "assets/image-editor/eraser.svg");
+    embedded_asset!(app, "assets/image-editor/resize.svg");
+    embedded_asset!(app, "assets/image-editor/select.svg");
+    embedded_asset!(app, "assets/image-editor/text.svg");
+    embedded_asset!(app, "assets/image-editor/shape.svg");
+    embedded_asset!(app, "assets/image-editor/undo.svg");
+    embedded_asset!(app, "assets/image-editor/redo.svg");
+    embedded_asset!(app, "assets/image-editor/close.svg");
+    embedded_asset!(app, "assets/image-editor/square.svg");
+    embedded_asset!(app, "assets/image-editor/portrait.svg");
+    embedded_asset!(app, "assets/image-editor/story.svg");
+    embedded_asset!(app, "assets/image-editor/landscape.svg");
+    embedded_asset!(app, "assets/image-editor/wide.svg");
+    embedded_asset!(app, "assets/image-editor/circle.svg");
 }
 
 pub fn main_window_background() -> AssetPath<'static> {

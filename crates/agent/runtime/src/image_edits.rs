@@ -6,7 +6,8 @@ use agentelier_agent_session_store::{
     ArtifactId, HistoryMessage, MessageId, Session, SessionImage, SessionStore, TurnId, UserMessage,
 };
 pub use drawing::{
-    ImageComment, ImagePoint, ImageStroke, MAX_IMAGE_COMMENTS, paint_comments, paint_erase_preview,
+    DEFAULT_ERASE_WIDTH, ImageComment, ImagePoint, ImageStroke, MAX_ERASE_WIDTH,
+    MAX_IMAGE_COMMENTS, MIN_ERASE_WIDTH, MarkupColor, paint_comments, paint_erase_preview,
     paint_markup,
 };
 use serde::Serialize;
@@ -26,6 +27,10 @@ pub enum ImageEditOperation {
     Text,
     Markup {
         strokes: Vec<ImageStroke>,
+        #[serde(default)]
+        colors: Vec<MarkupColor>,
+        #[serde(default)]
+        labels: Vec<ImageComment>,
     },
     RemoveBackground,
     Reframe {
@@ -33,6 +38,8 @@ pub enum ImageEditOperation {
     },
     Erase {
         strokes: Vec<ImageStroke>,
+        #[serde(default)]
+        brush_widths: Vec<f32>,
     },
     Comments {
         comments: Vec<ImageComment>,
@@ -47,7 +54,34 @@ impl ImageEditOperation {
     fn validate(&self) -> Result<(), String> {
         match self {
             Self::Text | Self::RemoveBackground | Self::Reframe { .. } => Ok(()),
-            Self::Markup { strokes } | Self::Erase { strokes } => {
+            Self::Markup {
+                strokes,
+                colors,
+                labels,
+            } => {
+                if !colors.is_empty() && colors.len() != strokes.len() {
+                    return Err("标注笔画和颜色数量不一致。".into());
+                }
+                if !strokes.is_empty() || labels.is_empty() {
+                    drawing::validate_strokes(strokes)?;
+                }
+                if !labels.is_empty() {
+                    drawing::validate_comments(labels)?;
+                }
+                Ok(())
+            }
+            Self::Erase {
+                strokes,
+                brush_widths,
+            } => {
+                if !brush_widths.is_empty()
+                    && (brush_widths.len() != strokes.len()
+                        || !brush_widths
+                            .iter()
+                            .all(|width| (MIN_ERASE_WIDTH..=MAX_ERASE_WIDTH).contains(width)))
+                {
+                    return Err("擦除笔画的画笔尺寸不匹配或超出范围。".into());
+                }
                 drawing::validate_strokes(strokes)
             }
             Self::Comments { comments } => drawing::validate_comments(comments),
@@ -61,6 +95,8 @@ pub enum ImageRatio {
     Square,
     Portrait,
     Landscape,
+    ThreeFour,
+    FourThree,
     Wide,
     Tall,
 }
@@ -71,6 +107,8 @@ impl ImageRatio {
             Self::Square => "1:1",
             Self::Portrait => "2:3",
             Self::Landscape => "3:2",
+            Self::ThreeFour => "3:4",
+            Self::FourThree => "4:3",
             Self::Wide => "16:9",
             Self::Tall => "9:16",
         }
@@ -81,6 +119,8 @@ impl ImageRatio {
             Self::Square => (1024, 1024),
             Self::Portrait => (1024, 1536),
             Self::Landscape => (1536, 1024),
+            Self::ThreeFour => (1152, 1536),
+            Self::FourThree => (1536, 1152),
             Self::Wide => (1536, 864),
             Self::Tall => (864, 1536),
         }

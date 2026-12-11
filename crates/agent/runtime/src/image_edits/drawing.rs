@@ -7,6 +7,29 @@ const MAX_POINTS: usize = 8192;
 const MARKUP_WIDTH: f32 = 0.012;
 const MARKUP_COLOR: Rgba<u8> = Rgba([234, 53, 80, 220]);
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum MarkupColor {
+    #[default]
+    Red,
+    Amber,
+    Green,
+    Blue,
+    White,
+}
+
+impl MarkupColor {
+    pub const fn rgb(self) -> [u8; 3] {
+        match self {
+            Self::Red => [234, 53, 80],
+            Self::Amber => [248, 190, 52],
+            Self::Green => [48, 196, 135],
+            Self::Blue => [84, 143, 248],
+            Self::White => [246, 246, 246],
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, JsonSchema, PartialEq)]
 pub struct ImagePoint {
     pub x: f32,
@@ -33,9 +56,22 @@ pub(crate) fn validate_strokes(strokes: &[ImageStroke]) -> Result<(), String> {
     Ok(())
 }
 
-pub fn paint_markup(width: u32, height: u32, strokes: &[ImageStroke]) -> RgbaImage {
+pub fn paint_markup(
+    width: u32,
+    height: u32,
+    strokes: &[ImageStroke],
+    colors: &[MarkupColor],
+) -> RgbaImage {
     let mut canvas = RgbaImage::new(width, height);
-    paint_strokes(&mut canvas, strokes, MARKUP_WIDTH, MARKUP_COLOR);
+    for (index, stroke) in strokes.iter().enumerate() {
+        let [r, g, b] = colors.get(index).copied().unwrap_or_default().rgb();
+        paint_strokes(
+            &mut canvas,
+            std::slice::from_ref(stroke),
+            MARKUP_WIDTH,
+            Rgba([r, g, b, 220]),
+        );
+    }
     canvas
 }
 
@@ -120,9 +156,13 @@ pub fn paint_comments(width: u32, height: u32, comments: &[ImageComment]) -> Rgb
     let mut canvas = RgbaImage::new(width, height);
     let unit = ((width.min(height) as f32 * 0.003).round() as i32).max(1);
     let radius = unit * 6;
+    let last_x = width.saturating_sub(1) as i32;
+    let last_y = height.saturating_sub(1) as i32;
+    let inset_x = radius.min(last_x / 2);
+    let inset_y = radius.min(last_y / 2);
     for (index, comment) in comments.iter().enumerate() {
-        let x = (comment.point.x * width.saturating_sub(1) as f32).round() as i32;
-        let y = (comment.point.y * height.saturating_sub(1) as f32).round() as i32;
+        let x = ((comment.point.x * last_x as f32).round() as i32).clamp(inset_x, last_x - inset_x);
+        let y = ((comment.point.y * last_y as f32).round() as i32).clamp(inset_y, last_y - inset_y);
         disc(&mut canvas, x, y, radius, MARKUP_COLOR);
         let number = (index + 1).to_string();
         let left = x - (number.len() as i32 * 4 - 1) * unit / 2;
@@ -146,16 +186,40 @@ pub fn paint_comments(width: u32, height: u32, comments: &[ImageComment]) -> Rgb
     canvas
 }
 
-const ERASE_WIDTH: f32 = 0.055;
+pub const MIN_ERASE_WIDTH: f32 = 0.012;
+pub const MAX_ERASE_WIDTH: f32 = 0.140;
+pub const DEFAULT_ERASE_WIDTH: f32 = 0.055;
 
-pub(crate) fn paint_mask(width: u32, height: u32, strokes: &[ImageStroke]) -> RgbaImage {
+pub(crate) fn paint_mask(
+    width: u32,
+    height: u32,
+    strokes: &[ImageStroke],
+    brush_widths: &[f32],
+) -> RgbaImage {
     let mut canvas = RgbaImage::from_pixel(width, height, Rgba([255, 255, 255, 255]));
-    paint_strokes(&mut canvas, strokes, ERASE_WIDTH, Rgba([0, 0, 0, 0]));
+    paint_erase(&mut canvas, strokes, brush_widths, Rgba([0, 0, 0, 0]));
     canvas
 }
 
-pub fn paint_erase_preview(width: u32, height: u32, strokes: &[ImageStroke]) -> RgbaImage {
+pub fn paint_erase_preview(
+    width: u32,
+    height: u32,
+    strokes: &[ImageStroke],
+    brush_widths: &[f32],
+) -> RgbaImage {
     let mut canvas = RgbaImage::new(width, height);
-    paint_strokes(&mut canvas, strokes, ERASE_WIDTH, Rgba([74, 119, 241, 150]));
+    paint_erase(
+        &mut canvas,
+        strokes,
+        brush_widths,
+        Rgba([74, 119, 241, 150]),
+    );
     canvas
+}
+
+fn paint_erase(canvas: &mut RgbaImage, strokes: &[ImageStroke], widths: &[f32], color: Rgba<u8>) {
+    for (index, stroke) in strokes.iter().enumerate() {
+        let width = widths.get(index).copied().unwrap_or(DEFAULT_ERASE_WIDTH);
+        paint_strokes(canvas, std::slice::from_ref(stroke), width, color);
+    }
 }

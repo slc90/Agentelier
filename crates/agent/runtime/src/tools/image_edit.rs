@@ -86,26 +86,31 @@ async fn run(
                     None,
                     "移除所有背景，保留主体完整、原本的位置和边缘细节。将背景像素设为透明。".into(),
                 ),
-                ImageEditOperation::Markup { strokes } => {
-                    let prompt = format!(
+                ImageEditOperation::Markup { strokes, colors, labels } => {
+                    use std::fmt::Write as _;
+                    let mut prompt = format!(
                         "根据独立标注层定位修改区域。最终成图请移除标注笔画。\n{}",
                         request.prompt
                     );
-                    (
-                        Some(EditGuide::Markup(png_data_url(paint_markup(
-                            width, height, &strokes,
-                        ))?)),
-                        prompt,
-                    )
+                    let mut guide = paint_markup(width, height, &strokes, &colors);
+                    if !labels.is_empty() {
+                        image::imageops::overlay(&mut guide, &paint_comments(width, height, &labels), 0, 0);
+                        prompt.push_str("\n标注层中的编号和对应文字：\n");
+                        for (index, label) in labels.iter().enumerate() {
+                            writeln!(prompt, "{}. {}", index + 1, label.text)
+                                .unwrap_or_else(|error| panic!("Cannot format image label: {error}"));
+                        }
+                    }
+                    (Some(EditGuide::Markup(png_data_url(guide)?)), prompt)
                 }
-                ImageEditOperation::Erase { strokes } => {
+                ImageEditOperation::Erase { strokes, brush_widths } => {
                     let prompt = format!(
                         "仅擦除蒙版中透明区域里的物体，按周围内容补齐并保留其余画面。\n{}",
                         request.prompt
                     );
                     (
                         Some(EditGuide::Mask(png_data_url(paint_mask(
-                            width, height, &strokes,
+                            width, height, &strokes, &brush_widths,
                         ))?)),
                         prompt,
                     )
