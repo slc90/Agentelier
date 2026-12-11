@@ -1,7 +1,7 @@
 use super::{EditorParts, ImageEditor};
 use agentelier_bridge_connection::{
     ImageComment, ImageEditOperation, ImagePoint, ImageStroke, MAX_IMAGE_COMMENTS, paint_comments,
-    paint_markup,
+    paint_erase_preview, paint_markup,
 };
 use agentelier_ui_config::AppConfig;
 use agentelier_ui_theme::secondary_button;
@@ -27,6 +27,7 @@ enum Mode {
     #[default]
     Text,
     Markup,
+    Erase,
     Comments,
 }
 
@@ -34,6 +35,7 @@ enum Mode {
 pub(super) struct DrawingDraft {
     mode: Mode,
     markup: Vec<ImageStroke>,
+    erase: Vec<ImageStroke>,
     comments: Vec<ImageComment>,
     selected: Option<usize>,
     active: Option<PointerId>,
@@ -41,12 +43,24 @@ pub(super) struct DrawingDraft {
 }
 
 impl DrawingDraft {
+    fn strokes_mut(&mut self) -> Option<&mut Vec<ImageStroke>> {
+        match self.mode {
+            Mode::Markup => Some(&mut self.markup),
+            Mode::Erase => Some(&mut self.erase),
+            Mode::Text | Mode::Comments => None,
+        }
+    }
+
     pub(super) fn operation(&self, current_comment: &str) -> Result<ImageEditOperation, String> {
         match self.mode {
             Mode::Text => Ok(ImageEditOperation::Text),
             Mode::Markup if self.markup.is_empty() => Err("请先在图片上画出要修改的位置。".into()),
             Mode::Markup => Ok(ImageEditOperation::Markup {
                 strokes: self.markup.clone(),
+            }),
+            Mode::Erase if self.erase.is_empty() => Err("请先涂过要擦除的范围。".into()),
+            Mode::Erase => Ok(ImageEditOperation::Erase {
+                strokes: self.erase.clone(),
             }),
             Mode::Comments => {
                 let mut comments = self.comments.clone();
@@ -69,6 +83,11 @@ impl DrawingDraft {
         if matches!(operation, ImageEditOperation::Comments { .. }) {
             self.comments.clear();
             self.selected = None;
+        }
+        if let ImageEditOperation::Erase { strokes } = operation
+            && self.erase == *strokes
+        {
+            self.erase.clear();
         }
         if let ImageEditOperation::Markup { strokes } = operation
             && self.markup == *strokes
@@ -100,6 +119,7 @@ pub(super) fn toolbar() -> impl Scene {
             @button("文字", Control::Mode(Mode::Text))--
             @button("标注", Control::Mode(Mode::Markup))--
             @button("添加评论", Control::Mode(Mode::Comments))--
+            @button("擦除", Control::Mode(Mode::Erase))--
             @button("撤销", Control::Undo)--
             @button("重画上一笔", Control::Replace)
         ]
@@ -162,12 +182,17 @@ fn activate(
             commands.queue(move |world: &mut World| update_comment(world, entity, None));
         }
         Control::Undo => {
-            editor.drawing.markup.pop();
+            if let Some(strokes) = editor.drawing.strokes_mut() {
+                strokes.pop();
+            }
             editor.drawing.active = None;
         }
         Control::Replace => {
             editor.drawing.active = None;
-            editor.drawing.replace_next = !editor.drawing.markup.is_empty();
+            editor.drawing.replace_next = editor
+                .drawing
+                .strokes_mut()
+                .is_some_and(|strokes| !strokes.is_empty());
         }
     }
 }
@@ -247,15 +272,19 @@ fn press(
         return;
     }
     if let Some(mut editor) = drawing_editor(event.entity, &parents, &mut editors) {
-        editor.drawing.active = None;
-        if std::mem::take(&mut editor.drawing.replace_next) {
-            editor.drawing.markup.pop();
-        }
-        if editor.drawing.markup.len() < MAX_DRAFT_STROKES
-            && editor.drawing.markup.iter().map(Vec::len).sum::<usize>() < MAX_DRAFT_POINTS
-        {
-            editor.drawing.markup.push(vec![point]);
-            editor.drawing.active = Some(event.pointer.id);
+        let draft = &mut editor.drawing;
+        draft.active = None;
+        let replace = std::mem::take(&mut draft.replace_next);
+        if let Some(strokes) = draft.strokes_mut() {
+            if replace {
+                strokes.pop();
+            }
+            if strokes.len() < MAX_DRAFT_STROKES
+                && strokes.iter().map(Vec::len).sum::<usize>() < MAX_DRAFT_POINTS
+            {
+                strokes.push(vec![point]);
+                draft.active = Some(event.pointer.id);
+            }
         }
     }
 }
@@ -325,8 +354,9 @@ fn drag(
     }
     if let Some(mut editor) = drawing_editor(event.entity, &parents, &mut editors)
         && editor.drawing.active == Some(event.pointer.id)
-        && editor.drawing.markup.iter().map(Vec::len).sum::<usize>() < MAX_DRAFT_POINTS
-        && let Some(stroke) = editor.drawing.markup.last_mut()
+        && let Some(strokes) = editor.drawing.strokes_mut()
+        && strokes.iter().map(Vec::len).sum::<usize>() < MAX_DRAFT_POINTS
+        && let Some(stroke) = strokes.last_mut()
         && stroke.last() != Some(&point)
     {
         stroke.push(point);
@@ -385,8 +415,10 @@ fn drawing_editor<'a>(
         .iter_ancestors(surface)
         .find(|entity| editors.contains(*entity))?;
     let editor = editors.get_mut(entity).ok()?;
-    (editor.tools_eligible && editor.pending.is_none() && editor.drawing.mode == Mode::Markup)
-        .then_some(editor)
+    (editor.tools_eligible
+        && editor.pending.is_none()
+        && matches!(editor.drawing.mode, Mode::Markup | Mode::Erase))
+    .then_some(editor)
 }
 
 fn render_drawing(
@@ -405,6 +437,7 @@ fn render_drawing(
         let empty = match editor.drawing.mode {
             Mode::Text => true,
             Mode::Markup => editor.drawing.markup.is_empty(),
+            Mode::Erase => editor.drawing.erase.is_empty(),
             Mode::Comments => editor.drawing.comments.is_empty(),
         };
         if empty {
@@ -421,6 +454,7 @@ fn render_drawing(
             .as_uvec2();
         let pixels = match editor.drawing.mode {
             Mode::Markup => paint_markup(size.x, size.y, &editor.drawing.markup),
+            Mode::Erase => paint_erase_preview(size.x, size.y, &editor.drawing.erase),
             Mode::Comments => paint_comments(size.x, size.y, &editor.drawing.comments),
             Mode::Text => unreachable!("Image drawing has no active overlay"),
         };

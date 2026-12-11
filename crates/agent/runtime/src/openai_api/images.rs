@@ -116,10 +116,15 @@ fn valid_size(size: &str) -> bool {
         && PIXEL_RANGE.contains(&(u64::from(width) * u64::from(height)))
 }
 
+pub(crate) enum EditGuide {
+    Markup(String),
+    Mask(String),
+}
+
 pub(crate) struct EditImage<'a> {
     pub prompt: &'a str,
     pub reference: &'a str,
-    pub markup: Option<String>,
+    pub guide: Option<EditGuide>,
 }
 
 impl OpenAiApi {
@@ -158,7 +163,7 @@ impl OpenAiApi {
         turn: &str,
     ) -> Result<Vec<u8>, ApiError> {
         ImageOptions::default().validate(edit.prompt)?;
-        let model = if edit.markup.is_some() {
+        let model = if matches!(edit.guide, Some(EditGuide::Markup(_))) {
             ImageModel::Image25Sunburst
         } else {
             ImageModel::Image2
@@ -167,8 +172,12 @@ impl OpenAiApi {
             "model": model, "prompt": edit.prompt,
             "images": [{"image_url": edit.reference}], "quality": "auto", "size": "auto", "output_format": "png",
         });
-        if let Some(markup) = edit.markup {
-            body["markup"] = json!({"image_url": markup});
+        if let Some(guide) = edit.guide {
+            let (field, image_url) = match guide {
+                EditGuide::Markup(data) => ("markup", data),
+                EditGuide::Mask(data) => ("mask", data),
+            };
+            body[field] = json!({"image_url": image_url});
         }
         tracing::info!(turn, model = %body["model"], "通过 OpenAI Images API 编辑图片");
         let bytes = self

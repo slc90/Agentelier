@@ -16,16 +16,20 @@ pub(crate) struct ReferenceImage {
 }
 
 impl ReferenceImage {
-    pub(crate) fn read(store: &SessionStore, source: &SessionImage) -> Result<Self, String> {
+    pub(crate) fn read(
+        store: &SessionStore,
+        source: &SessionImage,
+        normalize: bool,
+    ) -> Result<Self, String> {
         let mut bytes = Vec::new();
         source
             .open(store)
             .and_then(|file| file.take(MAX_IMAGE_BYTES + 1).read_to_end(&mut bytes))
             .map_err(|error| format!("无法读取来源图片：{error}"))?;
-        Self::static_image(bytes)
+        Self::static_image(bytes, normalize)
     }
 
-    fn static_image(bytes: Vec<u8>) -> Result<Self, String> {
+    fn static_image(bytes: Vec<u8>, normalize: bool) -> Result<Self, String> {
         if bytes.len() as u64 > MAX_IMAGE_BYTES {
             return Err("图片数据超过支持的大小。".into());
         }
@@ -49,7 +53,7 @@ impl ReferenceImage {
                 if frames.next().transpose().map_err(decode_error)?.is_some() {
                     return Err("动图只可预览或另存。".into());
                 }
-                return Self::png(first.into_buffer().into());
+                return Self::png(first.into_buffer().into(), false);
             }
             ImageFormat::Jpeg | ImageFormat::Bmp => false,
             _ => return Err("来源图片格式不受支持。".into()),
@@ -67,9 +71,12 @@ impl ReferenceImage {
             ImageFormat::Png => "image/png",
             ImageFormat::Jpeg => "image/jpeg",
             ImageFormat::WebP => "image/webp",
-            ImageFormat::Bmp => return Self::png(image),
+            ImageFormat::Bmp => return Self::png(image, false),
             _ => unreachable!("Unsupported reference image format reached MIME selection"),
         };
+        if normalize {
+            return Self::png(image, true);
+        }
         Ok(Self {
             bytes,
             mime,
@@ -78,7 +85,7 @@ impl ReferenceImage {
         })
     }
 
-    fn png(image: image::DynamicImage) -> Result<Self, String> {
+    fn png(image: image::DynamicImage, direct: bool) -> Result<Self, String> {
         let size = (image.width(), image.height());
         let mut output = Cursor::new(Vec::new());
         image
@@ -88,7 +95,7 @@ impl ReferenceImage {
             bytes: output.into_inner(),
             mime: "image/png",
             size,
-            direct: false,
+            direct,
         })
     }
 

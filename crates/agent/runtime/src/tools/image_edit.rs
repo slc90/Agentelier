@@ -1,7 +1,10 @@
 use super::{ToolDefinition, ToolResult, artifacts::outcome};
 use crate::{
-    image_edits::{ImageEditOperation, ImageEdits, TOOL, paint_comments, paint_markup},
-    openai_api::{ApiRoute, OpenAiApi, images::EditImage},
+    image_edits::{ImageEditOperation, ImageEdits, TOOL, paint_comments, paint_markup, paint_mask},
+    openai_api::{
+        ApiRoute, OpenAiApi,
+        images::{EditGuide, EditImage},
+    },
     reference_image::{ReferenceImage, data_url},
 };
 use agentelier_agent_codex_client::CodexClient;
@@ -56,14 +59,19 @@ async fn run(
     let store = Arc::clone(&edits.store);
     let source = request.source;
     let operation = request.operation;
+    let requires_api = !matches!(operation, ImageEditOperation::Text);
     let acquire = async {
-        let (reference, markup, prompt) = tokio::task::spawn_blocking(move || {
-            let reference = ReferenceImage::read(&store, &source)?;
+        let (reference, guide, prompt) = tokio::task::spawn_blocking(move || {
+            let reference = ReferenceImage::read(
+                &store,
+                &source,
+                matches!(operation, ImageEditOperation::Erase { .. }),
+            )?;
             if !reference.direct && !matches!(operation, ImageEditOperation::Text) {
                 return Err("原件格式只支持文字编辑。".into());
             }
             let (width, height) = reference.size;
-            let (markup, prompt) = match operation {
+            let (guide, prompt) = match operation {
                 ImageEditOperation::Text => (None, request.prompt),
                 ImageEditOperation::Markup { strokes } => {
                     let prompt = format!(
@@ -71,7 +79,21 @@ async fn run(
                         request.prompt
                     );
                     (
-                        Some(png_data_url(paint_markup(width, height, &strokes))?),
+                        Some(EditGuide::Markup(png_data_url(paint_markup(
+                            width, height, &strokes,
+                        ))?)),
+                        prompt,
+                    )
+                }
+                ImageEditOperation::Erase { strokes } => {
+                    let prompt = format!(
+                        "仅擦除蒙版中透明区域里的物体，按周围内容补齐并保留其余画面。\n{}",
+                        request.prompt
+                    );
+                    (
+                        Some(EditGuide::Mask(png_data_url(paint_mask(
+                            width, height, &strokes,
+                        ))?)),
                         prompt,
                     )
                 }
@@ -86,12 +108,14 @@ async fn run(
                             .unwrap_or_else(|error| panic!("Cannot format image comment: {error}"));
                     }
                     (
-                        Some(png_data_url(paint_comments(width, height, &comments))?),
+                        Some(EditGuide::Markup(png_data_url(paint_comments(
+                            width, height, &comments,
+                        ))?)),
                         prompt,
                     )
                 }
             };
-            Ok::<_, String>((reference, markup, prompt))
+            Ok::<_, String>((reference, guide, prompt))
         })
         .await
         .unwrap_or_else(|error| panic!("Image reference task failed: {error}"))?;
@@ -100,7 +124,7 @@ async fn run(
             .map_err(|error| error.to_string())?;
         match route {
             ApiRoute::Disabled => {
-                if markup.is_some() {
+                if requires_api {
                     return Err("使用图片位置工具需要开启 OpenAI API。".into());
                 }
                 tracing::info!(turn, "通过 Codex 编辑图片");
@@ -123,7 +147,7 @@ async fn run(
                     EditImage {
                         prompt: &prompt,
                         reference: &reference.data_url(),
-                        markup,
+                        guide,
                     },
                     &turn,
                 )

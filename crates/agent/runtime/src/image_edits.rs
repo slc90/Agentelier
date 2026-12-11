@@ -6,13 +6,16 @@ use agentelier_agent_session_store::{
     ArtifactId, HistoryMessage, MessageId, Session, SessionImage, SessionStore, TurnId, UserMessage,
 };
 pub use drawing::{
-    ImageComment, ImagePoint, ImageStroke, MAX_IMAGE_COMMENTS, paint_comments, paint_markup,
+    ImageComment, ImagePoint, ImageStroke, MAX_IMAGE_COMMENTS, paint_comments, paint_erase_preview,
+    paint_markup,
 };
 use serde::Serialize;
 use std::{
     collections::HashMap,
     sync::{Arc, Mutex, MutexGuard},
 };
+
+pub(crate) use drawing::paint_mask;
 
 pub(crate) const TOOL: &str = "edit_session_image";
 
@@ -22,6 +25,9 @@ pub enum ImageEditOperation {
     #[default]
     Text,
     Markup {
+        strokes: Vec<ImageStroke>,
+    },
+    Erase {
         strokes: Vec<ImageStroke>,
     },
     Comments {
@@ -37,7 +43,9 @@ impl ImageEditOperation {
     fn validate(&self) -> Result<(), String> {
         match self {
             Self::Text => Ok(()),
-            Self::Markup { strokes } => drawing::validate_strokes(strokes),
+            Self::Markup { strokes } | Self::Erase { strokes } => {
+                drawing::validate_strokes(strokes)
+            }
             Self::Comments { comments } => drawing::validate_comments(comments),
         }
     }
@@ -93,7 +101,10 @@ impl ImageEdits {
         }
         let id = MessageId::new_v4();
         let text = if prompt.is_empty() {
-            "按位置评论编辑所选图片。".into()
+            match request.operation {
+                ImageEditOperation::Erase { .. } => "擦除所选区域并补齐图片。".into(),
+                _ => "按位置评论编辑所选图片。".into(),
+            }
         } else {
             format!("编辑所选图片：{prompt}")
         };

@@ -42,7 +42,7 @@ pub use agentelier_agent_runtime::worker::{
     ApiConfigSnapshot, ChatEvent, ContextPhase, ContextStatus, ImageComment, ImageEditOperation,
     ImageEditRequest, ImageEditStatus, ImagePoint, ImageStroke, MAX_IMAGE_COMMENTS, SessionTarget,
     SubmitChatError, SubmitError, WorkerEvent as ConnectionEvent, WorldOperation, WorldReply,
-    WorldRequest, paint_comments, paint_markup,
+    WorldRequest, paint_comments, paint_erase_preview, paint_markup,
 };
 pub use agentelier_agent_runtime::{
     ChatFileCandidate, ChatFileQuery, ChatFileScope, ChatFileUpdate, FileReference,

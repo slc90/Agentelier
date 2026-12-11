@@ -145,3 +145,17 @@ pub fn paint_comments(width: u32, height: u32, comments: &[ImageComment]) -> Rgb
     }
     canvas
 }
+
+const ERASE_WIDTH: f32 = 0.055;
+
+pub(crate) fn paint_mask(width: u32, height: u32, strokes: &[ImageStroke]) -> RgbaImage {
+    let mut canvas = RgbaImage::from_pixel(width, height, Rgba([255, 255, 255, 255]));
+    paint_strokes(&mut canvas, strokes, ERASE_WIDTH, Rgba([0, 0, 0, 0]));
+    canvas
+}
+
+pub fn paint_erase_preview(width: u32, height: u32, strokes: &[ImageStroke]) -> RgbaImage {
+    let mut canvas = RgbaImage::new(width, height);
+    paint_strokes(&mut canvas, strokes, ERASE_WIDTH, Rgba([74, 119, 241, 150]));
+    canvas
+}
