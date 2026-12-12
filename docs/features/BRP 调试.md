@@ -42,7 +42,7 @@
 
 `agentelier/chat_prepare` 可带 `project_id` 准备项目聊天，省略时准备独立聊天。`agentelier/chat_state` 返回当前项目归属、会话、输入和接纳错误。`agentelier/chat_submit` 发送输入框中的消息。`agentelier/chat_sessions` 按最近聊天时间倒序返回摘要，每条包含归属项目 ID、等待状态 `waiting` 和未读状态 `unread`。独立会话的 `project_id` 为 `null`。`chat_projects` 的每个项目用 `unread` 汇总其子会话的未读提示。
 
-在 `chat` 作用域中用 `session.title` 定位底栏的当前会话名称。
+在 `chat` 作用域中用 `session.title` 定位底栏的当前会话名称。用 `channel.selector`、`channel.codex`、`channel.api` 定位聊天渠道选择器和两个选项，`channel.fixed` 对应接纳后的只读渠道。`agentelier/chat_set_channel` 接收 `channel` 值 `codex` 或 `api`。用 `agentelier/chat_state` 的 `channel` 和 `read_only` 核对当前渠道和锁定状态。
 
 侧栏截断标题的浮层显示时，可以用 `chat` 下的 `session.title_tooltip` 定位。
 
@@ -54,7 +54,7 @@
 
 `agentelier/chat_session_context` 接收会话 `id`。它返回固定模型、上下文容量、执行阶段、持久发送限制和本次运行中最近一次计量的 `current_tokens`。查询无需切换到该会话。
 
-在聊天框输入 `/` 时，在 `chat` 作用域中用 `command_completion` 和 `command_completion/status` 定位补全面板和候选。`agentelier/chat_state` 的 `command_completion` 返回当前命令候选。发送 `/status` 后，用 `status`、`status.context`、`status.five_hour` 和 `status.week` 定位状态卡和进度条。`agentelier/chat_status_report` 返回当前可见的读数和填充比例，以及额度查询操作标识、加载与缓存状态。
+在聊天框输入 `/` 时，在 `chat` 作用域中用 `command_completion` 和 `command_completion/status` 定位补全面板和候选。`agentelier/chat_state` 的 `command_completion` 返回当前命令候选。发送 `/status` 后，用 `status`、`status.context`、`status.five_hour` 和 `status.week` 定位状态卡和进度条。用 `status.quota_hint` 定位额度提示。`agentelier/chat_status_report` 返回当前可见的读数和填充比例。API 卡片的 `five_hour`、`week` 和 `usage_hint` 均为空。`usage_operation`、`usage_loading` 和 `usage_cached` 反映账号的共享查询状态，便于核对打开 API 卡片没有触发新的额度查询。
 
 `agentelier/chat_compact` 提交当前输入框的草稿。在当前打开的已有会话空闲时，Agent 先压缩已保存的上下文，再接纳草稿并发出普通请求。返回 `true` 表示提交已受理，可以通过 `chat_session_context` 和 `chat_compaction_motion` 查看后续进度。空草稿、新会话和忙碌会话会返回 `false`。
 

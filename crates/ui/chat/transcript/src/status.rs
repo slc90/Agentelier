@@ -117,7 +117,9 @@ fn render(
     mut texts: Query<&mut Text>,
 ) {
     for (card, mut node) in &mut cards {
-        if !card.is_added() && !chat.is_changed() && !cache.is_changed() {
+        let quota_changed =
+            cache.is_changed() && chat.status().is_some_and(StatusReport::shows_codex_usage);
+        if !card.is_added() && !chat.is_changed() && !quota_changed {
             continue;
         }
         let Some(report) = chat.status() else {
@@ -128,18 +130,28 @@ fn render(
         node.reborrow()
             .map_unchanged(|node| &mut node.display)
             .set_if_neq(Display::Flex);
-        let quota = cache.snapshot().unwrap_or_default();
-        let hint = (quota.five_hour.is_none() && quota.week.is_none()).then(|| {
-            if cache.is_refreshing() {
-                "额度  正在查询…".to_owned()
-            } else {
-                "额度  暂无读数".to_owned()
-            }
-        });
+        let quota = report
+            .shows_codex_usage()
+            .then(|| cache.snapshot().unwrap_or_default());
+        let hint = quota
+            .filter(|usage| usage.five_hour.is_none() && usage.week.is_none())
+            .map(|_| {
+                if cache.is_refreshing() {
+                    "额度  正在查询…".to_owned()
+                } else {
+                    "额度  暂无读数".to_owned()
+                }
+            });
         for (entity, reading) in [
             (card.context, Some(context_reading(report))),
-            (card.five_hour, quota.five_hour.map(usage_reading)),
-            (card.week, quota.week.map(usage_reading)),
+            (
+                card.five_hour,
+                quota.and_then(|usage| usage.five_hour).map(usage_reading),
+            ),
+            (
+                card.week,
+                quota.and_then(|usage| usage.week).map(usage_reading),
+            ),
         ] {
             let (meter, row) = meters
                 .get_mut(entity)
@@ -302,7 +314,7 @@ mod debug {
         register_method(
             app,
             "chat_status_report",
-            "Read the chat status meters and the Codex quota prefetch or refresh state.",
+            "Read visible chat status meters and the independent Codex quota cache and refresh state.",
             report,
         );
     }

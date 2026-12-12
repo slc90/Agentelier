@@ -1,11 +1,18 @@
 use crate::Chat;
-use agentelier_bridge_connection::HistoryMessage;
+use agentelier_bridge_connection::{ChatChannel, HistoryMessage};
 use agentelier_ui_agent_host::{AgentHost, CodexUsageCache, ModelDirectory};
 use bevy::{prelude::*, window::RequestRedraw};
 
 pub struct StatusReport {
+    channel: ChatChannel,
     pub tokens: ContextTokens,
     pub effective_capacity: Option<u64>,
+}
+
+impl StatusReport {
+    pub fn shows_codex_usage(&self) -> bool {
+        self.channel == ChatChannel::Codex
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -50,13 +57,16 @@ pub fn show_status(world: &mut World) {
         _ => None,
     };
     let report = StatusReport {
+        channel: chat.channel(),
         tokens,
         effective_capacity,
     };
-    tracing::info!(session = ?session.map(|session| session.id), "已打开聊天状态");
+    tracing::info!(session = ?session.map(|session| session.id), channel = ?report.channel, "已打开聊天状态");
+    if report.shows_codex_usage() {
+        world.resource_scope(|world, mut cache: Mut<CodexUsageCache>| {
+            cache.refresh(world.resource::<AgentHost>());
+        });
+    }
     world.resource_mut::<Chat>().set_status(report);
-    world.resource_scope(|world, mut cache: Mut<CodexUsageCache>| {
-        cache.refresh(world.resource::<AgentHost>());
-    });
     world.write_message(RequestRedraw);
 }
