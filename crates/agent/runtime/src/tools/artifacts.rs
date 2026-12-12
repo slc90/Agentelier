@@ -3,7 +3,7 @@ use crate::{
     api_config::ApiConfig,
     openai_api::{ApiRoute, OpenAiApi, images::ImageOptions},
 };
-use agentelier_agent_codex_client::CodexClient;
+use agentelier_agent_codex_client::{CodexClient, RequestSource};
 use agentelier_agent_session_store::{Artifact, TaskExecution, TaskOrigin, TaskResources};
 use agentelier_agent_turns::{ToolDestination, ToolInvocation};
 use reqwest::Client;
@@ -95,7 +95,7 @@ pub(super) fn generation_definition(
                 let source = generate(
                     &client,
                     &api_config,
-                    destination.account(),
+                    destination.source(),
                     &turn,
                     &invocation.arguments,
                 );
@@ -122,7 +122,7 @@ struct GenerateArguments {
 async fn generate(
     client: &CodexClient,
     api_config: &ApiConfig,
-    account: agentelier_agent_codex_client::AccountBinding,
+    source: RequestSource,
     turn: &str,
     raw: &str,
 ) -> Result<(Vec<u8>, Option<String>), String> {
@@ -135,7 +135,12 @@ async fn generate(
         .await
         .map_err(|error| error.to_string())?;
     let bytes = match route {
-        ApiRoute::Disabled => codex_image(client, account, turn, &arguments.prompt).await?,
+        ApiRoute::Disabled => match source {
+            RequestSource::Codex(account) => {
+                codex_image(client, account, turn, &arguments.prompt).await?
+            }
+            RequestSource::Api => return Err("OpenAI API 图片服务未开启。".to_owned()),
+        },
         ApiRoute::OpenAi { version, api } => {
             match api
                 .generate_image(&arguments.prompt, &arguments.openai, turn)
@@ -143,6 +148,9 @@ async fn generate(
             {
                 Ok(bytes) => bytes,
                 Err(error) if error.code() == Some("credit_balance_exhausted") => {
+                    let RequestSource::Codex(account) = source else {
+                        return Err(format!("OpenAI 图片生成失败：{error}"));
+                    };
                     tracing::info!(
                         turn,
                         version,

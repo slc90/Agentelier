@@ -1,4 +1,4 @@
-use super::{AccountBinding, OutputBoundary, RequestInput, ResponseReader, request_payload};
+use super::{OutputBoundary, RequestInput, RequestSource, ResponseReader, request_payload};
 use crate::{client::CodexClient, service};
 use agentelier_agent_models::ModelSelection;
 use reqwest::Response;
@@ -36,7 +36,7 @@ impl ResponseReader for CompactionReader {
         &mut self,
         response: &mut Response,
         boundary: &mut OutputBoundary,
-        _: AccountBinding,
+        _: RequestSource,
         _: bool,
     ) -> Result<Value, service::SendError> {
         let mut items = Vec::new();

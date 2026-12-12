@@ -1102,10 +1102,10 @@ impl SessionManager {
             } else {
                 completion
             };
-            let account = completion
+            let source = completion
                 .as_ref()
                 .and_then(|result| result.as_ref().ok())
-                .map(|completion| completion.account);
+                .map(|completion| completion.source);
             let text = output.text();
             let messages = output.messages().cloned().collect();
             let (mut reply, mut status, end_turn) = match completion {
@@ -1281,8 +1281,8 @@ impl SessionManager {
                         request_history: request_history.clone(),
                         image_input,
                         final_answer_started,
-                        account: account.unwrap_or_else(|| {
-                            panic!("Admitted tool call has no originating request authorization")
+                        source: source.unwrap_or_else(|| {
+                            panic!("Admitted tool call has no completed request")
                         }),
                     },
                     cancel,

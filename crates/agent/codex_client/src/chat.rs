@@ -96,8 +96,14 @@ impl ReplyOutput {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum RequestSource {
+    Codex(AccountBinding),
+    Api,
+}
+
 pub struct Completion {
-    pub account: AccountBinding,
+    pub source: RequestSource,
     pub items: Vec<Value>,
     pub end_turn: Option<bool>,
     pub usage: Option<ResponseUsage>,
@@ -109,7 +115,7 @@ impl Completion {
         event: &Value,
         streamed: &mut ReplyOutput,
         includes_reasoning: bool,
-        account: AccountBinding,
+        source: RequestSource,
     ) -> Result<Self, SendError> {
         let final_output = event
             .pointer("/response/output")
@@ -211,7 +217,7 @@ impl Completion {
             streamed.messages = messages;
         }
         Ok(Self {
-            account,
+            source,
             items,
             end_turn,
             usage,
@@ -376,7 +382,7 @@ impl CodexClient {
                         .read(
                             &mut response,
                             boundary,
-                            credential.binding(),
+                            RequestSource::Codex(credential.binding()),
                             std::mem::take(&mut reconnecting),
                         )
                         .await?;
@@ -423,7 +429,7 @@ trait ResponseReader {
         &mut self,
         response: &mut Response,
         boundary: &mut OutputBoundary,
-        account: AccountBinding,
+        source: RequestSource,
         reconnected: bool,
     ) -> Result<Self::Output, SendError>;
 }
@@ -448,7 +454,7 @@ impl ResponseReader for ReplyReader<'_, '_> {
         &mut self,
         response: &mut Response,
         boundary: &mut OutputBoundary,
-        account: AccountBinding,
+        source: RequestSource,
         reconnected: bool,
     ) -> Result<Completion, SendError> {
         *self.output = ReplyOutput::default();
@@ -464,7 +470,7 @@ impl ResponseReader for ReplyReader<'_, '_> {
         if reconnected {
             progress(self.output, None);
         }
-        read_reply(response, boundary, self.output, &mut progress, account).await
+        read_reply(response, boundary, self.output, &mut progress, source).await
     }
 }
 
@@ -473,7 +479,7 @@ async fn read_reply(
     boundary: &mut OutputBoundary,
     output: &mut ReplyOutput,
     report: &mut impl FnMut(&ReplyOutput, Option<&str>),
-    account: AccountBinding,
+    source: RequestSource,
 ) -> Result<Completion, SendError> {
     let includes_reasoning = response.headers().contains_key("x-reasoning-included");
     service::read_events(response, |mut event| {
@@ -520,7 +526,7 @@ async fn read_reply(
                 output.items.insert(index, event["item"].take());
             }
             Some("response.completed") => {
-                return Completion::from_event(&event, output, includes_reasoning, account)
+                return Completion::from_event(&event, output, includes_reasoning, source)
                     .map(Some);
             }
             _ => {}

@@ -9,6 +9,6 @@ mod service;
 mod usage;
 
 pub use agentelier_agent_account::AccountBinding;
-pub use chat::{Completion, ReplyOutput, ReplyProgress, RequestInput};
+pub use chat::{Completion, ReplyOutput, ReplyProgress, RequestInput, RequestSource};
 pub use client::CodexClient;
 pub use usage::{CodexUsage, CodexUsageWindow};

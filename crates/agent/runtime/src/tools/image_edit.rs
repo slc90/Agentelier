@@ -7,7 +7,7 @@ use crate::{
     },
     reference_image::{ReferenceImage, data_url},
 };
-use agentelier_agent_codex_client::CodexClient;
+use agentelier_agent_codex_client::{CodexClient, RequestSource};
 use agentelier_agent_session_store::MessageId;
 use agentelier_agent_turns::{ToolDestination, ToolInvocation};
 use serde::Deserialize;
@@ -145,9 +145,12 @@ async fn run(
                 if requires_api {
                     return Err("使用图片位置工具需要开启 OpenAI API。".into());
                 }
+                let RequestSource::Codex(account) = destination.source() else {
+                    return Err("OpenAI API 图片服务未开启。".into());
+                };
                 tracing::info!(turn, "通过 Codex 编辑图片");
                 let bytes = client
-                    .edit_image(destination.account(), &turn, &prompt, &reference.data_url())
+                    .edit_image(account, &turn, &prompt, &reference.data_url())
                     .await
                     .map_err(|error| format!("Codex 图片编辑失败：{error}"))?;
                 if !matches!(
