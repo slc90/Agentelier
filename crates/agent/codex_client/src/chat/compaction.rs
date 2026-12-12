@@ -11,9 +11,6 @@ impl CodexClient {
         selection: &ModelSelection,
         context: RequestInput<'_>,
     ) -> Result<Value, String> {
-        if channel == ChatChannel::Api {
-            return Err("API 渠道尚未接入上下文压缩。".to_owned());
-        }
         let mut items = context.items.to_vec();
         items.push(json!({"type": "compaction_trigger"}));
         let mut payload = request_payload(
@@ -71,7 +68,7 @@ impl ResponseReader for CompactionReader {
                     };
                     if summary["encrypted_content"]
                         .as_str()
-                        .is_none_or(str::is_empty)
+                        .is_none_or(|content| content.trim().is_empty())
                     {
                         return Err(service::protocol_error("压缩项缺少有效的加密内容"));
                     }

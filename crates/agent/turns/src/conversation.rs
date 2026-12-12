@@ -822,7 +822,7 @@ impl SessionManager {
                 }
                 let compaction = MessageId::new_v4();
                 let before = prepared.usage.current;
-                tracing::info!(session = %id, %turn, %compaction, requested, current_tokens = before,
+                tracing::info!(session = %id, %turn, %compaction, channel = ?session.channel, requested, current_tokens = before,
                     projected_tokens = prepared.usage.projected, threshold = capacity.auto_compact,
                     "开始压缩会话上下文");
                 deliver(ChatEvent::CompactionStarted {
@@ -912,7 +912,7 @@ impl SessionManager {
                 };
                 context.set_tools(&declarations.items);
                 self.update_usage(id, after);
-                tracing::info!(session = %id, %turn, %compaction, before_tokens = before,
+                tracing::info!(session = %id, %turn, %compaction, channel = ?session.channel, before_tokens = before,
                     after_tokens = after, ?restriction, "会话上下文压缩完成");
                 self.set_phase(id, ContextPhase::Preparing);
                 deliver(ChatEvent::CompactionFinished {
