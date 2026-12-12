@@ -138,28 +138,21 @@ async fn generate(
             }
             RequestSource::Api => return Err("OpenAI API 图片服务未开启。".to_owned()),
         },
-        ApiRoute::OpenAi { version, api } => {
+        ApiRoute::OpenAi(api) => {
             match api
                 .generate_image(&arguments.prompt, &arguments.openai, turn)
                 .await
             {
                 Ok(bytes) => bytes,
-                Err(error) if error.code() == Some("credit_balance_exhausted") => {
-                    let RequestSource::Codex(account) = source else {
+                Err(error) => {
+                    let Some(account) = error.fallback_account(source) else {
                         return Err(format!("OpenAI 图片生成失败：{error}"));
                     };
-                    tracing::info!(
-                        turn,
-                        version,
-                        code = "credit_balance_exhausted",
-                        "OpenAI 文生图额度耗尽，原轮次改用 Codex"
-                    );
-                    api_config.exhaust(version);
+                    tracing::info!(turn, "OpenAI API 余额耗尽，本次文生图回退到原 Codex 账号");
                     codex_image(client, account, turn, &arguments.prompt)
                         .await
-                        .map_err(|error| format!("余额耗尽，回退失败：{error}"))?
+                        .map_err(|error| format!("OpenAI API 余额耗尽，回退失败：{error}"))?
                 }
-                Err(error) => return Err(format!("OpenAI 图片生成失败：{error}")),
             }
         }
     };

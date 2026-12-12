@@ -1,4 +1,6 @@
-use agentelier_agent_codex_client::{ApiConfig, ApiConfigSnapshot, ApiKey};
+use agentelier_agent_codex_client::{
+    AccountBinding, ApiConfig, ApiConfigSnapshot, ApiKey, RequestSource,
+};
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{fmt, time::Duration};
@@ -26,14 +28,19 @@ pub(crate) enum ApiError {
 
 pub(crate) enum ApiRoute {
     Disabled,
-    OpenAi { version: u64, api: OpenAiApi },
+    OpenAi(OpenAiApi),
 }
 
 impl ApiError {
-    pub(crate) fn code(&self) -> Option<&str> {
-        match self {
-            Self::Service { code, .. } => code.as_deref(),
-            Self::Request(_) => None,
+    pub(crate) fn fallback_account(&self, source: RequestSource) -> Option<AccountBinding> {
+        match (self, source) {
+            (
+                Self::Service {
+                    code: Some(code), ..
+                },
+                RequestSource::Codex(account),
+            ) if code == "credit_balance_exhausted" => Some(account),
+            _ => None,
         }
     }
 }
@@ -81,10 +88,7 @@ impl OpenAiApi {
             let api = Self::new(&snapshot).await;
             let current = config.snapshot();
             if current.version == snapshot.version && current.enabled {
-                return api.map(|api| ApiRoute::OpenAi {
-                    version: snapshot.version,
-                    api,
-                });
+                return api.map(ApiRoute::OpenAi);
             }
         }
     }

@@ -163,7 +163,7 @@ async fn run(
                 }
                 Ok(bytes)
             }
-            ApiRoute::OpenAi { api, .. } => api
+            ApiRoute::OpenAi(api) => api
                 .edit_image(
                     EditImage {
                         prompt: &prompt,
