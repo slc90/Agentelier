@@ -7,6 +7,7 @@ use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_session_store::{Artifact, TaskExecution, TaskOrigin, TaskResources};
 use agentelier_agent_turns::{ToolDestination, ToolInvocation};
 use reqwest::Client;
+use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -79,28 +80,12 @@ pub(super) fn generation_definition(
 ) -> ToolDefinition {
     let client = Arc::clone(client);
     let api_config = Arc::clone(api_config);
+    let parameters = super::artifact_catalog::parameters::<GenerateArguments>();
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": GENERATE, "async": true, "strict": false,
             "description": "Generate an original image from a text prompt and deliver it to this chat. Insert the returned marker verbatim in its own ordinary Markdown paragraph. If generation or delivery fails, explain the returned reason.",
-            "parameters": {
-                "type": "object", "required": ["prompt"], "additionalProperties": false,
-                "properties": {
-                    "prompt": {"type": "string", "description": "Description of the image to generate."},
-                    "name": {"type": "string", "description": "Optional display name for the generated image."},
-                    "openai": {
-                        "type": "object", "additionalProperties": false,
-                        "description": "Optional generation settings used by OpenAI Images API when enabled. Include the requested visual intent in the prompt for both services.",
-                        "properties": {
-                            "model": {"type": "string", "enum": ["gpt-image-2", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare", "gpt-image-2.6-sunburst", "gpt-image-2.6-flare"]},
-                            "size": {"type": "string", "description": "auto (default) or WIDTHxHEIGHT, for example 1536x1024."},
-                            "quality": {"type": "string", "enum": ["auto", "low", "medium", "high", "xhigh", "max"]},
-                            "background": {"type": "string", "enum": ["auto", "opaque", "transparent"]},
-                            "output_format": {"type": "string", "enum": ["png", "jpeg"]}
-                        }
-                    }
-                }
-            }
+            "parameters": parameters
         }),
         run: Arc::new(move |invocation, cancel, destination| {
             let client = Arc::clone(&client);
@@ -120,11 +105,16 @@ pub(super) fn generation_definition(
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct GenerateArguments {
+    #[schemars(description = "Description of the image to generate.")]
     prompt: String,
+    #[schemars(description = "Optional display name for the generated image.")]
     name: Option<String>,
+    #[schemars(
+        description = "Optional generation settings used by OpenAI Images API when enabled. Include the requested visual intent in the prompt for both services."
+    )]
     #[serde(default)]
     openai: ImageOptions,
 }

@@ -1,5 +1,6 @@
 use super::{ApiError, OpenAiApi};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -9,7 +10,7 @@ const PIXEL_RANGE: std::ops::RangeInclusive<u64> = 655_360..=8_294_400;
 const MAX_EDGE_RATIO: u32 = 3;
 const MAX_PROMPT_LENGTH: usize = 32_000;
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize, JsonSchema)]
 pub(crate) enum ImageModel {
     #[serde(rename = "gpt-image-2")]
     #[default]
@@ -24,7 +25,7 @@ pub(crate) enum ImageModel {
     Image26Flare,
 }
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum Quality {
     #[default]
@@ -36,7 +37,7 @@ enum Quality {
     Max,
 }
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum Background {
     #[default]
@@ -45,7 +46,7 @@ enum Background {
     Transparent,
 }
 
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum OutputFormat {
     #[default]
@@ -53,10 +54,11 @@ enum OutputFormat {
     Jpeg,
 }
 
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Serialize, JsonSchema)]
 #[serde(default, deny_unknown_fields)]
 pub(crate) struct ImageOptions {
     model: ImageModel,
+    #[schemars(description = "auto (default) or WIDTHxHEIGHT, for example 1536x1024.")]
     size: Option<String>,
     quality: Quality,
     background: Background,
