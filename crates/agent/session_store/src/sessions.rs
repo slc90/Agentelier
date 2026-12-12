@@ -526,9 +526,16 @@ impl SessionStore {
     }
 
     fn lock(&self) -> MutexGuard<'_, HashSet<SessionId>> {
-        self.operations
+        let started = std::time::Instant::now();
+        let guard = self
+            .operations
             .lock()
-            .unwrap_or_else(|_| panic!("Session store lock was poisoned"))
+            .unwrap_or_else(|_| panic!("Session store lock was poisoned"));
+        let wait = started.elapsed();
+        if wait.as_millis() > 0 {
+            tracing::debug!(wait_us = wait.as_micros(), "已等待会话存储锁");
+        }
+        guard
     }
 
     fn load_history(&self, id: SessionId) -> io::Result<Session> {

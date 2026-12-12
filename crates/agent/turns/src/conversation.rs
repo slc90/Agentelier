@@ -16,7 +16,10 @@ use std::{
     collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
     hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
     io,
-    sync::{Arc, Mutex, MutexGuard, Weak},
+    sync::{
+        Arc, Mutex, MutexGuard, Weak,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Instant,
 };
 use tokio::sync::watch;
@@ -178,6 +181,7 @@ pub enum EnqueueError {
 pub struct Conversation {
     state: Mutex<ConversationState>,
     updates: watch::Sender<()>,
+    writes: Arc<tokio::sync::Mutex<()>>,
 }
 
 struct ConversationState {
@@ -204,6 +208,7 @@ impl Conversation {
                 request_in_flight: false,
             }),
             updates: watch::channel(()).0,
+            writes: Arc::default(),
         }
     }
 
@@ -226,6 +231,23 @@ impl Conversation {
         let result = update(Arc::make_mut(&mut state.session));
         self.updates.send_replace(());
         (result, Arc::clone(&state.session))
+    }
+
+    pub(crate) async fn persist<R: Send + 'static>(
+        self: &Arc<Self>,
+        store: &Arc<SessionStore>,
+        operation: impl FnOnce(&Conversation, &SessionStore) -> R + Send + 'static,
+    ) -> R {
+        // Queue before entering the blocking pool so scheduling cannot reorder writes.
+        let permit = Arc::clone(&self.writes).lock_owned().await;
+        let owner = Arc::clone(self);
+        let store = Arc::clone(store);
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            operation(&owner, &store)
+        })
+        .await
+        .unwrap_or_else(|error| panic!("Conversation write failed: {error}"))
     }
 
     pub fn record_tool_task(&self, store: &SessionStore, task: ToolTask) -> io::Result<()> {
@@ -282,79 +304,87 @@ impl Conversation {
         Ok(Arc::clone(&state.session))
     }
 
-    fn start_request(
-        &self,
-        store: &SessionStore,
+    async fn start_request(
+        self: &Arc<Self>,
+        store: &Arc<SessionStore>,
         context: &EffectiveContext,
         request: MessageId,
         include_memory: bool,
     ) -> Vec<TaskId> {
-        let mut state = self.state();
-        assert!(
-            !state.request_in_flight,
-            "Conversation already has an in-flight request"
-        );
         let included: HashSet<_> = context
             .items()
             .iter()
             .filter(|item| item["type"] == "function_call_output")
             .filter_map(|item| item["id"].as_str())
+            .map(str::to_owned)
             .collect();
-        let session = Arc::make_mut(&mut state.session);
-        let outputs: Vec<_> = session
-            .tool_outputs()
-            .iter()
-            .filter(|output| {
-                included.contains(output.wire_id().as_str())
-                    && (include_memory
-                        || !session
-                            .tool_tasks()
-                            .get(&output.origin.task)
-                            .is_some_and(|task| MemoryTool::from_name(&task.name).is_some()))
-            })
-            .map(|output| output.origin.task)
-            .collect();
-        sessions::expect_execution(
-            session.id,
-            "tool_outputs_in_request",
-            store.record_tool_delivery(
-                session,
-                request,
-                outputs.clone(),
-                RequestDelivery::Included,
-            ),
-        );
-        state.request_in_flight = true;
-        outputs
+        self.persist(store, move |owner, store| {
+            let mut state = owner.state();
+            assert!(
+                !state.request_in_flight,
+                "Conversation already has an in-flight request"
+            );
+            let session = Arc::make_mut(&mut state.session);
+            let outputs: Vec<_> = session
+                .tool_outputs()
+                .iter()
+                .filter(|output| {
+                    included.contains(output.wire_id().as_str())
+                        && (include_memory
+                            || !session
+                                .tool_tasks()
+                                .get(&output.origin.task)
+                                .is_some_and(|task| MemoryTool::from_name(&task.name).is_some()))
+                })
+                .map(|output| output.origin.task)
+                .collect();
+            sessions::expect_execution(
+                session.id,
+                "tool_outputs_in_request",
+                store.record_tool_delivery(
+                    session,
+                    request,
+                    outputs.clone(),
+                    RequestDelivery::Included,
+                ),
+            );
+            state.request_in_flight = true;
+            outputs
+        })
+        .await
     }
 
-    fn finish_request(
-        &self,
-        store: &SessionStore,
+    async fn finish_request(
+        self: &Arc<Self>,
+        store: &Arc<SessionStore>,
         request: MessageId,
         outputs: Vec<TaskId>,
         succeeded: bool,
     ) -> io::Result<Arc<Session>> {
-        let mut state = self.state();
-        assert!(
-            state.request_in_flight,
-            "Conversation has no in-flight request to finish"
-        );
-        state.request_in_flight = false;
-        let session = Arc::make_mut(&mut state.session);
-        let delivery = if succeeded {
-            RequestDelivery::Succeeded
-        } else {
-            RequestDelivery::Unknown
-        };
-        store.record_tool_delivery(session, request, outputs, delivery)?;
-        store.flush_tool_outputs(session)?;
-        Ok(Arc::clone(&state.session))
+        self.persist(store, move |owner, store| {
+            let mut state = owner.state();
+            assert!(
+                state.request_in_flight,
+                "Conversation has no in-flight request to finish"
+            );
+            state.request_in_flight = false;
+            let session = Arc::make_mut(&mut state.session);
+            let delivery = if succeeded {
+                RequestDelivery::Succeeded
+            } else {
+                RequestDelivery::Unknown
+            };
+            store.record_tool_delivery(session, request, outputs, delivery)?;
+            store.flush_tool_outputs(session)?;
+            Ok(Arc::clone(&state.session))
+        })
+        .await
     }
 }
 
 #[derive(Default)]
 pub struct SessionManager {
+    finishing: AtomicUsize,
     sessions: Mutex<HashMap<SessionId, SessionRuntime>>,
     context_usage: Mutex<HashMap<SessionId, u64>>,
     conversations: Mutex<HashMap<SessionId, Weak<Conversation>>>,
@@ -363,7 +393,7 @@ pub struct SessionManager {
 impl SessionManager {
     pub fn while_idle<R>(&self, operation: impl FnOnce() -> R) -> Option<R> {
         let sessions = self.sessions();
-        if sessions.is_empty() {
+        if sessions.is_empty() && self.finishing.load(Ordering::Acquire) == 0 {
             Some(operation())
         } else {
             None
@@ -375,18 +405,31 @@ impl SessionManager {
             .unwrap_or_else(|_| panic!("Session manager lock was poisoned"))
     }
 
-    fn conversation(&self, store: &SessionStore, target: SessionTarget) -> Arc<Conversation> {
-        let mut conversations = self
-            .conversations
-            .lock()
-            .unwrap_or_else(|_| panic!("Conversation registry lock was poisoned"));
-        conversations.retain(|_, owner| owner.strong_count() != 0);
+    async fn conversation(
+        &self,
+        store: &Arc<SessionStore>,
+        target: SessionTarget,
+    ) -> Arc<Conversation> {
         let id = target.id();
-        if let Some(owner) = conversations.get(&id).and_then(Weak::upgrade) {
-            return owner;
+        {
+            let mut conversations = self
+                .conversations
+                .lock()
+                .unwrap_or_else(|_| panic!("Conversation registry lock was poisoned"));
+            conversations.retain(|_, owner| owner.strong_count() != 0);
+            if let Some(owner) = conversations.get(&id).and_then(Weak::upgrade) {
+                return owner;
+            }
         }
-        let owner = Arc::new(Conversation::open(store, target));
-        conversations.insert(id, Arc::downgrade(&owner));
+        let store = Arc::clone(store);
+        let owner =
+            tokio::task::spawn_blocking(move || Arc::new(Conversation::open(&store, target)))
+                .await
+                .unwrap_or_else(|error| panic!("Cannot open session {id}: {error}"));
+        self.conversations
+            .lock()
+            .unwrap_or_else(|_| panic!("Conversation registry lock was poisoned"))
+            .insert(id, Arc::downgrade(&owner));
         owner
     }
 
@@ -443,13 +486,7 @@ impl SessionManager {
         }
     }
 
-    fn boundary(
-        &self,
-        turn: &ActiveTurn<'_>,
-        status: ReplyStatus,
-        model_continues: bool,
-    ) -> TurnBoundary {
-        let id = turn.session;
+    fn boundary(&self, id: SessionId, status: ReplyStatus, model_continues: bool) -> TurnBoundary {
         let mut sessions = self.sessions();
         let Entry::Occupied(mut slot) = sessions.entry(id) else {
             panic!("Active session {id} disappeared");
@@ -461,25 +498,26 @@ impl SessionManager {
         if status == ReplyStatus::Completed && (model_continues || !runtime.queue.is_empty()) {
             return TurnBoundary::Continue;
         }
-        let ending = turn.finish(slot.get_mut(), status);
+        let ending = TurnEnd::new(slot.get_mut(), status);
+        self.finishing.fetch_add(1, Ordering::Release);
         slot.remove();
         TurnBoundary::Finished(ending)
     }
 
-    fn end(&self, turn: &ActiveTurn<'_>, status: ReplyStatus) -> TurnEnd {
+    fn end(&self, id: SessionId, status: ReplyStatus) -> TurnEnd {
         let mut sessions = self.sessions();
-        let id = turn.session;
         let Entry::Occupied(mut slot) = sessions.entry(id) else {
             panic!("Active session {id} disappeared");
         };
-        let ending = turn.finish(slot.get_mut(), status);
+        let ending = TurnEnd::new(slot.get_mut(), status);
+        self.finishing.fetch_add(1, Ordering::Release);
         slot.remove();
         ending
     }
 
     async fn stop_and_end(
         &self,
-        active: &ActiveTurn<'_>,
+        id: SessionId,
         destination: &TurnDestination,
         tools: &impl ToolDispatcher,
     ) -> TurnEnd {
@@ -487,7 +525,7 @@ impl SessionManager {
             Ok(()) => ReplyStatus::Stopped,
             Err(reason) => ReplyStatus::Failed(reason),
         };
-        self.end(active, status)
+        self.end(id, status)
     }
 
     fn begin_compaction(&self, id: SessionId) -> bool {
@@ -614,8 +652,13 @@ impl SessionManager {
         let id = target.id();
         let target = match (target, history) {
             (SessionTarget::New(mut session), Some(history)) => {
-                store.create_session(&session);
-                store.save_checkpoint(Arc::make_mut(&mut session), &history, None);
+                let store = Arc::clone(store);
+                tokio::task::spawn_blocking(move || {
+                    store.create_session(&session);
+                    store.save_checkpoint(Arc::make_mut(&mut session), &history, None);
+                })
+                .await
+                .unwrap_or_else(|error| panic!("Cannot seed delegated history {id}: {error}"));
                 SessionTarget::Existing(id)
             }
             (target, None) => target,
@@ -687,22 +730,21 @@ impl SessionManager {
                 runtime.compaction,
             )
         };
-        let conversation = self.conversation(store, target);
-        let session = conversation.snapshot();
+        let conversation = self.conversation(store, target).await;
+        let (session, mut context, turn) = conversation
+            .persist(store, |conversation, store| {
+                let session = conversation.snapshot();
+                let context = EffectiveContext::load(store, &session);
+                let (turn, _) = conversation.commit(|session| store.start_turn(session));
+                (session, context, turn)
+            })
+            .await;
         let mut first = session.turns.iter().all(|turn| turn.first_user().is_none());
         let capacity = client.model_capacity(&session.selection.model);
         tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
-        let mut context = EffectiveContext::load(store, &session);
         let mut instructions = TaskInstructions::new(suggestions);
         let gate_final = tools.gates_final_answer();
         let mut visible_outputs = session.tool_outputs().len();
-        let (turn, _) = conversation.commit(|session| store.start_turn(session));
-        let active = ActiveTurn {
-            session: id,
-            turn,
-            conversation: &conversation,
-            store,
-        };
         let destination = TurnDestination {
             conversation: Arc::clone(&conversation),
             store: Arc::clone(store),
@@ -718,30 +760,33 @@ impl SessionManager {
         let ending = loop {
             let preparing = Instant::now();
             if stop.is_cancelled() {
-                break self.stop_and_end(&active, &destination, tools).await;
+                break self.stop_and_end(id, &destination, tools).await;
             }
             let received = match tools.receive_collaboration(&destination, turn) {
                 Ok(received) => received,
-                Err(reason) => break self.end(&active, ReplyStatus::Failed(reason)),
+                Err(reason) => break self.end(id, ReplyStatus::Failed(reason)),
             };
-            let mut session = match conversation.refresh_before_request(store) {
+            let mut session = match conversation
+                .persist(store, Conversation::refresh_before_request)
+                .await
+            {
                 Ok(session) => session,
                 Err(reason) => {
                     break self.end(
-                        &active,
+                        id,
                         ReplyStatus::Failed(format!("工具结果交付失败：{reason}")),
                     );
                 }
             };
             if let Some(reason) = session.tool_delivery_error() {
-                break self.end(&active, ReplyStatus::Failed(reason.to_owned()));
+                break self.end(id, ReplyStatus::Failed(reason.to_owned()));
             }
             if received || visible_outputs != session.tool_outputs().len() {
                 context = EffectiveContext::load(store, &session);
                 visible_outputs = session.tool_outputs().len();
             }
             if stop.is_cancelled() {
-                break self.stop_and_end(&active, &destination, tools).await;
+                break self.stop_and_end(id, &destination, tools).await;
             }
             let mut declarations = tools.declarations(&session.selection.model);
             context.set_tools(&declarations.items);
@@ -753,7 +798,7 @@ impl SessionManager {
             tools.refresh_memory(&mut context, turn);
             let mut prepared = self.prepare(id, &context, &instructions);
             if stop.is_cancelled() || shutdown.is_cancelled() {
-                break self.stop_and_end(&active, &destination, tools).await;
+                break self.stop_and_end(id, &destination, tools).await;
             }
             tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
                 projected_tokens = prepared.usage.projected, tool_tokens = context.tool_tokens(),
@@ -767,13 +812,13 @@ impl SessionManager {
                     .all(|task| task.output_id.is_some());
             if requested && !can_compact {
                 break self.end(
-                    &active,
+                    id,
                     ReplyStatus::Failed("工具结果仍在交付，无法压缩上下文。".to_owned()),
                 );
             }
             if can_compact {
                 if !self.begin_compaction(id) {
-                    break self.stop_and_end(&active, &destination, tools).await;
+                    break self.stop_and_end(id, &destination, tools).await;
                 }
                 let compaction = MessageId::new_v4();
                 let before = prepared.usage.current;
@@ -785,14 +830,16 @@ impl SessionManager {
                     turn,
                     compaction,
                 });
-                let outputs = conversation.start_request(store, &context, compaction, false);
+                let outputs = conversation
+                    .start_request(store, &context, compaction, false)
+                    .await;
                 let result = tokio::select! {
                     biased;
                     () = stop.cancelled() => {
-                        if let Err(error) = conversation.finish_request(store, compaction, outputs, false) {
+                        if let Err(error) = conversation.finish_request(store, compaction, outputs, false).await {
                             tracing::error!(session = %id, %error, "停止压缩时工具结果交付失败");
                         }
-                        break self.stop_and_end(&active, &destination, tools).await;
+                        break self.stop_and_end(id, &destination, tools).await;
                     }
                     result = client.compact(&session.selection, RequestInput {
                         developer_message: CHAT_DEVELOPER_MESSAGE,
@@ -805,8 +852,9 @@ impl SessionManager {
                 let summary = match result {
                     Ok(summary) => summary,
                     Err(error) => {
-                        let delivery =
-                            conversation.finish_request(store, compaction, outputs, false);
+                        let delivery = conversation
+                            .finish_request(store, compaction, outputs, false)
+                            .await;
                         tracing::error!(session = %id, %turn, %compaction, %error,
                             before_tokens = before, "会话上下文压缩失败");
                         let reason = match delivery {
@@ -822,7 +870,7 @@ impl SessionManager {
                             compaction,
                             result: Err(reason.clone()),
                         });
-                        break self.end(&active, ReplyStatus::Failed(reason));
+                        break self.end(id, ReplyStatus::Failed(reason));
                     }
                 };
                 let mut replacement = rebuild_history(&context, summary, &session);
@@ -832,14 +880,26 @@ impl SessionManager {
                 let after = replacement.measure([]).current;
                 let restriction =
                     (after >= capacity.auto_compact).then_some(SendRestriction::ContextAtCapacity);
-                conversation.commit(|session| {
-                    store.save_checkpoint(session, replacement.checkpoint_items(), restriction);
-                });
-                session = match conversation.finish_request(store, compaction, outputs, true) {
+                let replacement = conversation
+                    .persist(store, move |conversation, store| {
+                        conversation.commit(|session| {
+                            store.save_checkpoint(
+                                session,
+                                replacement.checkpoint_items(),
+                                restriction,
+                            );
+                        });
+                        replacement
+                    })
+                    .await;
+                session = match conversation
+                    .finish_request(store, compaction, outputs, true)
+                    .await
+                {
                     Ok(session) => session,
                     Err(reason) => {
                         break self.end(
-                            &active,
+                            id,
                             ReplyStatus::Failed(format!("工具结果交付失败：{reason}")),
                         );
                     }
@@ -862,10 +922,10 @@ impl SessionManager {
                     result: Ok(()),
                 });
                 if let Some(reason) = restriction {
-                    break self.end(&active, ReplyStatus::Failed(reason.message().to_owned()));
+                    break self.end(id, ReplyStatus::Failed(reason.message().to_owned()));
                 }
                 if stop.is_cancelled() {
-                    break self.stop_and_end(&active, &destination, tools).await;
+                    break self.stop_and_end(id, &destination, tools).await;
                 }
                 match tools.receive_collaboration(&destination, turn) {
                     Ok(true) => {
@@ -874,7 +934,7 @@ impl SessionManager {
                         context.set_tools(&declarations.items);
                     }
                     Ok(false) => {}
-                    Err(reason) => break self.end(&active, ReplyStatus::Failed(reason)),
+                    Err(reason) => break self.end(id, ReplyStatus::Failed(reason)),
                 }
                 if gate_final {
                     included_delegations = context.include_delegation_results(&session, turn);
@@ -883,14 +943,14 @@ impl SessionManager {
                 prepared = self.prepare(id, &context, &instructions);
             }
             if stop.is_cancelled() || shutdown.is_cancelled() {
-                break self.stop_and_end(&active, &destination, tools).await;
+                break self.stop_and_end(id, &destination, tools).await;
             }
             if prepared.usage.projected > capacity.effective {
                 tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
                     projected_tokens = prepared.usage.projected, effective_capacity = capacity.effective,
                     "本批待接纳消息超过会话模型的有效容量");
                 break self.end(
-                    &active,
+                    id,
                     ReplyStatus::Failed(
                         "本次输入与上下文合计超过模型容量，请减少输入内容。".to_owned(),
                     ),
@@ -904,8 +964,12 @@ impl SessionManager {
                     .map(|entry| instructions.append(entry))
                     .collect();
                 session = conversation
-                    .commit(|session| store.accept_users(session, turn, users))
-                    .1;
+                    .persist(store, move |conversation, store| {
+                        conversation
+                            .commit(|session| store.accept_users(session, turn, users))
+                            .1
+                    })
+                    .await;
                 let accepted = &session
                     .turns
                     .last()
@@ -927,7 +991,7 @@ impl SessionManager {
                 first = false;
             }
             if stop.is_cancelled() {
-                break self.stop_and_end(&active, &destination, tools).await;
+                break self.stop_and_end(id, &destination, tools).await;
             }
             let response = MessageId::new_v4();
             self.set_phase(id, ContextPhase::Responding);
@@ -952,7 +1016,9 @@ impl SessionManager {
             } else {
                 format!("{developer_message}\n\n{guidance}{collaboration_guidance}").into()
             };
-            let included_outputs = conversation.start_request(store, &context, response, true);
+            let included_outputs = conversation
+                .start_request(store, &context, response, true)
+                .await;
             let delegations_ready = |session: &Session| {
                 session
                     .delegations()
@@ -1136,7 +1202,7 @@ impl SessionManager {
                 .then(|| Arc::from(context.checkpoint_items()));
             let usage = reply.usage();
             tracing::debug!(session = %id, %turn, %response, ?end_turn, ?usage, "模型请求已结束");
-            session = tools.record_at_boundary(|closed| {
+            tools.record_at_boundary(|closed| {
                 if (closed || stop.is_cancelled() || shutdown.is_cancelled())
                     && status != ReplyStatus::Stopped
                 {
@@ -1147,19 +1213,25 @@ impl SessionManager {
                     reply.stop_at_boundary();
                     calls.clear();
                 }
-                conversation
-                    .commit(|session| {
-                        let tasks = calls.iter().map(|call| call.task.clone()).collect();
-                        store.record_response_with_tools(session, turn, reply, tasks);
-                    })
-                    .1
             });
-            let output_delivery = conversation.finish_request(
-                store,
-                response,
-                included_outputs,
-                status == ReplyStatus::Completed,
-            );
+            let tasks = calls.iter().map(|call| call.task.clone()).collect();
+            session = conversation
+                .persist(store, move |conversation, store| {
+                    conversation
+                        .commit(|session| {
+                            store.record_response_with_tools(session, turn, reply, tasks)
+                        })
+                        .1
+                })
+                .await;
+            let output_delivery = conversation
+                .finish_request(
+                    store,
+                    response,
+                    included_outputs,
+                    status == ReplyStatus::Completed,
+                )
+                .await;
             let reply = session
                 .turns
                 .last()
@@ -1179,7 +1251,7 @@ impl SessionManager {
             });
             if let Err(reason) = output_delivery {
                 break self.end(
-                    &active,
+                    id,
                     ReplyStatus::Failed(format!("工具结果交付失败：{reason}")),
                 );
             }
@@ -1242,19 +1314,27 @@ impl SessionManager {
                     Err(reason) => status = ReplyStatus::Failed(reason),
                 }
             }
-            match self.boundary(&active, status, model_continues || defer_final) {
+            match self.boundary(id, status, model_continues || defer_final) {
                 TurnBoundary::Continue => {}
-                TurnBoundary::Stop => break self.stop_and_end(&active, &destination, tools).await,
+                TurnBoundary::Stop => break self.stop_and_end(id, &destination, tools).await,
                 TurnBoundary::Finished(ending) => break ending,
             }
         };
-        deliver(ChatEvent::Finished {
-            operation_id,
-            session: Arc::clone(&ending.session),
-            status: ending.status.clone(),
-            discarded: ending.discarded,
-        });
-        Some((ending.session, ending.status))
+        let session = conversation
+            .persist(store, move |conversation, store| {
+                let (_, session) = conversation
+                    .commit(|session| store.end_turn(session, turn, ending.status.clone()));
+                deliver(ChatEvent::Finished {
+                    operation_id,
+                    session: Arc::clone(&session),
+                    status: ending.status.clone(),
+                    discarded: ending.discarded,
+                });
+                (session, ending.status)
+            })
+            .await;
+        self.finishing.fetch_sub(1, Ordering::Release);
+        Some(session)
     }
 }
 
@@ -1296,15 +1376,7 @@ async fn wait_for_delegations(
     }
 }
 
-struct ActiveTurn<'a> {
-    session: SessionId,
-    turn: TurnId,
-    conversation: &'a Conversation,
-    store: &'a SessionStore,
-}
-
 struct TurnEnd {
-    session: Arc<Session>,
     status: ReplyStatus,
     discarded: Vec<MessageId>,
 }
@@ -1315,13 +1387,9 @@ enum TurnBoundary {
     Finished(TurnEnd),
 }
 
-impl ActiveTurn<'_> {
-    fn finish(&self, runtime: &mut SessionRuntime, status: ReplyStatus) -> TurnEnd {
-        let (_, session) = self.conversation.commit(|session| {
-            self.store.end_turn(session, self.turn, status.clone());
-        });
-        TurnEnd {
-            session,
+impl TurnEnd {
+    fn new(runtime: &mut SessionRuntime, status: ReplyStatus) -> Self {
+        Self {
             status,
             discarded: runtime.queue.drain(..).map(|entry| entry.user.id).collect(),
         }

@@ -232,7 +232,7 @@ async fn cancel_tasks(
     for origin in targets {
         let tool = active.get(&origin);
         if let Some(tool) = &tool {
-            let recorded = destination.cancelling(&origin);
+            let recorded = destination.cancelling(&origin).await;
             tool.cancel.cancel();
             if let Err(error) = recorded {
                 errors.push(json!({"task_id": origin.task, "error": error.to_string()}));

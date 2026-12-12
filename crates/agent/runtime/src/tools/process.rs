@@ -619,7 +619,7 @@ impl Process {
             exit_code: exit.as_ref().ok().and_then(ExitStatus::code),
             release_error: release_error.clone(),
         };
-        if let Err(error) = destination.process_exit(&self.origin, fact) {
+        if let Err(error) = destination.process_exit(&self.origin, fact).await {
             tracing::error!(session = %self.origin.session, process_id = %id, %error, "无法保存进程退出记录");
             release_error = Some(format!("无法保存进程退出记录：{error}"));
         }

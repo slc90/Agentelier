@@ -501,7 +501,7 @@ impl ToolRuntime {
             let _tracking = tracking;
             let result = async {
                 if !cancel.is_cancelled() && matches!(admission, Admission::Shared(_) | Admission::Exclusive(_)) {
-                    destination.queue(&origin).map_err(|error| format!("无法保存工具排队记录：{error}"))?;
+                    destination.queue(&origin).await.map_err(|error| format!("无法保存工具排队记录：{error}"))?;
                 }
                 let permit = tokio::select! {
                     biased;
@@ -513,7 +513,7 @@ impl ToolRuntime {
                 };
                 let output = match permit {
                     Ok(_permit) => {
-                        destination.start(&origin).map_err(|error| format!("无法保存工具启动记录：{error}"))?;
+                        destination.start(&origin).await.map_err(|error| format!("无法保存工具启动记录：{error}"))?;
                         run(invocation, cancel, destination.clone()).await
                     }
                     Err(rejection) => rejection,
@@ -523,7 +523,7 @@ impl ToolRuntime {
                 let saved = destination.finish(ToolCompletion {
                     origin: origin.clone(), execution: output.execution, resources: output.resources,
                     text: output.text, attachments: output.attachments,
-                });
+                }).await;
                 if let Some(computer) = computer {
                     computer.finish_capture(&origin, saved.is_ok());
                 }

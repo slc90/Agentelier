@@ -155,10 +155,15 @@ impl TurnDestination {
         self.store.delegated_histories(self.snapshot().id)
     }
 
-    pub fn cancelling(&self, origin: &TaskOrigin) -> io::Result<()> {
+    pub async fn cancelling(&self, origin: &TaskOrigin) -> io::Result<()> {
+        let origin = origin.clone();
         self.conversation
-            .commit(|session| self.store.cancel_tool_execution(session, origin))
-            .0
+            .persist(&self.store, move |conversation, store| {
+                conversation
+                    .commit(|session| store.cancel_tool_execution(session, &origin))
+                    .0
+            })
+            .await
     }
 
     pub fn snapshot(&self) -> Arc<Session> {
@@ -169,34 +174,56 @@ impl TurnDestination {
         self.conversation.subscribe()
     }
 
-    pub fn process_exit(
+    pub async fn process_exit(
         &self,
         origin: &TaskOrigin,
         exit: agentelier_agent_session_store::ProcessExit,
     ) -> io::Result<()> {
-        let (result, session) = self
-            .conversation
-            .commit(|session| self.store.record_process_exit(session, origin, exit));
-        (self.deliver)(ChatEvent::SessionUpdated { session });
-        result
+        let origin = origin.clone();
+        let deliver = Arc::clone(&self.deliver);
+        self.conversation
+            .persist(&self.store, move |conversation, store| {
+                let (result, session) = conversation
+                    .commit(|session| store.record_process_exit(session, &origin, exit));
+                if result.is_ok() {
+                    deliver(ChatEvent::SessionUpdated { session });
+                }
+                result
+            })
+            .await
     }
 
-    pub fn queue(&self, origin: &TaskOrigin) -> io::Result<()> {
-        self.conversation.queue_tool_execution(&self.store, origin)
+    pub async fn queue(&self, origin: &TaskOrigin) -> io::Result<()> {
+        let origin = origin.clone();
+        self.conversation
+            .persist(&self.store, move |conversation, store| {
+                conversation.queue_tool_execution(store, &origin)
+            })
+            .await
     }
 
-    pub fn start(&self, origin: &TaskOrigin) -> io::Result<()> {
-        self.conversation.start_tool_execution(&self.store, origin)
+    pub async fn start(&self, origin: &TaskOrigin) -> io::Result<()> {
+        let origin = origin.clone();
+        self.conversation
+            .persist(&self.store, move |conversation, store| {
+                conversation.start_tool_execution(store, &origin)
+            })
+            .await
     }
 
-    pub fn finish(&self, completion: ToolCompletion) -> io::Result<()> {
-        let result = self
-            .conversation
-            .receive_tool_completion(&self.store, completion);
-        (self.deliver)(ChatEvent::SessionUpdated {
-            session: self.snapshot(),
-        });
-        result
+    pub async fn finish(&self, completion: ToolCompletion) -> io::Result<()> {
+        let deliver = Arc::clone(&self.deliver);
+        self.conversation
+            .persist(&self.store, move |conversation, store| {
+                let result = conversation.receive_tool_completion(store, completion);
+                if result.is_ok() {
+                    deliver(ChatEvent::SessionUpdated {
+                        session: conversation.snapshot(),
+                    });
+                }
+                result
+            })
+            .await
     }
 }
 
