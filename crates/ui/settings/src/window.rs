@@ -32,9 +32,8 @@ use tracing::{error, info};
 #[cfg(feature = "brp")]
 mod brp;
 mod switches;
-use switches::SettingSwitch;
 
-const WINDOW_SIZE: (u32, u32) = (960, 520);
+const WINDOW_SIZE: (u32, u32) = (960, 445);
 const LABEL_WIDTH: f32 = 165.0;
 const CONTENT_PADDING: f32 = 20.0;
 const FIELD_GAP: f32 = 10.0;
@@ -124,11 +123,7 @@ fn open_settings(world: &mut World) -> bool {
         return focus_settings(world, root);
     }
     let config = world.resource::<AppConfig>();
-    let scene = window(
-        settings.scales,
-        !config.skip_startup_splash(),
-        config.openai_api_enabled(),
-    );
+    let scene = window(settings.scales, !config.skip_startup_splash());
     let root =
         spawn_scene(world, scene).unwrap_or_else(|error| panic!("Cannot open Settings: {error}"));
     world.resource_mut::<SettingsUi>().window = Some(root);
@@ -159,7 +154,7 @@ fn focus_settings(world: &mut World, root: Entity) -> bool {
     true
 }
 
-fn window(scales: Entity, splash_enabled: bool, api_enabled: bool) -> impl Scene {
+fn window(scales: Entity, splash_enabled: bool) -> impl Scene {
     bsn! {
         Name("SettingsWindow")
         template(|_| Ok(SettingsWindow))
@@ -178,12 +173,12 @@ fn window(scales: Entity, splash_enabled: bool, api_enabled: bool) -> impl Scene
                 Node { margin: UiRect::left(px(CONTENT_PADDING)) }
                 template(|_| Ok(Pickable::IGNORE))
             },
-            bsn_list! { @settings_content(scales, splash_enabled, api_enabled) }
+            bsn_list! { @settings_content(scales, splash_enabled) }
         )
     }
 }
 
-fn settings_content(scales: Entity, splash_enabled: bool, api_enabled: bool) -> impl Scene {
+fn settings_content(scales: Entity, splash_enabled: bool) -> impl Scene {
     bsn! {
         Node {
             width: percent(100), height: percent(100), padding: UiRect::all(px(CONTENT_PADDING)),
@@ -235,8 +230,7 @@ fn settings_content(scales: Entity, splash_enabled: bool, api_enabled: bool) -> 
                 },
                 ()
             )--
-            @switches::row(SettingSwitch::Splash, splash_enabled)--
-            @switches::row(SettingSwitch::OpenAiApi, api_enabled)
+            @switches::splash_row(splash_enabled)
         ]
     }
 }

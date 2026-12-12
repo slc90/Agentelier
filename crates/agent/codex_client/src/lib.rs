@@ -10,7 +10,7 @@ mod service;
 mod usage;
 
 pub use agentelier_agent_account::AccountBinding;
-pub use api::{ApiConfig, ApiConfigSnapshot, ApiKey};
+pub use api::ApiKey;
 pub use chat::{Completion, ReplyOutput, ReplyProgress, RequestInput, RequestSource};
 pub use client::CodexClient;
 pub use usage::{CodexUsage, CodexUsageWindow};

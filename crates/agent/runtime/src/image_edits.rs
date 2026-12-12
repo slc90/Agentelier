@@ -1,4 +1,3 @@
-use agentelier_agent_codex_client::ApiConfig;
 use schemars::JsonSchema;
 use serde::Deserialize;
 mod drawing;
@@ -150,20 +149,14 @@ enum EditState {
 
 pub(crate) struct ImageEdits {
     pub(crate) store: Arc<SessionStore>,
-    pub(crate) api_config: Arc<ApiConfig>,
     jobs: Mutex<HashMap<MessageId, EditState>>,
     wake: Box<dyn Fn() + Send + Sync>,
 }
 
 impl ImageEdits {
-    pub(crate) fn new(
-        store: Arc<SessionStore>,
-        api_config: Arc<ApiConfig>,
-        wake: impl Fn() + Send + Sync + 'static,
-    ) -> Self {
+    pub(crate) fn new(store: Arc<SessionStore>, wake: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
             store,
-            api_config,
             jobs: Mutex::default(),
             wake: Box::new(wake),
         }

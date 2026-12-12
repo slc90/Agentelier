@@ -1,6 +1,6 @@
 use super::{ToolDefinition, ToolResult, resolve_path};
-use crate::openai_api::{ApiRoute, OpenAiApi, images::ImageOptions};
-use agentelier_agent_codex_client::{ApiConfig, CodexClient, RequestSource};
+use crate::openai_api::{OpenAiApi, images::ImageOptions};
+use agentelier_agent_codex_client::{CodexClient, RequestSource};
 use agentelier_agent_session_store::{Artifact, TaskExecution, TaskOrigin, TaskResources};
 use agentelier_agent_turns::{ToolDestination, ToolInvocation};
 use reqwest::Client;
@@ -71,12 +71,8 @@ pub(super) fn web_definition() -> ToolDefinition {
     }
 }
 
-pub(super) fn generation_definition(
-    client: &Arc<CodexClient>,
-    api_config: &Arc<ApiConfig>,
-) -> ToolDefinition {
+pub(super) fn generation_definition(client: &Arc<CodexClient>) -> ToolDefinition {
     let client = Arc::clone(client);
-    let api_config = Arc::clone(api_config);
     let parameters = super::artifact_catalog::parameters::<GenerateArguments>();
     ToolDefinition {
         declaration: json!({
@@ -86,16 +82,9 @@ pub(super) fn generation_definition(
         }),
         run: Arc::new(move |invocation, cancel, destination| {
             let client = Arc::clone(&client);
-            let api_config = Arc::clone(&api_config);
             Box::pin(async move {
                 let turn = invocation.task.origin.turn.to_string();
-                let source = generate(
-                    &client,
-                    &api_config,
-                    destination.source(),
-                    &turn,
-                    &invocation.arguments,
-                );
+                let source = generate(&client, destination.source(), &turn, &invocation.arguments);
                 remote(invocation.task.origin, destination, cancel, source).await
             })
         }),
@@ -110,7 +99,7 @@ struct GenerateArguments {
     #[schemars(description = "Optional display name for the generated image.")]
     name: Option<String>,
     #[schemars(
-        description = "Optional generation settings used by OpenAI Images API when enabled. Include the requested visual intent in the prompt for both services."
+        description = "Optional generation settings used by the OpenAI Images API. Include the requested visual intent in the prompt for both services."
     )]
     #[serde(default)]
     openai: ImageOptions,
@@ -118,7 +107,6 @@ struct GenerateArguments {
 
 async fn generate(
     client: &CodexClient,
-    api_config: &ApiConfig,
     source: RequestSource,
     turn: &str,
     raw: &str,
@@ -128,54 +116,36 @@ async fn generate(
     if arguments.prompt.trim().is_empty() {
         return Err("图片生成描述不能为空。".to_owned());
     }
-    let route = OpenAiApi::route(api_config)
+    let api = OpenAiApi::new(client)
         .await
         .map_err(|error| error.to_string())?;
-    let bytes = match route {
-        ApiRoute::Disabled => match source {
-            RequestSource::Codex(account) => {
-                codex_image(client, account, turn, &arguments.prompt).await?
-            }
-            RequestSource::Api => return Err("OpenAI API 图片服务未开启。".to_owned()),
-        },
-        ApiRoute::OpenAi(api) => {
-            match api
-                .generate_image(&arguments.prompt, &arguments.openai, turn)
+    let bytes = match api
+        .generate_image(&arguments.prompt, &arguments.openai, turn)
+        .await
+    {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            let Some(account) = error.fallback_account(source) else {
+                return Err(format!("OpenAI 图片生成失败：{error}"));
+            };
+            tracing::info!(turn, "OpenAI API 余额耗尽，本次文生图回退到原 Codex 账号");
+            let bytes = client
+                .generate_image(account, turn, &arguments.prompt)
                 .await
-            {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    let Some(account) = error.fallback_account(source) else {
-                        return Err(format!("OpenAI 图片生成失败：{error}"));
-                    };
-                    tracing::info!(turn, "OpenAI API 余额耗尽，本次文生图回退到原 Codex 账号");
-                    codex_image(client, account, turn, &arguments.prompt)
-                        .await
-                        .map_err(|error| format!("OpenAI API 余额耗尽，回退失败：{error}"))?
-                }
+                .map_err(|error| format!("OpenAI API 余额耗尽，Codex 图片生成回退失败：{error}"))?;
+            if !matches!(
+                image::guess_format(&bytes),
+                Ok(image::ImageFormat::Png | image::ImageFormat::Jpeg)
+            ) {
+                return Err(
+                    "OpenAI API 余额耗尽，Codex 图片生成回退失败：未返回 PNG 或 JPEG 原件。"
+                        .to_owned(),
+                );
             }
+            bytes
         }
     };
-    if !matches!(
-        image::guess_format(&bytes),
-        Ok(image::ImageFormat::Png | image::ImageFormat::Jpeg)
-    ) {
-        return Err("图片生成服务未返回 PNG 或 JPEG 原件。".to_owned());
-    }
     Ok((bytes, arguments.name))
-}
-
-async fn codex_image(
-    client: &CodexClient,
-    account: agentelier_agent_codex_client::AccountBinding,
-    turn: &str,
-    prompt: &str,
-) -> Result<Vec<u8>, String> {
-    tracing::info!(turn, "通过 Codex 生成图片");
-    client
-        .generate_image(account, turn, prompt)
-        .await
-        .map_err(|error| format!("Codex 图片生成失败：{error}"))
 }
 
 async fn remote(

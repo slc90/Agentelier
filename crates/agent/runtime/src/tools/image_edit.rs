@@ -2,12 +2,12 @@ use super::{ToolDefinition, ToolResult, artifacts::outcome};
 use crate::{
     image_edits::{ImageEditOperation, ImageEdits, TOOL, paint_comments, paint_markup, paint_mask},
     openai_api::{
-        ApiRoute, OpenAiApi,
+        OpenAiApi,
         images::{EditGuide, EditImage},
     },
     reference_image::{ReferenceImage, data_url},
 };
-use agentelier_agent_codex_client::{CodexClient, RequestSource};
+use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_session_store::MessageId;
 use agentelier_agent_turns::{ToolDestination, ToolInvocation};
 use serde::Deserialize;
@@ -59,7 +59,7 @@ async fn run(
     let store = Arc::clone(&edits.store);
     let source = request.source;
     let operation = request.operation;
-    let requires_api = !matches!(operation, ImageEditOperation::Text);
+    let text_only = matches!(operation, ImageEditOperation::Text);
     let acquire = async {
         let transparent = matches!(operation, ImageEditOperation::RemoveBackground);
         let size = match operation {
@@ -137,14 +137,9 @@ async fn run(
         })
         .await
         .unwrap_or_else(|error| panic!("Image reference task failed: {error}"))?;
-        let route = if requires_api {
-            OpenAiApi::new(&edits.api_config.snapshot())
-                .await
-                .map(ApiRoute::OpenAi)
-        } else {
-            OpenAiApi::route(&edits.api_config).await
-        }
-        .map_err(|error| error.to_string())?;
+        let api = OpenAiApi::new(&client)
+            .await
+            .map_err(|error| error.to_string())?;
         let reference = reference.data_url();
         let codex_edit = async |account| {
             let bytes = client
@@ -158,16 +153,6 @@ async fn run(
                 return Err("Codex 编辑服务未返回受支持的图片原件。".to_owned());
             }
             Ok(bytes)
-        };
-        let api = match route {
-            ApiRoute::Disabled => {
-                let RequestSource::Codex(account) = destination.source() else {
-                    return Err("OpenAI API 图片服务未开启。".into());
-                };
-                tracing::info!(turn, "通过 Codex 编辑图片");
-                return codex_edit(account).await;
-            }
-            ApiRoute::OpenAi(api) => api,
         };
         let result = api
             .edit_image(
@@ -184,8 +169,7 @@ async fn run(
         match result {
             Ok(bytes) => Ok(bytes),
             Err(error) => {
-                if !requires_api && let Some(account) = error.fallback_account(destination.source())
-                {
+                if text_only && let Some(account) = error.fallback_account(destination.source()) {
                     tracing::info!(
                         turn,
                         "OpenAI API 余额耗尽，本次文字修图携带原参考图回退到 Codex"

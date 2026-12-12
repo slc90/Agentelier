@@ -115,7 +115,7 @@ pub(crate) fn install(app: &mut App) {
     register_method(
         app,
         "agent_api_config",
-        "Read the effective OpenAI API switch, login directory and configuration version.",
+        "Read the login directory used for OpenAI API requests.",
         api_config,
     );
     register_method(
@@ -534,21 +534,14 @@ fn close_app(
 
 #[derive(Serialize, JsonSchema)]
 struct ApiConfigStatus {
-    enabled: bool,
     login_directory: Option<PathBuf>,
-    version: u64,
 }
 
 fn api_config(In(params): Request, host: Res<AgentHost>) -> Result<ApiConfigStatus, BrpError> {
     params?;
-    let snapshot = host
-        .running_connection()
-        .map_err(BrpError::internal)?
-        .api_config();
+    let connection = host.running_connection().map_err(BrpError::internal)?;
     Ok(ApiConfigStatus {
-        enabled: snapshot.enabled,
-        login_directory: snapshot.login_directory,
-        version: snapshot.version,
+        login_directory: connection.api_directory(),
     })
 }
 

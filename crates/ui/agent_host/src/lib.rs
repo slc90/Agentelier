@@ -11,7 +11,7 @@ pub use world::{InteractiveArtifactRoot, MountedReplyArtifact, MountedSlider, Re
 
 pub use agent_host::{
     AgentHost, AgentHostPlugin, AgentHostSystems, AgentMessage, AppShutdownRequested,
-    ImageEditQueued, ModelDirectory, OpenAiApiSaveError,
+    ImageEditQueued, ModelDirectory,
 };
 pub use agentelier_bridge_connection::{Model, ModelEdit, ModelSelection, SubagentSelection};
 pub use codex_usage::CodexUsageCache;

@@ -383,7 +383,7 @@ impl CodexClient {
         };
         let api_key = match channel {
             ChatChannel::Codex => None,
-            ChatChannel::Api => Some(crate::ApiKey::read(&self.api_config.snapshot()).await?),
+            ChatChannel::Api => Some(self.api_key().await?),
         };
         let mut binding = None;
         let mut retry = ReplyRetry {

@@ -24,8 +24,6 @@ use crate::{
 use agentelier_agent_account::{
     AccessCredential, AccessError, AccountHandle, AccountState, LoginError,
 };
-use agentelier_agent_codex_client::ApiConfig;
-pub use agentelier_agent_codex_client::ApiConfigSnapshot;
 use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_projects::ProjectStore;
 use agentelier_agent_session_store::{
@@ -92,9 +90,6 @@ pub enum WorkerEvent {
     },
     WorldRequested(WorldRequest),
     ImageEditUpdated,
-    OpenAiCreditsExhausted {
-        version: u64,
-    },
     SessionNamed {
         session_id: SessionId,
         operation_id: u64,
@@ -175,7 +170,6 @@ struct LoginSignal {
 }
 
 struct Shared {
-    api_config: Arc<ApiConfig>,
     edits: Arc<ImageEdits>,
     account: AccountHandle,
     client: Arc<CodexClient>,
@@ -208,22 +202,14 @@ impl Shared {
         let memory_schedule = MemorySchedule::open(gpt_space)?;
         let skills = Arc::new(SkillLibrary::new(gpt_space));
         let world_events = Arc::clone(&deliver);
-        let api_events = Arc::clone(&deliver);
         let edit_events = Arc::clone(&deliver);
         let mcp = Arc::new(McpServers::new(gpt_space, move || {
             deliver(WorkerEvent::McpCatalogChanged)
         }));
-        let api_config = Arc::new(ApiConfig::new(move |version| {
-            api_events(WorkerEvent::OpenAiCreditsExhausted { version });
+        let client = Arc::new(CodexClient::new(account.clone()));
+        let edits = Arc::new(ImageEdits::new(Arc::clone(&store), move || {
+            edit_events(WorkerEvent::ImageEditUpdated);
         }));
-        let client = Arc::new(CodexClient::new(account.clone(), Arc::clone(&api_config)));
-        let edits = Arc::new(ImageEdits::new(
-            Arc::clone(&store),
-            Arc::clone(&api_config),
-            move || {
-                edit_events(WorkerEvent::ImageEditUpdated);
-            },
-        ));
         let tools = Arc::new(ToolRuntime::new(
             &skills,
             &mcp,
@@ -238,7 +224,6 @@ impl Shared {
             artifact_skills.read_reply_script(entry)
         });
         Ok(Self {
-            api_config,
             edits,
             client,
             account,
@@ -329,12 +314,12 @@ impl Worker {
         })
     }
 
-    pub fn update_api_config(&self, enabled: bool, login_directory: Option<PathBuf>) {
-        self.shared.api_config.update(enabled, login_directory);
+    pub fn set_api_directory(&self, directory: Option<PathBuf>) {
+        self.shared.client.set_api_directory(directory);
     }
 
-    pub fn api_config(&self) -> ApiConfigSnapshot {
-        self.shared.api_config.snapshot()
+    pub fn api_directory(&self) -> Option<PathBuf> {
+        self.shared.client.api_directory()
     }
 
     pub fn mcp_catalog(&self) -> Result<Arc<McpCatalog>, String> {

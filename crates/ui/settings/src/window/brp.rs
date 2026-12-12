@@ -2,7 +2,7 @@ use super::{
     ScaleFeedback, ScaleSelector, SettingsUi, SettingsWindow, apply_scale, open_settings,
     option_id, request_window_close, switches,
 };
-use agentelier_ui_agent_host::{AgentHost, OpenAiApiSaveError};
+use agentelier_ui_agent_host::AgentHost;
 use agentelier_ui_config::{ALLOWED_SCALE_FACTORS, AppConfig, ConfigFile};
 use agentelier_ui_runtime::brp::{
     BrpEntity, BrpError, BrpRegistrationPlugin, Request, invalid_params, register_method,
@@ -35,8 +35,6 @@ pub(super) fn install(app: &mut App) {
             ("SettingsModelFeedback", "model.feedback"),
             ("SettingsSplashToggle", "splash.toggle"),
             ("SettingsSplashFeedback", "splash.feedback"),
-            ("SettingsOpenAiApiToggle", "openai_api.toggle"),
-            ("SettingsOpenAiApiFeedback", "openai_api.feedback"),
         ],
     );
     app.add_systems(Last, (track_window, track_selector, track_scale_options));
@@ -84,12 +82,6 @@ pub(super) fn install(app: &mut App) {
         "settings_get_splash",
         "Read whether Splash is enabled for the next startup.",
         get_splash,
-    );
-    register_method(
-        app,
-        "settings_set_openai_api",
-        "Save the shared OpenAI API switch. Returns whether it changed.",
-        set_openai_api,
     );
     register_method(
         app,
@@ -231,28 +223,13 @@ fn set_splash(
     host: Res<AgentHost>,
     file: Res<ConfigFile>,
     mut config: ResMut<AppConfig>,
-    mut feedback: Query<(&switches::SwitchFeedback, &mut Text)>,
+    mut feedback: Query<&mut Text, With<switches::SplashFeedback>>,
 ) -> Result<bool, BrpError> {
     let enabled = params?.enabled;
     if host.is_closing() {
         return Ok(false);
     }
     switches::save_splash_enabled(&file, &mut config, enabled, &mut feedback)
-        .map_err(BrpError::internal)
-}
-
-fn set_openai_api(
-    In(params): Request<SwitchParams>,
-    host: Res<AgentHost>,
-    file: Res<ConfigFile>,
-    mut config: ResMut<AppConfig>,
-    mut feedback: ResMut<OpenAiApiSaveError>,
-) -> Result<bool, BrpError> {
-    let enabled = params?.enabled;
-    if host.is_closing() {
-        return Ok(false);
-    }
-    host.save_openai_api_enabled(&mut config, &file, &mut feedback, enabled)
         .map_err(BrpError::internal)
 }
 

@@ -1,6 +1,4 @@
-use agentelier_agent_codex_client::{
-    AccountBinding, ApiConfig, ApiConfigSnapshot, ApiKey, RequestSource,
-};
+use agentelier_agent_codex_client::{AccountBinding, ApiKey, CodexClient, RequestSource};
 use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{fmt, time::Duration};
@@ -24,11 +22,6 @@ pub(crate) enum ApiError {
         code: Option<String>,
         message: Option<String>,
     },
-}
-
-pub(crate) enum ApiRoute {
-    Disabled,
-    OpenAi(OpenAiApi),
 }
 
 impl ApiError {
@@ -79,22 +72,8 @@ impl fmt::Display for ApiError {
 }
 
 impl OpenAiApi {
-    pub(crate) async fn route(config: &ApiConfig) -> Result<ApiRoute, ApiError> {
-        loop {
-            let snapshot = config.snapshot();
-            if !snapshot.enabled {
-                return Ok(ApiRoute::Disabled);
-            }
-            let api = Self::new(&snapshot).await;
-            let current = config.snapshot();
-            if current.version == snapshot.version && current.enabled {
-                return api.map(ApiRoute::OpenAi);
-            }
-        }
-    }
-
-    pub(crate) async fn new(config: &ApiConfigSnapshot) -> Result<Self, ApiError> {
-        let key = ApiKey::read(config).await.map_err(ApiError::Request)?;
+    pub(crate) async fn new(client: &CodexClient) -> Result<Self, ApiError> {
+        let key = client.api_key().await.map_err(ApiError::Request)?;
         let client = Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
             .timeout(REQUEST_TIMEOUT)

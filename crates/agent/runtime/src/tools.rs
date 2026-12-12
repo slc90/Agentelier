@@ -201,7 +201,7 @@ impl ToolRuntime {
             view_image::definition(),
             artifacts::local_definition(gpt_space),
             artifacts::web_definition(),
-            artifacts::generation_definition(client, &edits.api_config),
+            artifacts::generation_definition(client),
             image_edit::definition(edits, client),
             computer::definition(&computer, &desktop),
             clock::current_definition(),

@@ -271,7 +271,7 @@ fn directory_selected(
     }
     match config.confirm_login_directory(&config_file, path.clone()) {
         Ok(directory) => {
-            host.sync_api_config(&config);
+            host.sync_api_directory(&config);
             ui.flow = LoginFlow::DirectoryConfirmed;
             confirmed.write(DirectoryConfirmed(directory));
             debug!("登录目录已保存并交付登录流程");

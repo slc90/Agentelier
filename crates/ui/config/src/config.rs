@@ -29,8 +29,9 @@ pub struct AppConfig {
     scale_factor: f32,
     #[serde(default)]
     skip_startup_splash: bool,
-    #[serde(default = "default_openai_api_enabled")]
-    openai_api_enabled: bool,
+    // Rejecting the retired field would discard the login directory with the entire config.
+    #[serde(default, rename = "openai_api_enabled", skip_serializing)]
+    _retired_image_switch: serde::de::IgnoredAny,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model_defaults: Option<ModelSelection>,
     #[cfg(feature = "brp")]
@@ -62,7 +63,7 @@ impl Default for AppConfig {
         Self {
             scale_factor: DEFAULT_SCALE_FACTOR,
             skip_startup_splash: false,
-            openai_api_enabled: default_openai_api_enabled(),
+            _retired_image_switch: serde::de::IgnoredAny,
             model_defaults: None,
             #[cfg(feature = "brp")]
             brp_enabled: default_brp_enabled(),
@@ -83,30 +84,6 @@ impl Default for AppConfig {
 }
 
 impl AppConfig {
-    pub fn openai_api_enabled(&self) -> bool {
-        self.openai_api_enabled
-    }
-
-    pub fn save_openai_api_enabled(
-        &mut self,
-        file: &ConfigFile,
-        enabled: bool,
-    ) -> io::Result<bool> {
-        if self.openai_api_enabled == enabled {
-            return Ok(false);
-        }
-        let mut proposed = self.clone();
-        proposed.openai_api_enabled = enabled;
-        file.replace(&proposed)?;
-        *self = proposed;
-        Ok(true)
-    }
-
-    pub fn persist_openai_api_disabled(&mut self, file: &ConfigFile) -> io::Result<()> {
-        self.openai_api_enabled = false;
-        file.replace(self)
-    }
-
     pub fn model_defaults(&self) -> Option<&ModelSelection> {
         self.model_defaults.as_ref()
     }
@@ -251,10 +228,6 @@ fn serialize_login_directory<S: Serializer>(
             }
         })
         .serialize(serializer)
-}
-
-fn default_openai_api_enabled() -> bool {
-    true
 }
 
 #[cfg(feature = "brp")]

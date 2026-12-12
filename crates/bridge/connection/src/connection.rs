@@ -1,9 +1,9 @@
 use crate::{
-    ApiConfigSnapshot, ChatEvent, ChatFileQuery, ChatFileScope, ConnectionEvent, ContextStatus,
-    DeliveryError, FileReference, McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange,
-    MemoryScheduleStatus, MemoryWiki, MessageId, ProjectStore, ReplyUpdate, SelectedSkill,
-    SessionId, SessionStore, SessionTarget, SkillCatalog, SkillReferenceError, SubmitChatError,
-    SubmitError, UserMessage, WakeFailed,
+    ChatEvent, ChatFileQuery, ChatFileScope, ConnectionEvent, ContextStatus, DeliveryError,
+    FileReference, McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus,
+    MemoryWiki, MessageId, ProjectStore, ReplyUpdate, SelectedSkill, SessionId, SessionStore,
+    SessionTarget, SkillCatalog, SkillReferenceError, SubmitChatError, SubmitError, UserMessage,
+    WakeFailed,
 };
 use agentelier_agent_runtime::worker::{
     ImageEditRequest, ImageEditStatus, RequestCompaction, Worker, WorkerCommand,
@@ -138,12 +138,12 @@ impl Connection {
         self.worker().image_edit_status(id)
     }
 
-    pub fn update_api_config(&self, enabled: bool, login_directory: Option<PathBuf>) {
-        self.worker().update_api_config(enabled, login_directory);
+    pub fn set_api_directory(&self, directory: Option<PathBuf>) {
+        self.worker().set_api_directory(directory);
     }
 
-    pub fn api_config(&self) -> ApiConfigSnapshot {
-        self.worker().api_config()
+    pub fn api_directory(&self) -> Option<PathBuf> {
+        self.worker().api_directory()
     }
 
     pub fn restore(&self, directory: Option<PathBuf>) -> Result<(), SubmitError> {
