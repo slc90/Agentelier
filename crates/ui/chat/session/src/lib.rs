@@ -98,6 +98,7 @@ impl Plugin for SessionDirectoryPlugin {
                     replies::receive,
                     replies::refresh_background,
                     titles::receive,
+                    selection::poll_open,
                     selection::set_default_selection,
                     slider_values::submit,
                     reply_artifact_states::submit,

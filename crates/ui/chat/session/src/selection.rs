@@ -9,17 +9,31 @@ use agentelier_bridge_connection::{
 };
 use agentelier_ui_agent_host::{AgentHost, ModelDefaults, ModelSelection, SubagentSelection};
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
-use bevy::prelude::*;
-use std::{path::PathBuf, sync::Arc};
+use bevy::{
+    prelude::*,
+    tasks::{IoTaskPool, Task, futures::check_ready},
+    window::RequestRedraw,
+};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 
 #[derive(Resource, Default)]
 pub struct Chat {
     state: ChatState,
     cache: SessionCache,
+    loading: Option<SessionLoad>,
+    next_request: u64,
     feedback: String,
     draft_feedback: Option<DraftFeedback>,
     session_open_revision: u64,
     status: Option<crate::StatusReport>,
+}
+
+struct SessionLoad {
+    id: SessionId,
+    request: u64,
+    started: Instant,
+    task: Task<std::io::Result<Arc<Session>>>,
+    latest: Option<Arc<Session>>,
 }
 
 struct DraftFeedback {
@@ -82,7 +96,13 @@ impl Chat {
         self.cache.ids()
     }
 
+    #[cfg(feature = "brp")]
+    pub(super) fn loading(&self) -> Option<SessionId> {
+        self.loading.as_ref().map(|load| load.id)
+    }
+
     fn open(&mut self, session: Arc<Session>) {
+        self.loading = None;
         self.state = ChatState::Open(session.id);
         self.session_open_revision += 1;
         self.cache.opened(session);
@@ -220,6 +240,7 @@ fn show_draft(
     let defaults = world.resource::<ModelDefaults>().0.clone();
     remember_view(world, field);
     let mut chat = world.resource_mut::<Chat>();
+    chat.loading = None;
     chat.state = ChatState::Preparing {
         project_id,
         directory,
@@ -371,6 +392,7 @@ pub fn submit(
         }
         return false;
     }
+    world.resource_mut::<Chat>().loading = None;
     world.resource_mut::<ChatActivity>().submit(id, user);
     if let Some(session) = prepared {
         world.resource_mut::<Chat>().open(session);
@@ -382,26 +404,88 @@ pub fn submit(
 }
 
 pub fn open(world: &mut World, id: SessionId) -> bool {
-    if world
-        .resource::<Chat>()
-        .session()
-        .is_some_and(|session| session.id == id)
-    {
-        return false;
-    }
     let Some(field) = navigation_composer(world) else {
         return false;
     };
-    let mut session = match world.resource::<Chat>().cache.get(id) {
-        Some(session) => Arc::clone(session),
-        None => match world.resource::<Records>().sessions().load(id) {
-            Ok(session) => Arc::new(session),
-            Err(error) => {
-                world.resource_mut::<Chat>().feedback = format!("无法打开会话 {id}：{error}");
-                return false;
-            }
-        },
+    let started = Instant::now();
+    let mut chat = world.resource_mut::<Chat>();
+    if chat.loading.as_ref().is_some_and(|load| load.id == id) {
+        return false;
+    }
+    chat.bypass_change_detection().loading = None;
+    if chat.session().is_some_and(|session| session.id == id) {
+        return false;
+    }
+    if let Some(session) = chat.cache.get(id).cloned() {
+        return show_session(world, field, session, started, true);
+    }
+    let store = Arc::clone(world.resource::<Records>().sessions());
+    let mut chat = world.resource_mut::<Chat>();
+    let state = chat.bypass_change_detection();
+    state.next_request += 1;
+    let request = state.next_request;
+    tracing::debug!(session=%id, request,"开始后台读取会话");
+    let task = IoTaskPool::get().spawn(async move {
+        let result = store.load(id).map(Arc::new);
+        tracing::debug!(session=%id, request, read_us=started.elapsed().as_micros(), "会话读取任务结束");
+        result
+    });
+    state.loading = Some(SessionLoad {
+        id,
+        request,
+        started,
+        task,
+        latest: None,
+    });
+    world.write_message(RequestRedraw);
+    true
+}
+
+pub(super) fn poll_open(world: &mut World) {
+    let mut chat = world.resource_mut::<Chat>();
+    let Some(load) = chat.bypass_change_detection().loading.as_mut() else {
+        return;
     };
+    let Some(result) = check_ready(&mut load.task) else {
+        world.write_message(RequestRedraw);
+        return;
+    };
+    let SessionLoad {
+        id,
+        request,
+        started,
+        latest,
+        ..
+    } = chat
+        .bypass_change_detection()
+        .loading
+        .take()
+        .unwrap_or_else(|| panic!("Missing pending session load"));
+    let Some(field) = navigation_composer(world) else {
+        return;
+    };
+    let session = match result {
+        Ok(loaded) => latest
+            .filter(|s| s.is_at_least_as_recent_as(&loaded))
+            .unwrap_or(loaded),
+        Err(error) => {
+            tracing::error!(session=%id, request, %error, "无法读取会话");
+            world.resource_mut::<Chat>().feedback = format!("无法打开会话 {id}：{error}");
+            return;
+        }
+    };
+    assert_eq!(session.id, id, "Session load returned the wrong session");
+    show_session(world, field, session, started, false);
+}
+
+fn show_session(
+    world: &mut World,
+    field: Entity,
+    mut session: Arc<Session>,
+    started: Instant,
+    cached: bool,
+) -> bool {
+    let id = session.id;
     if session.archived {
         return false;
     }
@@ -419,6 +503,7 @@ pub fn open(world: &mut World, id: SessionId) -> bool {
     chat.feedback.clear();
     world.resource_mut::<Unread>().clear(id);
     view::restore(world, field, view);
+    tracing::debug!(session=%id,cached,open_us=started.elapsed().as_micros(),"已切换会话视图");
     true
 }
 
@@ -440,7 +525,11 @@ fn restore_results(world: &World, session: &mut Arc<Session>) {
 }
 
 pub(crate) fn forget(world: &mut World, id: SessionId) {
-    world.resource_mut::<Chat>().cache.remove(id);
+    let mut chat = world.resource_mut::<Chat>();
+    if chat.loading.as_ref().is_some_and(|load| load.id == id) {
+        chat.loading = None;
+    }
+    chat.cache.remove(id);
     world.resource_mut::<History>().remove(id);
     world.resource_mut::<SessionViews>().take(id);
     world.resource_mut::<Unread>().clear(id);
@@ -512,6 +601,15 @@ pub(crate) fn refresh_cached(mut chat: Mut<Chat>, session: Arc<Session>) {
         .is_some_and(|cached| !session.is_at_least_as_recent_as(cached))
     {
         return;
+    }
+    if let Some(load) = &mut chat.bypass_change_detection().loading
+        && load.id == session.id
+        && load
+            .latest
+            .as_ref()
+            .is_none_or(|old| session.is_at_least_as_recent_as(old))
+    {
+        load.latest = Some(Arc::clone(&session));
     }
     let selected = matches!(chat.state, ChatState::Open(id) if id == session.id);
     if let Some(cached) = chat.bypass_change_detection().cache.get_mut(session.id) {

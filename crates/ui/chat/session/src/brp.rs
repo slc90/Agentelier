@@ -43,6 +43,15 @@ pub(super) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "chat_loading_session",
+        "Read the session UUID being loaded in the background, if any.",
+        |In(params): Request, chat: Res<Chat>| {
+            params?;
+            Ok(chat.loading().map(|id| id.to_string()))
+        },
+    );
+    register_method(
+        app,
         "chat_session_cache",
         "List the cached full session IDs from most recently opened to least recently opened.",
         |In(params): Request, chat: Res<Chat>| {
