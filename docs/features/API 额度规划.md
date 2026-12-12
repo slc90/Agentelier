@@ -1,7 +1,7 @@
 # 配置 OpenAI API
 
 - 配置中有一个统一的「使用 OpenAI API」开关，默认开启。
-- 此开关同时控制 OpenAI API 生图、OpenAI API 图片编辑和 Decisions API。
+- 此开关控制生图和图片编辑是否使用 OpenAI API。
 - OpenAI API Key 固定使用 `login_directory/OpenAI-API.txt` 中的内容。
 - OpenAI API 请求使用该 Key 所属组织的 API 额度。
 
@@ -55,12 +55,3 @@
 - 图片原件保存为当前会话的附件。
 - 重新打开会话时，用户可以在原回复中查看已交付的图片。
 - 用户可以从回复中另存图片原件。
-
-# 验证 Decisions API
-
-- 本期通过 BRP 验证 Decisions API，界面不提供调用入口。
-- 开关关闭时，应用不调用 Decisions API。
-- 可以对给定文本、图片或结构化资料判断一个明确条件是否成立，并取得条件成立的概率。
-- 可以从预先给定的选项中选出一个结果，并取得各选项的概率。
-- 可以按预先给定的有序等级评分，并取得各等级的概率。
-- 判断请求失败或单个问题被服务拒绝时，BRP 返回对应的失败或拒绝状态。

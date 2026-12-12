@@ -52,15 +52,7 @@ pub use agentelier_agent_turns::{
     ChatEvent, ContextPhase, ContextStatus, ReplyUpdate, RequestCompaction, SessionTarget,
 };
 
-#[cfg(feature = "brp")]
-use crate::decisions::{DecisionJobs, DecisionRequest, DecisionStatus};
-
 pub enum WorkerCommand {
-    #[cfg(feature = "brp")]
-    Decide {
-        id: uuid::Uuid,
-        request: DecisionRequest,
-    },
     SubmitChat(SessionTarget),
     QueryChatFiles {
         operation_id: u64,
@@ -182,8 +174,6 @@ struct LoginSignal {
 }
 
 struct Shared {
-    #[cfg(feature = "brp")]
-    decisions: DecisionJobs,
     api_config: Arc<ApiConfig>,
     edits: Arc<ImageEdits>,
     account: AccountHandle,
@@ -247,8 +237,6 @@ impl Shared {
             artifact_skills.read_reply_script(entry)
         });
         Ok(Self {
-            #[cfg(feature = "brp")]
-            decisions: DecisionJobs::default(),
             api_config,
             edits,
             client,
@@ -338,23 +326,6 @@ impl Worker {
             sender,
             thread: Some(thread),
         })
-    }
-
-    #[cfg(feature = "brp")]
-    pub fn submit_decision(&self, request: DecisionRequest) -> Result<uuid::Uuid, String> {
-        request.validate()?;
-        let id = uuid::Uuid::new_v4();
-        self.shared.decisions.insert(id);
-        if let Err(error) = self.submit(WorkerCommand::Decide { id, request }) {
-            self.shared.decisions.remove(id);
-            return Err(error.to_string());
-        }
-        Ok(id)
-    }
-
-    #[cfg(feature = "brp")]
-    pub fn decision_result(&self, id: uuid::Uuid) -> Option<DecisionStatus> {
-        self.shared.decisions.get(id)
     }
 
     pub fn update_api_config(&self, enabled: bool, login_directory: Option<PathBuf>) {
@@ -809,18 +780,6 @@ fn dispatch(
         }
         WorkerCommand::ConsolidateMemory { started_at } => {
             start_memory_batch(tasks, Arc::clone(shared), started_at, None);
-        }
-        #[cfg(feature = "brp")]
-        WorkerCommand::Decide { id, request } => {
-            let shared = Arc::clone(shared);
-            tasks.spawn(async move {
-                let status = tokio::select! {
-                    biased;
-                    () = shared.shutdown.cancelled() => DecisionStatus::Failed { reason: "应用正在退出。".into() },
-                    status = request.decide(id, &shared.api_config, Arc::clone(&shared.store)) => status,
-                };
-                shared.decisions.finish(id, status);
-            });
         }
         WorkerCommand::SubmitChat(target) => {
             let shared = Arc::clone(shared);

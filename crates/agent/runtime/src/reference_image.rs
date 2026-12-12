@@ -6,11 +6,11 @@ use image::{
 };
 use std::io::{BufReader, Cursor, Read};
 
-pub(crate) const MAX_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
+const MAX_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
 
 pub(crate) struct ReferenceImage {
     bytes: Vec<u8>,
-    pub(crate) mime: &'static str,
+    mime: &'static str,
     pub(crate) size: (u32, u32),
     pub(crate) direct: bool,
 }
@@ -29,7 +29,7 @@ impl ReferenceImage {
         Self::from_bytes(bytes, normalize)
     }
 
-    pub(crate) fn from_bytes(bytes: Vec<u8>, normalize: bool) -> Result<Self, String> {
+    fn from_bytes(bytes: Vec<u8>, normalize: bool) -> Result<Self, String> {
         if bytes.len() as u64 > MAX_IMAGE_BYTES {
             return Err("图片数据超过支持的大小。".into());
         }
