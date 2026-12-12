@@ -702,6 +702,7 @@ impl SessionStore {
     }
 
     pub(super) fn commit_entry(&self, session: &mut Session, entry: Entry) -> io::Result<()> {
+        let started = std::time::Instant::now();
         removal::recover(self, session.id)?;
         let _base = self.base_for_write(session.id)?;
         let path = self.log_path(session.id);
@@ -732,6 +733,18 @@ impl SessionStore {
         }
         let current = restored.as_ref().unwrap_or(session);
         let changed = entry.changes(current)?;
+        let publish = changed
+            && match &entry {
+                Entry::TurnStarted { .. } => current
+                    .turns
+                    .last()
+                    .is_some_and(|turn| matches!(turn.status, ReplyStatus::Failed(_))),
+                Entry::UserAccepted { .. }
+                | Entry::Name { .. }
+                | Entry::Archive { .. }
+                | Entry::TurnEnded { .. } => true,
+                _ => false,
+            };
         let mut end = current.log_bytes;
         if changed {
             let mut bytes = serde_json::to_vec(&entry)?;
@@ -771,7 +784,11 @@ impl SessionStore {
             entry.apply(session);
             session.log_bytes = end;
         }
-        self.publish_summary(session);
+        let journal_us = started.elapsed().as_micros();
+        if publish {
+            self.publish_summary(session);
+        }
+        tracing::debug!(session = %session.id, changed, journal_us, publish, total_us = started.elapsed().as_micros(), "已提交会话日志");
         Ok(())
     }
 }

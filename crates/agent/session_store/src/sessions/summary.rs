@@ -86,7 +86,7 @@ impl SessionStore {
             }
             _ => {}
         }
-        let summary = SessionSummary::from(&self.load_unlocked(id)?);
+        let summary = SessionSummary::from(&self.load_history(id)?);
         Ok(self.store_summary(summary, revision))
     }
 

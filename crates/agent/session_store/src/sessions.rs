@@ -531,10 +531,15 @@ impl SessionStore {
             .unwrap_or_else(|_| panic!("Session store lock was poisoned"))
     }
 
-    fn load_unlocked(&self, id: SessionId) -> io::Result<Session> {
+    fn load_history(&self, id: SessionId) -> io::Result<Session> {
         removal::recover(self, id)?;
         let mut session = self.read_base(id)?;
         self.replay_log(&mut session)?;
+        Ok(session)
+    }
+
+    fn load_unlocked(&self, id: SessionId) -> io::Result<Session> {
+        let mut session = self.load_history(id)?;
         session.artifacts = Arc::new(self.artifacts(id)?);
         session.send_restriction = self.read_send_restriction(id)?;
         Ok(session)
