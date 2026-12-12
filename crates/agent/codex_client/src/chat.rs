@@ -332,9 +332,21 @@ impl CodexClient {
         payload: &Value,
         session_id: Option<&str>,
         output: &mut ReplyOutput,
-        mut report: Option<&mut (dyn FnMut(ReplyProgress<'_>) + Send)>,
+        report: Option<&mut (dyn FnMut(ReplyProgress<'_>) + Send)>,
     ) -> Result<Completion, String> {
-        let client = if report.is_some() {
+        let recover = report.is_some();
+        self.stream_request(payload, session_id, recover, ReplyReader { output, report })
+            .await
+    }
+
+    async fn stream_request<R: ResponseReader>(
+        &self,
+        payload: &Value,
+        session_id: Option<&str>,
+        recover: bool,
+        mut reader: R,
+    ) -> Result<R::Output, String> {
+        let client = if recover {
             self.reply_http
                 .get_or_try_init(|| async { service::reply_client() })
                 .await?
@@ -356,33 +368,18 @@ impl CodexClient {
                     let mut response =
                         service::send_responses(&client, body, credential, session_id).await?;
                     retry.connection_delay = FIRST_CONNECTION_RETRY;
-                    *output = ReplyOutput::default();
                     if reconnecting {
                         tracing::debug!("已重新打开模型响应流");
-                        reconnecting = false;
-                        if let Some(report) = &mut report {
-                            report(ReplyProgress {
-                                output,
-                                reconnecting,
-                            });
-                        }
                     }
-                    let completion = read_reply(
-                        &mut response,
-                        boundary,
-                        output,
-                        &mut |output| {
-                            if let Some(report) = &mut report {
-                                report(ReplyProgress {
-                                    output,
-                                    reconnecting: false,
-                                });
-                            }
-                        },
-                        credential.binding(),
-                    )
-                    .await?;
-                    if report.is_some() {
+                    let completion = reader
+                        .read(
+                            &mut response,
+                            boundary,
+                            credential.binding(),
+                            std::mem::take(&mut reconnecting),
+                        )
+                        .await?;
+                    if recover {
                         // HTTP/1.1 can reuse the connection once the response body reaches EOF.
                         // The validated completion can be delivered while the transport drains.
                         tokio::spawn(async move {
@@ -398,7 +395,7 @@ impl CodexClient {
                     Ok(completion)
                 })
                 .await;
-            let (Err(ModelRequestError::Send(error)), Some(report)) = (&result, &mut report) else {
+            let (Err(ModelRequestError::Send(error)), true) = (&result, recover) else {
                 return result.map_err(service::request_error);
             };
             let Some(delay) = retry.next_delay(&error.cause) else {
@@ -411,13 +408,60 @@ impl CodexClient {
                     "模型连接中断，等待重试"
                 );
                 reconnecting = true;
-                report(ReplyProgress {
-                    output,
-                    reconnecting,
-                });
+                reader.reconnecting();
             }
             tokio::time::sleep(delay).await;
         }
+    }
+}
+
+trait ResponseReader {
+    type Output;
+    fn reconnecting(&mut self) {}
+    async fn read(
+        &mut self,
+        response: &mut Response,
+        boundary: &mut OutputBoundary,
+        account: AccountBinding,
+        reconnected: bool,
+    ) -> Result<Self::Output, SendError>;
+}
+
+struct ReplyReader<'a, 'b> {
+    output: &'a mut ReplyOutput,
+    report: Option<&'b mut (dyn FnMut(ReplyProgress<'_>) + Send)>,
+}
+
+impl ResponseReader for ReplyReader<'_, '_> {
+    type Output = Completion;
+    fn reconnecting(&mut self) {
+        if let Some(report) = &mut self.report {
+            report(ReplyProgress {
+                output: self.output,
+                reconnecting: true,
+            });
+        }
+    }
+    async fn read(
+        &mut self,
+        response: &mut Response,
+        boundary: &mut OutputBoundary,
+        account: AccountBinding,
+        reconnected: bool,
+    ) -> Result<Completion, SendError> {
+        *self.output = ReplyOutput::default();
+        let mut progress = |output: &ReplyOutput| {
+            if let Some(report) = &mut self.report {
+                report(ReplyProgress {
+                    output,
+                    reconnecting: false,
+                });
+            }
+        };
+        if reconnected {
+            progress(self.output);
+        }
+        read_reply(response, boundary, self.output, &mut progress, account).await
     }
 }
 
