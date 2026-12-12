@@ -323,6 +323,7 @@ impl AgentHost {
     pub fn name_session(
         &self,
         session_id: SessionId,
+        channel: agentelier_bridge_connection::ChatChannel,
         model: String,
         first_message: String,
     ) -> Result<u64, SubmitError> {
@@ -330,7 +331,7 @@ impl AgentHost {
             return Err(SubmitError::Closed);
         }
         self.connection()
-            .name_session(session_id, model, first_message)
+            .name_session(session_id, channel, model, first_message)
     }
 
     fn connection(&self) -> &Connection {

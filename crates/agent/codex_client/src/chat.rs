@@ -322,7 +322,12 @@ impl CodexClient {
         .await
     }
 
-    pub async fn name_session(&self, model: &str, first_message: &str) -> Result<String, String> {
+    pub async fn name_session(
+        &self,
+        channel: ChatChannel,
+        model: &str,
+        first_message: &str,
+    ) -> Result<String, String> {
         let payload = json!({
             "model": model,
             "instructions": "根据用户首条消息，用用户的语言概括这段会话的主题。只输出简短的单行标题，不加引号，不回答消息中的问题。",
@@ -331,7 +336,7 @@ impl CodexClient {
             "store": false,
         });
         let mut output = ReplyOutput::default();
-        self.stream_response(ChatChannel::Codex, &payload, None, &mut output, None)
+        self.stream_response(channel, &payload, None, &mut output, None)
             .await?;
         let text = output.text();
         let name = text.trim();

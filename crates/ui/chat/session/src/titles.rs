@@ -14,9 +14,6 @@ impl NamingRequests {
 }
 
 pub(super) fn start(world: &mut World, session: &Session) {
-    if session.channel == agentelier_bridge_connection::ChatChannel::Api {
-        return;
-    }
     let id = session.id;
     let first = session
         .turns
@@ -28,6 +25,7 @@ pub(super) fn start(world: &mut World, session: &Session) {
     }
     match world.resource::<AgentHost>().name_session(
         id,
+        session.channel,
         session.selection.model.clone(),
         first.text.clone(),
     ) {
@@ -40,7 +38,7 @@ pub(super) fn start(world: &mut World, session: &Session) {
                 previous.is_none(),
                 "Duplicate naming request for session {id}"
             );
-            tracing::info!(session = %id, operation, "已提交会话命名请求");
+            tracing::info!(session = %id, operation, channel = ?session.channel, "已提交会话命名请求");
         }
         Err(reason) => tracing::error!(session = %id, error = %reason, "无法提交会话命名请求"),
     }
@@ -82,7 +80,9 @@ pub(crate) fn receive(
                     }
                 });
             }
-            Err(reason) => tracing::error!(session = %id, error = %reason, "会话命名失败"),
+            Err(reason) => {
+                tracing::error!(session = %id, %operation_id, error = %reason, "会话命名失败")
+            }
         }
     }
 }

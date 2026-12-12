@@ -207,6 +207,7 @@ impl Connection {
     pub fn name_session(
         &self,
         session_id: crate::SessionId,
+        channel: crate::ChatChannel,
         model: String,
         first_message: String,
     ) -> Result<u64, SubmitError> {
@@ -214,6 +215,7 @@ impl Connection {
         self.worker().submit(WorkerCommand::NameSession {
             session_id,
             operation_id,
+            channel,
             model,
             first_message,
         })?;

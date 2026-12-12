@@ -68,6 +68,7 @@ pub enum WorkerCommand {
     NameSession {
         session_id: SessionId,
         operation_id: u64,
+        channel: agentelier_agent_models::ChatChannel,
         model: String,
         first_message: String,
     },
@@ -824,12 +825,13 @@ fn dispatch(
         WorkerCommand::NameSession {
             session_id,
             operation_id,
+            channel,
             model,
             first_message,
         } => {
             let shared = Arc::clone(shared);
             tasks.spawn_local(async move {
-                debug!(operation_id, %session_id, model, "开始生成会话名称");
+                debug!(operation_id, %session_id, ?channel, model, "开始生成会话名称");
                 let before = shared.account.account_state();
                 let result = tokio::select! {
                     biased;
@@ -837,7 +839,7 @@ fn dispatch(
                         debug!(operation_id, %session_id, "应用关闭，取消会话命名");
                         return;
                     }
-                    result = shared.client.name_session(&model, &first_message) => result,
+                    result = shared.client.name_session(channel, &model, &first_message) => result,
                 };
                 let after = shared.account.account_state();
                 if before != after {
