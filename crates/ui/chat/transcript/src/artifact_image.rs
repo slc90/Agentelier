@@ -12,10 +12,7 @@ use bevy::{
     window::RequestRedraw,
 };
 use bevy_widgetry::scene::WidgetrySceneCommandsExt;
-use image::{
-    AnimationDecoder, ImageDecoder, ImageReader,
-    codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder},
-};
+use image::{ImageDecoder, ImageReader};
 use std::{
     io::{BufRead, BufReader, Seek},
     sync::Arc,
@@ -144,21 +141,18 @@ fn decode_image(
                 .animation_control()
                 .copied();
             original.rewind().map_err(decode_error)?;
-            if let Some(control) = control {
-                let decoder = PngDecoder::new(original)
-                    .map_err(decode_error)?
-                    .apng()
-                    .map_err(decode_error)?;
+            if let Some(control) = control
+                && control.num_frames > 1
+            {
                 let plays = (control.num_plays != 0).then_some(control.num_plays);
-                return DecodedImage::from_frames(decoder.into_frames(), plays)
-                    .map_err(decode_error);
+                return DecodedImage::animated(original, format, plays).map_err(decode_error);
             }
             image::ImageFormat::Png
         }
         image::ImageFormat::WebP => {
             let loops = {
                 let decoder = image_webp::WebPDecoder::new(&mut original).map_err(decode_error)?;
-                decoder.is_animated().then(|| decoder.loop_count())
+                (decoder.is_animated() && decoder.num_frames() > 1).then(|| decoder.loop_count())
             };
             original.rewind().map_err(decode_error)?;
             if let Some(loops) = loops {
@@ -166,24 +160,28 @@ fn decode_image(
                     image_webp::LoopCount::Forever => None,
                     image_webp::LoopCount::Times(count) => Some(u32::from(count.get())),
                 };
-                let decoder = WebPDecoder::new(original).map_err(decode_error)?;
-                return DecodedImage::from_frames(decoder.into_frames(), plays)
-                    .map_err(decode_error);
+                return DecodedImage::animated(original, format, plays).map_err(decode_error);
             }
             image::ImageFormat::WebP
         }
         image::ImageFormat::Gif => {
-            let repeat = gif::DecodeOptions::new()
-                .read_info(&mut original)
-                .map_err(decode_error)?
-                .repeat();
-            original.rewind().map_err(decode_error)?;
-            let plays = match repeat {
-                gif::Repeat::Infinite => None,
-                gif::Repeat::Finite(repetitions) => Some(u32::from(repetitions) + 1),
+            let (repeat, animated) = {
+                let mut options = gif::DecodeOptions::new();
+                options.skip_frame_decoding(true);
+                let mut reader = options.read_info(&mut original).map_err(decode_error)?;
+                let animated = reader.read_next_frame().map_err(decode_error)?.is_some()
+                    && reader.next_frame_info().map_err(decode_error)?.is_some();
+                (reader.repeat(), animated)
             };
-            let decoder = GifDecoder::new(original).map_err(decode_error)?;
-            return DecodedImage::from_frames(decoder.into_frames(), plays).map_err(decode_error);
+            original.rewind().map_err(decode_error)?;
+            if animated {
+                let plays = match repeat {
+                    gif::Repeat::Infinite => None,
+                    gif::Repeat::Finite(repetitions) => Some(u32::from(repetitions) + 1),
+                };
+                return DecodedImage::animated(original, format, plays).map_err(decode_error);
+            }
+            image::ImageFormat::Gif
         }
         image::ImageFormat::Bmp => image::ImageFormat::Bmp,
         _ => return Err("不支持的图片格式。".into()),

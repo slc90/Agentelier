@@ -29,6 +29,7 @@ mod reading;
 mod row_window;
 mod status;
 mod transcript;
+mod viewport;
 
 use agentelier_ui_chat_session::SessionSystems;
 use bevy::prelude::*;
