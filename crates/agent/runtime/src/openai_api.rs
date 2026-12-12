@@ -93,7 +93,7 @@ impl OpenAiApi {
         }
     }
 
-    async fn new(config: &ApiConfigSnapshot) -> Result<Self, ApiError> {
+    pub(crate) async fn new(config: &ApiConfigSnapshot) -> Result<Self, ApiError> {
         let key = ApiKey::read(config).await.map_err(ApiError::Request)?;
         let client = Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)

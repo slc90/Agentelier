@@ -6,7 +6,6 @@ use agentelier_bridge_connection::{
     DEFAULT_ERASE_WIDTH, ImageEditOperation, ImagePoint, ImageRatio, ImageStroke, MarkupColor,
     paint_comments, paint_erase_preview, paint_markup,
 };
-use agentelier_ui_config::AppConfig;
 use bevy::{
     asset::RenderAssetUsages,
     picking::{
@@ -138,10 +137,9 @@ impl DrawingDraft {
         }
     }
 
-    pub(super) fn operation(&self, markup_enabled: bool) -> Result<ImageEditOperation, String> {
+    pub(super) fn operation(&self) -> Result<ImageEditOperation, String> {
         match self.mode {
-            Mode::Text if markup_enabled => Ok(self.markup.operation().unwrap_or_default()),
-            Mode::Text => Ok(ImageEditOperation::Text),
+            Mode::Text => Ok(self.markup.operation().unwrap_or_default()),
             Mode::Markup => self
                 .markup
                 .operation()
@@ -216,7 +214,6 @@ pub(super) fn activate(
     controls: Query<&Control>,
     parents: Query<&ChildOf>,
     mut editors: Query<&mut ImageEditor>,
-    config: Res<AppConfig>,
     mut commands: Commands,
 ) {
     let Some(entity) = parents
@@ -231,7 +228,12 @@ pub(super) fn activate(
     let control = controls
         .get(event.entity)
         .unwrap_or_else(|error| panic!("Missing image tool: {error}"));
-    if !editor.tools_eligible || !config.openai_api_enabled() {
+    if !editor.tools_eligible {
+        commands.queue(move |world: &mut World| {
+            if let Some(parts) = world.get::<EditorParts>(entity) {
+                super::set_feedback(world, parts.feedback, "原件格式只支持文字编辑。".to_owned());
+            }
+        });
         return;
     }
     match control {
@@ -247,13 +249,23 @@ pub(super) fn activate(
                 editor.drawing.menu = Menu::None;
                 let ratio = *ratio;
                 commands.queue(move |world: &mut World| {
-                    super::submit_shortcut(world, entity, ImageEditOperation::Reframe { ratio });
+                    super::submit_operation(
+                        world,
+                        entity,
+                        ImageEditOperation::Reframe { ratio },
+                        String::new(),
+                    );
                 });
             }
         }
         Control::RemoveBackground => {
             commands.queue(move |world: &mut World| {
-                super::submit_shortcut(world, entity, ImageEditOperation::RemoveBackground);
+                super::submit_operation(
+                    world,
+                    entity,
+                    ImageEditOperation::RemoveBackground,
+                    String::new(),
+                );
             });
         }
         Control::Mode(mode) => {
@@ -322,37 +334,27 @@ pub(super) fn activate(
 }
 
 fn sync_toolbar(
-    config: Res<AppConfig>,
-    mut editors: Query<(Entity, &mut ImageEditor, &EditorParts)>,
+    editors: Query<(&ImageEditor, &EditorParts)>,
     mut nodes: Query<&mut Node>,
     mut labels: Query<&mut Text>,
     children: Query<&Children>,
     cursors: Query<(), With<BrushCursor>>,
-    mut commands: Commands,
 ) {
-    for (entity, mut editor, parts) in &mut editors {
-        let enabled = editor.tools_eligible && config.openai_api_enabled();
-        if !enabled && (editor.drawing.mode != Mode::Text || editor.drawing.menu != Menu::None) {
-            editor.drawing.mode = Mode::Text;
-            editor.drawing.active = None;
-            editor.drawing.markup.finish();
-            editor.drawing.menu = Menu::None;
-            commands.queue(move |world: &mut World| comments::cancel(world, entity));
-        }
+    for (editor, parts) in &editors {
         let draft = &editor.drawing;
         let selection = matches!(draft.mode, Mode::Erase | Mode::Comments);
         let feedback_shown = labels
             .get(parts.feedback)
             .is_ok_and(|text| !text.0.is_empty());
         for (entity, visible) in [
-            (parts.bar, enabled),
-            (parts.toolbar, enabled && draft.mode == Mode::Text),
-            (parts.markup_tools, enabled && draft.mode == Mode::Markup),
-            (parts.context, enabled && selection),
-            (parts.brush_slider, enabled && draft.mode == Mode::Erase),
-            (parts.ratio_menu, enabled && draft.menu == Menu::Ratios),
-            (parts.shape_menu, enabled && draft.menu == Menu::Shapes),
-            (parts.palette_menu, enabled && draft.menu == Menu::Palette),
+            (parts.bar, true),
+            (parts.toolbar, draft.mode == Mode::Text),
+            (parts.markup_tools, draft.mode == Mode::Markup),
+            (parts.context, selection),
+            (parts.brush_slider, draft.mode == Mode::Erase),
+            (parts.ratio_menu, draft.menu == Menu::Ratios),
+            (parts.shape_menu, draft.menu == Menu::Shapes),
+            (parts.palette_menu, draft.menu == Menu::Palette),
             (parts.context_undo, draft.comment_mode()),
             (parts.prompt, !selection),
             (parts.feedback, feedback_shown),
@@ -428,10 +430,9 @@ fn pick_position(
     surfaces: Surfaces,
     parents: Query<&ChildOf>,
     editors: Query<&ImageEditor>,
-    config: Res<AppConfig>,
     mut commands: Commands,
 ) {
-    if event.button != PointerButton::Primary || !config.openai_api_enabled() {
+    if event.button != PointerButton::Primary {
         return;
     }
     let Some(point) = image_point(event.entity, event.pointer.position, &surfaces) else {
@@ -441,10 +442,9 @@ fn pick_position(
         .iter_ancestors(event.entity)
         .find(|entity| editors.contains(*entity))
         && editors.get(entity).is_ok_and(|editor| {
-            editor.tools_eligible
-                && (editor.drawing.comment_mode()
-                    || editor.drawing.text_tool()
-                    || editor.drawing.menu != Menu::None)
+            editor.drawing.comment_mode()
+                || editor.drawing.text_tool()
+                || editor.drawing.menu != Menu::None
         })
     {
         commands.queue(move |world: &mut World| {
@@ -464,9 +464,8 @@ fn press(
     surfaces: Surfaces,
     parents: Query<&ChildOf>,
     mut editors: Query<&mut ImageEditor>,
-    config: Res<AppConfig>,
 ) {
-    if event.button != PointerButton::Primary || !config.openai_api_enabled() {
+    if event.button != PointerButton::Primary {
         return;
     }
     let Some(point) = image_point(event.entity, event.pointer.position, &surfaces) else {
@@ -482,12 +481,11 @@ fn drag(
     surfaces: Surfaces,
     parents: Query<&ChildOf>,
     mut editors: Query<&mut ImageEditor>,
-    config: Res<AppConfig>,
 ) {
     let Some(point) = stroke_point(event.entity, event.pointer.position, &surfaces) else {
         return;
     };
-    if event.button != PointerButton::Primary || !config.openai_api_enabled() {
+    if event.button != PointerButton::Primary {
         return;
     }
     if let Some(mut editor) = drawing_editor(event.entity, &parents, &mut editors)
@@ -558,10 +556,8 @@ fn drawing_editor<'a>(
         .iter_ancestors(surface)
         .find(|entity| editors.contains(*entity))?;
     let editor = editors.get_mut(entity).ok()?;
-    (editor.tools_eligible
-        && editor.drawing.menu == Menu::None
-        && matches!(editor.drawing.mode, Mode::Markup | Mode::Erase))
-    .then_some(editor)
+    (editor.drawing.menu == Menu::None && matches!(editor.drawing.mode, Mode::Markup | Mode::Erase))
+        .then_some(editor)
 }
 
 fn render_drawing(

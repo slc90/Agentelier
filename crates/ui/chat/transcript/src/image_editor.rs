@@ -298,39 +298,20 @@ fn submit(world: &mut World, editor: Entity) -> bool {
     let parts = *world
         .get::<EditorParts>(editor)
         .unwrap_or_else(|| panic!("Image editor has no controls"));
-    let markup_enabled = state.tools_eligible
-        && world
-            .resource::<agentelier_ui_config::AppConfig>()
-            .openai_api_enabled();
-    let operation = match state.drawing.operation(markup_enabled) {
+    let operation = match state.drawing.operation() {
         Ok(operation) => operation,
         Err(error) => {
             set_feedback(world, parts.feedback, error);
             return false;
         }
     };
-    let prompt = if operation.requires_prompt() {
-        let text = WidgetryTextFieldHeadless::text(world, parts.field)
-            .unwrap_or_else(|error| panic!("Cannot read image edit draft: {error}"));
-        if text.trim().is_empty() {
-            set_feedback(world, parts.feedback, "请输入图片修改说明。".into());
-            return false;
-        }
-        text
-    } else {
-        String::new()
-    };
+    let prompt = WidgetryTextFieldHeadless::text(world, parts.field)
+        .unwrap_or_else(|error| panic!("Cannot read image edit draft: {error}"));
+    if operation.requires_prompt() && prompt.trim().is_empty() {
+        set_feedback(world, parts.feedback, "请输入图片修改说明。".into());
+        return false;
+    }
     submit_operation(world, editor, operation, prompt)
-}
-
-fn submit_shortcut(world: &mut World, editor: Entity, operation: ImageEditOperation) -> bool {
-    let allowed = world
-        .resource::<agentelier_ui_config::AppConfig>()
-        .openai_api_enabled()
-        && world
-            .get::<ImageEditor>(editor)
-            .is_some_and(|state| state.tools_eligible);
-    allowed && submit_operation(world, editor, operation, String::new())
 }
 
 fn open_editor_window(world: &World, editor: Entity) -> Option<Entity> {

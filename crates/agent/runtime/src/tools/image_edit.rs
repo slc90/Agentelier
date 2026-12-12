@@ -137,9 +137,14 @@ async fn run(
         })
         .await
         .unwrap_or_else(|error| panic!("Image reference task failed: {error}"))?;
-        let route = OpenAiApi::route(&edits.api_config)
-            .await
-            .map_err(|error| error.to_string())?;
+        let route = if requires_api {
+            OpenAiApi::new(&edits.api_config.snapshot())
+                .await
+                .map(ApiRoute::OpenAi)
+        } else {
+            OpenAiApi::route(&edits.api_config).await
+        }
+        .map_err(|error| error.to_string())?;
         let reference = reference.data_url();
         let codex_edit = async |account| {
             let bytes = client
@@ -156,9 +161,6 @@ async fn run(
         };
         let api = match route {
             ApiRoute::Disabled => {
-                if requires_api {
-                    return Err("使用图片位置工具需要开启 OpenAI API。".into());
-                }
                 let RequestSource::Codex(account) = destination.source() else {
                     return Err("OpenAI API 图片服务未开启。".into());
                 };
