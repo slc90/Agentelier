@@ -140,7 +140,21 @@ async fn run(
         let route = OpenAiApi::route(&edits.api_config)
             .await
             .map_err(|error| error.to_string())?;
-        match route {
+        let reference = reference.data_url();
+        let codex_edit = async |account| {
+            let bytes = client
+                .edit_image(account, &turn, &prompt, &reference)
+                .await
+                .map_err(|error| format!("Codex 图片编辑失败：{error}"))?;
+            if !matches!(
+                image::guess_format(&bytes),
+                Ok(image::ImageFormat::Png | image::ImageFormat::Jpeg | image::ImageFormat::WebP)
+            ) {
+                return Err("Codex 编辑服务未返回受支持的图片原件。".to_owned());
+            }
+            Ok(bytes)
+        };
+        let api = match route {
             ApiRoute::Disabled => {
                 if requires_api {
                     return Err("使用图片位置工具需要开启 OpenAI API。".into());
@@ -149,33 +163,37 @@ async fn run(
                     return Err("OpenAI API 图片服务未开启。".into());
                 };
                 tracing::info!(turn, "通过 Codex 编辑图片");
-                let bytes = client
-                    .edit_image(account, &turn, &prompt, &reference.data_url())
-                    .await
-                    .map_err(|error| format!("Codex 图片编辑失败：{error}"))?;
-                if !matches!(
-                    image::guess_format(&bytes),
-                    Ok(image::ImageFormat::Png
-                        | image::ImageFormat::Jpeg
-                        | image::ImageFormat::WebP)
-                ) {
-                    return Err("Codex 编辑服务未返回受支持的图片原件。".into());
-                }
-                Ok(bytes)
+                return codex_edit(account).await;
             }
-            ApiRoute::OpenAi(api) => api
-                .edit_image(
-                    EditImage {
-                        prompt: &prompt,
-                        reference: &reference.data_url(),
-                        guide,
-                        transparent,
-                        size,
-                    },
-                    &turn,
-                )
-                .await
-                .map_err(|error| format!("OpenAI 图片编辑失败：{error}")),
+            ApiRoute::OpenAi(api) => api,
+        };
+        let result = api
+            .edit_image(
+                EditImage {
+                    prompt: &prompt,
+                    reference: &reference,
+                    guide,
+                    transparent,
+                    size,
+                },
+                &turn,
+            )
+            .await;
+        match result {
+            Ok(bytes) => Ok(bytes),
+            Err(error) => {
+                if !requires_api && let Some(account) = error.fallback_account(destination.source())
+                {
+                    tracing::info!(
+                        turn,
+                        "OpenAI API 余额耗尽，本次文字修图携带原参考图回退到 Codex"
+                    );
+                    return codex_edit(account)
+                        .await
+                        .map_err(|reason| format!("OpenAI API 余额耗尽，回退失败：{reason}"));
+                }
+                Err(format!("OpenAI 图片编辑失败：{error}"))
+            }
         }
     };
     let bytes = tokio::select! {
