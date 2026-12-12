@@ -8,8 +8,8 @@ use agentelier_agent_session_store::{
     TaskResources, TurnId, UserMessage,
 };
 use agentelier_agent_turns::{
-    QueuedUser, SessionManager, SessionTarget, ToolDeclarations, ToolDestination, ToolDispatcher,
-    ToolInvocation, TurnDestination,
+    McpToolTarget, QueuedUser, SessionManager, SessionTarget, ToolDeclarations, ToolDestination,
+    ToolDispatcher, ToolInvocation, TurnDestination,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -191,7 +191,7 @@ struct UnsavedResult {
 struct ScheduledTask {
     task: DelegatedTask,
     parent: TurnDestination,
-    authorized: Arc<ToolDeclarations>,
+    authorized: Arc<ChildPermissions>,
     target: SessionTarget,
     history: Option<Vec<Value>>,
 }
@@ -206,7 +206,7 @@ pub(crate) struct SessionTools {
 #[derive(Clone)]
 struct ChildTools {
     agent: SessionId,
-    authorized: Arc<ToolDeclarations>,
+    authorized: Arc<ChildPermissions>,
     parent: TurnDestination,
 }
 
@@ -254,10 +254,14 @@ struct WaitArguments {
 
 impl ToolDispatcher for SessionTools {
     fn declarations(&self, model: &str) -> ToolDeclarations {
-        let mut tools = self.child.as_ref().map_or_else(
-            || self.runtime.declarations(model),
-            |child| (*child.authorized).clone(),
-        );
+        let mut tools = self.runtime.declarations(model);
+        if let Some(child) = &self.child {
+            child.authorized.restrict(&mut tools);
+            tracing::debug!(agent=%child.agent, model,
+                asynchronous=tools.items.iter().filter(|tool|tool["async"]==true).count(),
+                web_search=tools.items.iter().any(|tool|tool["type"]=="web_search"),
+                mcp=tools.mcp_targets.len(), "已按子模型与委派权限生成工具声明");
+        }
         let mut operations = vec![
             declaration(
                 "send_message",
@@ -1105,13 +1109,78 @@ fn save_result(
         .map_err(|error| format!("无法保存子任务 {task} 的结果：{error}"))
 }
 
-fn child_tools(destination: &ToolDestination) -> Arc<ToolDeclarations> {
-    let mut authorized = destination.request_tools().clone();
-    authorized.items.retain(|tool| {
-        (tool["type"] != "namespace" || tool["name"] != NAMESPACE)
-            && !tool["name"].as_str().is_some_and(super::memory::is_tool)
-    });
-    Arc::new(authorized)
+struct ChildPermissions {
+    functions: HashSet<String>,
+    clock: HashSet<String>,
+    web_search: bool,
+    mcp: HashMap<String, McpToolTarget>,
+}
+
+impl ChildPermissions {
+    fn restrict(&self, tools: &mut ToolDeclarations) {
+        tools.items.retain_mut(|tool| {
+            let name = tool["name"].as_str().unwrap_or_default();
+            match tool["type"].as_str() {
+                Some("web_search") => self.web_search,
+                Some("namespace") if name == "clock" => {
+                    let clock = tool["tools"]
+                        .as_array_mut()
+                        .unwrap_or_else(|| panic!("Clock namespace has no members"));
+                    clock.retain(|member| {
+                        member["name"]
+                            .as_str()
+                            .is_some_and(|name| self.clock.contains(name))
+                    });
+                    !clock.is_empty()
+                }
+                Some("function") => match tools.mcp_targets.get(name) {
+                    Some(target) => self.mcp.get(name) == Some(target),
+                    None => self.functions.contains(name),
+                },
+                _ => false,
+            }
+        });
+        tools
+            .mcp_targets
+            .retain(|name, target| self.mcp.get(name) == Some(target));
+    }
+}
+
+fn child_tools(destination: &ToolDestination) -> Arc<ChildPermissions> {
+    let parent = destination.request_tools();
+    let mut functions = HashSet::new();
+    let mut clock = HashSet::new();
+    let mut web_search = false;
+    for tool in &parent.items {
+        match tool["type"].as_str() {
+            Some("web_search") => web_search = true,
+            Some("namespace") if tool["name"] == "clock" => {
+                for item in tool["tools"]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("Clock namespace has no members"))
+                {
+                    if let Some(name) = item["name"].as_str() {
+                        clock.insert(name.to_owned());
+                    }
+                }
+            }
+            Some("function") => {
+                if let Some(name) = tool["name"].as_str()
+                    && !super::memory::is_tool(name)
+                    && !parent.mcp_targets.contains_key(name)
+                {
+                    functions.insert(name.to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    Arc::new(ChildPermissions {
+        functions,
+        clock,
+        web_search,
+        mcp: parent.mcp_targets.clone(),
+    })
 }
 
 fn replayable_history(history: Option<&[Value]>) -> Result<Vec<Value>, String> {

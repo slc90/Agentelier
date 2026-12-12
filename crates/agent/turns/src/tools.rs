@@ -26,7 +26,7 @@ pub struct ToolInvocation {
     pub mcp_target: Option<McpToolTarget>,
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct McpToolTarget {
     pub server_id: Uuid,
     pub generation: Uuid,
