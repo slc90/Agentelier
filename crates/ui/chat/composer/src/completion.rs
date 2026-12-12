@@ -99,7 +99,7 @@ struct Choice {
 enum ChoiceTarget {
     Skill,
     Mcp(Uuid),
-    File(u64),
+    File { operation: u64, index: usize },
     Command,
 }
 
@@ -109,7 +109,7 @@ impl ChoiceTarget {
         match self {
             Self::Skill => "skill_completion",
             Self::Mcp(_) => "mcp_completion",
-            Self::File(_) => "file_completion",
+            Self::File { .. } => "file_completion",
             Self::Command => "command_completion",
         }
     }
@@ -119,6 +119,7 @@ struct FileSearch {
     scope: ChatFileScope,
     query: ChatFileQuery,
     paths: FilePaths,
+    fragment: Option<String>,
 }
 
 enum FilePaths {
@@ -356,7 +357,9 @@ fn update_query(
     let changed = query != completion.query || scope_changed;
     if changed {
         completion.query = query;
-        completion.choices.clear();
+        if !keep_search || completion.dismissed {
+            completion.choices.clear();
+        }
         completion.selected = 0;
         completion.dismissed = false;
         completion.catalog = None;
@@ -433,6 +436,7 @@ fn update_query(
                     scope,
                     query,
                     paths: FilePaths::Scanning(Vec::new()),
+                    fragment: None,
                 });
             }
             update_file_choices(&mut completion, &query.prefix, changed, messages.read());
@@ -451,18 +455,54 @@ fn update_file_choices<'a>(
     };
     let operation = search.query.id();
     let fragment = prefix.replace('\\', "/").to_lowercase();
-    let matches = |paths: &[ChatFileCandidate]| -> Vec<Choice> {
-        paths
-            .iter()
-            .filter(|file| file.folded_path.contains(&fragment))
-            .map(|file| Choice {
-                name: Arc::clone(&file.path),
-                target: ChoiceTarget::File(operation),
-            })
-            .collect()
+    let collect = |choices: &mut Vec<Choice>, paths: &[ChatFileCandidate], start: usize| {
+        choices.extend(
+            paths
+                .iter()
+                .enumerate()
+                .filter(|(_, file)| file.folded_path.contains(&fragment))
+                .map(|(index, file)| Choice {
+                    name: Arc::clone(&file.path),
+                    target: ChoiceTarget::File {
+                        operation,
+                        index: start + index,
+                    },
+                }),
+        );
     };
     if changed {
-        completion.choices = matches(search.paths.paths());
+        let started = std::time::Instant::now();
+        let paths = search.paths.paths();
+        let narrow = search
+            .fragment
+            .as_ref()
+            .is_some_and(|old| fragment.starts_with(old) && fragment.len() > old.len());
+        let inspected = if narrow {
+            completion.choices.len()
+        } else {
+            paths.len()
+        };
+        if narrow {
+            completion.choices.retain(|choice| {
+                let ChoiceTarget::File { index, .. } = choice.target else {
+                    unreachable!("Non-file choice during file completion")
+                };
+                paths[index].folded_path.contains(&fragment)
+            });
+        } else {
+            completion.choices.clear();
+            collect(&mut completion.choices, paths, 0);
+        }
+        search.fragment = Some(fragment.clone());
+        tracing::debug!(
+            operation,
+            narrow,
+            inspected,
+            matches = completion.choices.len(),
+            capacity = completion.choices.capacity(),
+            filter_us = started.elapsed().as_micros(),
+            "已筛选文件候选"
+        );
     }
     for message in messages {
         let ConnectionEvent::ChatFilesUpdated {
@@ -480,18 +520,19 @@ fn update_file_choices<'a>(
                 let FilePaths::Scanning(paths) = &mut search.paths else {
                     panic!("File batch arrived after a catalog snapshot");
                 };
-                completion.choices.extend(matches(batch));
+                collect(&mut completion.choices, batch, paths.len());
                 paths.extend_from_slice(batch);
             }
             ChatFileUpdate::Cached(paths) | ChatFileUpdate::Finished(paths) => {
                 let selected = completion.choices.get(completion.selected).cloned();
-                completion.choices = matches(paths);
+                completion.choices.clear();
+                collect(&mut completion.choices, paths, 0);
                 completion.selected = selected
                     .and_then(|choice| {
                         completion
                             .choices
                             .iter()
-                            .position(|candidate| *candidate == choice)
+                            .position(|candidate| candidate.name == choice.name)
                     })
                     .unwrap_or(0);
                 search.paths = match update {
@@ -760,7 +801,7 @@ fn confirm_pending(world: &mut World) {
     {
         return;
     }
-    let directory = if let ChoiceTarget::File(operation) = choice.target {
+    let directory = if let ChoiceTarget::File { operation, .. } = choice.target {
         let Some(search) = &completion.files else {
             return;
         };
@@ -789,7 +830,7 @@ fn confirm_pending(world: &mut World) {
     let before = crate::draft_history::capture(world, field);
     let mut text = before.draft.text.clone();
     let replacement = match choice.target {
-        ChoiceTarget::File(_) | ChoiceTarget::Command => choice.name.to_string(),
+        ChoiceTarget::File { .. } | ChoiceTarget::Command => choice.name.to_string(),
         ChoiceTarget::Skill | ChoiceTarget::Mcp(_) => {
             format!("{}{}", query.kind.marker(), choice.name)
         }
