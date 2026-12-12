@@ -121,6 +121,7 @@ impl Session {
             project_instructions_after_turns: 0,
             name: Some(SessionName::temporary(name)),
             archived: false,
+            channel: self.channel,
             selection,
             turns: Vec::new(),
             created_at: Some(timestamp),

@@ -77,6 +77,19 @@ impl ContextWindow {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatChannel {
+    Codex,
+    Api,
+}
+
+impl ChatChannel {
+    pub fn supports(self, selection: &ModelSelection) -> bool {
+        self == Self::Codex || selection.effort != "ultra"
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ModelSelection {
     pub model: String,

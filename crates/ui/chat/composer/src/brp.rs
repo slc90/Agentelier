@@ -3,7 +3,7 @@ use crate::{
     composer::{composer_entity, send_draft, send_draft_with, stop as stop_reply},
     draft_history::DraftHistory,
 };
-use agentelier_bridge_connection::{AssistantMessage, ProjectId, ReplyStatus};
+use agentelier_bridge_connection::{AssistantMessage, ChatChannel, ProjectId, ReplyStatus};
 use agentelier_ui_agent_host::{AgentHost, ModelDirectory, ModelEdit, brp::SelectionView};
 use agentelier_ui_chat_activity::ChatActivity;
 use agentelier_ui_chat_session::{Chat, ChatState, prepare};
@@ -177,6 +177,7 @@ struct View {
     session: Option<String>,
     project_id: Option<String>,
     draft_directory: Option<std::path::PathBuf>,
+    channel: &'static str,
     read_only: bool,
     turns: usize,
     status: Option<&'static str>,
@@ -334,6 +335,10 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         session: session.map(|session| session.id.to_string()),
         project_id: project_id.map(|id| id.to_string()),
         draft_directory,
+        channel: match chat.channel() {
+            ChatChannel::Codex => "codex",
+            ChatChannel::Api => "api",
+        },
         read_only: session.is_some(),
         waiting: session.is_some_and(|s| requests.is_active(s.id)),
         assistant: last.map(|(_, assistant)| assistant.to_owned()),

@@ -79,10 +79,9 @@ pub(crate) fn apply_selection(world: &mut World, next: ModelSelection) -> bool {
         return false;
     }
     let mut chat = world.resource_mut::<Chat>();
-    let selection = chat
-        .draft_selection_mut()
-        .unwrap_or_else(|| panic!("Chat without a session must be a draft"));
-    *selection = Some(next);
+    if !chat.set_draft_selection(next) {
+        return false;
+    }
     chat.clear_draft_feedback();
     true
 }

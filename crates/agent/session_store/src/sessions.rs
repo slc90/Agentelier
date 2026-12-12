@@ -1,4 +1,6 @@
-use agentelier_agent_models::{AssistantMessage, AssistantPhase, ModelSelection, ResponseUsage};
+use agentelier_agent_models::{
+    AssistantMessage, AssistantPhase, ChatChannel, ModelSelection, ResponseUsage,
+};
 use agentelier_agent_projects::{
     InstructionLoadError, ProjectId, ProjectInstructions, ProjectStore,
 };
@@ -76,6 +78,7 @@ pub struct Session {
     pub name: Option<SessionName>,
     #[serde(default)]
     pub archived: bool,
+    pub channel: ChatChannel,
     pub selection: ModelSelection,
     pub turns: Vec<Arc<Turn>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -103,6 +106,7 @@ pub struct Session {
 
 #[derive(Debug)]
 pub enum SessionPrepareError {
+    ApiUltra,
     Directory { path: PathBuf, reason: io::Error },
     Instructions(InstructionLoadError),
 }
@@ -110,6 +114,7 @@ pub enum SessionPrepareError {
 impl fmt::Display for SessionPrepareError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::ApiUltra => f.write_str("API 渠道不支持 Ultra 推理强度"),
             Self::Directory { path, reason } => write!(
                 f,
                 "工作目录不可用，请重新选择或清除（{}）：{reason}",
@@ -126,8 +131,12 @@ impl Session {
     pub fn prepare(
         project_id: Option<ProjectId>,
         directory: Option<PathBuf>,
+        channel: ChatChannel,
         selection: ModelSelection,
     ) -> Result<Self, SessionPrepareError> {
+        if !channel.supports(&selection) {
+            return Err(SessionPrepareError::ApiUltra);
+        }
         if let Some(path) = &directory {
             ProjectStore::check_directory(path).map_err(|reason| {
                 SessionPrepareError::Directory {
@@ -145,6 +154,7 @@ impl Session {
             directory,
             project_instructions: Some(Arc::new(project_instructions)),
             project_instructions_after_turns: 0,
+            channel,
             selection,
             name: Some(SessionName::temporary("新聊天")),
             archived: false,
@@ -574,7 +584,7 @@ impl SessionStore {
 
     fn read_base(&self, id: SessionId) -> io::Result<Session> {
         let session: Session = read_record(&self.base_path(id))?;
-        if session.id != id {
+        if session.id != id || !session.channel.supports(&session.selection) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("无效的会话记录 {id}"),

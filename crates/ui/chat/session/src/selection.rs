@@ -4,8 +4,9 @@ use crate::{
     view::{self, ChatDraft, DraftView, SessionView, SessionViews},
 };
 use agentelier_bridge_connection::{
-    ArtifactId, ChatFileScope, FileReference, FileReferenceError, MessageId, ProjectId, Session,
-    SessionId, SessionPrepareError, SessionSummary, SessionTarget, SubmitChatError, UserMessage,
+    ArtifactId, ChatChannel, ChatFileScope, FileReference, FileReferenceError, MessageId,
+    ProjectId, Session, SessionId, SessionPrepareError, SessionSummary, SessionTarget,
+    SubmitChatError, UserMessage,
 };
 use agentelier_ui_agent_host::{AgentHost, ModelDefaults, ModelSelection, SubagentSelection};
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
@@ -45,6 +46,7 @@ pub enum ChatState {
     Preparing {
         project_id: Option<ProjectId>,
         directory: Option<PathBuf>,
+        channel: ChatChannel,
         selection: Option<ModelSelection>,
     },
     Open(SessionId),
@@ -55,6 +57,7 @@ impl Default for ChatState {
         Self::Preparing {
             project_id: None,
             directory: None,
+            channel: ChatChannel::Codex,
             selection: None,
         }
     }
@@ -65,11 +68,45 @@ impl Chat {
         &self.state
     }
 
-    pub fn draft_selection_mut(&mut self) -> Option<&mut Option<ModelSelection>> {
-        match &mut self.state {
-            ChatState::Preparing { selection, .. } => Some(selection),
-            ChatState::Open(_) => None,
+    pub fn channel(&self) -> ChatChannel {
+        match &self.state {
+            ChatState::Preparing { channel, .. } => *channel,
+            ChatState::Open(id) => self.selected(*id).channel,
         }
+    }
+
+    pub fn set_draft_channel(&mut self, next: ChatChannel) -> bool {
+        let ChatState::Preparing {
+            channel,
+            selection: Some(selection),
+            ..
+        } = &mut self.state
+        else {
+            return false;
+        };
+        if !next.supports(selection) {
+            return false;
+        }
+        if *channel != next {
+            *channel = next;
+            self.dismiss_status();
+            tracing::info!(channel = ?next, "已选择本次聊天渠道");
+        }
+        true
+    }
+
+    pub fn set_draft_selection(&mut self, next: ModelSelection) -> bool {
+        let ChatState::Preparing {
+            selection, channel, ..
+        } = &mut self.state
+        else {
+            return false;
+        };
+        if !channel.supports(&next) {
+            return false;
+        }
+        *selection = Some(next);
+        true
     }
 
     pub fn draft_directory_mut(&mut self) -> Option<&mut Option<PathBuf>> {
@@ -248,6 +285,7 @@ fn show_draft(
     chat.state = ChatState::Preparing {
         project_id,
         directory,
+        channel: ChatChannel::Codex,
         selection: defaults,
     };
     chat.feedback.clear();
@@ -279,10 +317,9 @@ pub(crate) fn restore_feedback(history: Res<History>, mut chat: ResMut<Chat>) {
 
 pub(crate) fn set_default_selection(defaults: Res<ModelDefaults>, mut chat: ResMut<Chat>) {
     if chat.selection().is_none()
-        && defaults.0.is_some()
-        && let Some(selection) = chat.draft_selection_mut()
+        && let Some(selection) = &defaults.0
     {
-        selection.clone_from(&defaults.0);
+        chat.set_draft_selection(selection.clone());
     }
 }
 
@@ -322,11 +359,13 @@ pub fn submit(
         ChatState::Preparing {
             project_id,
             directory,
+            channel,
             selection,
         } => {
             match Session::prepare(
                 *project_id,
                 directory.clone(),
+                *channel,
                 selection
                     .clone()
                     .unwrap_or_else(|| panic!("Missing model selection")),

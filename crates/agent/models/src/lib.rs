@@ -8,6 +8,6 @@ mod model;
 mod response;
 
 pub use model::{
-    Model, ModelCapacity, ModelEdit, ModelSelection, ResponseUsage, SubagentSelection,
+    ChatChannel, Model, ModelCapacity, ModelEdit, ModelSelection, ResponseUsage, SubagentSelection,
 };
 pub use response::{AssistantMessage, AssistantPhase};
