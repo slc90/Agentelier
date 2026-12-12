@@ -82,6 +82,7 @@ pub struct MemoryToolOutput {
 struct UsageBaseline {
     usage: ResponseUsage,
     covered_tokens: u64,
+    tool_tokens: u64,
     prior_reasoning: u64,
     temporary_instruction_tokens: u64,
 }
@@ -288,12 +289,15 @@ impl EffectiveContext {
                 .map(|tokens| tokens + redacted_tokens)
                 .or_else(|| (!self.redacted_legacy_items).then(|| reply.recalled_memory_tokens()));
             // Old server usage includes the original tool bodies, which are no longer in history.
-            self.baseline = memory_tokens.map(|memory_tokens| UsageBaseline {
-                usage,
-                covered_tokens: self.item_tokens,
-                prior_reasoning: self.reasoning_before_user,
-                temporary_instruction_tokens: reply.task_instruction_tokens() + memory_tokens,
-            });
+            self.baseline = memory_tokens.zip(reply.tool_declaration_tokens()).map(
+                |(memory_tokens, tool_tokens)| UsageBaseline {
+                    tool_tokens,
+                    usage,
+                    covered_tokens: self.item_tokens,
+                    prior_reasoning: self.reasoning_before_user,
+                    temporary_instruction_tokens: reply.task_instruction_tokens() + memory_tokens,
+                },
+            );
         }
     }
 
@@ -393,6 +397,10 @@ impl EffectiveContext {
         &self.items
     }
 
+    pub fn tool_tokens(&self) -> u64 {
+        self.tool_tokens
+    }
+
     pub fn set_tools(&mut self, declarations: &[Value]) {
         self.tool_tokens = estimate::tool_tokens(declarations);
     }
@@ -475,6 +483,8 @@ impl EffectiveContext {
             .usage
             .total_tokens
             .saturating_sub(baseline.temporary_instruction_tokens)
+            .saturating_add(self.tool_tokens)
+            .saturating_sub(baseline.tool_tokens)
             + (self.item_tokens - baseline.covered_tokens)
             + unreported_reasoning
     }

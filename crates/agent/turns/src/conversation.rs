@@ -739,7 +739,7 @@ impl SessionManager {
                 break self.stop_and_end(&active, &destination, tools).await;
             }
             tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
-                projected_tokens = prepared.usage.projected,
+                projected_tokens = prepared.usage.projected, tool_tokens = context.tool_tokens(),
                 prepare_ms = preparing.elapsed().as_millis(),
                 "已估算普通请求上下文");
             let requested = std::mem::take(&mut compaction).is_requested();
@@ -1056,6 +1056,7 @@ impl SessionManager {
             };
             if reply.usage().is_some() {
                 reply.set_memory_context_tokens(context.memory_tokens());
+                reply.set_tool_declaration_tokens(context.tool_tokens());
                 reply.set_task_instruction_tokens(EffectiveContext::task_instruction_tokens(
                     instructions.active_bytes(),
                 ));
