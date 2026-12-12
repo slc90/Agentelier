@@ -21,7 +21,7 @@ pub use agentelier_agent_session_store::{
     Artifact, ArtifactId, ArtifactMedia, AttachmentCopy, AudioFormat, HistoryMessage, ImageFormat,
     MessageId, NameSource, Reply, ReplyStatus, ResponseResult, SendRestriction, Session, SessionId,
     SessionImage, SessionImageSource, SessionPrepareError, SessionStore, SessionSummary, Turn,
-    TurnId, UserMessage,
+    TurnId, UserMessage, UserScreenshot,
 };
 pub use agentelier_agent_session_store::{
     PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactCondition,

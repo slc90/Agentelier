@@ -87,6 +87,10 @@ impl Chat {
         self.feedback = text;
     }
 
+    pub fn clear_draft_feedback(&mut self) {
+        self.draft_feedback = None;
+    }
+
     pub fn set_draft_feedback(&mut self, draft: String, message: String) {
         self.draft_feedback = Some(DraftFeedback { draft, message });
     }
@@ -365,7 +369,12 @@ pub fn submit(
         .id;
     let user = UserMessage {
         id: MessageId::new_v4(),
-        text: draft.text,
+        text: if draft.text.trim().is_empty() {
+            String::new()
+        } else {
+            draft.text
+        },
+        screenshots: draft.screenshots,
     };
     if let Err(reason) = dispatch(world, target, user.clone(), &draft.files) {
         let mut chat = world.resource_mut::<Chat>();

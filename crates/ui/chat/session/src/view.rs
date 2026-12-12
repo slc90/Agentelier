@@ -1,4 +1,4 @@
-use agentelier_bridge_connection::{FileReference, MessageId, SessionId};
+use agentelier_bridge_connection::{FileReference, MessageId, SessionId, UserScreenshot};
 use bevy::prelude::*;
 use std::collections::{HashMap, VecDeque};
 
@@ -14,6 +14,24 @@ pub struct DraftView {
 pub struct ChatDraft {
     pub text: String,
     pub files: Vec<FileReference>,
+    pub screenshots: Vec<UserScreenshot>,
+}
+
+#[derive(Component, Clone)]
+pub struct ScreenshotThumbnail(pub UserScreenshot);
+
+pub fn screenshot_thumbnail(image: UserScreenshot) -> impl Scene {
+    const MAX_HEIGHT: f32 = 92.0;
+    const MAX_WIDTH: f32 = 178.0;
+    let ratio = image.width as f32 / image.height as f32;
+    let width = (MAX_HEIGHT * ratio).min(MAX_WIDTH);
+    bsn! {
+        Name("ChatScreenshotThumbnail")
+        template(move |_| Ok(ScreenshotThumbnail(image.clone())))
+        Node { width: px(width), height: {px(width / ratio)}, flex_shrink: 0.0,
+            border_radius: BorderRadius::all(px(6)), overflow: Overflow::clip() }
+        BackgroundColor(Color::srgb_u8(0xED, 0xF1, 0xF6))
+    }
 }
 
 #[derive(Default)]

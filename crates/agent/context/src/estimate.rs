@@ -12,6 +12,11 @@ pub(crate) fn text_tokens(text: &str) -> u64 {
     (text.len() as u64).div_ceil(BYTES_PER_TOKEN)
 }
 
+pub(super) fn user_tokens(user: &agentelier_agent_session_store::UserMessage) -> u64 {
+    (user.text.len() as u64 + user.screenshots.len() as u64 * RESIZED_IMAGE_BYTES)
+        .div_ceil(BYTES_PER_TOKEN)
+}
+
 pub(super) fn tool_tokens(tools: &[Value]) -> u64 {
     if tools.is_empty() {
         return 0;

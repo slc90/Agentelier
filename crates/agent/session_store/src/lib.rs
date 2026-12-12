@@ -14,7 +14,7 @@ pub use sessions::{
     Session, SessionId, SessionImage, SessionImageSource, SessionPrepareError, SessionStore,
     SessionSummary, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment,
     ToolCompletion, ToolHistoryPosition, ToolOutput, ToolResult, ToolTask, Turn, TurnId,
-    UserMessage, expect_execution,
+    UserMessage, UserScreenshot, expect_execution,
 };
 pub use sessions::{
     CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,

@@ -19,12 +19,23 @@ pub(crate) fn install(app: &mut App) {
         "chat",
         &[
             ("ChatComposer", "composer"),
+            ("ChatDraftScreenshots", "draft.screenshots"),
             ("ChatModelFooter", "footer"),
             ("ChatDraftDirectory", "draft.directory"),
             ("ChatFixedDirectory", "session.directory"),
             ("ChatSessionTitle", "session.title"),
             ("ChatFeedback", "feedback"),
         ],
+    );
+    app.add_systems(Update, register_screenshot_buttons);
+    register_method(
+        app,
+        "chat_remove_screenshot",
+        "Remove one screenshot by its draft ID.",
+        |In(params): Request<ScreenshotId>, world: &mut World| -> Result<bool, BrpError> {
+            Ok(uuid::Uuid::parse_str(&params?.id)
+                .is_ok_and(|id| crate::screenshots::remove(world, id)))
+        },
     );
     register_method(
         app,
@@ -53,7 +64,7 @@ pub(crate) fn install(app: &mut App) {
     register_method(
         app,
         "chat_undo",
-        "Undo one edit of the current chat draft and restore its text, selection, and file references.",
+        "Undo one edit of the current chat draft and restore its text, selection, screenshots and file references.",
         undo,
     );
     register_method(
@@ -80,6 +91,29 @@ struct PrepareParams {
 fn new_chat(In(params): Request<PrepareParams>, world: &mut World) -> Result<bool, BrpError> {
     Ok(prepare(world, params?.project_id))
 }
+
+#[derive(Deserialize, JsonSchema)]
+struct ScreenshotId {
+    id: String,
+}
+
+fn register_screenshot_buttons(
+    buttons: Query<
+        (Entity, &crate::screenshots::RemoveScreenshot),
+        Added<crate::screenshots::RemoveScreenshot>,
+    >,
+    mut commands: Commands,
+) {
+    for (entity, button) in &buttons {
+        commands
+            .entity(entity)
+            .insert(agentelier_ui_runtime::brp::BrpEntity::new(
+                "chat",
+                format!("screenshot/{}/remove", button.0),
+            ));
+    }
+}
+
 fn send(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
     params?;
     Ok(send_draft(world))
@@ -156,6 +190,7 @@ struct View {
     selection: Option<SelectionView>,
     subagent_selection: Option<SubagentView>,
     draft: String,
+    draft_screenshots: Vec<String>,
     selection_anchor_byte: Option<usize>,
     caret_byte: Option<usize>,
     can_undo: bool,
@@ -337,6 +372,12 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
             _ => None,
         },
         draft,
+        draft_screenshots: world
+            .resource::<crate::screenshots::DraftScreenshots>()
+            .0
+            .iter()
+            .map(|image| image.id.to_string())
+            .collect(),
         selection_anchor_byte,
         caret_byte,
         can_undo: caret_byte.is_some() && world.resource::<DraftHistory>().can_undo(),

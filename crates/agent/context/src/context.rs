@@ -160,7 +160,22 @@ impl EffectiveContext {
     pub fn append<'a>(&mut self, messages: impl IntoIterator<Item = &'a HistoryMessage>) {
         for message in messages {
             match message {
-                HistoryMessage::User(user) => self.record_user_text(&user.text),
+                HistoryMessage::User(user) => {
+                    self.reasoning_before_user = self.reasoning_tokens;
+                    self.item_tokens += estimate::user_tokens(user);
+                    let mut content = Vec::with_capacity(user.screenshots.len() + 1);
+                    for image in &user.screenshots {
+                        content.push(json!({
+                            "type": "input_image",
+                            "image_url": format!("data:image/png;base64,{}", image.png_base64),
+                        }));
+                    }
+                    if !user.text.is_empty() {
+                        content.push(json!({"type": "input_text", "text": user.text}));
+                    }
+                    self.items
+                        .push(json!({"type":"message", "role":"user", "content":content}));
+                }
                 HistoryMessage::Assistant(reply) => self.record_reply(reply),
                 HistoryMessage::Collaboration(input) => {
                     self.record_user_text(&collaboration_text(input));
@@ -452,10 +467,7 @@ impl EffectiveContext {
         queued_bytes: usize,
     ) -> ContextUsage {
         let current = self.current_tokens() + self.memory_tokens;
-        let pending_tokens = pending
-            .into_iter()
-            .map(|user| estimate::text_tokens(&user.text))
-            .sum::<u64>();
+        let pending_tokens = pending.into_iter().map(estimate::user_tokens).sum::<u64>();
         ContextUsage {
             current: current + Self::task_instruction_tokens(active_bytes),
             projected: current

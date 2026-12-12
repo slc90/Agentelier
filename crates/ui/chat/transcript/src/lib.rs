@@ -27,6 +27,7 @@ mod image_window;
 mod projection;
 mod reading;
 mod row_window;
+mod screenshots;
 mod status;
 mod transcript;
 mod viewport;
@@ -54,6 +55,7 @@ impl Plugin for TranscriptPlugin {
         assistant::install(app);
         attachments::install(app);
         image_window::install(app);
+        screenshots::install(app);
         image_editor::install(app);
         artifact_image::install(app);
         artifact_audio::install(app);

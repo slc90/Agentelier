@@ -47,6 +47,7 @@ bevy_widgetry = { workspace = true, features = [
 ] }
 bevy_widgetry_asset.workspace = true
 bevy_widgetry_core.workspace = true
+base64.workspace = true
 image.workspace = true
 gif.workspace = true
 image-webp.workspace = true

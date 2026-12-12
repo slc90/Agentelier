@@ -1007,6 +1007,7 @@ impl SessionTools {
         let user = QueuedUser::new(
             UserMessage {
                 id: MessageId::new_v4(),
+                screenshots: Vec::new(),
                 text: format!("Delegated task: {}\n\n{}", task.name, task.instructions),
             },
             Vec::new(),

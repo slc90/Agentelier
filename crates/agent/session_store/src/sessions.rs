@@ -254,6 +254,26 @@ impl HistoryMessage {
 pub struct UserMessage {
     pub id: MessageId,
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub screenshots: Vec<UserScreenshot>,
+}
+
+impl UserMessage {
+    fn title_text(&self) -> &str {
+        if self.text.trim().is_empty() && !self.screenshots.is_empty() {
+            "截图"
+        } else {
+            &self.text
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserScreenshot {
+    pub id: uuid::Uuid,
+    pub width: u32,
+    pub height: u32,
+    pub png_base64: Arc<str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

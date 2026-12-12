@@ -136,7 +136,7 @@ impl From<&Session> for SessionSummary {
                 .iter()
                 .find_map(|turn| turn.first_user())
                 .unwrap_or_else(|| panic!("Session {} has no turns", session.id));
-            SessionName::temporary(&first.text)
+            SessionName::temporary(first.title_text())
         });
         Self {
             id: session.id,

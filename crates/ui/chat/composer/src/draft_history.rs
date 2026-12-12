@@ -1,5 +1,6 @@
 use crate::{
     completion::ComposerCompletion, composer::Composer, draft_files::DraftFiles, file_paste,
+    screenshots::DraftScreenshots,
 };
 use agentelier_ui_chat_session::{Chat, ChatDraft, DraftSnapshot, SavedDraft};
 use bevy::{
@@ -39,6 +40,7 @@ struct EditorContext<'w> {
     fonts: ResMut<'w, FontCx>,
     layout: ResMut<'w, LayoutCx>,
     clipboard: ResMut<'w, Clipboard>,
+    screenshots: ResMut<'w, DraftScreenshots>,
 }
 
 pub(super) fn install(app: &mut App) {
@@ -162,6 +164,7 @@ fn apply_edits(
                 restore_snapshot(
                     &mut editor,
                     &mut files,
+                    &mut context.screenshots,
                     before,
                     &mut context.fonts,
                     &mut context.layout,
@@ -178,10 +181,7 @@ fn apply_edits(
     }
     if let Some(reason) = paste_failure {
         // Use the settled draft so other edits in this frame do not dismiss the feedback.
-        chat.set_draft_feedback(
-            editor.value().to_string(),
-            format!("粘贴文件失败：{reason}"),
-        );
+        chat.set_draft_feedback(editor.value().to_string(), format!("粘贴失败：{reason}"));
     }
 }
 
@@ -197,9 +197,20 @@ fn apply_edit(
     let typing = matches!(&edit, TextEdit::Insert(value) if !value.contains('\n'));
     let backward = matches!(edit, TextEdit::Backspace | TextEdit::BackspaceWord);
     let selection = *editor.editor().raw_selection();
-    let before = (starts_composition || edit.is_destructive()).then(|| snapshot(editor, files));
+    let before = (starts_composition || edit.is_destructive() || matches!(edit, TextEdit::Paste))
+        .then(|| snapshot(editor, files, &context.screenshots));
     let edit = match edit {
-        TextEdit::Paste => file_paste::resolve()?,
+        TextEdit::Paste => match file_paste::resolve()? {
+            file_paste::Paste::Text(edit) => edit,
+            file_paste::Paste::Screenshot(image) => {
+                history.record(
+                    before.unwrap_or_else(|| panic!("Paste is missing its draft snapshot")),
+                    None,
+                );
+                context.screenshots.0.push(image);
+                return Ok(());
+            }
+        },
         edit => edit,
     };
     editor.queue_edit(edit);
@@ -244,7 +255,11 @@ fn apply_edit(
     Ok(())
 }
 
-fn snapshot(editor: &EditableText, files: &DraftFiles) -> DraftSnapshot {
+fn snapshot(
+    editor: &EditableText,
+    files: &DraftFiles,
+    screenshots: &DraftScreenshots,
+) -> DraftSnapshot {
     let selection = editor.editor().raw_selection();
     let (anchor, caret) = if editor.is_composing() {
         let start = editor.value().into_iter().next().map_or(0, str::len);
@@ -256,6 +271,7 @@ fn snapshot(editor: &EditableText, files: &DraftFiles) -> DraftSnapshot {
         draft: ChatDraft {
             text: editor.value().to_string(),
             files: files.0.clone(),
+            screenshots: screenshots.0.clone(),
         },
         anchor,
         caret,
@@ -266,6 +282,7 @@ fn snapshot(editor: &EditableText, files: &DraftFiles) -> DraftSnapshot {
 fn restore_snapshot(
     editor: &mut EditableText,
     files: &mut DraftFiles,
+    screenshots: &mut DraftScreenshots,
     snapshot: DraftSnapshot,
     fonts: &mut FontCx,
     layout: &mut LayoutCx,
@@ -276,12 +293,17 @@ fn restore_snapshot(
     driver.select_byte_range(snapshot.anchor, snapshot.caret);
     editor.viewport.offset = snapshot.viewport_offset;
     files.0 = snapshot.draft.files;
+    screenshots.0 = snapshot.draft.screenshots;
 }
 
 pub(super) fn capture(world: &World, field: Entity) -> DraftSnapshot {
     let editor = WidgetryTextFieldHeadless::editor(world, field)
         .unwrap_or_else(|reason| panic!("Cannot read chat draft: {reason}"));
-    snapshot(editor, world.resource::<DraftFiles>())
+    snapshot(
+        editor,
+        world.resource::<DraftFiles>(),
+        world.resource::<DraftScreenshots>(),
+    )
 }
 
 pub(super) fn save(world: &mut World, field: Entity) -> SavedDraft {
@@ -327,4 +349,5 @@ pub(super) fn restore(world: &mut World, field: Entity, saved: SavedDraft) {
         });
     });
     world.resource_mut::<DraftFiles>().0 = draft.files;
+    world.resource_mut::<DraftScreenshots>().0 = draft.screenshots;
 }

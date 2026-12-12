@@ -418,7 +418,7 @@ impl Entry {
                     .is_some_and(|name| name.source == super::NameSource::Temporary)
                     && session.turns.iter().all(|turn| turn.first_user().is_none())
                 {
-                    session.name = Some(SessionName::temporary(&message.text));
+                    session.name = Some(SessionName::temporary(message.title_text()));
                 }
                 last_turn(session)
                     .messages

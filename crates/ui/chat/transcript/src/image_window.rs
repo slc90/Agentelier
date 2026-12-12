@@ -1,6 +1,7 @@
 use crate::artifact_animation::Animation;
 use agentelier_bridge_connection::SessionImage;
 use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_chat_session::ScreenshotThumbnail;
 use agentelier_ui_runtime::window::{FinishWindowClosing, WindowClosePhase};
 use bevy::{
     camera::{NormalizedRenderTarget, RenderTarget},
@@ -67,7 +68,7 @@ pub(super) fn install(app: &mut App) {
 
 pub(super) fn preview_click(
     mut event: On<PointerClick>,
-    entries: Query<(), With<ImageEntry>>,
+    entries: Query<(), Or<(With<ImageEntry>, With<ScreenshotThumbnail>)>>,
     parents: Query<&ChildOf>,
     mut commands: Commands,
 ) {
@@ -87,14 +88,18 @@ pub(super) fn preview_click(
 }
 
 fn open_preview(world: &mut World, entry: Entity) -> Option<Entity> {
-    let (source, image) = entry_image(world, entry)?;
+    let (mut image, surface) = match world.get::<ScreenshotThumbnail>(entry) {
+        Some(_) => (world.get::<ImageNode>(entry)?.clone(), entry),
+        None => {
+            let (source, image) = entry_image(world, entry)?;
+            (image, source.surface)
+        }
+    };
     let size = image.rect?.size();
     let started = world.resource::<Time<Real>>().elapsed();
-    let mut image = image;
     let animation = world
-        .get::<Animation>(source.surface)
+        .get::<Animation>(surface)
         .map(|animation| animation.restart(started, &mut image));
-    let original = source.source.clone();
     let root = open_image_window(
         world,
         entry,
@@ -111,9 +116,9 @@ fn open_preview(world: &mut World, entry: Entity) -> Option<Entity> {
         },
     )?;
     world.entity_mut(root).insert(Preview);
-    tracing::debug!(session = %original.session, ?root, "已打开图片预览");
+    tracing::debug!(?entry, ?root, "已打开图片预览");
     #[cfg(feature = "brp")]
-    brp::register_window(world, root, &original);
+    brp::register_window(world, root, entry);
     Some(root)
 }
 
@@ -283,7 +288,7 @@ mod brp {
         register_method(
             app,
             "chat_image_preview",
-            "Open a preview for a loaded transcript image entity.",
+            "Open a preview for a loaded screenshot or transcript image entity.",
             |In(params): Request<EntityParams>, world: &mut World| {
                 Ok(Entity::try_from_bits(params?.entity)
                     .and_then(|entry| open_preview(world, entry))
@@ -309,17 +314,25 @@ mod brp {
         );
     }
 
-    pub(super) fn register_window(world: &mut World, root: Entity, original: &SessionImage) {
+    pub(super) fn register_window(world: &mut World, root: Entity, entry: Entity) {
         let native = world
             .get::<ImageWindow>(root)
             .unwrap_or_else(|| panic!("Missing image window binding"))
             .native;
-        let key = format!(
-            "preview/{}/{:?}/{}",
-            original.session,
-            original.source,
-            root.to_bits()
-        );
+        let key = if let Some(screenshot) = world.get::<ScreenshotThumbnail>(entry) {
+            format!("preview/screenshot/{}/{}", screenshot.0.id, root.to_bits())
+        } else {
+            let original = &world
+                .get::<ImageEntry>(entry)
+                .unwrap_or_else(|| panic!("Missing preview source {entry}"))
+                .source;
+            format!(
+                "preview/{}/{:?}/{}",
+                original.session,
+                original.source,
+                root.to_bits()
+            )
+        };
         world
             .entity_mut(root)
             .insert(BrpEntity::new("image", format!("{key}/root")));

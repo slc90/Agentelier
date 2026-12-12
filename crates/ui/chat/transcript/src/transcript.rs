@@ -38,8 +38,8 @@ impl EntryKey {
 
     pub(super) fn body_index(self) -> usize {
         match self {
-            Self::User(..)
-            | Self::Preparing(..)
+            Self::User(..) => USER_TEXT,
+            Self::Preparing(..)
             | Self::Assistant(..)
             | Self::Notice(_, _, NoticeStyle::Assistant) => MESSAGE_BODY,
             Self::Notice(_, _, NoticeStyle::Status) | Self::Compaction(..) => 0,
@@ -60,6 +60,7 @@ const SPEAKER_CHANGE_MARGIN: f32 = 8.0;
 const USER_BUBBLE: Color = Color::srgb_u8(0xCB, 0xE5, 0xFA);
 const MESSAGE_TEXT: Color = Color::srgb_u8(0x24, 0x24, 0x24);
 const MESSAGE_BODY: usize = 1;
+const USER_TEXT: usize = 2;
 const REPLY_MOTION: usize = 2;
 const COMPACTION_MOTION: usize = 1;
 pub(super) const TRANSCRIPT_PADDING: f32 = 14.0;
@@ -339,6 +340,7 @@ pub(super) fn render(
                         (EntryKey::User(session, message), None) => commands
                             .spawn_scene_with_error_handler(user_bubble(
                                 &entry.text,
+                                entry.screenshots,
                                 session,
                                 message,
                                 &user_avatar,
@@ -488,17 +490,31 @@ fn compaction_bubble(message: &str, stage: Stage, target: CompactionTarget) -> i
 
 fn user_bubble(
     text: &str,
+    screenshots: &[agentelier_bridge_connection::UserScreenshot],
     session: SessionId,
     message: MessageId,
     avatar: &DefaultUserAvatar,
     top_margin: Val,
 ) -> impl Scene + use<> {
     let body = message_body(text, USER_BUBBLE);
+    let display = if screenshots.is_empty() {
+        Display::None
+    } else {
+        Display::Flex
+    };
+    let thumbnails = screenshots
+        .iter()
+        .cloned()
+        .map(agentelier_ui_chat_session::screenshot_thumbnail)
+        .collect::<Vec<_>>();
     let avatar = avatar.message_avatar(MESSAGE_AVATAR_SIZE);
     bsn! {
         @message_row(Speaker::User, top_margin)
         Children [
             @avatar @avatar_address(session, message)--
+            Node { display, max_width: percent(100), flex_wrap: FlexWrap::Wrap,
+                justify_content: JustifyContent::End, align_items: AlignItems::Center, column_gap: px(6), row_gap: px(6) }
+            Children [{thumbnails}]--
             @body
         ]
     }

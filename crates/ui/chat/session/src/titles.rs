@@ -20,6 +20,9 @@ pub(super) fn start(world: &mut World, session: &Session) {
         .iter()
         .find_map(|turn| turn.first_user())
         .unwrap_or_else(|| panic!("Missing first accepted user message for {id}"));
+    if first.text.trim().is_empty() && !first.screenshots.is_empty() {
+        return;
+    }
     match world.resource::<AgentHost>().name_session(
         id,
         session.selection.model.clone(),

@@ -11,6 +11,7 @@ mod draft_history;
 mod file_paste;
 mod panel;
 mod readout;
+mod screenshots;
 
 use agentelier_ui_chat_session::DraftView;
 use bevy::prelude::*;
@@ -35,6 +36,7 @@ impl Plugin for ComposerPlugin {
         completion::install(app);
         directory::install(app);
         draft_history::install(app);
+        screenshots::install(app);
         panel::install(app);
         #[cfg(feature = "brp")]
         brp::install(app);

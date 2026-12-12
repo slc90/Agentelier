@@ -190,7 +190,11 @@ impl ImageEdits {
         };
         let previous = self.jobs().insert(id, EditState::Pending(request));
         assert!(previous.is_none(), "Duplicate image edit request {id}");
-        Ok(UserMessage { id, text })
+        Ok(UserMessage {
+            id,
+            text,
+            screenshots: Vec::new(),
+        })
     }
 
     pub(crate) fn instruction(&self, id: MessageId) -> Option<String> {

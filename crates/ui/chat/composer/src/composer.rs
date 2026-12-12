@@ -141,14 +141,31 @@ pub(crate) fn send_draft_with(
     };
     let draft = draft_history::capture(world, field).draft;
     match draft.text.trim() {
-        "" => return false,
-        STATUS_COMMAND => show_status(world),
+        "" if draft.screenshots.is_empty() => return false,
+        STATUS_COMMAND if draft.screenshots.is_empty() => show_status(world),
         _ => {
-            if !matches!(world.resource::<ModelDirectory>(), ModelDirectory::Ready(_))
-                || !submit(world, draft, |world, target, user, files| {
-                    send(world.resource::<AgentHost>(), target, user, files)
-                })
+            let ModelDirectory::Ready(models) = world.resource::<ModelDirectory>() else {
+                return false;
+            };
+            if !draft.screenshots.is_empty()
+                && !world
+                    .resource::<Chat>()
+                    .selection()
+                    .is_some_and(|selection| {
+                        models.iter().any(|model| {
+                            model.id == selection.model && model.supports_image_input()
+                        })
+                    })
             {
+                world.resource_mut::<Chat>().set_draft_feedback(
+                    draft.text,
+                    "当前模型不支持图片输入，请更换模型或移除截图。".to_owned(),
+                );
+                return false;
+            }
+            if !submit(world, draft, |world, target, user, files| {
+                send(world.resource::<AgentHost>(), target, user, files)
+            }) {
                 return false;
             }
             world.resource_mut::<Chat>().dismiss_status();
@@ -158,6 +175,10 @@ pub(crate) fn send_draft_with(
     WidgetryTextFieldHeadless::set_text_in_world(world, field, "")
         .unwrap_or_else(|error| panic!("Cannot clear submitted chat draft: {error}"));
     world.resource_mut::<DraftFiles>().0.clear();
+    world
+        .resource_mut::<crate::screenshots::DraftScreenshots>()
+        .0
+        .clear();
     *world.resource_mut::<draft_history::DraftHistory>() = default();
     let reading = *world.resource::<ReadingView>();
     (reading.restore)(world, ReadingPosition::Bottom);

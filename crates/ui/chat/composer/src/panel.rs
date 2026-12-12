@@ -31,6 +31,7 @@ pub fn scene() -> impl Scene {
         Name("ChatFeedback") template(|_| Ok(Feedback { draft_error: false }))
         Text("") WidgetryText TextLayout { linebreak: LineBreak::WordOrCharacter }
         Node { display: Display::None, min_width: px(0) }--
+        @crate::screenshots::strip()--
         Name("ChatComposer") template(|_| Ok(Composer))
         @WidgetryTextField { @multiline: true, @auto_size: {Some(AutoSize { min_rows: 2, max_rows: 6 })} }
         template(|_| Ok(AccessibleLabel::new("消息")))
@@ -82,6 +83,7 @@ pub(crate) fn apply_selection(world: &mut World, next: ModelSelection) -> bool {
         .draft_selection_mut()
         .unwrap_or_else(|| panic!("Chat without a session must be a draft"));
     *selection = Some(next);
+    chat.clear_draft_feedback();
     true
 }
 

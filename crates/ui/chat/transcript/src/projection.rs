@@ -47,6 +47,7 @@ pub(super) struct Entry<'a> {
     pub key: EntryKey,
     pub replaces: [Option<EntryKey>; 2],
     pub turn: Option<TurnId>,
+    pub screenshots: &'a [agentelier_bridge_connection::UserScreenshot],
     pub text: Cow<'a, str>,
     pub line: Option<ReplyLine>,
     pub live: Option<LiveReply>,
@@ -59,6 +60,7 @@ impl<'a> Entry<'a> {
             key,
             replaces: [None; 2],
             turn,
+            screenshots: &[],
             text: Cow::Borrowed(text),
             line: None,
             live: None,
@@ -67,7 +69,10 @@ impl<'a> Entry<'a> {
     }
 
     fn user(id: SessionId, turn: Option<TurnId>, user: &'a UserMessage) -> Self {
-        Self::simple(EntryKey::User(id, user.id), turn, &user.text)
+        Self {
+            screenshots: &user.screenshots,
+            ..Self::simple(EntryKey::User(id, user.id), turn, &user.text)
+        }
     }
 }
 
@@ -286,6 +291,7 @@ fn push_response<'a>(
                 [None; 2]
             },
             turn: Some(turn),
+            screenshots: &[],
             text: match &messages {
                 Cow::Borrowed(slice) => Cow::Borrowed(&slice[position].text),
                 Cow::Owned(_) => Cow::Owned(message.text.clone()),
