@@ -111,7 +111,25 @@ impl DelegationStatus {
 }
 
 impl Session {
-    pub fn delegated(&self, agent: SessionId, name: &str, selection: ModelSelection) -> Self {
+    pub fn restore_delegated(&self, agent: SessionId) -> Self {
+        let initial = self
+            .delegations()
+            .iter()
+            .find(|task| task.agent == agent && task.kind == DelegationKind::Initial)
+            .unwrap_or_else(|| panic!("Missing initial delegation for subagent {agent}"));
+        self.delegated(initial)
+    }
+
+    fn delegated(&self, initial: &DelegatedTask) -> Self {
+        let agent = initial.agent;
+        let selection = initial
+            .selection
+            .clone()
+            .unwrap_or_else(|| panic!("Missing initial model selection for subagent {agent}"));
+        assert!(
+            self.channel.supports(&selection),
+            "Invalid delegated selection for {agent}"
+        );
         let timestamp = now();
         Self {
             id: agent,
@@ -119,7 +137,7 @@ impl Session {
             directory: self.directory.clone(),
             project_instructions: self.project_instructions.clone(),
             project_instructions_after_turns: 0,
-            name: Some(SessionName::temporary(name)),
+            name: Some(SessionName::temporary(&initial.name)),
             archived: false,
             channel: self.channel,
             selection,
@@ -190,10 +208,10 @@ impl SessionStore {
     ) -> io::Result<Session> {
         let _guard = self.lock();
         self.replay_log(session)?;
-        let selection = select(&session.selection);
-        task.selection = Some(selection.clone());
+        task.selection = Some(select(&session.selection));
+        let child = session.delegated(task);
         self.commit_entry(session, Entry::DelegationRegistered { task: task.clone() })?;
-        Ok(session.delegated(task.agent, &task.name, selection))
+        Ok(child)
     }
 
     pub fn start_delegation(&self, session: &mut Session, task: TaskId) -> io::Result<()> {

@@ -984,25 +984,7 @@ impl SessionTools {
                 store.contains(child.agent),
             )
         {
-            let snapshot = parent.snapshot();
-            let selection = snapshot
-                .delegations()
-                .iter()
-                .find(|initial| {
-                    initial.agent == child.agent && initial.kind == DelegationKind::Initial
-                })
-                .and_then(|initial| initial.selection.clone())
-                .unwrap_or_else(|| {
-                    panic!(
-                        "Missing initial model selection for subagent {}",
-                        child.agent
-                    )
-                });
-            target = SessionTarget::New(Arc::new(snapshot.delegated(
-                child.agent,
-                &task.name,
-                selection,
-            )));
+            target = SessionTarget::New(Arc::new(parent.snapshot().restore_delegated(child.agent)));
         }
         let user = QueuedUser::new(
             UserMessage {
@@ -1013,7 +995,7 @@ impl SessionTools {
             Vec::new(),
             Vec::new(),
         );
-        tracing::debug!(session = %self.control.session, agent = %child.agent, task = %task.id, "开始执行子任务");
+        tracing::debug!(session = %self.control.session, agent = %child.agent, task = %task.id, channel = ?parent.snapshot().channel, "开始执行子任务");
         let outcome = SessionManager::run_delegated(
             &self.control.client,
             &store,
