@@ -11,6 +11,6 @@ pub use conversation::{
 };
 pub use skills::{QueuedUser, SelectedMcpServer, SelectedSkill, SkillSuggestion};
 pub use tools::{
-    McpToolTarget, ToolDeclarations, ToolDestination, ToolDispatcher, ToolInvocation,
+    McpOperation, McpToolTarget, ToolDeclarations, ToolDestination, ToolDispatcher, ToolInvocation,
     TurnDestination,
 };

@@ -8,17 +8,17 @@ use rmcp::{
     Peer, RoleClient,
     model::{
         CallToolRequestParams, CallToolResult, GetPromptRequestParams, JsonObject,
-        ReadResourceRequestParams,
+        ReadResourceRequestParams, Tool,
     },
     service::ServiceError,
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, future::Future, time::Duration};
+use std::{future::Future, time::Duration};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+const SEARCH_PAGE_SIZE: usize = 5;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-const TOOL_NAME_SUFFIX_LIMIT: usize = 10;
 
 pub(super) struct ActivePeer {
     peer: Peer<RoleClient>,
@@ -50,112 +50,86 @@ impl ActivePeer {
 }
 
 impl McpServers {
-    pub(crate) fn append_tool_declarations(
+    fn with_tools<R>(
         &self,
-        declarations: &mut Vec<Value>,
-    ) -> HashMap<String, McpToolTarget> {
+        target: &McpToolTarget,
+        execute: impl FnOnce(&ServerConfig, &Attempt, &Capabilities, &[Tool]) -> Result<R, RequestError>,
+    ) -> Result<R, RequestError> {
         let registry = self.registry();
-        let mut targets = HashMap::new();
-        let Ok(configs) = &registry.configs else {
-            return targets;
+        let config = registry
+            .configs
+            .as_ref()
+            .ok()
+            .and_then(|configs| configs.iter().find(|config| config.id == target.server_id))
+            .ok_or_else(|| {
+                RequestError::Failed(format!(
+                    "MCP 服务器 {} 已删除或无法读取。",
+                    target.server_id
+                ))
+            })?;
+        let attempt = registry
+            .connections
+            .attempts
+            .get(&target.server_id)
+            .filter(|attempt| attempt.generation == target.generation);
+        let (attempt, catalog) = connected(config, attempt).map_err(|_| {
+            RequestError::Failed(format!(
+                "MCP 服务器 {} 的目标连接已过期，请重新检查连接并查找工具。",
+                config.name
+            ))
+        })?;
+        let Discovery::Ready(tools) = &catalog.tools else {
+            return Err(RequestError::Failed(format!(
+                "服务器 {} 的工具目录当前不可用。",
+                config.name
+            )));
         };
-        for config in configs {
-            let Some(attempt) = registry.connections.attempts.get(&config.id) else {
-                continue;
-            };
-            let ConnectionState::Connected(catalog) = &attempt.state else {
-                continue;
-            };
-            let Discovery::Ready(tools) = &catalog.tools else {
-                continue;
-            };
-            if attempt.cancel.is_cancelled() || catalog.peer.is_transport_closed() {
-                continue;
-            }
-            for (index, tool) in tools.iter().enumerate() {
-                let suffix = tool
-                    .name
-                    .chars()
-                    .take(TOOL_NAME_SUFFIX_LIMIT)
-                    .map(|ch| {
-                        if ch.is_ascii_alphanumeric() || ch == '-' {
-                            ch
-                        } else {
-                            '_'
-                        }
-                    })
-                    .collect::<String>();
-                let name = format!("mcp_{}_{index:x}_{suffix}", config.id.simple());
-                let description = format!(
-                    "MCP server {} ({}), tool {}. {}",
-                    config.name,
-                    config.id,
-                    tool.name,
-                    tool.description.as_deref().unwrap_or_default(),
-                );
-                declarations.push(json!({
-                    "type": "function", "name": name, "description": description,
-                    "strict": false, "parameters": tool.input_schema.as_ref(),
-                }));
-                targets.insert(
-                    name,
-                    McpToolTarget {
-                        server_id: config.id,
-                        generation: attempt.generation,
-                        tool: tool.name.to_string(),
-                    },
-                );
-            }
-        }
-        targets
+        execute(config, attempt, catalog, tools)
+    }
+
+    pub(crate) fn search_tools(
+        &self,
+        target: &McpToolTarget,
+        query: &str,
+        offset: usize,
+    ) -> Result<Value, RequestError> {
+        self.with_tools(target, |config, attempt, _, tools| {
+            let query = query.to_lowercase();
+            let mut matches = tools.iter().filter(|tool| {
+                let text = format!("{} {}", tool.name, tool.description.as_deref().unwrap_or_default()).to_lowercase();
+                query.split_whitespace().all(|word| text.contains(word))
+            }).skip(offset);
+            let page = matches.by_ref().take(SEARCH_PAGE_SIZE).map(|tool| json!({
+                "name": tool.name, "description": tool.description, "input_schema": tool.input_schema.as_ref(),
+            })).collect::<Vec<_>>();
+            let next_offset = matches.next().map(|_| offset + page.len());
+            Ok(json!({"server":config.name,"server_id":config.id,"generation":attempt.generation,"tools":page,"next_offset":next_offset}))
+        })
     }
 
     pub(crate) async fn call_tool(
         &self,
-        target: McpToolTarget,
+        target: &McpToolTarget,
+        name: String,
         arguments: JsonObject,
         cancel: &CancellationToken,
     ) -> Result<(String, CallToolResult), RequestError> {
-        let (server, peer) = {
-            let registry = self.registry();
-            let config = registry
-                .configs
-                .as_ref()
-                .ok()
-                .and_then(|configs| configs.iter().find(|config| config.id == target.server_id))
-                .ok_or_else(|| {
-                    RequestError::Failed(format!(
-                        "MCP 服务器 {} 已删除或无法读取。",
-                        target.server_id
-                    ))
-                })?;
-            let attempt = registry
-                .connections
-                .attempts
-                .get(&target.server_id)
-                .filter(|attempt| attempt.generation == target.generation);
-            let (attempt, catalog) = connected(config, attempt)?;
-            let Discovery::Ready(tools) = &catalog.tools else {
-                return Err(RequestError::Failed(format!(
-                    "服务器 {} 的工具目录当前不可用。",
-                    config.name
-                )));
-            };
-            if !tools.iter().any(|tool| tool.name == target.tool) {
+        let (server, peer) = self.with_tools(target, |config, attempt, catalog, tools| {
+            if !tools.iter().any(|tool| tool.name == name) {
                 return Err(RequestError::Failed(format!(
                     "服务器 {} 已无工具 {}。",
-                    config.name, target.tool
+                    config.name, name
                 )));
             }
-            (
+            Ok((
                 config.name.clone(),
                 ActivePeer {
                     peer: catalog.peer.clone(),
                     cancel: attempt.cancel.clone(),
                 },
-            )
-        };
-        let parameters = CallToolRequestParams::new(target.tool).with_arguments(arguments);
+            ))
+        })?;
+        let parameters = CallToolRequestParams::new(name).with_arguments(arguments);
         let result = peer
             .request(peer.peer.call_tool(parameters), cancel)
             .await?;

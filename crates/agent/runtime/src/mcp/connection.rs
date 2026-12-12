@@ -10,7 +10,13 @@ use rmcp::{
     transport::TokioChildProcess,
 };
 use serde_json::{Value, json};
-use std::{collections::HashMap, future::Future, process::Stdio, sync::Arc, time::Duration};
+use std::{
+    collections::HashMap,
+    future::Future,
+    process::Stdio,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 use tokio::{sync::watch, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -28,6 +34,7 @@ pub(super) enum Discovery<T> {
 pub(super) struct Capabilities {
     pub(super) peer: Peer<RoleClient>,
     pub(super) tools: Discovery<Tool>,
+    pub(super) declarations: OnceLock<Vec<super::declarations::Declaration>>,
     pub(super) resources: Discovery<Resource>,
     pub(super) prompts: Discovery<Prompt>,
 }
@@ -36,6 +43,7 @@ impl Capabilities {
     fn new(peer: Peer<RoleClient>, advertised: &ServerCapabilities) -> Self {
         Self {
             peer,
+            declarations: OnceLock::new(),
             tools: Discovery::initial(advertised.tools.is_some()),
             resources: Discovery::initial(advertised.resources.is_some()),
             prompts: Discovery::initial(advertised.prompts.is_some()),

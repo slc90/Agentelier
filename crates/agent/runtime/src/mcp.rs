@@ -1,5 +1,6 @@
 mod catalog;
 mod connection;
+mod declarations;
 mod execution;
 mod references;
 

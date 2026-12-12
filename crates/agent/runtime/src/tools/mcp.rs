@@ -1,7 +1,7 @@
 use super::{ToolDefinition, ToolFuture, ToolResult};
 use crate::mcp::{McpServers, RequestError, TransportConfig};
 use agentelier_agent_session_store::{TaskExecution, TaskResources};
-use agentelier_agent_turns::ToolInvocation;
+use agentelier_agent_turns::{McpOperation, ToolInvocation};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
@@ -269,6 +269,22 @@ fn request_definition<T: DeserializeOwned + 'static>(
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Search {
+    query: String,
+    #[serde(default)]
+    offset: usize,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Invoke {
+    generation: Uuid,
+    name: String,
+    arguments: rmcp::model::JsonObject,
+}
+
 pub(super) fn call_tool(
     servers: Arc<McpServers>,
     invocation: ToolInvocation,
@@ -278,14 +294,38 @@ pub(super) fn call_tool(
         .mcp_target
         .unwrap_or_else(|| panic!("MCP invocation lost its bound target"));
     Box::pin(async move {
-        let arguments = match serde_json::from_str::<rmcp::model::JsonObject>(&invocation.arguments)
-        {
-            Ok(arguments) => arguments,
-            Err(error) => return failed(format!("MCP 工具参数无效：{error}")),
+        let raw = &invocation.arguments;
+        let (tool, arguments) = match &target.operation {
+            McpOperation::Search => {
+                let args = match serde_json::from_str::<Search>(raw) {
+                    Ok(args) => args,
+                    Err(error) => return failed(format!("MCP 工具搜索参数无效：{error}")),
+                };
+                return match servers.search_tools(&target, &args.query, args.offset) {
+                    Ok(matches) => tool_result((TaskExecution::Succeeded, matches)),
+                    Err(error) => request_error(error),
+                };
+            }
+            McpOperation::Invoke => {
+                let args = match serde_json::from_str::<Invoke>(raw) {
+                    Ok(args) => args,
+                    Err(error) => return failed(format!("MCP 工具调用参数无效：{error}")),
+                };
+                if args.generation != target.generation {
+                    return failed("MCP 工具搜索结果已过期，请在当前连接重新查找工具。".to_owned());
+                }
+                (args.name, args.arguments)
+            }
+            McpOperation::Direct(name) => match serde_json::from_str(raw) {
+                Ok(arguments) => (name.clone(), arguments),
+                Err(error) => return failed(format!("MCP 工具参数无效：{error}")),
+            },
         };
         let server_id = target.server_id;
-        let tool = target.tool.clone();
-        match servers.call_tool(target, arguments, &cancel).await {
+        match servers
+            .call_tool(&target, tool.clone(), arguments, &cancel)
+            .await
+        {
             Ok((server, result)) => {
                 let execution = if result.is_error == Some(true) {
                     TaskExecution::Failed

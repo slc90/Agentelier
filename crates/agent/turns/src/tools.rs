@@ -30,7 +30,14 @@ pub struct ToolInvocation {
 pub struct McpToolTarget {
     pub server_id: Uuid,
     pub generation: Uuid,
-    pub tool: String,
+    pub operation: McpOperation,
+}
+
+#[derive(Clone, PartialEq, Eq)]
+pub enum McpOperation {
+    Direct(String),
+    Search,
+    Invoke,
 }
 
 #[derive(Clone)]
@@ -323,7 +330,18 @@ pub(crate) fn admit(
             let declaration = scope
                 .iter()
                 .find(|tool| tool["type"] == "function" && tool["name"] == name)
-                .ok_or_else(|| format!("模型调用了本次请求未声明的工具 {name}"))?;
+                .ok_or_else(|| {
+                    if namespace.is_none()
+                        && name.starts_with("mcp_")
+                        && (name.ends_with("_invoke") || name.ends_with("_search"))
+                    {
+                        format!(
+                            "MCP 工具入口 {name} 已过期或未获授权，请重新检查服务器连接与可用工具。"
+                        )
+                    } else {
+                        format!("模型调用了本次请求未声明的工具 {name}")
+                    }
+                })?;
             let asynchronous = match item.get("async") {
                 None => false,
                 Some(value) => value
