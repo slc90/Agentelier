@@ -124,6 +124,12 @@ struct SessionRuntime {
     compaction: RequestCompaction,
 }
 
+pub enum StopRequest {
+    NoActiveTurn,
+    Requested,
+    Compacting,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ContextPhase {
     Idle,
@@ -552,16 +558,20 @@ impl SessionManager {
         prepared
     }
 
-    pub fn stop(&self, id: SessionId) -> bool {
+    pub fn stop(&self, id: SessionId) -> StopRequest {
         let sessions = self.sessions();
-        if let Some(runtime) = sessions.get(&id)
-            && !runtime.stop.is_cancelled()
-        {
+        let Some(runtime) = sessions.get(&id) else {
+            return StopRequest::NoActiveTurn;
+        };
+        if runtime.phase == ContextPhase::Compacting {
+            return StopRequest::Compacting;
+        }
+        if !runtime.stop.is_cancelled() {
             runtime.stop.cancel();
             tracing::debug!(session = %id, operation_id = runtime.operation_id, "已请求停止会话轮次");
-            return true;
+            return StopRequest::Requested;
         }
-        false
+        StopRequest::NoActiveTurn
     }
 
     pub fn stop_all(&self) {

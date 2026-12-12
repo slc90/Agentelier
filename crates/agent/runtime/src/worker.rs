@@ -584,8 +584,13 @@ impl Worker {
 
     pub fn stop_reply(&self, id: SessionId) -> bool {
         let _submissions = self.shared.logins();
+        use agentelier_agent_turns::StopRequest;
+        let stopped_turn = match self.shared.sessions.stop(id) {
+            StopRequest::Compacting => return false,
+            StopRequest::Requested => true,
+            StopRequest::NoActiveTurn => false,
+        };
         let stopped_collaboration = self.shared.tools.request_collaboration_stop(id);
-        let stopped_turn = self.shared.sessions.stop(id);
         self.shared
             .tools
             .stop_session(id, stopped_turn || stopped_collaboration)
