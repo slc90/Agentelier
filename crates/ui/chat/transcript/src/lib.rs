@@ -26,6 +26,7 @@ mod image_editor;
 mod image_window;
 mod projection;
 mod reading;
+mod row_window;
 mod status;
 mod transcript;
 

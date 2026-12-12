@@ -1,4 +1,4 @@
-use agentelier_bridge_connection::{FileReference, SessionId};
+use agentelier_bridge_connection::{FileReference, MessageId, SessionId};
 use bevy::prelude::*;
 use std::collections::{HashMap, VecDeque};
 
@@ -40,7 +40,12 @@ pub struct ReadingView {
 pub enum ReadingPosition {
     #[default]
     Bottom,
-    Offset(f32),
+    Message {
+        message: MessageId,
+        output_index: Option<usize>,
+        within: f32,
+        offset: f32,
+    },
 }
 
 #[derive(Default, Resource)]

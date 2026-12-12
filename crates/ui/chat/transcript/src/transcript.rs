@@ -62,8 +62,8 @@ const MESSAGE_TEXT: Color = Color::srgb_u8(0x24, 0x24, 0x24);
 const MESSAGE_BODY: usize = 1;
 const REPLY_MOTION: usize = 2;
 const COMPACTION_MOTION: usize = 1;
-const TRANSCRIPT_PADDING: f32 = 14.0;
-const TRANSCRIPT_ROW_GAP: f32 = 10.0;
+pub(super) const TRANSCRIPT_PADDING: f32 = 14.0;
+pub(super) const TRANSCRIPT_ROW_GAP: f32 = 10.0;
 
 pub(super) fn show_progress(
     requests: Res<ChatActivity>,
@@ -146,7 +146,11 @@ pub fn scene() -> impl Scene {
 pub(super) fn render(
     chat: Res<Chat>,
     requests: Res<ChatActivity>,
-    mut roots: Query<(Entity, &mut Transcript, Option<&Children>)>,
+    mut reading: ResMut<crate::reading::Reading>,
+    mut roots: Query<
+        (Entity, &mut Transcript, &mut Node, Option<&Children>),
+        (Without<ReplyBody>, Without<EntryKey>),
+    >,
     mut rows: Query<(&EntryKey, Option<&Children>, &mut Node), Without<ReplyBody>>,
     mut bodies: Query<(&mut ReplyBody, &Children, &mut Node)>,
     content_children: Query<&Children>,
@@ -157,8 +161,10 @@ pub(super) fn render(
     user_avatar: Res<DefaultUserAvatar>,
     mut commands: Commands,
 ) {
-    for (root, mut marker, children) in &mut roots {
-        if !chat.is_changed() && !marker.is_added() && marker.structure == requests.structure() {
+    for (root, mut marker, mut container, children) in &mut roots {
+        let rebuild =
+            chat.is_changed() || marker.is_added() || marker.structure != requests.structure();
+        if !rebuild && !reading.window.dirty {
             continue;
         }
         marker.structure = requests.structure();
@@ -166,6 +172,17 @@ pub(super) fn render(
         let entries = chat
             .session()
             .map_or_else(Vec::new, |session| project(session, &requests));
+        if rebuild {
+            reading
+                .window
+                .rebuild(entries.iter().map(|entry| entry.key));
+        }
+        let target = reading.target;
+        let (range, padding) = reading.window.mount(target);
+        container
+            .reborrow()
+            .map_unchanged(|node| &mut node.padding)
+            .set_if_neq(padding);
         let mut previous: std::collections::HashMap<_, _> = children
             .into_iter()
             .flatten()
@@ -176,9 +193,12 @@ pub(super) fn render(
                 (*key, *child)
             })
             .collect();
-        let mut ordered = Vec::with_capacity(entries.len());
-        let mut previous_speaker = None;
-        for entry in entries {
+        let mut ordered = Vec::with_capacity(range.len());
+        let mut previous_speaker = entries[..range.start]
+            .iter()
+            .rev()
+            .find_map(|entry| entry.key.speaker());
+        for entry in entries.into_iter().skip(range.start).take(range.len()) {
             let formatted = entry.line.as_ref().is_some_and(|line| line.terminal);
             let switches_speaker = entry.key.speaker().is_some_and(|speaker| {
                 previous_speaker

@@ -108,7 +108,7 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
                             session: session.id,
                             response: reply.id,
                         },
-                        &messages,
+                        messages,
                         preparing.take(),
                         stage,
                         false,
@@ -134,7 +134,7 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
                     session: session.id,
                     response,
                 },
-                messages,
+                Cow::Borrowed(messages),
                 preparing,
                 stage,
                 true,
@@ -219,11 +219,11 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
     entries
 }
 
-fn push_response(
-    entries: &mut Vec<Entry<'_>>,
+fn push_response<'a>(
+    entries: &mut Vec<Entry<'a>>,
     turn: TurnId,
     target: ReplyTarget,
-    messages: &[AssistantMessage],
+    messages: Cow<'a, [AssistantMessage]>,
     preparing: Option<EntryKey>,
     stage: Stage,
     active: bool,
@@ -236,7 +236,10 @@ fn push_response(
             output_index: None,
         },
     );
-    let visible = messages.iter().filter(|message| !message.text.is_empty());
+    let visible = messages
+        .iter()
+        .enumerate()
+        .filter(|(_, message)| !message.text.is_empty());
     if visible.clone().next().is_none() {
         if stage != Stage::Hidden {
             let mut entry = Entry::simple(empty, Some(turn), "");
@@ -246,7 +249,7 @@ fn push_response(
         }
         return;
     }
-    for (index, message) in visible.enumerate() {
+    for (index, (position, message)) in visible.enumerate() {
         let source = SourceMessage {
             response: target.response,
             output_index: message.output_index,
@@ -283,7 +286,10 @@ fn push_response(
                 [None; 2]
             },
             turn: Some(turn),
-            text: Cow::Owned(message.text.clone()),
+            text: match &messages {
+                Cow::Borrowed(slice) => Cow::Borrowed(&slice[position].text),
+                Cow::Owned(_) => Cow::Owned(message.text.clone()),
+            },
             line: Some(ReplyLine {
                 turn,
                 phase: message.phase,

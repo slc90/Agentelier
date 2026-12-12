@@ -7,7 +7,8 @@ pub(super) struct ScrollRoot;
 
 #[derive(Resource, Default)]
 pub(super) struct Reading {
-    target: ReadingPosition,
+    pub(super) target: ReadingPosition,
+    pub(super) window: crate::row_window::RowWindow,
     applied: Option<(f32, f32)>,
 }
 
@@ -15,16 +16,19 @@ impl Reading {
     pub(super) fn restore(&mut self, target: ReadingPosition) {
         self.target = target;
         self.applied = None;
+        self.window.dirty = true;
     }
 
     fn observed(&self, offset: f32) -> ReadingPosition {
         if let Some((previous, limit)) = self.applied
             && offset != previous
         {
-            if offset >= limit {
+            // A change in virtual padding can round the layout by one pixel between frames.
+            const BOTTOM_TOLERANCE: f32 = 1.0;
+            if offset >= limit - BOTTOM_TOLERANCE {
                 return ReadingPosition::Bottom;
             }
-            return ReadingPosition::Offset(offset);
+            return self.window.capture(offset);
         }
         self.target
     }
@@ -72,6 +76,8 @@ fn restore_after_layout(
     roots: Query<&Children, With<ScrollRoot>>,
     mut viewports: Query<(&ComputedNode, &mut ScrollPosition), With<WidgetryScrollAreaViewport>>,
     mut scrollbars: Query<&mut Visibility, With<Scrollbar>>,
+    transcripts: Query<&Children, With<crate::transcript::Transcript>>,
+    rows: Query<(&ComputedNode, &Node), With<crate::projection::EntryKey>>,
     mut reading: ResMut<Reading>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
@@ -84,10 +90,22 @@ fn restore_after_layout(
         .unwrap_or_else(|reason| panic!("Missing transcript viewport: {reason}"));
     let maximum = limit(node);
     let target = reading.observed(position.y);
-    let offset = match target {
-        ReadingPosition::Bottom => maximum,
-        ReadingPosition::Offset(offset) => offset.min(maximum),
-    };
+    if let Ok(children) = transcripts.single() {
+        reading.window.measure(
+            node.size().y * node.inverse_scale_factor(),
+            children.iter().map(|entity| {
+                let (computed, style) = rows
+                    .get(entity)
+                    .unwrap_or_else(|error| panic!("Missing mounted row {entity}: {error}"));
+                let margin = match style.margin.top {
+                    Val::Px(px) => px,
+                    _ => 0.,
+                };
+                computed.size().y * computed.inverse_scale_factor() + margin
+            }),
+        );
+    }
+    let offset = reading.window.offset(target, maximum);
     reading.target = target;
     reading.applied = Some((offset, maximum));
     let mut changed = position
@@ -104,7 +122,7 @@ fn restore_after_layout(
             changed |= scrollbar.set_if_neq(visibility);
         }
     }
-    if changed {
+    if reading.window.refresh(target) || changed {
         redraw.write(RequestRedraw);
     }
 }
