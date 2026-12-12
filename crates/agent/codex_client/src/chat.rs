@@ -20,6 +20,7 @@ const COMPLETED_REPLY_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 pub struct ReplyProgress<'a> {
     pub output: &'a ReplyOutput,
     pub reconnecting: bool,
+    pub appended: Option<&'a str>,
 }
 
 struct ReplyRetry {
@@ -71,7 +72,7 @@ impl ReplyOutput {
             })
     }
 
-    pub fn messages(&self) -> impl Iterator<Item = &AssistantMessage> {
+    pub fn messages(&self) -> impl DoubleEndedIterator<Item = &AssistantMessage> {
         self.messages.values().map(|entry| &entry.message)
     }
 
@@ -439,6 +440,7 @@ impl ResponseReader for ReplyReader<'_, '_> {
             report(ReplyProgress {
                 output: self.output,
                 reconnecting: true,
+                appended: None,
             });
         }
     }
@@ -450,16 +452,17 @@ impl ResponseReader for ReplyReader<'_, '_> {
         reconnected: bool,
     ) -> Result<Completion, SendError> {
         *self.output = ReplyOutput::default();
-        let mut progress = |output: &ReplyOutput| {
+        let mut progress = |output: &ReplyOutput, appended: Option<&str>| {
             if let Some(report) = &mut self.report {
                 report(ReplyProgress {
                     output,
                     reconnecting: false,
+                    appended,
                 });
             }
         };
         if reconnected {
-            progress(self.output);
+            progress(self.output, None);
         }
         read_reply(response, boundary, self.output, &mut progress, account).await
     }
@@ -469,7 +472,7 @@ async fn read_reply(
     response: &mut Response,
     boundary: &mut OutputBoundary,
     output: &mut ReplyOutput,
-    report: &mut impl FnMut(&ReplyOutput),
+    report: &mut impl FnMut(&ReplyOutput, Option<&str>),
     account: AccountBinding,
 ) -> Result<Completion, SendError> {
     let includes_reasoning = response.headers().contains_key("x-reasoning-included");
@@ -483,10 +486,20 @@ async fn read_reply(
                     boundary.mark_started();
                     let index = event_index(&event, "output_index")?;
                     let part = event_index(&event, "content_index")?;
+                    let last = output
+                        .messages
+                        .last_key_value()
+                        .is_some_and(|(&i, _)| i == index);
                     let entry = output.message(index);
+                    let append = entry.parts.last_key_value().is_none_or(|(&i, _)| i <= part);
+                    let extend_visible = last && append && !entry.message.text.is_empty();
                     entry.parts.entry(part).or_default().push_str(delta);
-                    entry.message.text = entry.parts.values().map(String::as_str).collect();
-                    report(output);
+                    if append {
+                        entry.message.text.push_str(delta);
+                    } else {
+                        entry.message.text = entry.parts.values().map(String::as_str).collect();
+                    }
+                    report(output, extend_visible.then_some(delta));
                 }
             }
             Some("response.output_item.added") if event["item"].is_object() => {
@@ -527,7 +540,7 @@ fn event_index(event: &Value, field: &str) -> Result<usize, SendError> {
 fn update_message(
     event: &Value,
     output: &mut ReplyOutput,
-    report: &mut impl FnMut(&ReplyOutput),
+    report: &mut impl FnMut(&ReplyOutput, Option<&str>),
     done: bool,
 ) -> Result<(), SendError> {
     let index = event_index(event, "output_index")?;
@@ -541,7 +554,7 @@ fn update_message(
         }
         if replace_text || (entry.message.phase != previous_phase && !entry.message.text.is_empty())
         {
-            report(output);
+            report(output, None);
         }
     }
     Ok(())

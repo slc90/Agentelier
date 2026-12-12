@@ -6,8 +6,8 @@ mod skills;
 mod tools;
 
 pub use conversation::{
-    ChatEvent, ContextPhase, ContextStatus, Conversation, EnqueueError, RequestCompaction,
-    SessionManager, SessionTarget, StopRequest,
+    ChatEvent, ContextPhase, ContextStatus, Conversation, EnqueueError, ReplyUpdate,
+    RequestCompaction, SessionManager, SessionTarget, StopRequest,
 };
 pub use skills::{QueuedUser, SelectedMcpServer, SelectedSkill, SkillSuggestion};
 pub use tools::{

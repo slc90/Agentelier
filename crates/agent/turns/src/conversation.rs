@@ -56,6 +56,24 @@ impl RequestCompaction {
     }
 }
 
+pub enum ReplyUpdate {
+    Replace(Vec<AssistantMessage>),
+    Append(String),
+}
+
+impl ReplyUpdate {
+    pub fn append(&mut self, text: &str) {
+        match self {
+            Self::Replace(messages) => messages
+                .last_mut()
+                .unwrap_or_else(|| panic!("Missing streaming message"))
+                .text
+                .push_str(text),
+            Self::Append(delta) => delta.push_str(text),
+        }
+    }
+}
+
 pub enum ChatEvent {
     SessionUpdated {
         session: Arc<Session>,
@@ -89,8 +107,7 @@ pub enum ChatEvent {
     Progress {
         session: SessionId,
         response: MessageId,
-        assistant: String,
-        messages: Vec<AssistantMessage>,
+        update: ReplyUpdate,
         reconnecting: bool,
     },
     ResponseRecorded {
@@ -952,6 +969,10 @@ impl SessionManager {
                 .map(|summary| BuildHasherDefault::<DefaultHasher>::default().hash_one(summary));
             let sent_at = Instant::now();
             let mut saw_text = false;
+            let mut previous_visibility = None;
+            let mut appends = 0usize;
+            let mut replacements = 0usize;
+            let mut progress_bytes = 0usize;
             let mut record_first_text = |text: &str| {
                 if !saw_text && !text.is_empty() {
                     saw_text = true;
@@ -981,24 +1002,35 @@ impl SessionManager {
                         let output = progress.output;
                         let show_final = !gate_final || final_answer_started
                             || (may_stream_final && !output.function_calls().any(T::is_delegation_call));
-                        let messages: Vec<_> = output.messages()
-                            .filter(|message| show_final || message.phase == Some(AssistantPhase::Commentary))
-                            .cloned().collect();
-                        final_answer_started |= gate_final && messages.iter().any(|message| {
-                            !message.text.is_empty() && message.phase != Some(AssistantPhase::Commentary)
-                        });
-                        let assistant = messages.iter().filter(|message| !message.text.is_empty())
-                            .map(|message| message.text.as_str()).collect::<Vec<_>>().join("\n");
-                        record_first_text(&assistant);
+                        let visible = |message: &AssistantMessage| show_final || message.phase == Some(AssistantPhase::Commentary);
+                        let same_visibility = previous_visibility.replace(show_final) == Some(show_final);
+                        let update = if let Some(delta) = progress.appended
+                            && same_visibility
+                            && output.messages().next_back().is_some_and(visible)
+                        {
+                            appends += 1;
+                            progress_bytes += delta.len();
+                            ReplyUpdate::Append(delta.to_owned())
+                        } else {
+                            let messages: Vec<_> = output.messages().filter(|m|visible(m)).cloned().collect();
+                            final_answer_started |= gate_final && messages.iter().any(|message| {
+                                !message.text.is_empty() && message.phase != Some(AssistantPhase::Commentary)
+                            });
+                            if let Some(first) = messages.iter().find(|m|!m.text.is_empty()) {
+                                record_first_text(&first.text);
+                            }
+                            replacements += 1;
+                            progress_bytes += messages.iter().map(|m|m.text.len()).sum::<usize>();
+                            ReplyUpdate::Replace(messages)
+                        };
                         deliver(ChatEvent::Progress {
-                            session: id, response,
-                            assistant,
-                            messages,
+                            session: id, response, update,
                             reconnecting: progress.reconnecting,
                         });
                     }).await
                 } => Some(result),
             };
+            tracing::debug!(%response, appends, replacements, progress_bytes, "已结束回复进度传输");
             let completion = if stop.is_cancelled() || shutdown.is_cancelled() {
                 None
             } else {

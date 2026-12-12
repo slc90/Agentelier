@@ -1,7 +1,7 @@
 use crate::{CompactionTarget, MotionTarget, ReplyTarget, Stage};
 use agentelier_bridge_connection::{
-    AssistantMessage, ChatEvent, MessageId, ReplyStatus, ResponseResult, SessionId, TurnId,
-    UserMessage,
+    AssistantMessage, ChatEvent, MessageId, ReplyStatus, ReplyUpdate, ResponseResult, SessionId,
+    TurnId, UserMessage,
 };
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -342,13 +342,25 @@ impl ChatActivity {
             ChatEvent::Progress {
                 session,
                 response,
-                assistant,
-                messages,
+                update,
                 reconnecting,
             } => {
                 if let Some(active) = self.active.get_mut(session)
                     && active.response == Some(*response)
                 {
+                    let messages = match update {
+                        ReplyUpdate::Append(delta) => {
+                            active
+                                .messages
+                                .last_mut()
+                                .unwrap_or_else(|| panic!("Missing visible message"))
+                                .text
+                                .push_str(delta);
+                            active.assistant.push_str(delta);
+                            return;
+                        }
+                        ReplyUpdate::Replace(messages) => messages,
+                    };
                     let shape = |message: &AssistantMessage| (message.output_index, message.phase);
                     if active.reconnecting != *reconnecting
                         || !active
@@ -363,7 +375,13 @@ impl ChatActivity {
                     {
                         self.structure += 1;
                     }
-                    active.assistant.clone_from(assistant);
+                    active.assistant.clear();
+                    for message in messages.iter().filter(|message| !message.text.is_empty()) {
+                        if !active.assistant.is_empty() {
+                            active.assistant.push('\n');
+                        }
+                        active.assistant.push_str(&message.text);
+                    }
                     active.messages.clone_from(messages);
                     active.reconnecting = *reconnecting;
                 }

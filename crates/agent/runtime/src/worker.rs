@@ -49,7 +49,7 @@ use tracing::debug;
 pub use crate::tools::world::{WorldOperation, WorldReply, WorldRequest};
 pub use agentelier_agent_codex_client::{CodexUsage, CodexUsageWindow};
 pub use agentelier_agent_turns::{
-    ChatEvent, ContextPhase, ContextStatus, RequestCompaction, SessionTarget,
+    ChatEvent, ContextPhase, ContextStatus, ReplyUpdate, RequestCompaction, SessionTarget,
 };
 
 #[cfg(feature = "brp")]

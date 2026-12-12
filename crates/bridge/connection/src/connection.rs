@@ -1,9 +1,9 @@
 use crate::{
     ApiConfigSnapshot, ChatEvent, ChatFileQuery, ChatFileScope, ConnectionEvent, ContextStatus,
     DeliveryError, FileReference, McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange,
-    MemoryScheduleStatus, MemoryWiki, MessageId, ProjectStore, SelectedSkill, SessionId,
-    SessionStore, SessionTarget, SkillCatalog, SkillReferenceError, SubmitChatError, SubmitError,
-    UserMessage, WakeFailed,
+    MemoryScheduleStatus, MemoryWiki, MessageId, ProjectStore, ReplyUpdate, SelectedSkill,
+    SessionId, SessionStore, SessionTarget, SkillCatalog, SkillReferenceError, SubmitChatError,
+    SubmitError, UserMessage, WakeFailed,
 };
 use agentelier_agent_runtime::worker::{
     ImageEditRequest, ImageEditStatus, RequestCompaction, Worker, WorkerCommand,
@@ -44,12 +44,31 @@ impl Connection {
         let worker = Worker::spawn(gpt_space, store, projects, move |event| {
             if let ConnectionEvent::Chat(ChatEvent::Progress { response, .. }) = &event {
                 let id = *response;
-                let previous = pending
+                let mut progress = pending
                     .lock()
-                    .unwrap_or_else(|_| panic!("Chat progress lock was poisoned"))
-                    .insert(id, event);
-                if previous.is_none() {
-                    deliver(Queued::Progress(id));
+                    .unwrap_or_else(|_| panic!("Chat progress lock was poisoned"));
+                match progress.entry(id) {
+                    std::collections::hash_map::Entry::Vacant(slot) => {
+                        slot.insert(event);
+                        drop(progress);
+                        deliver(Queued::Progress(id));
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut slot) => {
+                        if let ConnectionEvent::Chat(ChatEvent::Progress {
+                            update: ReplyUpdate::Append(text),
+                            ..
+                        }) = &event
+                        {
+                            let ConnectionEvent::Chat(ChatEvent::Progress { update, .. }) =
+                                slot.get_mut()
+                            else {
+                                unreachable!("Non-progress event queued for {id}")
+                            };
+                            update.append(text);
+                        } else {
+                            slot.insert(event);
+                        }
+                    }
                 }
             } else {
                 deliver(Queued::Event(event));
