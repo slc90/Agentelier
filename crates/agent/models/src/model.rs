@@ -86,7 +86,11 @@ pub enum ChatChannel {
 
 impl ChatChannel {
     pub fn supports(self, selection: &ModelSelection) -> bool {
-        self == Self::Codex || selection.effort != "ultra"
+        self.supports_effort(&selection.effort)
+    }
+
+    pub fn supports_effort(self, effort: &str) -> bool {
+        self == Self::Codex || effort != "ultra"
     }
 }
 

@@ -153,9 +153,8 @@ pub(super) fn sync(
         return;
     };
     for (entity, field, parts) in &fields {
-        let selection = rows
-            .get(field.row)
-            .ok()
+        let row = rows.get(field.row).ok();
+        let selection = row
             .filter(|row| !row.read_only || field.kind.is_subagent())
             .and_then(|row| row.selection.as_ref());
         let child = if field.kind.is_subagent() {
@@ -191,6 +190,17 @@ pub(super) fn sync(
                     .find(|model| model.id == selection.model)
                     .unwrap_or_else(|| panic!("Editable model {} is missing", selection.model));
                 fill(&mut list, model.efforts.iter().map(String::as_str));
+                if let Some(channel) = row.and_then(|row| row.channel) {
+                    for (index, effort) in model.efforts.iter().enumerate() {
+                        let disabled = !channel.supports_effort(effort);
+                        if list.is_disabled(index) != Some(disabled) {
+                            assert!(
+                                list.set_disabled(index, disabled),
+                                "Missing effort option {effort}"
+                            );
+                        }
+                    }
+                }
                 selection.effort.as_str()
             }
             Kind::SubagentModel => {

@@ -13,6 +13,8 @@ pub use agent_host::{
     AgentHost, AgentHostPlugin, AgentHostSystems, AgentMessage, AppShutdownRequested,
     ImageEditQueued, ModelDirectory,
 };
-pub use agentelier_bridge_connection::{Model, ModelEdit, ModelSelection, SubagentSelection};
+pub use agentelier_bridge_connection::{
+    ChatChannel, Model, ModelEdit, ModelSelection, SubagentSelection,
+};
 pub use codex_usage::CodexUsageCache;
 pub use model_defaults::ModelDefaults;

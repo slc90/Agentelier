@@ -1,7 +1,9 @@
 use crate::composer::Composer;
-use agentelier_ui_agent_host::ModelSelection;
+use agentelier_ui_agent_host::{ChatChannel, ModelDirectory, ModelSelection};
 use agentelier_ui_chat_session::{Chat, SessionSystems, set_subagent_selection};
-use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged, model_controls};
+use agentelier_ui_model_controls::{
+    ChatChannelChanged, ModelControls, ModelSelectionChanged, model_controls,
+};
 use agentelier_ui_theme::danger_text_colors;
 use bevy::{
     prelude::*,
@@ -42,7 +44,7 @@ pub fn scene() -> impl Scene {
         Children [
             Name("ChatModelFooter") @model_controls("chat", true) template(|_| Ok(Footer))
             Node { flex_shrink: 0.0 }
-            on(edit_selection)--
+            on(edit_selection) on(change_channel)--
             @crate::readout::title()--
             @crate::directory::scene()
         ]
@@ -54,6 +56,9 @@ fn bind_footer(chat: Res<Chat>, mut fields: Query<&mut ModelControls, With<Foote
     for mut field in &mut fields {
         if field.selection.as_ref() != chat.selection() {
             field.selection = chat.selection().cloned();
+        }
+        if field.channel != Some(chat.channel()) {
+            field.channel = Some(chat.channel());
         }
         if field.read_only != chat.session().is_some() {
             field.read_only = chat.session().is_some();
@@ -68,15 +73,15 @@ fn edit_selection(event: On<ModelSelectionChanged>, mut commands: Commands) {
     });
 }
 
-#[cfg(feature = "brp")]
-pub(crate) fn apply_channel(
-    world: &mut World,
-    channel: agentelier_bridge_connection::ChatChannel,
-) -> bool {
-    if !matches!(
-        world.resource::<agentelier_ui_agent_host::ModelDirectory>(),
-        agentelier_ui_agent_host::ModelDirectory::Ready(_)
-    ) {
+fn change_channel(event: On<ChatChannelChanged>, mut commands: Commands) {
+    let channel = event.channel;
+    commands.queue(move |world: &mut World| {
+        apply_channel(world, channel);
+    });
+}
+
+pub(crate) fn apply_channel(world: &mut World, channel: ChatChannel) -> bool {
+    if !matches!(world.resource::<ModelDirectory>(), ModelDirectory::Ready(_)) {
         return false;
     }
     world.resource_mut::<Chat>().set_draft_channel(channel)

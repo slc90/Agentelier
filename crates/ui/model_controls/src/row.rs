@@ -1,15 +1,16 @@
-use crate::{fast, picker};
-use agentelier_ui_agent_host::{ModelDirectory, ModelEdit, ModelSelection};
+use crate::{channel, fast, picker};
+use agentelier_ui_agent_host::{ChatChannel, ModelDirectory, ModelEdit, ModelSelection};
 use bevy::{asset::AssetPath, prelude::*, scene::SceneScope, ui::UiSystems};
 use bevy_widgetry::{
     combo_box::WidgetryComboBoxAppExt, list_view::WidgetryListModel,
-    scene::WidgetrySceneCommandsExt, text::WidgetryText, toggle_button::WidgetryToggleButtonPlugin,
+    scene::WidgetrySceneCommandsExt, segmented::WidgetrySegmentedPlugin, text::WidgetryText,
+    toggle_button::WidgetryToggleButtonPlugin,
 };
 
 #[derive(Component)]
 pub struct ModelControls {
     pub(super) scope: &'static str,
-    pub(super) with_subagent: bool,
+    pub channel: Option<ChatChannel>,
     pub selection: Option<ModelSelection>,
     pub read_only: bool,
 }
@@ -20,9 +21,9 @@ pub struct ModelSelectionChanged {
     pub selection: ModelSelection,
 }
 
-pub fn model_controls(scope: &'static str, with_subagent: bool) -> impl Scene {
+pub fn model_controls(scope: &'static str, for_chat: bool) -> impl Scene {
     bsn! {
-        template(move |_| Ok(ModelControls { scope, with_subagent, selection: None, read_only: false }))
+        template(move |_| Ok(ModelControls { scope, channel: for_chat.then_some(ChatChannel::Codex), selection: None, read_only: false }))
         Node { align_items: AlignItems::Center, min_width: px(0), max_width: percent(100),
             flex_wrap: FlexWrap::Wrap, column_gap: px(12), row_gap: px(7) }
     }
@@ -46,6 +47,9 @@ impl Plugin for ModelControlsPlugin {
         if !app.is_plugin_added::<WidgetryToggleButtonPlugin>() {
             app.add_plugins(WidgetryToggleButtonPlugin);
         }
+        if !app.is_plugin_added::<WidgetrySegmentedPlugin>() {
+            app.add_plugins(WidgetrySegmentedPlugin);
+        }
         crate::load_error::install(app);
         app.insert_resource(self.0.clone())
             .add_systems(Update, build_rows)
@@ -54,6 +58,7 @@ impl Plugin for ModelControlsPlugin {
                 (
                     sync_status,
                     picker::sync,
+                    channel::sync,
                     fast::sync,
                     fast::sync_icons,
                     crate::readout::sync,
@@ -81,9 +86,10 @@ fn build_rows(
 ) {
     for (row, controls) in &rows {
         let scope = controls.scope;
-        commands
+        let readout = commands
             .spawn_scene_with_error_handler(crate::readout::scene(row, scope, &icons))
-            .insert(ChildOf(row));
+            .insert(ChildOf(row))
+            .id();
         let models = commands
             .spawn((WidgetryListModel::<String>::default(), ChildOf(row)))
             .id();
@@ -99,7 +105,7 @@ fn build_rows(
                 @address(scope, "model.status")
             })
             .insert(ChildOf(row));
-        commands
+        let fields = commands
             .spawn_scene_with_error_handler(bsn! {
                 template(move |_| Ok(Fields(row)))
                 Node { display: Display::None, align_items: AlignItems::Center, column_gap: px(7) }
@@ -109,8 +115,15 @@ fn build_rows(
                     {SceneScope(fast)}
                 ]
             })
-            .insert(ChildOf(row));
-        if controls.with_subagent {
+            .insert(ChildOf(row))
+            .id();
+        if controls.channel.is_some() {
+            commands
+                .spawn_scene_with_error_handler(channel::field(row, scope))
+                .insert(ChildOf(fields));
+            commands
+                .spawn_scene_with_error_handler(channel::readout(row, scope))
+                .insert(ChildOf(readout));
             let model = commands
                 .spawn((WidgetryListModel::<String>::default(), ChildOf(row)))
                 .id();
@@ -196,6 +209,9 @@ pub(super) fn edit(
             ))
         && let Some(selection) = &current.selection
         && let Some(next) = selection.edited(models, edit)
+        && current
+            .channel
+            .is_none_or(|channel| channel.supports(&next))
         && next != *selection
     {
         commands.trigger(ModelSelectionChanged {
