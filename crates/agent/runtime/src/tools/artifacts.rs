@@ -1,9 +1,6 @@
 use super::{ToolDefinition, ToolResult, resolve_path};
-use crate::{
-    api_config::ApiConfig,
-    openai_api::{ApiRoute, OpenAiApi, images::ImageOptions},
-};
-use agentelier_agent_codex_client::{CodexClient, RequestSource};
+use crate::openai_api::{ApiRoute, OpenAiApi, images::ImageOptions};
+use agentelier_agent_codex_client::{ApiConfig, CodexClient, RequestSource};
 use agentelier_agent_session_store::{Artifact, TaskExecution, TaskOrigin, TaskResources};
 use agentelier_agent_turns::{ToolDestination, ToolInvocation};
 use reqwest::Client;

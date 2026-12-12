@@ -14,6 +14,9 @@ impl NamingRequests {
 }
 
 pub(super) fn start(world: &mut World, session: &Session) {
+    if session.channel == agentelier_bridge_connection::ChatChannel::Api {
+        return;
+    }
     let id = session.id;
     let first = session
         .turns

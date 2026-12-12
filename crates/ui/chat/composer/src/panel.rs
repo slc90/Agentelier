@@ -68,6 +68,20 @@ fn edit_selection(event: On<ModelSelectionChanged>, mut commands: Commands) {
     });
 }
 
+#[cfg(feature = "brp")]
+pub(crate) fn apply_channel(
+    world: &mut World,
+    channel: agentelier_bridge_connection::ChatChannel,
+) -> bool {
+    if !matches!(
+        world.resource::<agentelier_ui_agent_host::ModelDirectory>(),
+        agentelier_ui_agent_host::ModelDirectory::Ready(_)
+    ) {
+        return false;
+    }
+    world.resource_mut::<Chat>().set_draft_channel(channel)
+}
+
 pub(crate) fn apply_selection(world: &mut World, next: ModelSelection) -> bool {
     if let Some(session) = world.resource::<Chat>().session() {
         if let Some(selection) = next.subagent

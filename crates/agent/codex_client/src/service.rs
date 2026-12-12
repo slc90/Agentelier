@@ -21,6 +21,18 @@ impl RequestFailure {
     }
 }
 
+pub(crate) async fn send_api_responses(
+    client: &Client,
+    body: &Value,
+    key: &crate::ApiKey,
+) -> Result<Response, SendError> {
+    let request = client
+        .post("https://api.openai.com/v1/responses")
+        .header(reqwest::header::ACCEPT, "text/event-stream")
+        .json(body);
+    send(key.authorize(request)).await
+}
+
 pub(crate) fn client() -> Result<Client, String> {
     client_builder().build().map_err(|error| error.to_string())
 }
@@ -76,9 +88,14 @@ pub(crate) async fn send(request: RequestBuilder) -> Result<Response, SendError>
                 .and_then(Value::as_str)
         })
         .unwrap_or(&body);
+    let code = json
+        .as_ref()
+        .and_then(|value| value.pointer("/error/code"))
+        .and_then(Value::as_str);
+    let code = code.map_or_else(String::new, |code| format!(" ({code})"));
     Err(ModelSendError {
         status: Some(status),
-        cause: RequestFailure::Other(format!("HTTP {status} {}", detail.trim())),
+        cause: RequestFailure::Other(format!("HTTP {status}{code} {}", detail.trim())),
     })
 }
 

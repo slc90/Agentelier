@@ -3,7 +3,7 @@ use crate::{
     service::{self, RequestFailure, SendError, protocol_error as protocol},
 };
 use agentelier_agent_account::{AccountBinding, ModelRequestError, OutputBoundary};
-use agentelier_agent_models::{AssistantMessage, ModelSelection, ResponseUsage};
+use agentelier_agent_models::{AssistantMessage, ChatChannel, ModelSelection, ResponseUsage};
 use reqwest::Response;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -291,7 +291,7 @@ impl CodexClient {
         };
         let mut output = ReplyOutput::default();
         let payload = request_payload(self, selection, request);
-        self.stream_response(&payload, None, &mut output, None)
+        self.stream_response(ChatChannel::Codex, &payload, None, &mut output, None)
             .await?;
         let text = output.text();
         let text = text.trim();
@@ -303,6 +303,7 @@ impl CodexClient {
     }
     pub async fn reply(
         &self,
+        channel: ChatChannel,
         selected: &ModelSelection,
         session_id: &str,
         input: RequestInput<'_>,
@@ -311,8 +312,14 @@ impl CodexClient {
     ) -> Result<Completion, String> {
         let mut payload = request_payload(self, selected, input);
         payload["prompt_cache_key"] = json!(session_id);
-        self.stream_response(&payload, Some(session_id), output, Some(&mut report))
-            .await
+        self.stream_response(
+            channel,
+            &payload,
+            Some(session_id),
+            output,
+            Some(&mut report),
+        )
+        .await
     }
 
     pub async fn name_session(&self, model: &str, first_message: &str) -> Result<String, String> {
@@ -324,7 +331,7 @@ impl CodexClient {
             "store": false,
         });
         let mut output = ReplyOutput::default();
-        self.stream_response(&payload, None, &mut output, None)
+        self.stream_response(ChatChannel::Codex, &payload, None, &mut output, None)
             .await?;
         let text = output.text();
         let name = text.trim();
@@ -336,18 +343,26 @@ impl CodexClient {
 
     async fn stream_response(
         &self,
+        channel: ChatChannel,
         payload: &Value,
         session_id: Option<&str>,
         output: &mut ReplyOutput,
         report: Option<&mut (dyn FnMut(ReplyProgress<'_>) + Send)>,
     ) -> Result<Completion, String> {
         let recover = report.is_some();
-        self.stream_request(payload, session_id, recover, ReplyReader { output, report })
-            .await
+        self.stream_request(
+            channel,
+            payload,
+            session_id,
+            recover,
+            ReplyReader { output, report },
+        )
+        .await
     }
 
     async fn stream_request<R: ResponseReader>(
         &self,
+        channel: ChatChannel,
         payload: &Value,
         session_id: Option<&str>,
         recover: bool,
@@ -361,6 +376,10 @@ impl CodexClient {
         } else {
             service::client()?
         };
+        let api_key = match channel {
+            ChatChannel::Codex => None,
+            ChatChannel::Api => Some(crate::ApiKey::read(&self.api_config.snapshot()).await?),
+        };
         let mut binding = None;
         let mut retry = ReplyRetry {
             connection_delay: FIRST_CONNECTION_RETRY,
@@ -368,12 +387,8 @@ impl CodexClient {
         };
         let mut reconnecting = false;
         loop {
-            let result = self
-                .account
-                .send_bound_model_request(binding, payload, async |body, credential, boundary| {
-                    binding = Some(credential.binding());
-                    let mut response =
-                        service::send_responses(&client, body, credential, session_id).await?;
+            let mut consume =
+                async |mut response: Response, boundary: &mut OutputBoundary, source| {
                     retry.connection_delay = FIRST_CONNECTION_RETRY;
                     if reconnecting {
                         tracing::debug!("已重新打开模型响应流");
@@ -382,7 +397,7 @@ impl CodexClient {
                         .read(
                             &mut response,
                             boundary,
-                            RequestSource::Codex(credential.binding()),
+                            source,
                             std::mem::take(&mut reconnecting),
                         )
                         .await?;
@@ -400,8 +415,41 @@ impl CodexClient {
                         });
                     }
                     Ok(completion)
+                };
+            let result = if let Some(key) = &api_key {
+                let result = match service::send_api_responses(&client, payload, key).await {
+                    Ok(response) => {
+                        consume(response, &mut OutputBoundary::default(), RequestSource::Api).await
+                    }
+                    Err(error) => Err(error),
+                };
+                result.map_err(|mut error| {
+                    let (RequestFailure::Connection(message)
+                    | RequestFailure::Interrupted(message)
+                    | RequestFailure::Other(message)) = &mut error.cause;
+                    *message = format!("OpenAI API：{}", key.redact(message));
+                    ModelRequestError::Send(error)
                 })
-                .await;
+            } else {
+                self.account
+                    .send_bound_model_request(
+                        binding,
+                        payload,
+                        async |body, credential, boundary| {
+                            binding = Some(credential.binding());
+                            let response =
+                                service::send_responses(&client, body, credential, session_id)
+                                    .await?;
+                            consume(
+                                response,
+                                boundary,
+                                RequestSource::Codex(credential.binding()),
+                            )
+                            .await
+                        },
+                    )
+                    .await
+            };
             let (Err(ModelRequestError::Send(error)), true) = (&result, recover) else {
                 return result.map_err(service::request_error);
             };

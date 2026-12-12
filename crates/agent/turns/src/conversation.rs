@@ -841,7 +841,7 @@ impl SessionManager {
                         }
                         break self.stop_and_end(id, &destination, tools).await;
                     }
-                    result = client.compact(&session.selection, RequestInput {
+                    result = client.compact(session.channel, &session.selection, RequestInput {
                         developer_message: CHAT_DEVELOPER_MESSAGE,
                         tools: &declarations.items,
                         items: context.items(),
@@ -1054,7 +1054,7 @@ impl SessionManager {
                 () = stop.cancelled() => None,
                 result = async {
                     tracing::debug!(operation_id, session = %id, %response, turn = session.turns.len(), directory = ?session.directory,
-                        model = selected.model, effort = selected.effort, fast = selected.fast, input_items = context.items().len(),
+                        channel = ?session.channel, model = selected.model, effort = selected.effort, fast = selected.fast, input_items = context.items().len(),
                         ?included_delegations, ?summary_hash, memory_tokens = context.memory_tokens(),
                         "发送会话模型请求");
                     let request = RequestInput {
@@ -1064,7 +1064,7 @@ impl SessionManager {
                         memory_summary: context.memory_summary(),
                         tool_output_overrides: Some(context.memory_overrides()),
                     };
-                    client.reply(selected, &session_id, request, &mut output, |progress| {
+                    client.reply(session.channel, selected, &session_id, request, &mut output, |progress| {
                         let output = progress.output;
                         let show_final = !gate_final || final_answer_started
                             || (may_stream_final && !output.function_calls().any(T::is_delegation_call));

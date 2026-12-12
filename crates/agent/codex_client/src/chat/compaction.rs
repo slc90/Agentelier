@@ -1,15 +1,19 @@
 use super::{OutputBoundary, RequestInput, RequestSource, ResponseReader, request_payload};
 use crate::{client::CodexClient, service};
-use agentelier_agent_models::ModelSelection;
+use agentelier_agent_models::{ChatChannel, ModelSelection};
 use reqwest::Response;
 use serde_json::{Value, json};
 
 impl CodexClient {
     pub async fn compact(
         &self,
+        channel: ChatChannel,
         selection: &ModelSelection,
         context: RequestInput<'_>,
     ) -> Result<Value, String> {
+        if channel == ChatChannel::Api {
+            return Err("API 渠道尚未接入上下文压缩。".to_owned());
+        }
         let mut items = context.items.to_vec();
         items.push(json!({"type": "compaction_trigger"}));
         let mut payload = request_payload(
@@ -22,7 +26,7 @@ impl CodexClient {
         );
         payload["parallel_tool_calls"] = json!(true);
         payload["tool_choice"] = json!("auto");
-        self.stream_request(&payload, None, true, CompactionReader)
+        self.stream_request(channel, &payload, None, true, CompactionReader)
             .await
     }
 }

@@ -1,4 +1,4 @@
-use crate::api_config::ApiConfig;
+use agentelier_agent_codex_client::ApiConfig;
 use schemars::JsonSchema;
 use serde::Deserialize;
 mod drawing;

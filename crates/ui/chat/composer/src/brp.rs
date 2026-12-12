@@ -75,6 +75,18 @@ pub(crate) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "chat_set_channel",
+        "Select codex or api for the current new chat before its first message.",
+        |In(params): Request<ChannelEdit>, world: &mut World| -> Result<bool, BrpError> {
+            let channel = match params?.channel {
+                Channel::Codex => ChatChannel::Codex,
+                Channel::Api => ChatChannel::Api,
+            };
+            Ok(crate::panel::apply_channel(world, channel))
+        },
+    );
+    register_method(
+        app,
         "chat_set_subagent_selection",
         "Change the subagent model or reasoning effort for new agents in the current Ultra chat.",
         set_subagent_selection,
@@ -136,6 +148,18 @@ fn undo(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
         let editor = WidgetryTextFieldHeadless::editor(world, field).map_err(BrpError::internal)?;
         Ok(history.request_undo(editor))
     })
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct ChannelEdit {
+    channel: Channel,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum Channel {
+    Codex,
+    Api,
 }
 
 #[derive(Deserialize, JsonSchema)]

@@ -1,5 +1,3 @@
-use crate::api_config::ApiConfig;
-pub use crate::api_config::ApiConfigSnapshot;
 use crate::image_edits::ImageEdits;
 pub use crate::image_edits::{
     DEFAULT_ERASE_WIDTH, ImageComment, ImageEditOperation, ImageEditRequest, ImageEditStatus,
@@ -26,6 +24,8 @@ use crate::{
 use agentelier_agent_account::{
     AccessCredential, AccessError, AccountHandle, AccountState, LoginError,
 };
+use agentelier_agent_codex_client::ApiConfig;
+pub use agentelier_agent_codex_client::ApiConfigSnapshot;
 use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_projects::ProjectStore;
 use agentelier_agent_session_store::{
@@ -212,10 +212,10 @@ impl Shared {
         let mcp = Arc::new(McpServers::new(gpt_space, move || {
             deliver(WorkerEvent::McpCatalogChanged)
         }));
-        let client = Arc::new(CodexClient::new(account.clone()));
         let api_config = Arc::new(ApiConfig::new(move |version| {
             api_events(WorkerEvent::OpenAiCreditsExhausted { version });
         }));
+        let client = Arc::new(CodexClient::new(account.clone(), Arc::clone(&api_config)));
         let edits = Arc::new(ImageEdits::new(
             Arc::clone(&store),
             Arc::clone(&api_config),
