@@ -24,6 +24,7 @@ impl CanvasContents {
     pub(super) fn items(&self) -> BTreeMap<String, u64> {
         self.items
             .iter()
+            .filter(|item| item.part == 0)
             .map(|item| (item.id.clone(), item.entity.to_bits()))
             .collect()
     }
@@ -31,6 +32,7 @@ impl CanvasContents {
 
 struct FlatItem {
     id: String,
+    part: usize,
     entity: Entity,
     appearance: Appearance,
 }
@@ -163,6 +165,7 @@ struct EditPlan {
 
 struct PlannedItem {
     id: String,
+    part: usize,
     appearance: Appearance,
     edit: ItemEdit,
 }
@@ -192,21 +195,48 @@ impl EditPlan {
     fn new(items: Vec<ProjectedCanvasItem>, previous: &[FlatItem]) -> Self {
         let mut by_id: HashMap<_, _> = previous
             .iter()
-            .map(|item| (item.id.as_str(), item))
+            .map(|item| ((item.id.clone(), item.part), item))
             .collect();
         let mut removed = Vec::new();
-        let mut check_order = previous.len() != items.len();
-        let items = items
+        // Tessellating an entire dense stroke can introduce chords across distant segments.
+        // Adjacent pieces share the boundary point and use round caps.
+        let max_segments = 32;
+        let mut pieces = Vec::with_capacity(items.len());
+        for item in items {
+            if let ProjectedCanvasGeometry::Path { points, width } = &item.geometry
+                && points.len() > max_segments + 1
+            {
+                for (part, start) in (0..points.len() - 1).step_by(max_segments).enumerate() {
+                    let end = (start + max_segments).min(points.len() - 1);
+                    pieces.push((
+                        part,
+                        ProjectedCanvasItem {
+                            id: item.id.clone(),
+                            color: item.color,
+                            geometry: ProjectedCanvasGeometry::Path {
+                                points: points[start..=end].to_vec(),
+                                width: *width,
+                            },
+                        },
+                    ));
+                }
+            } else {
+                pieces.push((0, item));
+            }
+        }
+        let mut check_order = previous.len() != pieces.len();
+        let items = pieces
             .into_iter()
             .enumerate()
-            .map(|(index, item)| {
+            .map(|(index, (part, item))| {
                 let ProjectedCanvasItem {
                     id,
                     color,
                     geometry,
                 } = item;
                 let appearance = Appearance::new(geometry, color);
-                let edit = match by_id.remove(id.as_str()) {
+                let key = (id, part);
+                let edit = match by_id.remove(&key) {
                     Some(old)
                         if discriminant(&old.appearance.geometry)
                             == discriminant(&appearance.geometry) =>
@@ -235,7 +265,8 @@ impl EditPlan {
                     }
                 };
                 PlannedItem {
-                    id,
+                    id: key.0,
+                    part,
                     appearance,
                     edit,
                 }
@@ -288,7 +319,12 @@ impl PlannedItem {
         let entity = match self.edit {
             ItemEdit::Create => {
                 let entity = self.appearance.create(world, edit)?;
-                world.entity_mut(entity).insert(Name::new(self.id.clone()));
+                let name = if self.part == 0 {
+                    self.id.clone()
+                } else {
+                    format!("{} [part {}]", self.id, self.part)
+                };
+                world.entity_mut(entity).insert(Name::new(name));
                 entity
             }
             ItemEdit::Keep(entity) => entity,
@@ -303,6 +339,7 @@ impl PlannedItem {
         };
         Ok(FlatItem {
             id: self.id,
+            part: self.part,
             entity,
             appearance: self.appearance,
         })
