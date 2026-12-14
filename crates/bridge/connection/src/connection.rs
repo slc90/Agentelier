@@ -1,33 +1,29 @@
+mod progress;
+
 use crate::{
-    ChatEvent, ChatFileQuery, ChatFileScope, ConnectionEvent, ContextStatus, DeliveryError,
-    FileReference, McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus,
-    MemoryWiki, MessageId, ProjectStore, ReplyUpdate, SelectedSkill, SessionId, SessionStore,
-    SessionTarget, SkillCatalog, SkillReferenceError, SubmitChatError, SubmitError, UserMessage,
-    WakeFailed,
+    ChatFileQuery, ChatFileScope, ConnectionEvent, ContextStatus, DeliveryError, FileReference,
+    McpCatalog, MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryWiki,
+    MessageId, ProjectStore, SelectedSkill, SessionId, SessionStore, SessionTarget, SkillCatalog,
+    SkillReferenceError, SubmitChatError, SubmitError, UserMessage, WakeFailed,
 };
 use agentelier_agent_runtime::worker::{
     ImageEditRequest, ImageEditStatus, RequestCompaction, Worker, WorkerCommand,
 };
 use agentelier_bridge_delivery::ResultQueue;
+use progress::{PendingReplies, Queued};
 use std::{
-    collections::HashMap,
     io,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicU64, Ordering},
     },
 };
 
-enum Queued {
-    Event(ConnectionEvent),
-    Progress(MessageId),
-}
-
 pub struct Connection {
     worker: Option<Worker>,
     results: ResultQueue<Queued>,
-    progress: Arc<Mutex<HashMap<MessageId, ConnectionEvent>>>,
+    progress: Arc<PendingReplies>,
     next_operation: AtomicU64,
 }
 
@@ -40,39 +36,11 @@ impl Connection {
         wake: impl Fn() -> Result<(), WakeFailed> + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let (results, deliver) = ResultQueue::channel(wake);
-        let progress = Arc::new(Mutex::new(HashMap::new()));
+        let progress = Arc::new(PendingReplies::default());
         let pending = Arc::clone(&progress);
         let worker = Worker::spawn(gpt_space, store, projects, voice_enabled, move |event| {
-            if let ConnectionEvent::Chat(ChatEvent::Progress { response, .. }) = &event {
-                let id = *response;
-                let mut progress = pending
-                    .lock()
-                    .unwrap_or_else(|_| panic!("Chat progress lock was poisoned"));
-                match progress.entry(id) {
-                    std::collections::hash_map::Entry::Vacant(slot) => {
-                        slot.insert(event);
-                        drop(progress);
-                        deliver(Queued::Progress(id));
-                    }
-                    std::collections::hash_map::Entry::Occupied(mut slot) => {
-                        if let ConnectionEvent::Chat(ChatEvent::Progress {
-                            update: ReplyUpdate::Append(text),
-                            ..
-                        }) = &event
-                        {
-                            let ConnectionEvent::Chat(ChatEvent::Progress { update, .. }) =
-                                slot.get_mut()
-                            else {
-                                unreachable!("Non-progress event queued for {id}")
-                            };
-                            update.append(text);
-                        } else {
-                            slot.insert(event);
-                        }
-                    }
-                }
-            } else {
-                deliver(Queued::Event(event));
+            if let Some(queued) = pending.push(event) {
+                deliver(queued);
             }
         })?;
         Ok(Self {
@@ -333,15 +301,10 @@ impl Connection {
     }
 
     pub fn try_receive(&self) -> Result<Option<ConnectionEvent>, DeliveryError> {
-        Ok(self.results.try_receive()?.map(|queued| match queued {
-            Queued::Event(event) => event,
-            Queued::Progress(id) => self
-                .progress
-                .lock()
-                .unwrap_or_else(|_| panic!("Chat progress lock was poisoned"))
-                .remove(&id)
-                .unwrap_or_else(|| panic!("Missing progress for chat operation {id}")),
-        }))
+        Ok(self
+            .results
+            .try_receive()?
+            .map(|queued| self.progress.take(queued)))
     }
 
     pub fn take_delivery_error(&self) -> Option<DeliveryError> {
