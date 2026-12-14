@@ -253,8 +253,9 @@ struct WaitArguments {
 }
 
 impl ToolDispatcher for SessionTools {
-    fn declarations(&self, model: &str) -> ToolDeclarations {
-        let mut tools = self.runtime.declarations(model);
+    fn declarations(&self, session: &Session) -> ToolDeclarations {
+        let model = session.selection.model.as_str();
+        let mut tools = self.runtime.declarations(model, session.channel);
         if let Some(child) = &self.child {
             child.authorized.restrict(&mut tools);
             tracing::debug!(agent=%child.agent, model,

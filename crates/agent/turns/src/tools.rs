@@ -243,7 +243,7 @@ impl TurnDestination {
 }
 
 pub trait ToolDispatcher {
-    fn declarations(&self, model: &str) -> ToolDeclarations;
+    fn declarations(&self, session: &Session) -> ToolDeclarations;
 
     fn developer_guidance(&self, _selection: &ModelSelection) -> Cow<'static, str> {
         Cow::Borrowed("")

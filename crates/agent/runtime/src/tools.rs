@@ -27,6 +27,7 @@ mod computer;
 mod control;
 mod image_edit;
 mod mcp;
+mod media;
 mod memory;
 mod patch;
 mod process;
@@ -218,6 +219,7 @@ impl ToolRuntime {
             view_image::definition(gpt_space),
             space::search(&space),
             space::change(&space),
+            media::upload(client),
             artifacts::local_definition(gpt_space),
             artifacts::web_definition(),
             artifacts::generation_definition(client),
@@ -375,7 +377,7 @@ impl ToolRuntime {
                         lock
                     }
                 };
-                if name == "view_image" {
+                if matches!(name, "view_image" | "open_video") {
                     Admission::Shared(lock)
                 } else {
                     Admission::Exclusive(lock)
@@ -445,12 +447,22 @@ impl ToolRuntime {
 }
 
 impl ToolRuntime {
-    fn declarations(&self, model: &str) -> ToolDeclarations {
+    fn declarations(
+        &self,
+        model: &str,
+        channel: agentelier_agent_models::ChatChannel,
+    ) -> ToolDeclarations {
         let mut clock_tools = Vec::new();
         let mut declarations: Vec<_> = self
             .definitions
             .iter()
             .filter_map(|definition| {
+                if definition.declaration["name"] == "open_video"
+                    && (model != "gpt-6.3-astra"
+                        || channel != agentelier_agent_models::ChatChannel::Api)
+                {
+                    return None;
+                }
                 let mut declaration = definition.declaration.clone();
                 if let Some(name) = declaration["name"]
                     .as_str()

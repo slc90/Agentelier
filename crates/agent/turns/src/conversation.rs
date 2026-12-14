@@ -784,7 +784,7 @@ impl SessionManager {
             if stop.is_cancelled() {
                 break self.stop_and_end(id, &destination, tools).await;
             }
-            let mut declarations = tools.declarations(&session.selection.model);
+            let mut declarations = tools.declarations(&session);
             context.set_tools(&declarations.items);
             let mut included_delegations = if gate_final {
                 context.include_delegation_results(&session, turn)
@@ -870,7 +870,7 @@ impl SessionManager {
                     }
                 };
                 let mut replacement = rebuild_history(&context, summary, &session);
-                declarations = tools.declarations(&session.selection.model);
+                declarations = tools.declarations(&session);
                 replacement.set_tools(&declarations.items);
                 tools.refresh_memory(&mut replacement, turn);
                 let after = replacement.measure([]).current;
