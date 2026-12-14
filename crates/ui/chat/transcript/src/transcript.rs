@@ -98,6 +98,14 @@ pub(super) fn show_progress(
                     value.push_str(&message.text);
                 }
             }
+            if line.speech && !live.prefix.is_empty() {
+                let suffix = &value[live.prefix.len()..];
+                if agentelier_bridge_connection::repeats_speech(suffix, &live.prefix) {
+                    value.drain(..live.prefix.len());
+                } else if live.prefix.trim_end().starts_with(suffix) {
+                    value.truncate(live.prefix.trim_end().len());
+                }
+            }
             let (mut body, children, mut node) = bodies
                 .get_mut(children[MESSAGE_BODY])
                 .unwrap_or_else(|reason| panic!("Missing streaming reply text: {reason}"));

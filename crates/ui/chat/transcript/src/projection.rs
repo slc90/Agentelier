@@ -48,6 +48,7 @@ pub(super) struct ReplyLine {
     pub phase: Option<AssistantPhase>,
     pub sources: Vec<SourceMessage>,
     pub terminal: bool,
+    pub speech: bool,
 }
 
 #[derive(Component, PartialEq, Eq)]
@@ -95,6 +96,7 @@ pub(super) fn project<'a>(
     mounted: &HashMap<EntryKey, Entity>,
 ) -> Vec<Entry<'a>> {
     let mut entries = Vec::new();
+    let receipts = agentelier_bridge_connection::speech_receipts(session);
     let pending = requests.pending(session.id);
     let mut later_users = pending.len()
         + session
@@ -126,11 +128,31 @@ pub(super) fn project<'a>(
                     }
                     let failed = matches!(reply.result, ResponseResult::Failed(_));
                     let stage = requests.stage(session.id, reply.id, &reply.text);
-                    let messages = if failed && later_users != 0 {
+                    let mut messages = if failed && later_users != 0 {
                         Cow::Borrowed(&[][..])
                     } else {
                         reply.messages()
                     };
+                    let mut speech = false;
+                    for (index, item) in reply.context_items().iter().enumerate() {
+                        if item["type"] == "function_call"
+                            && item["name"] == agentelier_bridge_connection::SPEAK_TOOL
+                            && let Some(call) = item["call_id"].as_str()
+                            && let Some(text) = receipts
+                                .get(call)
+                                .map(String::as_str)
+                                .or_else(|| requests.speech(session.id, call))
+                            && !text.is_empty()
+                            && !agentelier_bridge_connection::repeats_speech(&reply.text, text)
+                        {
+                            speech = true;
+                            messages.to_mut().push(AssistantMessage {
+                                output_index: Some(index),
+                                phase: Some(AssistantPhase::FinalAnswer),
+                                text: text.to_owned(),
+                            });
+                        }
+                    }
                     if stage == Stage::Hidden
                         && messages.iter().all(|message| message.text.is_empty())
                     {
@@ -149,6 +171,7 @@ pub(super) fn project<'a>(
                             response: reply.id,
                         },
                         messages,
+                        speech,
                         placeholder.take(),
                         stage,
                         false,
@@ -159,6 +182,17 @@ pub(super) fn project<'a>(
             }
         }
         if let Some((response, messages)) = streaming {
+            let opening = requests
+                .opening(session.id, response)
+                .filter(|text| !text.is_empty());
+            let mut messages = Cow::Borrowed(messages);
+            if let Some(text) = opening {
+                messages.to_mut().push(AssistantMessage {
+                    output_index: None,
+                    phase: Some(AssistantPhase::FinalAnswer),
+                    text: text.to_owned(),
+                });
+            }
             let stage = requests.stage(
                 session.id,
                 response,
@@ -174,10 +208,11 @@ pub(super) fn project<'a>(
                     session: session.id,
                     response,
                 },
-                Cow::Borrowed(messages),
+                messages,
+                opening.is_some(),
                 placeholder,
                 stage,
-                true,
+                opening.is_none(),
                 false,
             );
         }
@@ -267,6 +302,7 @@ fn push_response<'a>(
     turn: TurnId,
     target: ReplyTarget,
     messages: Cow<'a, [AssistantMessage]>,
+    speech: bool,
     placeholder: Option<EntryKey>,
     stage: Stage,
     active: bool,
@@ -278,6 +314,15 @@ fn push_response<'a>(
         .enumerate()
         .filter(|(_, message)| !message.text.is_empty());
     if visible.clone().next().is_none() {
+        if let Some(entry) = entries.last_mut()
+            && entry
+                .line
+                .as_ref()
+                .is_some_and(|line| line.turn == turn && line.speech)
+        {
+            entry.motion = Some((MotionTarget::Reply(target), stage));
+            return;
+        }
         let mut entry = Entry::simple(empty, Some(turn), "");
         entry.replaces[0] = placeholder;
         entry.motion = Some((MotionTarget::Reply(target), stage));
@@ -289,16 +334,25 @@ fn push_response<'a>(
             response: target.response,
             output_index: message.output_index,
         };
-        if message.phase == Some(AssistantPhase::FinalAnswer)
-            && let Some(entry) = entries.last_mut()
+        if let Some(entry) = entries.last_mut()
             && let Some(line) = &mut entry.line
             && line.turn == turn
-            && line.phase == message.phase
+            && (line.speech
+                || speech
+                || (message.phase == Some(AssistantPhase::FinalAnswer)
+                    && line.phase == message.phase))
         {
-            if line
-                .sources
-                .last()
-                .is_some_and(|last| last.response != target.response)
+            if line.speech
+                && agentelier_bridge_connection::repeats_speech(&message.text, &entry.text)
+            {
+                entry.text.to_mut().clear();
+            }
+            if !entry.text.is_empty()
+                && (speech
+                    || line
+                        .sources
+                        .last()
+                        .is_some_and(|last| last.response != target.response))
             {
                 entry.text.to_mut().push_str("\n\n");
             }
@@ -308,6 +362,7 @@ fn push_response<'a>(
                     prefix: entry.text.to_string(),
                 });
             }
+            line.speech |= speech;
             line.sources.push(source);
             line.terminal = terminal;
             entry.text.to_mut().push_str(&message.text);
@@ -330,6 +385,7 @@ fn push_response<'a>(
                 turn,
                 phase: message.phase,
                 sources: vec![source],
+                speech,
                 terminal,
             }),
             live: active.then(|| LiveReply {
