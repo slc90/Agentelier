@@ -1,3 +1,5 @@
+#[cfg(feature = "brp")]
+mod brp;
 mod motion;
 mod touch;
 
@@ -25,6 +27,8 @@ impl Plugin for PortraitPlugin {
                     .chain()
                     .after(SessionSystems),
             );
+        #[cfg(feature = "brp")]
+        brp::install(app);
     }
 }
 

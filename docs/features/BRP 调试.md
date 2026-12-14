@@ -100,4 +100,8 @@
 
 在 `main` 作用域中，`codex.update` 指向标题栏的版本提示。未发现新稳定版、仍在检查或检查失败时，它的 `Display` 为 `None`。
 
-`main` 中的 `window.background` 对应助手网格，`window.background.camera` 对应绘制助手纹理的相机。主窗口收起后相机会暂停。
+## 检查助手动作
+
+`main` 下的 `window.background` 和 `window.background.camera` 对应助手和画布相机。用 `agentelier/portrait_state` 观察当前动作、部位 `spot`、局部位移 `pull`、互动反馈 `warmth` 和 `teasing`。`gaze`、`head` 和 `tilt` 分别表示视线、头部朝向和侧倾。`lamp` 表示灯光增量。`reaction` 和 `gesture` 是本轮 Decisions 的选择。`send_ms`、`headers_ms` 和 `decision_ms` 分别表示从接纳表情请求到开始发送、收到响应头和结束的累计毫秒数。`processing_ms` 是服务端报告的处理时长，包含在等待响应的时间中。未到达的阶段和缺失的服务端耗时显示为空。`speech`、`brightness`、`accent`、`mouth` 和 `mouth_form` 可对照当前语音与嘴形。
+
+`pencil_tip` 是 1920 × 1080 插画画布上的当前笔尖中心。

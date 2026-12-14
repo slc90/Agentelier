@@ -782,9 +782,12 @@ dependencies = [
  "agentelier_ui_agent_host",
  "agentelier_ui_chat_activity",
  "agentelier_ui_chat_session",
+ "agentelier_ui_runtime",
  "agentelier_ui_workspace_art",
  "bevy",
  "bevy_widgetry",
+ "schemars",
+ "serde",
 ]
 
 [[package]]
