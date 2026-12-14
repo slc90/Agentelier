@@ -9,6 +9,7 @@ use crate::{
     MemoryScanRange, MemoryScheduleStatus, MemoryWiki, SelectedSkill, SkillCatalog,
     SkillReferenceError,
     chat_files::{self, FileCatalogs, FileQueryListener, FileReference, FileReferenceError},
+    expression::{ExpressionJob, ExpressionRequests},
     mcp::McpServers,
     memory::Memory,
     memory::{
@@ -52,6 +53,8 @@ pub use agentelier_agent_turns::{
 
 pub enum WorkerCommand {
     SubmitChat(SessionTarget),
+    WarmExpressionConnection,
+    SelectExpression(ExpressionJob),
     QueryChatFiles {
         operation_id: u64,
         scope: ChatFileScope,
@@ -170,6 +173,7 @@ struct LoginSignal {
 }
 
 struct Shared {
+    expressions: ExpressionRequests,
     edits: Arc<ImageEdits>,
     account: AccountHandle,
     client: Arc<CodexClient>,
@@ -225,6 +229,7 @@ impl Shared {
         });
         Ok(Self {
             edits,
+            expressions: ExpressionRequests::default(),
             client,
             account,
             logins: Mutex::default(),
@@ -465,6 +470,24 @@ impl Worker {
         self.shared.edits.status(id)
     }
 
+    pub fn warm_expression_connection(&self) {
+        if self.shared.expressions.reserve_warmup()
+            && let Err(reason) = self.submit(WorkerCommand::WarmExpressionConnection)
+        {
+            debug!(%reason, "已跳过助手表情预连接");
+        }
+    }
+
+    pub fn request_expression(
+        &self,
+        session: &agentelier_agent_session_store::Session,
+        messages: &[MessageId],
+    ) -> Option<crate::ExpressionRequest> {
+        let (job, request) = self.shared.expressions.accepted(session, messages)?;
+        self.submit(WorkerCommand::SelectExpression(job)).ok()?;
+        Some(request)
+    }
+
     pub fn submit_chat(
         &self,
         operation_id: u64,
@@ -512,14 +535,21 @@ impl Worker {
             chat_files::validate(scope, &self.shared.projects, &user.text, files)
                 .map_err(SubmitChatError::FileReference)?;
         }
-        let queued = if let Some(instructions) = self.shared.edits.instruction(user.id) {
-            QueuedUser::with_tool_instructions(user, instructions)
+        let (queued, candidate) = if let Some(instructions) = self.shared.edits.instruction(user.id)
+        {
+            (QueuedUser::with_tool_instructions(user, instructions), None)
         } else {
             let references = ReferenceText::new(&user.text, files);
             let skills = references::resolve(references, || self.skill_catalog())
                 .map_err(SubmitChatError::SkillReference)?;
             let mcp_references = self.shared.mcp.resolve_references(references);
-            QueuedUser::new(user, skills, mcp_references)
+            let candidate = (files.is_empty()
+                && skills.is_empty()
+                && mcp_references.is_empty()
+                && user.microphone_wav.is_none()
+                && user.screenshots.is_empty())
+            .then_some(user.id);
+            (QueuedUser::new(user, skills, mcp_references), candidate)
         };
         self.shared
             .sessions
@@ -536,7 +566,9 @@ impl Worker {
                     EnqueueError::WorkerUnavailable => SubmitError::Closed,
                     EnqueueError::Restricted(reason) => SubmitError::SessionRestricted(reason),
                 })
-            })
+            })?;
+        self.shared.expressions.submitted(candidate);
+        Ok(())
     }
 
     pub fn stop_reply(&self, id: SessionId) -> bool {
@@ -719,6 +751,36 @@ fn dispatch(
 ) {
     let deliver = Arc::clone(deliver);
     match command {
+        WorkerCommand::WarmExpressionConnection => {
+            let shared = Arc::clone(shared);
+            tasks.spawn_local(async move {
+                let started = std::time::Instant::now();
+                debug!("开始助手表情预连接");
+                let result = tokio::select! {
+                    biased;
+                    () = shared.shutdown.cancelled() => {
+                        debug!("退出时取消助手表情预连接");
+                        return;
+                    }
+                    result = shared.client.warm_decisions_connection() => result,
+                };
+                let elapsed_ms = started.elapsed().as_millis();
+                match result {
+                    Ok(()) => {
+                        shared.expressions.connected();
+                        debug!(elapsed_ms, "助手表情预连接已完成");
+                    }
+                    Err(reason) => debug!(elapsed_ms, %reason, "助手表情预连接失败"),
+                }
+            });
+        }
+        WorkerCommand::SelectExpression(job) => {
+            let shared = Arc::clone(shared);
+            tasks.spawn_local(async move {
+                job.run(&shared.client, &shared.shutdown, &shared.expressions)
+                    .await;
+            });
+        }
         WorkerCommand::QueryChatFiles {
             operation_id,
             scope,

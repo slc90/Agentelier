@@ -172,6 +172,18 @@ impl Connection {
             .query_chat_files(self.allocate_operation(), scope)
     }
 
+    pub fn warm_expression_connection(&self) {
+        self.worker().warm_expression_connection();
+    }
+
+    pub fn request_expression(
+        &self,
+        session: &crate::Session,
+        messages: &[MessageId],
+    ) -> Option<crate::ExpressionRequest> {
+        self.worker().request_expression(session, messages)
+    }
+
     pub fn submit_chat(
         &self,
         target: SessionTarget,

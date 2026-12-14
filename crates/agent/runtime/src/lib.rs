@@ -2,6 +2,8 @@
 compile_error!("This application supports Windows x64 only");
 
 mod chat_files;
+mod expression;
+pub use expression::{ExpressionRequest, ExpressionSample, Gesture};
 mod image_edits;
 mod mcp;
 mod memory;

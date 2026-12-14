@@ -53,6 +53,7 @@ pub use agentelier_agent_runtime::{
     SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError, SkillReferenceError,
     is_mcp_name_character, is_mcp_reference_start, is_skill_name_character,
 };
+pub use agentelier_agent_runtime::{ExpressionRequest, ExpressionSample, Gesture};
 pub use agentelier_agent_runtime::{
     Microphone, MicrophoneEvent, MicrophoneMode, VoiceEmotion, VoiceSample,
 };
