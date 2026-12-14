@@ -1,7 +1,7 @@
 use crate::{
     artifact_animation::Animation,
     artifact_audio::{AudioCard, PLAY, TIMELINE, WAVEFORM, Waveform},
-    artifact_export::{DIALOG_NAME, open_dialog},
+    artifact_export::{DIALOG_NAME, copy_media, open_dialog},
     artifact_image::ImageLoad,
     artifact_playback::Playback,
     artifact_reply::DebugMount,
@@ -67,8 +67,15 @@ pub(crate) fn install(app: &mut App) {
         "chat.artifact.save",
         &[
             ("ChatArtifactSaveMenu", "menu"),
+            ("ChatCopyArtifact", "copy"),
             ("ChatSaveArtifact", "save.as"),
         ],
+    );
+    register_method(
+        app,
+        "chat_artifact_copy",
+        "Start copying a chat image or audio card to the system clipboard.",
+        copy_artifact,
     );
     track_file_picker(app, "chat.artifact.save.picker", DIALOG_NAME);
     register_method(
@@ -109,15 +116,29 @@ fn reply_artifacts(
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-struct SaveArtifactParams {
+struct MediaParams {
     entity: u64,
 }
 
-fn save_artifact(
-    In(params): Request<SaveArtifactParams>,
-    world: &mut World,
-) -> Result<bool, BrpError> {
-    Ok(Entity::try_from_bits(params?.entity).is_some_and(|entity| open_dialog(world, entity)))
+fn media_source(world: &World, bits: u64) -> Option<Entity> {
+    let entity = Entity::try_from_bits(bits)?;
+    if world.get::<AudioCard>(entity).is_some() {
+        return Some(
+            world
+                .get::<ChildOf>(entity)
+                .unwrap_or_else(|| panic!("Missing audio card parent"))
+                .parent(),
+        );
+    }
+    Some(entity)
+}
+
+fn copy_artifact(In(params): Request<MediaParams>, world: &mut World) -> Result<bool, BrpError> {
+    Ok(media_source(world, params?.entity).is_some_and(|entity| copy_media(world, entity)))
+}
+
+fn save_artifact(In(params): Request<MediaParams>, world: &mut World) -> Result<bool, BrpError> {
+    Ok(media_source(world, params?.entity).is_some_and(|entity| open_dialog(world, entity)))
 }
 
 #[derive(Serialize, JsonSchema)]

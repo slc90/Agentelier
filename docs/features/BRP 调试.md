@@ -94,6 +94,10 @@
 
 `agentelier/doodle_show` 接受 `{"mark":{"shape":{"circle":[400,300,40]},"ms":5000}}` 这样的参数。`agentelier/doodle_state` 显示位置和窗口样式。`agentelier/doodle_snapshot` 只导出透明标记层，`agentelier/doodle_clear` 清除所有会话的标记和待播提示。
 
+## 检查媒体菜单
+
+从 `agentelier/chat_artifact_images` 或 `agentelier/chat_artifact_audio` 取得 `entity`，传给 `agentelier/chat_artifact_copy` 可复制媒体，传给 `agentelier/chat_artifact_save_as` 可打开另存窗口。也可以右键点开媒体菜单，在 `chat.artifact.save` 作用域定位 `copy` 和 `save.as`。复制会写系统剪贴板，返回 `true` 表示已开始，最终结果见日志或卡片下方的错误提示。
+
 ## 静音检查播放进度
 
 启动开发版前，在本次启动进程中设置 `AGENTELIER_MUTE_AUDIO=1`。助手语音仍做本机合成并由播放设备计时，输出缓冲区标记为静音。聊天音频也以零音量播放。此设置仅在启用 BRP 的构建生效，不改系统音量或用户保存的语音开关。
