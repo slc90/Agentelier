@@ -4,6 +4,7 @@ use crate::{
     transcript,
 };
 use agentelier_ui_chat_session::Records;
+use agentelier_ui_theme::{CONTROL, MUTED, Wash, surface};
 use bevy::{
     prelude::*,
     tasks::{IoTaskPool, Task, futures::check_ready},
@@ -11,19 +12,16 @@ use bevy::{
     window::RequestRedraw,
 };
 use bevy_widgetry::{
-    button::{WidgetryButton, WidgetryButtonColorOverrides, WidgetryButtonStateColorOverrides},
+    button::WidgetryButton,
     icon::{WidgetryIcon, WidgetryIconColorOverrides, WidgetryIconStateColorOverrides},
 };
 use std::{sync::Arc, time::Duration};
 
 mod waveform;
 
-const TIMELINE_SURFACE: Color = Color::srgb_u8(0xEA, 0xF3, 0xEE);
+const TIMELINE_SURFACE: Color = Color::srgb_u8(0xF3, 0xEB, 0xFA);
 const BUTTON_SIZE: f32 = 34.0;
 const ICON_SIZE: u32 = 22;
-const BUTTON_SAGE: Color = Color::srgb_u8(0x9D, 0xB1, 0x9A);
-const BUTTON_HOVER: Color = Color::srgb_u8(0xAF, 0xC0, 0xAC);
-const BUTTON_PRESSED: Color = Color::srgb_u8(0x88, 0xA1, 0x86);
 pub(super) const PLAY: usize = 0;
 pub(super) const TIMELINE: usize = 1;
 pub(super) const WAVEFORM: usize = 0;
@@ -56,8 +54,8 @@ pub(super) fn scene(duration: Duration, address: &str) -> impl Scene + use<> {
             Name("ChatArtifactAudioTimeline")
             Node { min_width: px(0), min_height: px(BUTTON_SIZE), flex_grow: 1.0,
                 align_items: AlignItems::Center, column_gap: px(10), padding: UiRect::axes(px(9), px(4)),
-                border_radius: BorderRadius::all(px(6)) }
-            BackgroundColor(TIMELINE_SURFACE)
+                border_radius: BorderRadius::all(px(13)) }
+            BackgroundColor(TIMELINE_SURFACE) @surface(Wash::Paper)
             Children [
                 @waveform::scene()--
                 Text(time) Pickable::IGNORE @transcript::message_ink()
@@ -70,21 +68,9 @@ pub(super) fn scene(duration: Duration, address: &str) -> impl Scene + use<> {
 }
 
 fn play_button(address: String) -> impl Scene {
-    let state = |background| WidgetryButtonStateColorOverrides {
-        background: Some(background),
-        border: Some(Color::NONE),
-        foreground: Some(Color::BLACK),
-    };
-    let colors = WidgetryButtonColorOverrides {
-        normal: state(BUTTON_SAGE),
-        hovered: state(BUTTON_HOVER),
-        pressed: state(BUTTON_PRESSED),
-        disabled: state(BUTTON_SAGE),
-    };
     bsn! {
         Name("ChatArtifactPlay")
         @WidgetryButton {
-            @colors: colors,
             @children: bsn_list! {
                 Pickable::IGNORE
                 Node { width: px(ICON_SIZE as f32), height: px(ICON_SIZE as f32), flex_shrink: 0.0 }
@@ -93,7 +79,7 @@ fn play_button(address: String) -> impl Scene {
         }
         Node { width: px(BUTTON_SIZE), height: px(BUTTON_SIZE), flex_shrink: 0.0, padding: UiRect::ZERO,
             border: UiRect::ZERO, border_radius: BorderRadius::all(percent(50)) }
-        InteractionDisabled
+        @surface(Wash::Glaze) InteractionDisabled
         template(|_| Ok(AccessibleLabel::new("播放或暂停音频")))
         @artifacts::address_scene(address)
         on(artifact_playback::toggle)
@@ -110,10 +96,10 @@ fn playback_icon(icon: PlaybackIcon) -> impl Scene {
     };
     let colors = WidgetryIconColorOverrides {
         normal: WidgetryIconStateColorOverrides {
-            foreground: Some(Color::BLACK),
+            foreground: Some(CONTROL),
         },
         disabled: WidgetryIconStateColorOverrides {
-            foreground: Some(Color::BLACK),
+            foreground: Some(MUTED),
         },
     };
     bsn! {

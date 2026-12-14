@@ -12,8 +12,8 @@ pub(super) const PEAK_COUNT: usize = 1024;
 const HEIGHT: f32 = 26.0;
 const MAX_TEXTURE_WIDTH: u32 = 2048;
 const PIXELS_PER_KNOT: usize = 3;
-const UNPLAYED: Color = Color::srgb_u8(0x8A, 0xAC, 0x9E);
-const PLAYED: Color = Color::srgb_u8(0x24, 0x57, 0x44);
+const UNPLAYED: Color = Color::srgb_u8(0xAC, 0x96, 0xC5);
+const PLAYED: Color = Color::srgb_u8(0x62, 0x3B, 0x7B);
 
 #[derive(Component, Default)]
 pub(super) struct WaveformView {
