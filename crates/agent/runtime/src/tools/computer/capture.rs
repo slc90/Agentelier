@@ -1,6 +1,7 @@
 use super::native::bounds;
 use agentelier_agent_desktop::{
     Bounds, CaptureSource, DesktopError, DesktopResult, ScreenCapture, Windows, display_bounds,
+    doodle::{Mark, Shape},
 };
 use agentelier_agent_session_store::ToolAttachment;
 use image::{
@@ -135,6 +136,46 @@ impl Frame {
 }
 
 impl Geometry {
+    pub(super) fn speech_mark(
+        &self,
+        windows: &Windows,
+        [x, y, width, height]: [i32; 4],
+    ) -> DesktopResult<Mark> {
+        if width <= 0 || height <= 0 {
+            return Err(DesktopError::new(
+                "invalid_doodle",
+                "Use a positive width and height.",
+            ));
+        }
+        let x = i64::from(x);
+        let y = i64::from(y);
+        let (left, top) = self.screen_at(windows, x, y)?;
+        let (right, bottom) =
+            self.screen_at(windows, x + i64::from(width) - 1, y + i64::from(height) - 1)?;
+        let (window, origin_x, origin_y) = match self.source {
+            CaptureSource::Window { id, bounds } => {
+                (Some(windows.identity(id)?), bounds.left, bounds.top)
+            }
+            CaptureSource::Desktop => (None, 0, 0),
+        };
+        let rect = [
+            left - i64::from(origin_x),
+            top - i64::from(origin_y),
+            right - left + 1,
+            bottom - top + 1,
+        ]
+        .map(|n| {
+            i32::try_from(n).unwrap_or_else(|_| panic!("Screen rectangle outside Windows bounds"))
+        });
+        Ok(Mark {
+            shape: Shape::Rect(rect),
+            window,
+            color: None,
+            ms: None,
+            part: Some(1),
+        })
+    }
+
     pub(super) fn screen_at(&self, windows: &Windows, x: i64, y: i64) -> DesktopResult<(i64, i64)> {
         if display_bounds()? != self.monitors {
             return Err(stale("The display layout changed."));

@@ -38,6 +38,12 @@ mod reply_artifacts;
 mod skills;
 mod sliders;
 pub(crate) mod space;
+mod speech;
+pub use speech::speech_receipts;
+#[cfg(feature = "brp")]
+pub(crate) use speech::voice_preview;
+#[cfg(feature = "brp")]
+pub use speech::voice_reading;
 mod view_image;
 pub(crate) mod world;
 
@@ -263,11 +269,19 @@ impl ToolRuntime {
         definitions.push(sliders::update_definition(Arc::clone(&world_requests)));
         definitions.push(world::definition(world_requests));
         definitions.extend(mcp::definitions(servers));
+        let voice = voice.map(Arc::new);
+        if let Some(voice) = &voice {
+            definitions.push(speech::definition(
+                Arc::clone(voice),
+                Arc::clone(&desktop),
+                Arc::clone(&computer),
+            ));
+        }
         Self {
             #[cfg(feature = "brp")]
             space,
             definitions,
-            voice: voice.map(Arc::new),
+            voice,
             memory: Arc::clone(memory),
             servers: Arc::clone(servers),
             processes,
@@ -415,6 +429,7 @@ impl ToolRuntime {
         match name {
             computer::NAME => Admission::Desktop(Arc::clone(&self.desktop)),
             "exec_command"
+            | agentelier_agent_context::SPEAK_TOOL
             | "write_stdin"
             | "clock.curr_time"
             | "clock.sleep"
@@ -604,7 +619,7 @@ impl ToolRuntime {
                     loop {
                         tokio::select! {
                             biased;
-                            () = cancel.cancelled() => break Err(ToolResult {
+                            () = cancel.cancelled(), if invocation.opening.is_none() => break Err(ToolResult {
                                 execution: TaskExecution::Cancelled, resources: TaskResources::None,
                                 text: "工具已在启动前取消。".to_owned(), attachments: Vec::new(),
                             }),

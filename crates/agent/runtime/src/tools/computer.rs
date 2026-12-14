@@ -140,6 +140,41 @@ impl SessionEnvironments {
             desktop.last_capture = Some((origin.turn, geometry));
         }
     }
+    pub(super) fn cue_rectangle(
+        &self,
+        access: &Arc<DesktopAccess>,
+        source: agentelier_agent_desktop::doodle::Source,
+        rect: [i32; 4],
+    ) -> DesktopResult<()> {
+        let _permit = Arc::clone(access)
+            .try_acquire()
+            .ok_or_else(|| DesktopError::new("computer_busy", "The desktop is in use."))?;
+        let missing = || {
+            DesktopError::new(
+                "screenshot_unavailable",
+                "Capture the target in this turn before using screen_rect.",
+            )
+        };
+        let environment = self
+            .entries()
+            .get(&source.session)
+            .cloned()
+            .ok_or_else(missing)?;
+        let interpreter = environment
+            .lock()
+            .unwrap_or_else(|_| panic!("Computer Use interpreter was poisoned"));
+        let desktop = interpreter
+            .desktop
+            .lock()
+            .unwrap_or_else(|_| panic!("Computer Use desktop state was poisoned"));
+        let (_, geometry) = desktop
+            .last_capture
+            .as_ref()
+            .filter(|(turn, _)| *turn == source.turn)
+            .ok_or_else(missing)?;
+        let mark = geometry.speech_mark(&desktop.windows, rect)?;
+        access.doodles.show(source, mark)
+    }
 }
 
 #[derive(Default)]

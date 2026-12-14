@@ -8,8 +8,8 @@ use agentelier_agent_session_store::{
     TaskResources, TurnId, UserMessage,
 };
 use agentelier_agent_turns::{
-    McpToolTarget, QueuedUser, SessionManager, SessionTarget, ToolDeclarations, ToolDestination,
-    ToolDispatcher, ToolInvocation, TurnDestination,
+    McpToolTarget, QueuedUser, SessionManager, SessionTarget, SpeechOpening, ToolDeclarations,
+    ToolDestination, ToolDispatcher, ToolInvocation, TurnDestination,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -257,6 +257,9 @@ impl ToolDispatcher for SessionTools {
         let model = session.selection.model.as_str();
         let mut tools = self.runtime.declarations(model, session.channel);
         if let Some(child) = &self.child {
+            tools
+                .items
+                .retain(|tool| tool["name"] != agentelier_agent_context::SPEAK_TOOL);
             child.authorized.restrict(&mut tools);
             tracing::debug!(agent=%child.agent, model,
                 asynchronous=tools.items.iter().filter(|tool|tool["async"]==true).count(),
@@ -325,7 +328,35 @@ impl ToolDispatcher for SessionTools {
         } else {
             EXPLICIT_DELEGATION
         };
-        format!("{delegation}\n\n{}", super::memory::GUIDANCE).into()
+        let speech = if self.runtime.voice.is_some() {
+            super::speech::GUIDANCE
+        } else {
+            ""
+        };
+        format!("{delegation}\n\n{}{speech}", super::memory::GUIDANCE).into()
+    }
+
+    fn start_opening(
+        &self,
+        arguments: &str,
+        call_id: &str,
+        destination: &TurnDestination,
+        cancel: &CancellationToken,
+    ) -> Option<SpeechOpening> {
+        if self.child.is_some() {
+            return None;
+        }
+        super::speech::start_opening(
+            self.runtime.voice.as_ref()?,
+            arguments,
+            call_id,
+            destination,
+            cancel,
+        )
+    }
+
+    fn voice_only(&self, invocation: &ToolInvocation) -> bool {
+        super::speech::voice_only(invocation)
     }
 
     fn captures_history(&self, invocation: &ToolInvocation) -> bool {

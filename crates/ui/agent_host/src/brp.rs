@@ -190,6 +190,26 @@ pub(crate) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "voice_reading",
+        "Inspect a complete speak call as one utterance, including the synthesis request and original character offsets. Does not play audio.",
+        |In(params): Request<VoiceReadingParams>| {
+            agentelier_bridge_connection::voice_reading(&params?.speech.to_string())
+                .map_err(agentelier_ui_runtime::brp::invalid_params)
+        },
+    );
+    register_method(
+        app,
+        "voice_preview",
+        "Play a local speak request through the assistant voice and replace current speech without sending a chat message.",
+        |In(params): Request<VoiceReadingParams>, host: Res<AgentHost>| {
+            host.running_connection()
+                .map_err(BrpError::internal)?
+                .voice_preview(&params?.speech.to_string())
+                .map_err(agentelier_ui_runtime::brp::invalid_params)
+        },
+    );
+    register_method(
+        app,
         "voice_state",
         "Read the running assistant voice service state: disabled, starting, ready, synthesizing or playing.",
         |In(params): Request, host: Res<AgentHost>| {
@@ -221,6 +241,12 @@ pub(crate) fn install(app: &mut App) {
         "Request normal application shutdown, including background cleanup.",
         close_app,
     );
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct VoiceReadingParams {
+    speech: serde_json::Value,
 }
 
 #[derive(Deserialize, JsonSchema)]

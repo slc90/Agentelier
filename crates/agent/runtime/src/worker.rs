@@ -407,6 +407,12 @@ impl Worker {
     }
 
     #[cfg(feature = "brp")]
+    pub fn voice_preview(&self, arguments: &str) -> Result<(), String> {
+        let voice = self.shared.tools.voice.as_deref().ok_or("未启用助手语音")?;
+        crate::tools::voice_preview(voice, arguments)
+    }
+
+    #[cfg(feature = "brp")]
     pub fn voice_state(&self) -> &'static str {
         self.shared
             .tools

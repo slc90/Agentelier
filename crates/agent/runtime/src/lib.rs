@@ -22,6 +22,7 @@ pub use agentelier_agent_audio::{
     Microphone, MicrophoneEvent, MicrophoneMode,
     voice::{VoiceEmotion, VoiceSample},
 };
+pub use agentelier_agent_context::{SPEAK_TOOL, repeats_speech};
 pub use agentelier_agent_desktop::doodle::DoodleCue;
 #[cfg(feature = "brp")]
 pub use agentelier_agent_desktop::doodle::LayerState as DoodleLayer;
@@ -41,5 +42,8 @@ pub use skills::references::SkillReferenceError;
 pub use skills::{
     Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError, is_skill_name_character,
 };
+pub use tools::speech_receipts;
+#[cfg(feature = "brp")]
+pub use tools::voice_reading;
 #[cfg(feature = "brp")]
 pub use worker::DoodlePreview;

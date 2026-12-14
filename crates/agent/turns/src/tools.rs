@@ -95,6 +95,23 @@ impl Deref for ToolDestination {
     }
 }
 
+impl TurnDestination {
+    pub fn open_artifact(
+        &self,
+        id: agentelier_agent_session_store::ArtifactId,
+    ) -> io::Result<std::fs::File> {
+        self.store.open_artifact(self.snapshot().id, id)
+    }
+
+    pub fn speech_progress(&self, session: SessionId, call_id: &str, text: String) {
+        (self.deliver)(ChatEvent::SpeechProgress {
+            session,
+            call_id: call_id.to_owned(),
+            text,
+        });
+    }
+}
+
 impl ToolDestination {
     pub fn source(&self) -> RequestSource {
         self.source
@@ -142,20 +159,6 @@ impl TurnDestination {
         self.commit(|store, session| store.publish_slider(session, origin, definition, source))
     }
 
-    pub fn open_artifact(
-        &self,
-        id: agentelier_agent_session_store::ArtifactId,
-    ) -> io::Result<std::fs::File> {
-        self.store.open_artifact(self.snapshot().id, id)
-    }
-
-    pub fn speech_progress(&self, session: SessionId, call_id: &str, text: String) {
-        (self.deliver)(ChatEvent::SpeechProgress {
-            session,
-            call_id: call_id.to_owned(),
-            text,
-        });
-    }
     pub fn submit_artifact(
         &self,
         origin: TaskOrigin,
@@ -272,7 +275,7 @@ impl TurnDestination {
     }
 }
 
-pub trait ToolDispatcher {
+pub trait ToolDispatcher: Sync {
     fn declarations(&self, session: &Session) -> ToolDeclarations;
 
     fn select_tools<'a>(
@@ -281,6 +284,16 @@ pub trait ToolDispatcher {
         queued: impl Iterator<Item = &'a str>,
         tools: &mut ToolDeclarations,
     );
+
+    fn voice_only(&self, invocation: &ToolInvocation) -> bool;
+
+    fn start_opening(
+        &self,
+        arguments: &str,
+        call_id: &str,
+        destination: &TurnDestination,
+        cancel: &CancellationToken,
+    ) -> Option<SpeechOpening>;
 
     fn developer_guidance(&self, _selection: &ModelSelection) -> Cow<'static, str> {
         Cow::Borrowed("")

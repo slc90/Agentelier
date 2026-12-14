@@ -38,8 +38,9 @@ pub use agentelier_agent_models::{
     SubagentSelection,
 };
 pub use agentelier_agent_runtime::DoodleCue;
-pub use agentelier_agent_runtime::MemoryJobState;
 pub use agentelier_agent_runtime::MemoryScheduleStatus;
+#[cfg(feature = "brp")]
+pub use agentelier_agent_runtime::voice_reading;
 pub use agentelier_agent_runtime::worker::{
     ChatEvent, CodexUsage, CodexUsageWindow, ContextPhase, ContextStatus, DEFAULT_ERASE_WIDTH,
     ImageComment, ImageEditOperation, ImageEditRequest, ImageEditStatus, ImagePoint, ImageRatio,
@@ -57,6 +58,7 @@ pub use agentelier_agent_runtime::{
 #[cfg(feature = "brp")]
 pub use agentelier_agent_runtime::{DoodleLayer, DoodlePreview};
 pub use agentelier_agent_runtime::{ExpressionRequest, ExpressionSample, Gesture};
+pub use agentelier_agent_runtime::{MemoryJobState, SPEAK_TOOL, repeats_speech, speech_receipts};
 pub use agentelier_agent_runtime::{
     Microphone, MicrophoneEvent, MicrophoneMode, VoiceEmotion, VoiceSample,
 };

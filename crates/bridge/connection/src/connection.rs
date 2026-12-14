@@ -128,6 +128,11 @@ impl Connection {
     }
 
     #[cfg(feature = "brp")]
+    pub fn voice_preview(&self, arguments: &str) -> Result<(), String> {
+        self.worker().voice_preview(arguments)
+    }
+
+    #[cfg(feature = "brp")]
     pub fn voice_state(&self) -> &'static str {
         self.worker().voice_state()
     }
