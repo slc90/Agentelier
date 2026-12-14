@@ -44,7 +44,7 @@
 ## 观察独立窗口与系统交互
 
 - **录音**可在 `settings` 下查看 `microphone.feedback`、`speaker.enroll` 和 `speaker.clear`。开关偏好与实际录音状态分开查看。启用前注意[收音与发送条件](../助手/麦克风与声纹.md)。
-- **媒体**可用右键菜单作用域 `chat.artifact.save` 中的 `copy` 和 `save.as`。复制开始后看卡片下方和日志，核对最终是否成功。复制会改写系统剪贴板。
+- **媒体**可用右键菜单作用域 `chat.artifact.save` 中的 `copy` 和 `save.as`。静态图片另有 `edit`。复制开始后看卡片下方和日志，核对最终是否成功。复制会改写系统剪贴板。
 - **桌面标记**可给 `doodle_show` 传 `{"mark":{"shape":{"circle":[400,300,40]},"ms":5000}}`。用 `doodle_state` 看位置、透明度和窗口样式，`doodle_snapshot` 仅导出标记图层。`doodle_clear` 会清除所有会话的标记和待播提示。
 
 ## 结束调试

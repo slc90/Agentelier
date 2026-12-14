@@ -63,6 +63,7 @@ pub(crate) fn install(app: &mut App) {
         "chat.artifact.save",
         &[
             ("ChatArtifactSaveMenu", "menu"),
+            ("ChatEditArtifact", "edit"),
             ("ChatCopyArtifact", "copy"),
             ("ChatSaveArtifact", "save.as"),
         ],
