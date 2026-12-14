@@ -1,18 +1,29 @@
 mod model;
 
-use crate::PortraitPose;
+use crate::{PortraitPose, background::WindowBackground};
 use bevy::{
     asset::{
-        AssetPath, LoadState, RecursiveDependencyLoadState, RenderAssetUsages, UntypedAssetId,
+        AssetEventSystems, AssetPath, LoadState, RecursiveDependencyLoadState, RenderAssetUsages,
+        UntypedAssetId,
     },
     camera::{RenderTarget, visibility::RenderLayers},
     prelude::*,
-    render::render_resource::{Extent3d, TextureDimension, TextureFormat, TextureUsages},
+    render::{
+        Extract, ExtractSchedule, RenderApp,
+        mesh::allocator::MeshAllocator,
+        render_resource::{BufferSize, Extent3d, TextureDimension, TextureFormat, TextureUsages},
+        renderer::RenderQueue,
+    },
+    window::{PrimaryWindow, WindowOccluded},
+    winit::{UpdateMode, WinitSettings},
 };
 use model::{PortraitLoader, PortraitModel};
+use std::time::Duration;
 
 const CANVAS_SIZE: UVec2 = UVec2::new(1920, 1080);
 const PORTRAIT_LAYER: usize = 1;
+const FOCUSED_TICK: Duration = Duration::from_nanos(1_000_000_000 / 60);
+const UNFOCUSED_TICK: Duration = Duration::from_nanos(1_000_000_000 / 24);
 
 #[derive(Resource)]
 pub struct PortraitTarget {
@@ -37,7 +48,11 @@ pub(super) fn install(app: &mut App, path: AssetPath<'static>) {
             PreStartup,
             (move |server: Res<AssetServer>| server.load(path.clone())).pipe(prepare),
         )
-        .add_systems(Update, load_mesh);
+        .add_systems(Update, load_mesh)
+        .add_systems(PostUpdate, animate.before(AssetEventSystems))
+        .add_systems(Last, refresh);
+    app.sub_app_mut(RenderApp)
+        .add_systems(ExtractSchedule, upload_pose);
 }
 
 fn prepare(
@@ -66,7 +81,7 @@ fn prepare(
         Camera2d,
         Camera {
             order: -1,
-            is_active: true,
+            is_active: false,
             clear_color: ClearColorConfig::Custom(Color::NONE),
             ..default()
         },
@@ -92,7 +107,6 @@ fn load_mesh(
     mut materials: ResMut<Assets<ColorMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut commands: Commands,
-    pose: Res<PortraitPose>,
 ) {
     let id = target.model.id();
     if let Some(
@@ -110,9 +124,7 @@ fn load_mesh(
     let model = models
         .get_mut_untracked(id)
         .unwrap_or_else(|| panic!("Loaded watercolor portrait is missing"));
-    let mut geometry = model.mesh();
-    model.deform(&mut geometry, &pose);
-    let mesh = meshes.add(geometry);
+    let mesh = meshes.add(model.mesh());
     commands.entity(target.assistant).insert((
         Mesh2d(mesh.clone()),
         MeshMaterial2d(materials.add(model.texture.clone())),
@@ -120,4 +132,100 @@ fn load_mesh(
     ));
     model.mesh_handle = Some(mesh);
     target.set_changed();
+}
+
+fn animate(
+    primary: Single<(Entity, &Window), With<PrimaryWindow>>,
+    mut events: MessageReader<WindowOccluded>,
+    mut occluded: Local<bool>,
+    mut camera: Single<&mut Camera, With<PortraitCamera>>,
+    mut target: ResMut<PortraitTarget>,
+    pose: Res<PortraitPose>,
+    mut models: ResMut<Assets<PortraitModel>>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    background: Single<&MaterialNode<WindowBackground>>,
+    mut materials: ResMut<Assets<WindowBackground>>,
+) {
+    for event in events.read() {
+        if event.window == primary.0 {
+            *occluded = event.occluded;
+        }
+    }
+    let visible = primary.1.visible && !*occluded;
+    let resumed = !camera.is_active && visible;
+    if camera.is_active != visible {
+        camera.is_active = visible;
+    }
+    if !visible || !(resumed || pose.is_changed() || target.is_changed()) {
+        return;
+    }
+    let Some(model) = models.get_mut_untracked(&target.model) else {
+        return;
+    };
+    let Some(handle) = &model.mesh_handle else {
+        return;
+    };
+    // Only positions and colors change. A tracked edit would cause Bevy to free
+    // and rebuild the vertex and index allocations for every pose.
+    let mesh = meshes
+        .get_mut_untracked(handle)
+        .unwrap_or_else(|| panic!("Watercolor portrait lost its geometry"));
+    model.deform(mesh, &pose);
+    target.set_changed();
+    let mut background = materials
+        .get_mut(&background.0)
+        .unwrap_or_else(|| panic!("Watercolor portrait lost its background material"));
+    background.light = pose.light;
+    background.glow = pose.glow;
+}
+
+fn upload_pose(
+    target: Extract<Res<PortraitTarget>>,
+    models: Extract<Res<Assets<PortraitModel>>>,
+    meshes: Extract<Res<Assets<Mesh>>>,
+    allocator: Res<MeshAllocator>,
+    queue: Res<RenderQueue>,
+) {
+    if !target.is_changed() {
+        return;
+    }
+    let Some(handle) = models
+        .get(&target.model)
+        .and_then(|m| m.mesh_handle.as_ref())
+    else {
+        return;
+    };
+    // On first load and hot reload Bevy uploads the full new mesh after extraction.
+    let Some(slice) = allocator.mesh_vertex_slice(&handle.id()) else {
+        return;
+    };
+    let mesh = meshes
+        .get(handle)
+        .unwrap_or_else(|| panic!("Watercolor portrait lost its geometry"));
+    let offset = u64::from(slice.range.start) * mesh.get_vertex_size();
+    let size = BufferSize::new(mesh.get_vertex_buffer_size() as u64)
+        .unwrap_or_else(|| panic!("Empty watercolor portrait mesh"));
+    let mut buffer = queue
+        .write_buffer_with(slice.buffer, offset, size)
+        .unwrap_or_else(|| panic!("Unable to upload the watercolor portrait pose"));
+    mesh.write_packed_vertex_buffer_data(buffer.slice(..));
+}
+
+fn refresh(
+    camera: Single<&Camera, With<PortraitCamera>>,
+    mut settings: ResMut<WinitSettings>,
+    mut previous: Local<Option<WinitSettings>>,
+) {
+    // Direct startup temporarily owns the event loop until the first visible frame.
+    if camera.is_active && previous.is_none() && settings.focused_mode != UpdateMode::Continuous {
+        let animated = WinitSettings {
+            focused_mode: UpdateMode::reactive(FOCUSED_TICK),
+            unfocused_mode: UpdateMode::reactive_low_power(UNFOCUSED_TICK),
+        };
+        *previous = Some(std::mem::replace(&mut *settings, animated));
+    } else if !camera.is_active
+        && let Some(original) = previous.take()
+    {
+        *settings = original;
+    }
 }

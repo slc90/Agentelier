@@ -13,6 +13,8 @@ pub(super) fn plugin() -> LogPlugin {
     let mut config = log_plugin();
     // The SDK logs the entire server metadata, including instructions and inline icons.
     config.filter.push_str(",rmcp::service=warn");
+    // A deforming mesh reallocates vertex ranges on each redraw.
+    config.filter.push_str(",offset_allocator=warn");
     LogPlugin {
         custom_layer: |app| Some(Box::new(DependencyWarningFilter.and_then(file_layer(app)))),
         ..config
