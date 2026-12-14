@@ -1,56 +1,81 @@
-# 用 BRP 在后台调试 Agentelier
+# 开发版调试入口
 
-用 [Bevy Remote Protocol 调试入口](../../design/工程/BRP%20登记.md)连接正在运行的开发版。可以在保留前台窗口的同时，通过应用内的指针、键盘输入、截图和状态查询观察真实界面。[按任务查方法](BRP%20方法.md)列出了应用发布的业务入口。
+- `cargo dev` 启动的[开发版](../../design/工程/开发构建.md)支持 Bevy Remote Protocol，是否开启服务取决于启动配置。
+- 未启用 BRP 的普通构建和标准 Release 不提供调试入口，可读取含 BRP 字段的配置，保存时只写通用设置。
+- BRP 配置位于可执行文件旁的 `config/config.ron`，修改后下次启动生效。
+- `brp_enabled` 默认开启，`brp_port` 默认使用 15702 连接主世界，`brp_render_port` 默认使用 15703 连接渲染世界。
+- 两个端口须不同，范围均为 1024 至 65534。
+- `brp_status` 可核对当前连接的工作区和运行实例。
+- `brp_list_agent_tools` 提供[业务方法](BRP%20方法.md)的名称、用途、参数和返回值结构。
+- `brp_execute` 使用带 `agentelier/` 前缀的完整业务方法名。
+- 业务操作复用正常前置条件，提交成功只表示已受理，后续状态和结果由相应查询或界面反映。
 
-## 启动和连接
+## 实际影响
 
-1. 在仓库根目录打开 PowerShell 7。若要试播语音或音频，先在本次开发进程中设置 `$env:AGENTELIER_MUTE_AUDIO = '1'`。助手语音仍合成并由设备计时，输出静音，聊天音频以零音量播放。这个选项只用于带 BRP 的构建，**不会关闭麦克风**。
-2. 执行 `cargo dev`。用 `brp_status` 确认连到本工作区的实例，用 `brp_list_agent_tools` 取得方法、参数和结果结构。本文的业务方法都带 `agentelier/` 前缀。
-3. 用 `brp_execute` 调用 `agentelier/window_placement`。窗口可见时，`foreground` 表示它是否正在前台，`behind_foreground` 表示是否在前台窗口之后。系统没有可比较的前台窗口时后者为空。检查启动演出时另看 `agentelier/startup_state`。
+- 调试操作使用运行实例的账号、设置、文件、会话、设备和系统剪贴板。
+- 发送聊天、提交图片编辑、执行记忆整理等操作可能实际调用模型并消耗额度。
+- 账号恢复与正常续期照常进行，切换账号、重新授权或改动现有凭据遵守[登录状态保护](../../../rules/project-context.md#登录状态保护)。
+- 带 BRP 的构建在 `AGENTELIER_MUTE_AUDIO` 为 `1` 时静音播放，助手仍执行合成并按设备进度计时，媒体音频按零音量播放。
+- 静音不关闭[麦克风](../助手/麦克风与声纹.md)，收音与提交仍按实际开关和目标状态决定。
 
-连不上时，检查可执行文件旁的 `config/config.ron`。默认 `brp_enabled` 为 `true`，主世界 `brp_port` 为 15702，渲染世界 `brp_render_port` 为 15703。两个端口须不同，范围为 1024 至 65534。修改后重启。
+# 窗口与焦点
 
-开启服务时，启动演出和主窗口默认在后台显示。调试时打开、重复打开辅助窗口或恢复主窗口也会保留前台焦点。手动点击应用可正常使用。需要手动前台启动时，可在启动前设 `BRP_EXTRAS_WINDOW_FOCUSED=true`。
+- 开启 BRP 服务时，启动演出和主窗口默认在后台显示。
+- 调试期间打开、重复打开辅助窗口或恢复主窗口时，保留原有系统前台焦点。
+- 启动前将 `BRP_EXTRAS_WINDOW_FOCUSED` 设为 `true` 时允许前台启动，手动点击应用仍可正常获得焦点。
+- `window_placement` 的 `foreground` 表示目标是否位于前台，`behind_foreground` 表示是否排在前台窗口之后。
+- 缺少可比较的前台窗口时，`behind_foreground` 为空。
+- 应用内键盘焦点由 `ui_focus` 单独返回，文字和按键输入以应用内目标焦点为准。
 
-## 用设置窗口检查一次交互
+## 实体定位
 
-1. 在主世界调用 `agentelier/list_entities`，传 `{"scope":"main"}`。找到 `settings.entry`，用 BRP 指针点击，观察设置窗口。只需准备窗口时也可调用 `agentelier/settings_open`。
-2. 以 `settings` 为作用域列举实体。展开 `scale.selector` 后，用 `agentelier/resolve_entity` 和 `{"scope":"settings","key":"scale.option/125"}` 找 125% 选项。若 `entity` 为空，检查窗口和列表项是否已创建、可见并绑定。
-3. 用 `brp_extras_screenshot` 核对弹出位置、字体与选中项。若要验证保存，可点击目标比例，随后查询 `agentelier/settings_get_scale`，观察界面重新排版。更改会保存。遇到写入错误，核对原比例和 `scale.feedback`。
-4. 关闭设置，再查一次窗口与焦点。界面有延迟更新时，分别检查输入后最早能取得的帧和稳定后的结果。
+- 主世界按作用域 `scope` 和稳定语义键 `key` [登记当前实体](../../design/工程/BRP%20登记.md)。
+- `list_entities` 可按作用域列举，`resolve_entity` 返回当前绑定的 `entity`，目标尚未绑定或已移除时返回空值。
+- 动态列表按业务标识定位，替换、重新绑定、解绑或销毁后不再返回旧实体。
+- `main` 包含 `window.background`、`settings.entry`、登录入口和工作区控件。
+- `settings` 包含 `scale.selector`、展开后绑定的比例选项、`scale.feedback`、`microphone.feedback`、`speaker.enroll` 和 `speaker.clear`。
+- `chat` 包含 `composer`、`transcript.scroll`、项目与会话行、草稿目录和当前会话信息。
+- `project.create`、`project.rename`、`session.rename` 和 `project.directory` 分别对应新建项目、两类改名和项目目录窗口。
+- `settings.archive` 只为当前可见的归档条目提供对应操作。
+- `chat.artifact.save` 包含媒体菜单的 `copy` 和 `save.as`，可编辑静态图片另有 `edit`。
 
-输入文字和按键前先让目标获得应用内焦点，用 `agentelier/ui_focus` 核对。验证滚动和拖动需实际发送滚轮或拖动输入。后台滑块会按指针落点设值，有步长时也可聚焦后按方向键。自定义指针与系统鼠标独立，无法验证原生抓取偏移、窗口缩放和跨应用焦点交接。
+# 输入与截图
 
-## 看聊天和助手的变化
+- BRP 自定义指针与系统鼠标独立，真实鼠标同时操作可能干扰当前目标。
+- 点击、滚轮、拖动和键盘行为按[实际输入及其界面结果](../../../rules/gui-debugging.md)验证。
+- 后台滑块只处理可见且启用的目标，主键点击和拖动按轨道落点设值。
+- 有步长的滑块获得应用内焦点后可用方向键调整，窗口回到前台后恢复常规控件输入。
+- 自定义指针结果不能证明原生鼠标抓取偏移、系统窗口缩放或跨应用焦点交接正确。
+- `brp_extras_screenshot` 记录应用画面，存在延迟更新时可分别观察输入后的最早可用帧和稳定画面。
+- `ui_cursors` 返回系统光标的图集、热点、时序和当前帧，`ui_cursor_frame` 按 `intent` 和从零开始的 `index` 提供单帧 PNG。
 
-业务调用返回成功只说明操作已被接收。`chat_submit` 会真实发送当前草稿，调试时先检查 `chat_state` 的会话、通道、草稿和附件。以下方法名省略 `agentelier/`。
+# 运行状态与计时
 
-| 现象 | 观察方法 |
-| --- | --- |
-| 回复区一直在等待 | `chat_transcript` 的 `preparing` 表示首个请求发出前的准备。结合 `chat_state` 的 `feedback` 和 `chat_session_context` 的执行阶段判断 |
-| 消息数和动画数对不上 | `chat_transcript` 跳过独立工具行。分别看 `chat_reply_motion`、`chat_tool_motion`、`chat_compaction_motion`。回复结束后工具仍可继续运行 |
-| 切换后滚动位置变化 | 在 `chat` 下找 `transcript.scroll`，看 `chat_reading_position` 的偏移、最大偏移和底部跟随。布局完成后再核对 |
-| 背景助手出现反应 | 在 `main` 下找 `window.background`。`portrait_state` 的 `spot`、`pull`、`warmth`、`teasing` 反映互动，`gaze`、`head`、`tilt` 反映视线和姿势。`pencil_tip` 用 1920 × 1080 插画坐标 |
-| 表情晚到 | `reaction` 和 `gesture` 记录选择。`send_ms`、`headers_ms` 和 `decision_ms` 均从接纳表情请求起算。服务端 `processing_ms` 已包含在等待时间中，缺失时为空 |
-| 播音或口型没有变化 | `settings_get_voice` 读下次启动的偏好。`voice_state` 读本次运行的禁用、启动、就绪、合成或播放状态。对照 `portrait_state` 的 `speech`、`mouth`、`mouth_form` 与 `accent` |
-| 截图里没有系统光标 | `ui_cursors` 给出落点、图集和当前帧。将 `intent` 与从零开始的 `index` 传给 `ui_cursor_frame` 读取单帧 PNG |
+## 会话与显示
 
-### 区分模型等待和显示等待
+- `chat_state` 返回当前会话、渠道、草稿、附件和 `feedback`，`chat_session_context` 可按会话查询执行阶段。
+- `chat_transcript` 的 `preparing` 表示首个回复请求发出前的准备状态。
+- 独立工具行不计入消息数，回复、工具和压缩动作分别查询，回复结束后仍可能有工具活动。
+- `chat_reading_position` 反映布局后的垂直偏移、最大偏移和是否跟随底部，偏移以逻辑像素计。
+- 可执行文件旁的 `logs` 按会话区分界面提交和发出模型请求的时间，按 `response` 关联首段正文、首个正文帧和完成帧。
+- `execution_us` 只计算工具处理器实际执行时间，未执行时为空。
+- 正文呈现帧要求主窗口已提交画面且有可见字形的中心落入裁剪区，不计显示器扫描时间和其他窗口遮挡。
+- `bytes` 记录正文的 UTF-8 字节数，`stream_ms` 记录首个正文帧到最后一次可见正文长度变化的间隔。
+- 连续可见的单段文字可形成完整计时，切换会话、滚出视区、语音或混排时记录可能不完整。
 
-在可执行文件旁的 `logs` 里，按会话找到「界面已提交聊天消息」和「发送会话模型请求」。再按 `response` 关联首段正文、首个正文帧与完成帧。`execution_us` 只包括工具处理器的执行时间，未执行时为空。
+## 书桌助手
 
-呈现帧要求主窗口已提交画面，且有可见字形的中心落在裁剪区内。它不计显示器扫描时间和前台窗口遮挡。`bytes` 记录正文的 UTF-8 字节数，`stream_ms` 记录首个正文帧到最后一次可见正文长度变化的间隔。用一直可见的单段文字对照。切换会话、滚出视区、语音和混排内容可能缺少完整记录。
+- `portrait_state` 的 `spot`、`pull`、`warmth` 和 `teasing` 反映互动部位、拖动和连续互动影响。
+- `gaze`、`head` 和 `tilt` 反映视线和姿势，`pencil_tip` 使用 1920 × 1080 插画坐标。
+- `reaction` 和 `gesture` 记录表情与手势选择。
+- `send_ms`、`headers_ms`、`decision_ms` 分别记录从接纳表情请求到开始发送、收到响应头和完成选择的时间。
+- 服务端 `processing_ms` 已包含在等待耗时中，未提供时为空。
+- `settings_get_voice` 读取下次启动的偏好，`voice_state` 区分本次运行中的禁用、启动、就绪、合成和播放状态。
+- `speech`、`mouth`、`mouth_form` 和 `accent` 反映实际播音、口型和重音变化。
 
-## 观察独立窗口与系统交互
+# 释放与退出
 
-- **录音**可在 `settings` 下查看 `microphone.feedback`、`speaker.enroll` 和 `speaker.clear`。开关偏好与实际录音状态分开查看。启用前注意[收音与发送条件](../助手/麦克风与声纹.md)。
-- **媒体**可用右键菜单作用域 `chat.artifact.save` 中的 `copy` 和 `save.as`。静态图片另有 `edit`。复制开始后看卡片下方和日志，核对最终是否成功。复制会改写系统剪贴板。
-- **桌面标记**可给 `doodle_show` 传 `{"mark":{"shape":{"circle":[400,300,40]},"ms":5000}}`。用 `doodle_state` 看位置、透明度和窗口样式，`doodle_snapshot` 仅导出标记图层。`doodle_clear` 会清除所有会话的标记和待播提示。
-
-## 结束调试
-
-调用 `brp_extras/pointer_control`，先传 `{"action":"release"}`，再传 `{"action":"status"}`。`draining` 表示还在释放，等到 `phase` 为 `inactive` 并检查 `last_error`。仅有 `busy=false` 无法确认结果。
-
-用 `agentelier/app_close` 请求正常退出，等待进程结束。`agentelier/main_window_close` 只会把主窗口收进托盘。
-
-[方法索引](BRP%20方法.md) · [如何构建开发版](../../design/工程/开发构建.md) · [界面验证规则](../../../rules/gui-debugging.md)
+- `brp_extras/pointer_control` 接受 `release` 释放指针控制，`status` 返回释放阶段和最近错误。
+- `draining` 表示仍在释放，`phase` 回到 `inactive` 后结合 `last_error` 判断结果。
+- `busy` 为假只表示没有在途操作，不能单独确认释放完成。
+- `main_window_close` 只将主窗口收进托盘，`app_close` 请求[正常退出](../工作区/系统托盘.md)，进程结束后才完成退出。
