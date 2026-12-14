@@ -8,6 +8,7 @@ edition.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [dependencies]
+semver.workspace = true
 agentelier_agent_account = { path = "../account" }
 agentelier_agent_models = { path = "../models" }
 base64.workspace = true

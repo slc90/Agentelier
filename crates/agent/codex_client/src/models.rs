@@ -93,7 +93,10 @@ impl CodexClient {
             .send_model_request(&(), async |_, credential, _| {
                 // The service omits newer models from catalogs requested with older client versions.
                 let request = client
-                    .get("https://chatgpt.com/backend-api/codex/models?client_version=0.177.4")
+                    .get(format!(
+                        "https://chatgpt.com/backend-api/codex/models?client_version={}",
+                        crate::release::CODEX_CLI_VERSION
+                    ))
                     .timeout(Duration::from_secs(60));
                 service::send(service::authorize(request, credential))
                     .await?
