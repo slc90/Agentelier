@@ -166,6 +166,7 @@ fn window(
 ) -> impl Scene {
     bsn! {
         Name("SettingsWindow")
+        agentelier_ui_runtime::window::OnDemandWindow
         template(|_| Ok(SettingsWindow))
         @owned_widgetry_window(
             fixed_window(Window {

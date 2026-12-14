@@ -19,6 +19,9 @@ use bevy_widgetry::{
 };
 use tracing::debug;
 
+#[derive(Component, Clone, Default)]
+pub struct OnDemandWindow;
+
 pub const FIXED_WINDOW_CONTROLS: WidgetryWindowControlsConfig = WidgetryWindowControlsConfig {
     resizable: false,
     double_click_maximize: false,

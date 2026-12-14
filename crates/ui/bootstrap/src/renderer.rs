@@ -1,3 +1,5 @@
+pub(super) mod on_demand;
+
 use agentelier_ui_runtime::diagnostics;
 use bevy::{
     asset::RenderAssetUsages,

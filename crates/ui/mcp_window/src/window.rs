@@ -91,6 +91,7 @@ fn open(world: &mut World) -> bool {
 fn window() -> impl Scene {
     bsn! {
         Name("McpWindow")
+        agentelier_ui_runtime::window::OnDemandWindow
         template(|_| Ok(McpWindow))
         @owned_widgetry_window(
             fixed_window(Window {

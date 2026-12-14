@@ -115,6 +115,7 @@ fn refresh_open_window(
 fn window(catalog: io::Result<SkillCatalog>, revision: Option<u64>) -> impl Scene {
     bsn! {
         Name("SkillsWindow")
+        agentelier_ui_runtime::window::OnDemandWindow
         template(|_| Ok(SkillsWindow))
         @owned_widgetry_window(
             fixed_window(Window {

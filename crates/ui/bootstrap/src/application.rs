@@ -111,6 +111,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             }),
     );
     assets::install(&mut app);
+    crate::renderer::on_demand::install(&mut app);
     app.add_plugins(
         agentelier_ui_assistant_animation::AssistantAnimationPlugin::new(
             assets::assistant_avatar(),
