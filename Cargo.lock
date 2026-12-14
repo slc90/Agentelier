@@ -260,6 +260,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_agent_voice"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "tokio",
+ "tracing",
+ "windows",
+]
+
+[[package]]
 name = "agentelier_bridge_connection"
 version = "0.1.0"
 dependencies = [

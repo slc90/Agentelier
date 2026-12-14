@@ -1,0 +1,25 @@
+[package]
+name = "agentelier_agent_voice"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+tracing.workspace = true
+windows = { workspace = true, features = ["Win32_System_LibraryLoader"] }
+
+# Workspace forbid cannot be scoped to the native bridge.
+[lints.rust]
+unsafe_code = "deny"
+warnings = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+let_underscore_must_use = "deny"
+disallowed_macros = "deny"
