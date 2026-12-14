@@ -531,6 +531,8 @@ impl ToolRuntime {
         model: &str,
         channel: agentelier_agent_models::ChatChannel,
     ) -> ToolDeclarations {
+        let is_gpt_6 =
+            model == "gpt-6" || model.starts_with("gpt-6.") || model.starts_with("gpt-6-");
         let mut clock_tools = Vec::new();
         let mut declarations: Vec<_> = self
             .definitions
@@ -551,9 +553,7 @@ impl ToolRuntime {
                     clock_tools.push(declaration);
                     return None;
                 }
-                if model != "gpt-6.2-sol"
-                    && let Some(fields) = declaration.as_object_mut()
-                {
+                if !is_gpt_6 && let Some(fields) = declaration.as_object_mut() {
                     fields.remove("async");
                 }
                 Some(declaration)
@@ -563,7 +563,7 @@ impl ToolRuntime {
             "type": "namespace", "name": "clock", "description": "Read the clock or wait for a duration.",
             "tools": clock_tools,
         }));
-        if model.starts_with("gpt-6") {
+        if is_gpt_6 {
             declarations.push(json!({"type": "web_search"}));
         }
         let mcp_targets = self.servers.append_tool_declarations(&mut declarations);
