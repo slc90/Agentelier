@@ -148,7 +148,10 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
         ))
         .id();
     let asset_server = world.resource::<AssetServer>();
-    let image = asset_server.load(assets::main_window_background());
+    let image = asset_server
+        .load_builder()
+        .with_settings(crate::renderer::background_settings)
+        .load(assets::main_window_background());
     let shader = asset_server.load(assets::window_background_shader());
     let glyph_shader = asset_server.load(assets::splash_glyph_shader());
     let material = world

@@ -3,6 +3,7 @@ compile_error!("This application supports Windows x64 only");
 
 mod application;
 mod logging;
+mod renderer;
 mod splash;
 #[cfg(feature = "brp")]
 mod window_startup;

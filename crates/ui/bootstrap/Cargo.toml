@@ -80,6 +80,7 @@ bevy_widgetry = { workspace = true, features = ["splash"] }
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 tracing.workspace = true
+wgpu.workspace = true
 winsafe = { workspace = true, features = ["dwm", "user"] }
 winit.workspace = true
 

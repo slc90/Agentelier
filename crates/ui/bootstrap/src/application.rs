@@ -28,7 +28,7 @@ use bevy_brp_runtime::BrpRuntimePlugin;
 use bevy_widgetry::app_logging::{AppLogging, LoggingGuard};
 use bevy_widgetry::scene::WidgetrySceneCommandsExt;
 use bevy_widgetry::ui_scale::{WidgetryUiScale, WidgetryUiScalePlugin};
-use bevy_widgetry::window::{WidgetryWindowPlugin, transparent_render_creation};
+use bevy_widgetry::window::WidgetryWindowPlugin;
 use tracing::debug;
 
 const LOGIN_AVATAR_SIZE: u32 = 24;
@@ -107,8 +107,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
                 ..default()
             })
             .set(RenderPlugin {
-                render_creation: block_on(transparent_render_creation())
-                    .map_err(|failure| failure.into_bevy_error())?,
+                render_creation: block_on(crate::renderer::create())?,
                 ..default()
             }),
     );
@@ -229,7 +228,10 @@ fn setup(
     let target = primary_window.single().map_err(diagnostics::operation)?;
     let camera = commands.spawn(Camera2d).id();
     let background = (
-        asset_server.load(assets::main_window_background()),
+        asset_server
+            .load_builder()
+            .with_settings(crate::renderer::background_settings)
+            .load(assets::main_window_background()),
         asset_server.load(assets::window_background_shader()),
     );
     let scene = main_window(

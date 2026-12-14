@@ -492,6 +492,7 @@ dependencies = [
  "schemars",
  "serde",
  "tracing",
+ "wgpu",
  "winit",
  "winsafe",
 ]
