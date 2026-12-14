@@ -96,6 +96,7 @@ pub enum WorkerCommand {
 }
 
 pub enum WorkerEvent {
+    CodexUpdateAvailable,
     Chat(ChatEvent),
     ChatFilesUpdated {
         operation_id: u64,
@@ -757,6 +758,18 @@ async fn run_worker(
     deliver: Deliver,
 ) -> Result<(), String> {
     let mut tasks = JoinSet::new();
+    let shutdown = shared.shutdown.clone();
+    let notify = Arc::clone(&deliver);
+    tasks.spawn_local(async move {
+        tokio::select! {
+            () = shutdown.cancelled() => (),
+            result = agentelier_agent_codex_client::codex_update_available() => match result {
+                Ok(true) => notify(WorkerEvent::CodexUpdateAvailable),
+                Ok(false) => {}
+                Err(error) => tracing::warn!(%error, "无法检查 Codex CLI 稳定版"),
+            }
+        }
+    });
     let mut memory_ticks = tokio::time::interval(schedule::CHECK_INTERVAL);
     memory_ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
