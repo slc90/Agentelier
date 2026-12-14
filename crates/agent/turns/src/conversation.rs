@@ -1431,6 +1431,7 @@ impl SessionManager {
             .persist(store, move |conversation, store| {
                 let (_, session) = conversation
                     .commit(|session| store.end_turn(session, turn, ending.status.clone()));
+                tracing::debug!(session = %id, %turn, operation_id, "已交付本轮会话结果");
                 deliver(ChatEvent::Finished {
                     operation_id,
                     session: Arc::clone(&session),
