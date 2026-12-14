@@ -52,16 +52,57 @@ const INDEX: &[(Group, &[&str])] = &[
             "交互控件",
             "交互组件",
             "交互式图",
+            "交互式产物",
+            "交互式演示",
+            "交互式控件",
+            "交互式组件",
+            "交互式回复",
+            "交互式动画",
             "画布",
-            "交互图表",
+            "流程图",
+            "示意图",
+            "架构图",
+            "结构图",
+            "关系图",
+            "思维导图",
+            "图表",
+            "折线图",
+            "柱状图",
+            "散点图",
+            "饼图",
+            "函数图",
+            "函数曲线",
+            "二维图",
+            "三维图",
+            "2d图",
+            "3d图",
+            "交互演示",
+            "算法演示",
+            "可视化",
             "可交互",
             "复选框",
             "单选框",
             "切换开关",
             "canvas",
             "widget",
+            "flowchart",
+            "flow chart",
+            "diagram",
+            "mind map",
             "interactive control",
             "interactive chart",
+            "interactive demo",
+            "interactive plot",
+            "interactive graph",
+            "interactive artifact",
+            "visualization",
+            "line chart",
+            "bar chart",
+            "pie chart",
+            "scatter plot",
+            "function plot",
+            "2d plot",
+            "3d plot",
             "checkbox",
             "radio button",
             "toggle button",
@@ -208,6 +249,9 @@ fn match_groups(text: &str, enabled: &mut BTreeSet<Group>, search: bool) {
             enabled.insert(group);
         }
     }
+    if mentioned("rhai") && (search || any(&["画", "绘图", "draw", "plot"])) {
+        enabled.insert(Group::Widgets);
+    }
     if mentioned("mcp")
         && (search
             || any(&[
@@ -261,7 +305,9 @@ fn match_groups(text: &str, enabled: &mut BTreeSet<Group>, search: bool) {
             (Group::Tasks, &["task", "任务"]),
             (
                 Group::Widgets,
-                &["control", "artifact", "layout", "控件", "布局"],
+                &[
+                    "control", "artifact", "layout", "控件", "布局", "chart", "plot",
+                ],
             ),
         ] {
             if any(words) {
@@ -310,7 +356,7 @@ pub(super) fn definition() -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type":"function", "name":NAME, "strict":false,
-            "description": "Find and load missing tools by query or groups for later calls. sliders, widgets (layouts/canvases), images (generate), media (deliver, search and manage personal files), mcp (servers/resources/prompts), skills (create/import/delete), memory (change), tasks (async controls), agents (delegation). Loading grants no permissions.",
+            "description": "Find and load missing tools by query or groups for later calls. sliders, widgets (deliver_artifact: native diagrams, charts, 2D/3D canvases, controls and Rhai demos), images (generate), media (deliver, search and manage personal files), mcp (servers/resources/prompts), skills (create/import/delete), memory (change), tasks (async controls), agents (delegation). Loading grants no permissions.",
             "parameters":{"type":"object","additionalProperties":false,
                 "properties":{"query":{"type":"string"},"groups":{"type":"array","minItems":1,"items":{"type":"string","enum":[Group::Mcp,Group::Skills,Group::Sliders,Group::Widgets,Group::Images,Group::Media,Group::Memory,Group::Tasks,Group::Agents]}}}}
         }),
