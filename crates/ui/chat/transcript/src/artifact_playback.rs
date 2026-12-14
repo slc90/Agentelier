@@ -147,6 +147,10 @@ fn open(store: &SessionStore, artifact: &Artifact) -> Result<Output, String> {
     sink.log_on_drop(false);
     let player = Player::connect_new(sink.mixer());
     player.pause();
+    #[cfg(feature = "brp")]
+    if std::env::var_os("AGENTELIER_MUTE_AUDIO").as_deref() == Some(std::ffi::OsStr::new("1")) {
+        player.set_volume(0.0);
+    }
     player.append(decoder);
     Ok(Output {
         player,

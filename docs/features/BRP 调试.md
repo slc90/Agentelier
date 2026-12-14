@@ -89,3 +89,7 @@
 用 `agentelier/space_search` 传入 `query`、`folder`、`offset` 或 `refresh` 检查[个人资料库](个人资料库.md)。`agentelier/space_change` 共用收藏写入逻辑，调试内容来源限本地绝对路径和文字。改动会保留在当前资料库。
 
 `agentelier/doodle_show` 接受 `{"mark":{"shape":{"circle":[400,300,40]},"ms":5000}}` 这样的参数。`agentelier/doodle_state` 显示位置和窗口样式。`agentelier/doodle_snapshot` 只导出透明标记层，`agentelier/doodle_clear` 清除所有会话的标记和待播提示。
+
+## 静音检查播放进度
+
+启动开发版前，在本次启动进程中设置 `AGENTELIER_MUTE_AUDIO=1`。助手语音仍做本机合成并由播放设备计时，输出缓冲区标记为静音。聊天音频也以零音量播放。此设置仅在启用 BRP 的构建生效，不改系统音量或用户保存的语音开关。

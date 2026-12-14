@@ -34,6 +34,7 @@ pub(super) struct Playback {
 struct Output {
     client: AudioClient,
     writer: AudioRenderClient,
+    flags: Option<wasapi::BufferFlags>,
 }
 
 impl Output {
@@ -54,7 +55,25 @@ impl Output {
             None,
         )?;
         let writer = client.get_audiorenderclient()?;
-        Ok(Self { client, writer })
+        #[cfg(not(feature = "brp"))]
+        let flags = None;
+        #[cfg(feature = "brp")]
+        let flags = if std::env::var_os("AGENTELIER_MUTE_AUDIO").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+        {
+            tracing::info!("BRP 调试已将助手语音输出设为静音");
+            Some(wasapi::BufferFlags {
+                silent: true,
+                ..Default::default()
+            })
+        } else {
+            None
+        };
+        Ok(Self {
+            client,
+            writer,
+            flags,
+        })
     }
 
     fn played(&self, written: usize) -> Result<usize> {
@@ -236,7 +255,9 @@ impl Playback {
                 continue;
             }
             let bytes = audio.len().min(available * SAMPLE_BYTES);
-            output.writer.write_to_device(&audio[..bytes], None)?;
+            output
+                .writer
+                .write_to_device(&audio[..bytes], output.flags)?;
             if self.written == 0 {
                 output.client.start_stream()?;
             }
