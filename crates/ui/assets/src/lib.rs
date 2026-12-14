@@ -39,6 +39,9 @@ pub fn install(app: &mut App) {
     embedded_asset!(app, "assets/live2d/assistant.moc3");
     embedded_asset!(app, "assets/live2d/atlas.png");
     embedded_asset!(app, "assets/backgrounds/window-background.wesl");
+    embedded_asset!(app, "assets/backgrounds/watercolor.wesl");
+    embedded_asset!(app, "assets/backgrounds/splash-background.png");
+    embedded_asset!(app, "assets/backgrounds/splash-background.wesl");
     embedded_asset!(app, "assets/backgrounds/splash-glyphs.wesl");
     embedded_asset!(app, "assets/avatars/user.svg");
     embedded_asset!(app, "assets/chat/copy.svg");
@@ -54,6 +57,9 @@ pub fn install(app: &mut App) {
     embedded_asset!(app, "assets/navigation/codex-update.svg");
     embedded_asset!(app, "assets/model/fast-on.svg");
     embedded_asset!(app, "assets/model/fast-off.svg");
+    embedded_asset!(app, "assets/settings/sunrise.svg");
+    embedded_asset!(app, "assets/settings/voice.svg");
+    embedded_asset!(app, "assets/settings/microphone.svg");
 }
 
 #[derive(Clone, Copy)]
@@ -142,6 +148,19 @@ pub fn grabbing_cursor() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/cursors/grabbing.png")).with_source("embedded")
 }
 
+pub fn splash_switch_icon() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/settings/sunrise.svg")).with_source("embedded")
+}
+
+pub fn microphone_switch_icon() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/settings/microphone.svg"))
+        .with_source("embedded")
+}
+
+pub fn voice_switch_icon() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/settings/voice.svg")).with_source("embedded")
+}
+
 pub fn main_window_background() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!(
         "assets/backgrounds/main-window-background.png"
@@ -154,8 +173,23 @@ pub fn watercolor_assistant() -> AssetPath<'static> {
         .with_source("embedded")
 }
 
+pub fn watercolor_shader() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/backgrounds/watercolor.wesl"))
+        .with_source("embedded")
+}
+
 pub fn window_background_shader() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/backgrounds/window-background.wesl"))
+        .with_source("embedded")
+}
+
+pub fn splash_background() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/backgrounds/splash-background.png"))
+        .with_source("embedded")
+}
+
+pub fn splash_background_shader() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/backgrounds/splash-background.wesl"))
         .with_source("embedded")
 }
 
