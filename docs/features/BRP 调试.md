@@ -18,6 +18,8 @@
 
 使用应用内的 Custom Pointer 操作界面，截图和查询无需移动系统鼠标。操作结束后调用 `brp_extras/pointer_control` 的 `release`，再用 `status` 确认阶段为 `inactive` 且没有输入错误。
 
+原生窗口在后台时，Widgetry 滑块会忽略常规输入。此时 BRP 的自定义指针点击和拖动按落点提交数值，已取得应用内焦点且设有步长的滑块可使用方向键。每次变化按一次确定值处理，不能据此判断原生鼠标的抓取偏移或连续拖动事件。窗口处于前台时仍走控件自带的交互。
+
 ## 定位 UI
 
 在 Main 端口调用 `agentelier/list_entities`。例如传入 `{"scope":"settings"}` 列出设置窗口当前已登记的 UI Entity。已知键时用 `agentelier/resolve_entity` 直接查找，例如 `{"scope":"settings","key":"scale.option/125"}` 查询 125% 选项的 row Entity。窗口关闭或选项尚未绑定时，结果中的 `entity` 为 `null`。

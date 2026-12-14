@@ -9,6 +9,7 @@ crate-type = ["rlib", "dylib"]
 
 [features]
 brp = [
+  "bevy_widgetry/slider",
   "dep:bevy_brp_extras",
   "dep:bevy_remote",
   "dep:bevy_widgetry_asset",

@@ -1,5 +1,6 @@
 mod entities;
 mod file_picker;
+mod slider;
 
 use bevy::{input_focus::InputFocus, prelude::*};
 use bevy_brp_extras::{AgentTool, AppAgentToolExt};
@@ -31,6 +32,7 @@ pub struct BrpRegistrationPlugin;
 impl Plugin for BrpRegistrationPlugin {
     fn build(&self, app: &mut App) {
         entities::install(app);
+        slider::install(app);
         register_method(
             app,
             "ui_focus",
