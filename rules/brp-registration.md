@@ -6,7 +6,7 @@
 
 - `brp` 是默认关闭的 Cargo feature，由 `dev` feature 启用。`cargo dev` 应编入 BRP 能力，应用再按运行时配置决定是否启动 BRP 服务。
 - `bevy_brp_runtime` 应作为 `brp` feature 启用的可选依赖。BRP 插件装配、Entity 登记表和登记逻辑，以及远程方法的 handler 和注册代码，应使用 `#[cfg(feature = "brp")]` 在编译期隔离。
-- 标准 Release 构建 `cargo build --release -p agentelier` 应保持 `brp` 关闭，从构建中排除 BRP 依赖和调试专用代码。UI 与 BRP 共用的业务操作应独立于 `brp` feature，供 Release 中的 UI 正常调用。
+- 标准 Release 构建 `cargo build --release -p Lumi` 应保持 `brp` 关闭，从构建中排除 BRP 依赖和调试专用代码。UI 与 BRP 共用的业务操作应独立于 `brp` feature，供 Release 中的 UI 正常调用。
 
 ## 实体
 

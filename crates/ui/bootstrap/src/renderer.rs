@@ -50,7 +50,7 @@ pub(super) async fn create() -> Result<RenderCreation> {
     limits.max_non_sampler_bindings = limits.max_non_sampler_bindings.min(DESCRIPTOR_CAPACITY);
     let (device, queue) = adapter
         .request_device(&DeviceDescriptor {
-            label: Some("Agentelier"),
+            label: Some("Lumi"),
             required_features: features,
             required_limits: limits,
             // Keep small UI resources pooled. Large artwork and render targets can

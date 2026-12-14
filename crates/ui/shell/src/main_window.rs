@@ -18,7 +18,7 @@ const CONTROLS: WidgetryWindowBehavior = WidgetryWindowBehavior {
 
 pub fn primary_window() -> Window {
     prepare_native_window(Window {
-        title: "agentelier".into(),
+        title: "Lumi".into(),
         resolution: WindowResolution::new(1920, 1080),
         position: WindowPosition::Centered(MonitorSelection::Primary),
         resize_constraints: window_resize_constraints(),

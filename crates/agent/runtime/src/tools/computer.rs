@@ -195,7 +195,7 @@ pub(super) fn definition(
         declaration: json!({
             "type": "function", "name": NAME, "strict": true,
             "description": concat!(
-                "Windows Rhai (30s, locals persist). windows() gives id,title,bounds,foreground. Prefer capture_window(\"Agentelier\"), capture_window(id), capture_region(x,y,w,h) or capture_desktop(). Only last capture attached. ",
+                "Windows Rhai (30s, locals persist). windows() gives id,title,bounds,foreground. Prefer capture_window(\"Lumi\"), capture_window(id), capture_region(x,y,w,h) or capture_desktop(). Only last capture attached. ",
                 "Map screenshot pixels via screen_at(x,y) or window_at(id,x,y). Doodle in physical pixels with doodle(#{rect:[x,y,w,h]}). Verify foreground and focus before input. ",
                 "computer_help(topic) for capture, doodle, input, uia, events or limits."
             ),

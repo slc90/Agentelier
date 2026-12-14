@@ -24,7 +24,7 @@ pub(crate) fn install(app: &mut App) {
 
 pub(crate) fn show(world: &mut World, reason: String) {
     world.write_message(AppShutdownRequested::VoiceFailure);
-    let message = format!("Agentelier 将退出。是否在下次启动时关闭助手语音？\n\n{reason}");
+    let message = format!("Lumi 将退出。是否在下次启动时关闭助手语音？\n\n{reason}");
     dialog(world, message, WidgetryMessageBoxButtons::YesNo);
 }
 

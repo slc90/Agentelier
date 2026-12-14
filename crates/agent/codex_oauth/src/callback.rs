@@ -33,11 +33,11 @@ pub(super) async fn wait_for_code(
         let (status, body) = match &result {
             Callback::Current(Ok(_)) => (
                 "200 OK",
-                "Authorization received. Return to Agentelier to see the result.",
+                "Authorization received. Return to Lumi to see the result.",
             ),
             Callback::Current(Err(_)) | Callback::Unmatched => (
                 "400 Bad Request",
-                "Authorization could not be accepted. Return to Agentelier to see the result.",
+                "Authorization could not be accepted. Return to Lumi to see the result.",
             ),
             Callback::OtherPath => ("404 Not Found", "Not found."),
         };

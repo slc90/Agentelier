@@ -7,7 +7,7 @@ pub(super) const MANUAL: &[(&str, &str)] = &[
             "windows() returns top-level application windows with id, title, bounds {x,y,width,height} in physical pixels, foreground and minimized. ",
             "activate(id) requests foreground for an available, visible and unminimized window and returns whether it is actually foreground. ",
             "capture_desktop() captures the virtual desktop as an overview and returns width, height, area, monitors and the native action number. ",
-            "capture_window(id) or capture_window(\"Agentelier\") with a unique exact title (ASCII case-insensitive) captures the visible screen region including occlusion without activating it. It also returns window_id and complete window_bounds. ",
+            "capture_window(id) or capture_window(\"Lumi\") with a unique exact title (ASCII case-insensitive) captures the visible screen region including occlusion without activating it. It also returns window_id and complete window_bounds. ",
             "capture_region(x,y,width,height) captures a physical screen rectangle clipped to available displays. Images are scaled to a longest edge of 1920 at most. ",
             "screen_at(x, y) converts zero-based pixel indices in the last delivered screenshot to physical screen coordinates. ",
             "window_at(id, x, y) converts the same pixel into the specified window's full bounds. A stale screenshot requires a new capture. ",

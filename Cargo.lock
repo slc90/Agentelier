@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "Lumi"
+version = "0.1.0"
+dependencies = [
+ "agentelier_ui_bootstrap",
+ "bevy_widgetry_app_icon_build",
+]
+
+[[package]]
 name = "accesskit"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -95,14 +103,6 @@ dependencies = [
  "cpubits",
  "cpufeatures 0.3.1",
  "zeroize",
-]
-
-[[package]]
-name = "agentelier"
-version = "0.1.0"
-dependencies = [
- "agentelier_ui_bootstrap",
- "bevy_widgetry_app_icon_build",
 ]
 
 [[package]]
