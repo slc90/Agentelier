@@ -3,7 +3,7 @@ use crate::{
     paths::{DATABASE, PREFIX, checked_path, key, linked, reserved},
 };
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind};
-use rusqlite::{Connection, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use std::{
     collections::BTreeSet,
     fs, io,
@@ -131,6 +131,42 @@ impl Catalog {
             .lock()
             .unwrap_or_else(|_| panic!("Personal space queue poisoned"))
             .full = true;
+    }
+
+    pub(super) fn details(&self, name: &str) -> io::Result<Details> {
+        let raw: Option<String> = self
+            .db
+            .query_row("SELECT details FROM files WHERE path=?1", [name], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(io::Error::other)?;
+        Ok(raw
+            .map(|text| serde_json::from_str(&text))
+            .transpose()?
+            .unwrap_or_default())
+    }
+
+    pub(super) fn apply(
+        &mut self,
+        name: &str,
+        target: Option<(&str, &Details)>,
+        write: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let tx = self.db.transaction().map_err(io::Error::other)?;
+        if target.is_none_or(|(path, _)| path != name) {
+            tx.execute("DELETE FROM files WHERE path=?1", [name])
+                .map_err(io::Error::other)?;
+        }
+        if let Some((path, details)) = target {
+            store(&tx, path, details)?;
+        }
+        write()?;
+        // The filesystem change survives a failed database commit.
+        tx.commit().map_err(|error| {
+            self.require_refresh();
+            io::Error::other(format!("资料文件已变更，但索引提交失败：{error}"))
+        })
     }
 
     pub(super) fn search(

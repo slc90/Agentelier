@@ -59,7 +59,7 @@ impl Space {
         }
     }
 
-    fn with_catalog<T>(
+    pub(crate) fn with_catalog<T>(
         &self,
         refresh: bool,
         operation: impl FnOnce(&mut Catalog) -> io::Result<T>,

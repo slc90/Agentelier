@@ -5,6 +5,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+image = { workspace = true, features = ["gif", "webp"] }
+winsafe = { workspace = true, features = ["kernel"] }
 agentelier_agent_records = { path = "../records" }
 indexmap.workspace = true
 notify.workspace = true
