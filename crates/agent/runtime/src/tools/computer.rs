@@ -1,7 +1,7 @@
 use super::{ToolDefinition, ToolResult};
 use agentelier_agent_desktop::{Automation, DesktopError, DesktopResult, InputState, Windows};
 use agentelier_agent_session_store::{
-    SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment,
+    SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources, TurnId,
 };
 use rhai::{AST, Dynamic, Engine, Scope};
 use serde::Deserialize;
@@ -125,7 +125,7 @@ impl SessionEnvironments {
             "Computer Use screenshot belongs to another task"
         );
         if saved {
-            desktop.last_capture = Some(geometry);
+            desktop.last_capture = Some((origin.turn, geometry));
         }
     }
 }
@@ -134,7 +134,7 @@ impl SessionEnvironments {
 struct SessionDesktop {
     windows: Windows,
     automation: Option<Automation>,
-    last_capture: Option<capture::Geometry>,
+    last_capture: Option<(TurnId, capture::Geometry)>,
     pending_capture: Option<(TaskId, capture::Geometry)>,
 }
 
@@ -346,10 +346,7 @@ impl Execution {
                 previous.is_none(),
                 "Computer Use has an unfinished screenshot delivery"
             );
-            result.attachments.push(ToolAttachment {
-                mime: "image/png".to_owned(),
-                bytes: frame.png,
-            });
+            result.attachments.push(frame.attachment);
         }
         result
     }

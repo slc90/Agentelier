@@ -16,6 +16,7 @@ pub(super) fn register(engine: &mut Engine) {
         .register_fn("windows", windows)
         .register_fn("activate", activate)
         .register_fn("capture_desktop", capture_desktop)
+        .register_fn("capture_region", capture_region)
         .register_fn("capture_window", capture_window)
         .register_fn("screen_at", screen_at)
         .register_fn("window_at", window_at);
@@ -105,9 +106,58 @@ fn capture_desktop(ctx: NativeCallContext<'_>) -> ScriptResult<Map> {
     })
 }
 
-fn capture_window(ctx: NativeCallContext<'_>, id: ImmutableString) -> ScriptResult<Map> {
+fn capture_region(
+    ctx: NativeCallContext<'_>,
+    x: i64,
+    y: i64,
+    width: i64,
+    height: i64,
+) -> ScriptResult<Map> {
     with_run(ctx, |run| {
-        let capture = run.desktop().windows.capture_window(window_id(&id)?)?;
+        let invalid = || {
+            DesktopError::new(
+                "invalid_region",
+                "Use physical screen coordinates and positive width and height within the Windows pixel range.",
+            )
+        };
+        let end = |start: i64, length: i64| {
+            start
+                .checked_add(length)
+                .filter(|_| length > 0)
+                .and_then(|edge| i32::try_from(edge).ok())
+                .ok_or_else(invalid)
+        };
+        let region = Bounds {
+            left: i32::try_from(x).map_err(|_| invalid())?,
+            top: i32::try_from(y).map_err(|_| invalid())?,
+            right: end(x, width)?,
+            bottom: end(y, height)?,
+        };
+        scan(run, agentelier_agent_desktop::capture_region(region)?)
+    })
+}
+
+fn capture_window(ctx: NativeCallContext<'_>, target: ImmutableString) -> ScriptResult<Map> {
+    with_run(ctx, |run| {
+        let mut desktop = run.desktop();
+        let id = if let Ok(id) = Uuid::parse_str(&target) {
+            id
+        } else {
+            let mut matches = desktop
+                .windows
+                .list()?
+                .into_iter()
+                .filter(|window| window.title.eq_ignore_ascii_case(&target));
+            let (Some(window), None) = (matches.next(), matches.next()) else {
+                return Err(DesktopError::new(
+                    "window_unavailable",
+                    "No unique exact window title. Select a window ID from windows().",
+                ));
+            };
+            window.id
+        };
+        let capture = desktop.windows.capture_window(id)?;
+        drop(desktop);
         scan(run, capture)
     })
 }
@@ -131,12 +181,16 @@ fn window_at(ctx: NativeCallContext<'_>, id: ImmutableString, x: i64, y: i64) ->
 }
 
 fn last_capture(desktop: &SessionDesktop) -> DesktopResult<&Geometry> {
-    desktop.last_capture.as_ref().ok_or_else(|| {
-        DesktopError::new(
-            "screenshot_unavailable",
-            "Take a screenshot before using image coordinates.",
-        )
-    })
+    desktop
+        .last_capture
+        .as_ref()
+        .map(|(_, geometry)| geometry)
+        .ok_or_else(|| {
+            DesktopError::new(
+                "screenshot_unavailable",
+                "Take a screenshot before using image coordinates.",
+            )
+        })
 }
 
 pub(super) fn point((x, y): (i64, i64)) -> Map {

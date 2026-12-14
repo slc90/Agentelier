@@ -2,14 +2,22 @@ use super::native::bounds;
 use agentelier_agent_desktop::{
     Bounds, CaptureSource, DesktopError, DesktopResult, ScreenCapture, Windows, display_bounds,
 };
-use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
+use agentelier_agent_session_store::ToolAttachment;
+use image::{
+    ExtendedColorType, ImageEncoder, RgbImage, codecs::png::PngEncoder, imageops::thumbnail,
+};
 use rhai::{Array, Dynamic, Map};
+use std::time::Instant;
 use uuid::Uuid;
+
+const MAX_EDGE: u32 = 1920;
+const WEBP_QUALITY: f32 = 82.0;
+const LOSSLESS_PIXELS: u32 = 512 * 512;
 
 pub(super) struct Frame {
     pub(super) geometry: Geometry,
     step: usize,
-    pub(super) png: Vec<u8>,
+    pub(super) attachment: ToolAttachment,
 }
 
 pub(super) struct Geometry {
@@ -30,10 +38,45 @@ impl Frame {
             height,
             rgb,
         } = capture;
-        let mut png = Vec::new();
-        PngEncoder::new(&mut png)
-            .write_image(&rgb, width, height, ExtendedColorType::Rgb8)
-            .map_err(|error| DesktopError::new("capture_failed", error.to_string()))?;
+        let start = Instant::now();
+        let image = RgbImage::from_raw(width, height, rgb)
+            .unwrap_or_else(|| panic!("Desktop capture is missing RGB pixels"));
+        let edge = width.max(height);
+        let image = if edge > MAX_EDGE {
+            let scale = |length: u32| {
+                ((u64::from(length) * u64::from(MAX_EDGE) + u64::from(edge / 2)) / u64::from(edge))
+                    .max(1) as u32
+            };
+            thumbnail(&image, scale(width), scale(height))
+        } else {
+            image
+        };
+        let (width, height) = image.dimensions();
+        let (mime, bytes) = if edge <= MAX_EDGE && width * height <= LOSSLESS_PIXELS {
+            let mut bytes = Vec::new();
+            PngEncoder::new(&mut bytes)
+                .write_image(&image, width, height, ExtendedColorType::Rgb8)
+                .map_err(|error| DesktopError::new("capture_failed", error.to_string()))?;
+            ("image/png", bytes)
+        } else {
+            let mut config = webp::WebPConfig::new()
+                .unwrap_or_else(|_| panic!("Unable to initialize WebP capture encoder"));
+            config.quality = WEBP_QUALITY;
+            config.method = 2;
+            let bytes = webp::Encoder::from_rgb(&image, width, height)
+                .encode_advanced(&config)
+                .map_err(|error| DesktopError::new("capture_failed", format!("{error:?}")))?;
+            ("image/webp", bytes.to_vec())
+        };
+        tracing::debug!(
+            edge,
+            width,
+            height,
+            mime,
+            bytes = bytes.len(),
+            encode_ms = start.elapsed().as_millis(),
+            "已编码桌面截图"
+        );
         Ok(Self {
             geometry: Geometry {
                 source,
@@ -43,7 +86,10 @@ impl Frame {
                 height,
             },
             step,
-            png,
+            attachment: ToolAttachment {
+                mime: mime.to_owned(),
+                bytes,
+            },
         })
     }
 
@@ -76,7 +122,7 @@ impl Frame {
             CaptureSource::Window { id, .. } => format!("window {id}"),
         };
         let mut text = format!(
-            "Last successful screenshot of {subject}: {} × {} pixels, captured at native action #{} before any subsequent native actions.",
+            "Screenshot of {subject}: {} × {} pixels at action #{}. Use screen_at or window_at to map these image pixels. Later actions may change the view.",
             self.geometry.width, self.geometry.height, self.step,
         );
         if !image_input {
