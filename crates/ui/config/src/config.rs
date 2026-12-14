@@ -29,6 +29,14 @@ pub struct AppConfig {
     scale_factor: f32,
     #[serde(default)]
     skip_startup_splash: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    voice_enabled: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    microphone_enabled: bool,
+    #[serde(default, skip_serializing)]
+    speaker_profile: Option<Vec<f32>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    speaker_filter: bool,
     // Rejecting the retired field would discard the login directory with the entire config.
     #[serde(default, rename = "openai_api_enabled", skip_serializing)]
     _retired_image_switch: serde::de::IgnoredAny,
@@ -63,6 +71,10 @@ impl Default for AppConfig {
         Self {
             scale_factor: DEFAULT_SCALE_FACTOR,
             skip_startup_splash: false,
+            voice_enabled: false,
+            microphone_enabled: false,
+            speaker_profile: None,
+            speaker_filter: false,
             _retired_image_switch: serde::de::IgnoredAny,
             model_defaults: None,
             #[cfg(feature = "brp")]
@@ -106,6 +118,89 @@ impl AppConfig {
 
     pub fn skip_startup_splash(&self) -> bool {
         self.skip_startup_splash
+    }
+
+    pub fn speaker_filter(&self) -> bool {
+        self.speaker_filter
+    }
+    pub fn speaker_profile(&self) -> Option<&[f32]> {
+        self.speaker_profile.as_deref()
+    }
+
+    pub fn save_speaker_profile(
+        &mut self,
+        file: &ConfigFile,
+        profile: Option<Vec<f32>>,
+    ) -> io::Result<()> {
+        let mut proposed = self.clone();
+        if profile.is_none() && self.speaker_filter {
+            proposed.microphone_enabled = false;
+        }
+        proposed.speaker_filter = profile.is_some();
+        proposed.speaker_profile = profile;
+        let changed = proposed.speaker_filter != self.speaker_filter
+            || proposed.microphone_enabled != self.microphone_enabled;
+        if changed {
+            file.replace(&proposed)?;
+        }
+        if let Err(error) = file.write_profile(proposed.speaker_profile.as_deref()) {
+            if changed && let Err(rollback) = file.replace(self) {
+                return Err(io::Error::other(format!(
+                    "声纹写入失败：{error}，恢复开关设置失败：{rollback}"
+                )));
+            }
+            return Err(error);
+        }
+        *self = proposed;
+        Ok(())
+    }
+
+    pub fn save_speaker_filter(&mut self, file: &ConfigFile, enabled: bool) -> io::Result<bool> {
+        if self.speaker_filter == enabled {
+            return Ok(false);
+        }
+        if enabled && self.speaker_profile.is_none() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "请先录入声纹"));
+        }
+        let mut proposed = self.clone();
+        proposed.speaker_filter = enabled;
+        file.replace(&proposed)?;
+        *self = proposed;
+        Ok(true)
+    }
+
+    pub fn microphone_enabled(&self) -> bool {
+        self.microphone_enabled
+    }
+
+    pub fn save_microphone_enabled(
+        &mut self,
+        file: &ConfigFile,
+        enabled: bool,
+    ) -> io::Result<bool> {
+        if self.microphone_enabled == enabled {
+            return Ok(false);
+        }
+        let mut proposed = self.clone();
+        proposed.microphone_enabled = enabled;
+        file.replace(&proposed)?;
+        *self = proposed;
+        Ok(true)
+    }
+
+    pub fn voice_enabled(&self) -> bool {
+        self.voice_enabled
+    }
+
+    pub fn save_voice_enabled(&mut self, file: &ConfigFile, enabled: bool) -> io::Result<bool> {
+        if self.voice_enabled == enabled {
+            return Ok(false);
+        }
+        let mut proposed = self.clone();
+        proposed.voice_enabled = enabled;
+        file.replace(&proposed)?;
+        *self = proposed;
+        Ok(true)
     }
 
     pub fn save_skip_startup_splash(&mut self, file: &ConfigFile, skip: bool) -> io::Result<bool> {
@@ -287,14 +382,47 @@ impl ConfigFile {
     }
 
     fn replace(&self, config: &AppConfig) -> io::Result<()> {
-        let content = config.serialized()?;
+        self.replace_content(&self.path, &config.serialized()?)
+    }
+
+    fn profile_path(&self) -> PathBuf {
+        self.path.with_file_name("speaker_profile.ron")
+    }
+
+    fn write_profile(&self, profile: Option<&[f32]>) -> io::Result<()> {
+        let path = self.profile_path();
+        if let Some(vector) = profile {
+            let content = ron::to_string(vector).map_err(io::Error::other)?;
+            self.replace_content(&path, &content)
+        } else {
+            match fs::remove_file(path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                result => result,
+            }
+        }
+    }
+
+    fn load_profile(&self, config: &mut AppConfig) -> io::Result<()> {
+        match fs::read_to_string(self.profile_path()) {
+            Ok(content) => {
+                config.speaker_profile = Some(ron::from_str(&content).map_err(io::Error::other)?);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if let Some(vector) = config.speaker_profile.as_deref() {
+                    self.write_profile(Some(vector))?;
+                }
+            }
+            Err(error) => return Err(error),
+        }
+        Ok(())
+    }
+
+    fn replace_content(&self, path: &Path, content: &str) -> io::Result<()> {
         let mut temporary =
             NamedTempFile::with_prefix_in(".agentelier-config-", self.create_directory()?)?;
         temporary.write_all(content.as_bytes())?;
         temporary.as_file().sync_all()?;
-        temporary
-            .persist(&self.path)
-            .map_err(|failure| failure.error)?;
+        temporary.persist(path).map_err(|failure| failure.error)?;
         Ok(())
     }
 
@@ -316,7 +444,7 @@ pub struct LoadedConfig {
 
 pub fn load_config(path: PathBuf) -> LoadedConfig {
     let file = ConfigFile { path };
-    let config = match fs::read_to_string(&file.path) {
+    let mut config = match fs::read_to_string(&file.path) {
         Ok(content) => match ron::from_str::<AppConfig>(&content) {
             Ok(config) => match config.validate() {
                 Ok(()) => config,
@@ -342,5 +470,12 @@ pub fn load_config(path: PathBuf) -> LoadedConfig {
             AppConfig::default()
         }
     };
+    let embedded = config.speaker_profile.is_some();
+    if let Err(error) = file.load_profile(&mut config) {
+        config.speaker_profile = None;
+        warn!(%error, "无法加载本机声纹，保留其他设置");
+    } else if embedded && let Err(error) = file.replace(&config) {
+        warn!(%error, "声纹已独立保存，无法移除配置内的旧副本");
+    }
     LoadedConfig { config, file }
 }
