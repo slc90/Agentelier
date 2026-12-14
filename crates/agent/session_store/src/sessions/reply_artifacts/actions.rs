@@ -144,6 +144,19 @@ impl ReplyArtifactScript {
         let ast = engine
             .compile(source)
             .map_err(|error| format!("Rhai 语法错误：{error}"))?;
+        let ast = if canvases.is_empty() {
+            ast
+        } else {
+            // Compile the nested drawing literals separately so user scripts retain the engine limits.
+            static HELPERS: std::sync::LazyLock<AST> = std::sync::LazyLock::new(|| {
+                let builtin_depth = 64;
+                Engine::new()
+                    .set_max_expr_depths(builtin_depth, builtin_depth)
+                    .compile(include_str!("canvas.rhai"))
+                    .unwrap_or_else(|error| panic!("Invalid built-in canvas functions: {error}"))
+            });
+            HELPERS.merge(&ast)
+        };
         Ok(Self {
             engine,
             ast,
@@ -203,7 +216,11 @@ impl ReplyArtifactScript {
             .push_constant("state", convert(accepted)?)
             .push("params", convert(&proposed)?);
         if !self.canvases.is_empty() {
+            let theme = Map::from_iter(
+                super::ArtifactColor::ROLES.map(|(name, _)| (name.into(), Dynamic::from(name))),
+            );
             scope
+                .push("theme", theme)
                 .push("drawings", Map::new())
                 .push("drawing_positions", Map::new());
         }

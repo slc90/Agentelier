@@ -43,7 +43,13 @@ pub(super) fn catalog_entry() -> Value {
             {"kind": "button", "composition": "Run an artifact-local Rhai action. Set a unique id and choose primary or secondary intent. A playback button uses command play, pause or reset."},
         ],
         "parameters": artifact_catalog::parameters::<ReplyArtifactDefinition>(),
+        "theme": {
+            "policy": "Match Agentelier watercolor by default. Use native controls, the default translucent dark canvas surface, restrained accents, fine lines, readable labels and ample spacing. Preserve mathematical precision. Reserve #RRGGBB for meaningful colors (spectra, heatmaps, swatches, etc.) or requested styles.",
+            "colors": "Use role names directly in JSON or theme.primary etc. in canvas scripts: primary, secondary, accent, surface, text, muted, grid, lavender, pink, mint, gold. theme.series(i) cycles lavender/pink/mint/gold from zero. Omitted colors use text for labels, surface for nodes, lavender otherwise.",
+            "helpers": "In canvas scripts use let c = canvas2d([xmin,xmax],[ymin,ymax]); c.grid(); c.axes(); c.curve(points,theme.series(0)); drawings.plot = c; params. Optional c.grid(columns,rows). For flows use c.node(label,x,y) or c.node(label,x,y,[w,h]) and c.arrow([x1,y1],[x2,y2]) between edges, or c.arrow(start,control,end) for a quadratic bend. Each node and arrow emits two items. Use ease(t) for smooth visual transitions over t=0..1, never distort measured data."
+        },
         "script": {
+            "style": "See artifact_catalog(\"theme\") for native Rhai drawing helpers and roles.",
             "input": "event is a map with kind and, for native events, source. Change events also have interaction, parameter and value. Submit events include parameter and value. Key events include key. state contains the last successful values. params includes the new input when present. A restore event receives the saved state and optional elapsed_ms; playback always restores paused.",
             "output": "Return a map of valid parameter updates. Returning params keeps the native proposed values.",
             "materials": "image_size(source) reads dimensions of declared images already validated within this session.",
@@ -53,7 +59,7 @@ pub(super) fn catalog_entry() -> Value {
         },
         "canvas2d": {
             "axes": "X points right and Y points up. Supply finite increasing x and y bounds. The view clips geometry at its edges.",
-            "items": "An item has a unique non-empty id, an optional theme or #RRGGBB color, and a geometry object. A node is a rounded outlined rectangle with center and size. Rectangle size and ellipse radii use task coordinates. Point radius, line width and text size are drawing style sizes.",
+            "items": "An item has a unique non-empty id, an optional theme color (see theme), and a geometry object. A node is a rounded outlined rectangle with center and size. Rectangle size and ellipse radii use task coordinates. Point radius, line width and text size are drawing style sizes.",
             "geometries": ["point", "line", "path", "circle", "ellipse", "rectangle", "node", "text"],
             "example": {
                 "root": {
@@ -73,7 +79,7 @@ pub(super) fn catalog_entry() -> Value {
         "canvas3d": {
             "axes": "Use [x, y, z] task coordinates with Y up. The view orbits target at the given distance, yaw zero views from positive Z and positive pitch raises the viewpoint.",
             "view": "The definition sets the first and reset views. The user can orbit, pan and zoom each viewport independently. These adjustments are saved with this artifact version. Drawing batches retain the user's view.",
-            "items": "Use a unique id within each batch, optional theme or #RRGGBB color and geometry. Point radius and line or arrow shaft radius use task units. An arrow can specify head_length and head_radius.",
+            "items": "Use a unique id within each batch, optional theme color (see theme) and geometry. Point radius and line or arrow shaft radius use task units. An arrow can specify head_length and head_radius.",
             "geometries": ["point", "line", "path", "arrow", "mesh", "label"],
             "mesh": "Use vertices [[x,y,z], ...] and triangles [[a,b,c], ...]. Each triangle uses three zero-based vertex indices and must enclose a nonzero area. Themed mesh faces use soft two-sided shading. Exact #RRGGBB colors stay flat.",
             "label": "Use at [x,y,z], content and optional size in logical pixels (default 14). Text follows the anchor through this canvas camera and is clipped to the viewport.",
@@ -183,7 +189,7 @@ pub(super) fn definition(skills: &Arc<SkillLibrary>) -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": PUBLISH, "async": true, "strict": false,
-            "description": "Publish native controls, layouts and 2D/3D canvases. For simple controls publish directly using the root fields below. Insert the returned marker in its own Markdown paragraph or explain the failure.",
+            "description": "Publish native controls, layouts and 2D/3D canvases. Match Agentelier watercolor by default. Use world_execute artifact_catalog(\"theme\") for Rhai helpers and semantic colors. Reserve exact hex for task-specific colors or requested styles. For simple controls publish directly using the root fields below. Insert the returned marker in its own Markdown paragraph or explain the failure.",
             "parameters": parameters
         }),
         run: Arc::new(move |invocation, cancel, destination| {
