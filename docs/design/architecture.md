@@ -1,52 +1,47 @@
-# 当前架构
+# Agentelier 的工程结构
 
-- `app/` 提供可执行程序入口。
-- `crates/ui/` 负责桌面应用、界面和资源，通过 Bridge 与 Agent 交互。
-  - `ui/bootstrap` 负责启动和界面装配。
-  - `ui/assets` 管理应用资源文件、嵌入注册和开发监听配置。
-  - `ui/runtime` 为主窗口外壳等界面提供窗口、诊断及通用 BRP 登记。
-  - `ui/config` 为启动层、宿主与设置界面提供配置加载和保存。
-  - `ui/agent_host` 由启动层安装，经 Bridge 接入 Worker，接收后台结果并协调应用退出。
-  - `ui/theme` 安装全局 Widgetry 主题并提供窗口和控件的应用样式。
-  - `ui/circle_button` 提供标题栏复用的圆形按钮和焦点交互。
-  - `ui/system_tray` 管理托盘、主窗口隐藏与恢复，并将退出操作交给宿主。
-  - `ui/shell` 提供主窗口外壳和工作区布局。
-  - `ui/login` 管理登录入口和登录流程，并提供头像显示及编辑资格。
-  - `ui/avatar` 管理头像显示、选图、裁剪、保存和恢复。
-  - `ui/settings` 管理设置窗口、缩放与默认模型，并提供归档管理入口。
-  - `ui/archive_window` 提供归档筛选与行操作，订阅会话目录并以归档窗为父窗打开删除确认。
-  - `ui/skills_window` 经 `AgentHost` 查询共享 Skills 目录，在独立窗口显示用途和诊断。
-  - `ui/memory_window` 经 `AgentHost` 读取当前生效的全局记忆，在只读独立窗口按主题展示。
-  - `ui/assistant_animation` 装配正文共享的助手头像、动作片段和图集布局。
-  - `ui/sprite_animation` 提供正文的精灵帧播放、结束事件和侧栏复用的节点可见性查询。
-  - `ui/model_controls` 为设置窗口与聊天区提供同一组模型、推理强度和 Fast 控件。
-  - `ui/chat/activity` 按会话管理待接纳消息、回复进度、终态动作和未读。
-  - `ui/chat/interactive` 挂载交互产物，协调控件、画布和脚本事件，提交用户状态。
-  - `ui/chat/images` 管理解码、动图和图片窗口。
-  - `ui/chat/session` 管理项目和会话目录、选中会话、快照缓存与草稿和阅读位置恢复。
-  - `ui/chat/composer` 提供输入区、模型栏和会话工作目录选择，并经宿主提交消息。
-  - `ui/chat/transcript` 渲染会话快照和活动中的回复，维护阅读位置与助手动作。
-  - `ui/navigation/delete_confirmation` 接收侧栏与归档窗口的删除意图，由会话层实施已确认的删除。
-  - `ui/navigation/naming` 消费项目与会话的命名意图，装配命名窗口并提交名称。
-  - `ui/navigation/project_directory` 编辑项目默认目录，保存成功后由会话目录发布新值。
-  - `ui/navigation/sidebar` 提供侧栏滚动区、折叠分组和行菜单。
-  - `ui/navigation/sessions` 提供最近会话与项目内会话的共用行视图。
-  - `ui/navigation/projects` 提供项目标题、项目内新聊天和供会话列表填充的项目分组。
-- `crates/bridge/` 负责界面与 Agent 之间的通信。
-- `crates/agent/` 提供后台能力。
-  - `agent/projects` 保存项目及默认目录，供会话准备时校验工作目录。
-  - `agent/session_store` 保存会话起始状态、追加日志、摘要与检查点，并提供一致的历史恢复入口。
-  - `agent/memory` 读取普通会话，提取、整合、发布长期记忆，向聊天提供可用摘要和查改入口。
-  - `agent/references` 查找文件、核验选中的相对路径，供正文中的技能和 MCP 名称解析跳过路径。
-  - `agent/skills` 提供内置说明，发现、读取并管理本地 Skill，解析显式引用。
-  - `agent/mcp` 管理服务器配置、连接和能力快照，核对连接代次并调用远端能力。
-  - `agent/runtime` 管理 Worker 线程、任务、命令分派和关闭。
-  - `agent/turns` 管理会话等待队列与取消，准备模型请求并把执行结果写回存储。
-  - `agent/codex_client` 读取模型目录并执行回复、命名与压缩请求，向轮次交回服务结果。
-  - `agent/account` 持有账号、授权与续期状态，使用 OAuth 库读取和保存凭据。
-  - `agent/codex_oauth` 执行授权与续期协议，管理凭据文件。
-  - `agent/context` 将存储交付的历史恢复为有效输入，计算当前与预计用量，重组压缩后的历史。
-  - `agent/records` 为项目和会话存储提供记录读取与同目录临时写入，调用方在刷盘后发布记录。
-  - `agent/models` 提供设置、会话和请求共用的模型选择、容量与用量值。
-- `bevy_widgetry`：Git 默认分支依赖，提供窗口、UI Scale 和 App Logging 等能力。
-- `bevy_brp_runtime`：Git 默认分支依赖，提供按配置启用的 BRP 运行时。
+Agentelier 是运行在 Windows x64 上的桌面助手。Bevy 用 DX12 绘制工作区，后台线程可以同时处理多个会话。理解代码时，可以从「我点了发送，谁负责下一步」入手。
+
+| 想了解什么 | 从哪里开始 |
+| --- | --- |
+| 窗口、输入、消息、语音入口、图片和画布 | [界面代码](工程/界面代码.md) |
+| 登录、会话存储、请求、工具与共享资料 | [后台代码](工程/后台代码.md) |
+| 哪条更新属于哪次请求，停止和退出如何收尾 | [界面与后台通信](工程/界面与后台通信.md) |
+| 局部修改会重建哪些目标 | [开发构建](开发构建加速设计.md) |
+| 后台观察和操作运行中的窗口 | [BRP 登记与调试边界](BRP%20调试登记机制.md) |
+
+## 从一次发送看依赖方向
+
+```mermaid
+flowchart LR
+    A[app] --> B[ui/bootstrap]
+    B --> C[聊天与导航插件]
+    C --> H[ui/agent_host]
+    H --> D[bridge/connection]
+    D --> E[bridge/delivery]
+    D --> F[agent/runtime]
+    F --> G[agent/turns]
+    G --> S[agent/session_store]
+    G --> X[agent/context]
+    G --> M[agent/codex_client]
+```
+
+箭头表示主要的编译依赖。入口只装配 UI，界面通过 Bridge 调用 Agent。后台通过启动时收到的回调交付结果，无需依赖 Bevy 界面。界面也可以通过 [Bridge 导出的类型](../../crates/bridge/connection/src/lib.rs)直接读取会话快照、构造存储请求或检查凭据目录。
+
+例如，发送一条带文件引用的消息时，编辑器保留相对路径和选区。提交时后台核对会话实际目录，轮次层决定何时接纳。请求执行期间正文按回复编号合并，主线程按会话和回复更新可见内容。完成记录写入会话后，切回该会话或重启应用都能再次打开。
+
+## 数据归谁管理
+
+| 数据 | 所在位置 | 边界 |
+| --- | --- | --- |
+| 光标悬停、展开状态、输入焦点 | 主线程上的实体和资源 | 只作用于当前视图。窗口重建时由相应插件初始化 |
+| 草稿、阅读位置、最近会话快照 | `ui/chat/session` | 本次运行中切换会话时复用。持久历史以会话存储为准 |
+| 项目、会话、附件和交互参数 | 可执行文件旁的 `data/projects`、`data/sessions` | 按项目或会话标识读取，后台任务按来源写回，切换视图不会改变归属 |
+| 助手的跨会话资料 | `data/gpt_space` | 记忆、技能、语音资源、服务器配置和收藏分别管理，详见[个人空间](GPT%20身份与工作空间设计.md) |
+| 本机偏好、授权与诊断 | `config`、用户选择的登录目录、`logs` | 配置记录凭据目录，账号服务在所选目录内读写授权。日志由应用启动层安装 |
+
+## 改动应该从哪里开始
+
+调整界面时，优先找负责该行为的插件。BSN 场景描述初始结构，系统和观察者更新已挂载实体。公共交互由 Widgetry 提供，图标和嵌入资源由 `ui/assets` 命名和注册。工作区装配层把插件组合起来。
+
+改变模型请求时，先确定影响的是历史组成、工具准入还是传输。`context` 组织有效输入，`turns` 协调请求与结果，`runtime` 连接工具实现，`codex_client` 处理服务协议。新能力沿这些边界接入可以保留独立编译，也能避免在界面和后台分别维护同一份规则。
