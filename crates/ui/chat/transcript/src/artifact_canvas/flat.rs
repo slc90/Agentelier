@@ -13,6 +13,15 @@ use bevy_widgetry::{
 use std::collections::BTreeMap;
 use std::{collections::HashMap, mem::discriminant};
 
+// The viewport owns the document, but its UI transform is not a world transform.
+#[derive(Component)]
+#[relationship(relationship_target = ViewDocuments)]
+struct DocumentOf(Entity);
+
+#[derive(Component)]
+#[relationship_target(relationship = DocumentOf, linked_spawn)]
+struct ViewDocuments(Vec<Entity>);
+
 pub(super) struct CanvasContents {
     pub(super) document: Entity,
     pub(super) drawing: Canvas2dDrawing,
@@ -107,7 +116,8 @@ pub(super) fn prepare(
             .spawn((
                 Name::new("ChatReplyCanvas2dDocument"),
                 CanvasDocument,
-                ChildOf(view),
+                agentelier_ui_agent_host::InteractiveArtifactRoot,
+                DocumentOf(view),
             ))
             .id();
         CanvasDocument::set_history_capacity(world, document, 1).unwrap_or_else(|error| {
