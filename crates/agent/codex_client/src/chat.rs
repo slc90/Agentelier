@@ -301,7 +301,7 @@ fn request_payload<'a>(
                 .unwrap_or(item),
         )
     }));
-    let mut remaining = if selected.model == "gpt-6.3-astra" {
+    let mut remaining = if selected.supports_audio_input() {
         MAX_AUDIO_URL_BYTES
     } else {
         0

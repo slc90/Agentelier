@@ -5,6 +5,7 @@ mod model;
 mod response;
 
 pub use model::{
-    ChatChannel, Model, ModelCapacity, ModelEdit, ModelSelection, ResponseUsage, SubagentSelection,
+    ChatChannel, GPT_6_3_ASTRA, Model, ModelCapacity, ModelEdit, ModelSelection, ResponseUsage,
+    SubagentSelection,
 };
 pub use response::{AssistantMessage, AssistantPhase};

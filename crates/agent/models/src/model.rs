@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub const GPT_6_3_ASTRA: &str = "gpt-6.3-astra";
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Model {
     pub id: String,
@@ -118,6 +120,10 @@ pub enum ModelEdit<'a> {
 }
 
 impl ModelSelection {
+    pub fn supports_audio_input(&self) -> bool {
+        self.model == GPT_6_3_ASTRA
+    }
+
     pub fn initial(models: &[Model]) -> Self {
         let model = models
             .iter()

@@ -1,6 +1,7 @@
 use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_mcp::McpServers;
 use agentelier_agent_memory::Memory;
+use agentelier_agent_models::{ChatChannel, GPT_6_3_ASTRA};
 use agentelier_agent_session_store::{
     SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment, ToolCompletion,
 };
@@ -526,11 +527,7 @@ impl ToolRuntime {
 }
 
 impl ToolRuntime {
-    fn declarations(
-        &self,
-        model: &str,
-        channel: agentelier_agent_models::ChatChannel,
-    ) -> ToolDeclarations {
+    fn declarations(&self, model: &str, channel: ChatChannel) -> ToolDeclarations {
         let is_gpt_6 =
             model == "gpt-6" || model.starts_with("gpt-6.") || model.starts_with("gpt-6-");
         let mut clock_tools = Vec::new();
@@ -539,8 +536,7 @@ impl ToolRuntime {
             .iter()
             .filter_map(|definition| {
                 if definition.declaration["name"] == "open_video"
-                    && (model != "gpt-6.3-astra"
-                        || channel != agentelier_agent_models::ChatChannel::Api)
+                    && (model != GPT_6_3_ASTRA || channel != ChatChannel::Api)
                 {
                     return None;
                 }

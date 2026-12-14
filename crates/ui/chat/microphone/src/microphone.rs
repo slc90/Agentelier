@@ -25,7 +25,7 @@ struct Target {
 impl Target {
     fn current(chat: &Chat) -> Option<Self> {
         if chat.loading().is_some()
-            || chat.selection()?.model != "gpt-6.3-astra"
+            || !chat.selection()?.supports_audio_input()
             || chat
                 .session()
                 .is_some_and(|session| session.send_restriction().is_some())
