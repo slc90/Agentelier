@@ -124,13 +124,11 @@ impl ModelSelection {
         self.model == GPT_6_3_ASTRA
     }
 
-    pub fn initial(models: &[Model]) -> Self {
-        let model = models
-            .iter()
-            .find(|model| model.id == "gpt-6.2-sol")
-            .or_else(|| models.first())
-            .unwrap_or_else(|| panic!("Ready directory contains no models"));
-        model.selection(None)
+    pub fn initial(models: &[Model], saved: Option<&Self>) -> Self {
+        let [model] = models else {
+            panic!("Expected one selectable chat model, got {}", models.len());
+        };
+        model.selection(saved)
     }
 
     pub fn edited(&self, models: &[Model], edit: ModelEdit<'_>) -> Option<Self> {
@@ -271,7 +269,13 @@ impl Model {
             model: self.id.clone(),
             effort: effort.clone(),
             fast: self.fast && previous.is_some_and(|selection| selection.fast),
-            subagent: previous.and_then(|selection| selection.subagent.clone()),
+            subagent: previous
+                .and_then(|selection| selection.subagent.as_ref())
+                .filter(|child| {
+                    child.model == self.id
+                        && self.subagent_efforts().any(|effort| effort == child.effort)
+                })
+                .cloned(),
         }
     }
 }

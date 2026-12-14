@@ -1,5 +1,5 @@
 use crate::{client::CodexClient, service};
-use agentelier_agent_models::{Model, ModelCapacity, ModelSelection};
+use agentelier_agent_models::{GPT_6_3_ASTRA, Model, ModelCapacity, ModelSelection};
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;
@@ -108,7 +108,8 @@ impl CodexClient {
             .map_err(service::request_error)?;
         let mut models = Vec::new();
         for item in directory.models {
-            if item["visibility"] != "list"
+            if item["slug"] != GPT_6_3_ASTRA
+                || item["visibility"] != "list"
                 || item["allow_only_chatgpt_workspace_executor"] == true
                 || item["allow_only_codex_cloud_agent_orchestrator"] == true
                 || !item["input_modalities"]
@@ -123,11 +124,7 @@ impl CodexClient {
             else {
                 continue;
             };
-            let id = item["slug"]
-                .as_str()
-                .filter(|id| !id.is_empty())
-                .ok_or("模型目录中的可选模型缺少标识")?
-                .to_owned();
+            let id = GPT_6_3_ASTRA;
             let efforts = levels
                 .iter()
                 .map(|level| {
@@ -146,12 +143,15 @@ impl CodexClient {
                     .as_array()
                     .is_some_and(|tiers| tiers.iter().any(|tier| tier == "fast")),
             };
-            let model = Model::from_catalog(id, efforts, fast, item);
+            let model = Model::from_catalog(id.to_owned(), efforts, fast, item);
             tracing::debug!(id = %model.id, efforts = ?model.efforts, fast, capacity = ?model.capacity(), image_input = model.supports_image_input(), "已读取可选模型");
             models.push(model);
+            break;
         }
         if models.is_empty() {
-            return Err("当前账号没有具备推理档位的可选文本模型".into());
+            return Err(format!(
+                "当前账号的 Codex 模型目录中没有可用的 {GPT_6_3_ASTRA}。"
+            ));
         }
         *self
             .model_catalog

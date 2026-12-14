@@ -1,4 +1,4 @@
-use crate::{ModelDirectory, ModelEdit, ModelSelection};
+use crate::{ModelDirectory, ModelSelection};
 use agentelier_ui_config::{AppConfig, ConfigFile};
 use bevy::prelude::*;
 
@@ -26,11 +26,6 @@ pub(crate) fn initialize(
     if directory.is_changed()
         && let ModelDirectory::Ready(models) = &*directory
     {
-        defaults.0 = Some(
-            config
-                .model_defaults()
-                .and_then(|saved| saved.edited(models, ModelEdit::Model(&saved.model)))
-                .unwrap_or_else(|| ModelSelection::initial(models)),
-        );
+        defaults.0 = Some(ModelSelection::initial(models, config.model_defaults()));
     }
 }

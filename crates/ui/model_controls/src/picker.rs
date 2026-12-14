@@ -211,9 +211,7 @@ pub(super) fn sync(
                     .iter()
                     .filter(|model| model.subagent_efforts().next().is_some())
                     .map(|model| model.id.as_str());
-                let saved =
-                    (!ids.clone().any(|id| id == child.model)).then_some(child.model.as_str());
-                fill(&mut list, ids.chain(saved));
+                fill(&mut list, ids);
                 &child.model
             }
             Kind::SubagentEffort => {
@@ -225,9 +223,7 @@ pub(super) fn sync(
                     .find(|model| model.id == child.model)
                     .into_iter()
                     .flat_map(|model| model.subagent_efforts());
-                let saved = (!efforts.clone().any(|effort| effort == child.effort))
-                    .then_some(child.effort.as_str());
-                fill(&mut list, efforts.chain(saved));
+                fill(&mut list, efforts);
                 &child.effort
             }
         };
