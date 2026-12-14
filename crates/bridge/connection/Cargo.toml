@@ -4,9 +4,6 @@ publish = false
 version.workspace = true
 edition.workspace = true
 
-[lib]
-crate-type = ["rlib", "dylib"]
-
 [features]
 brp = ["agentelier_agent_runtime/brp"]
 dev = [
