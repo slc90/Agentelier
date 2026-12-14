@@ -1,3 +1,5 @@
+mod presentation;
+
 use crate::{
     artifact_animation::Animation,
     artifact_audio::{AudioCard, PLAY, TIMELINE, WAVEFORM, Waveform},
@@ -24,6 +26,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 pub(crate) fn install(app: &mut App) {
+    presentation::install(app);
     track_named_entities(app, "chat", &[("ChatTranscript", "transcript")]);
     register_method(
         app,
