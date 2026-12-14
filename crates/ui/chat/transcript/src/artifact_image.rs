@@ -18,6 +18,8 @@ use std::{
     sync::Arc,
 };
 
+const STICKER_MAX_EDGE: f32 = 160.0;
+
 #[derive(Component)]
 pub(super) enum ImageLoad {
     Loading(Task<Result<(image::ImageFormat, DecodedImage), String>>),
@@ -78,7 +80,15 @@ fn finish(
         match result {
             Ok((format, decoded)) => {
                 let (image, size, animation) = decoded.mount(&mut images, time.elapsed());
-                node.width = px(size.x);
+                let artifact = block
+                    .0
+                    .as_ref()
+                    .unwrap_or_else(|| panic!("Loaded a missing image artifact"));
+                node.width = if artifact.sticker {
+                    px(size.x * (STICKER_MAX_EDGE / size.max_element()).min(1.0))
+                } else {
+                    px(size.x)
+                };
                 label_node.display = Display::None;
                 let ratio = size.x / size.y;
                 let surface = commands
@@ -89,10 +99,6 @@ fn finish(
                     })
                     .id();
                 commands.entity(entity).insert_children(1, &[surface]);
-                let artifact = block
-                    .0
-                    .as_ref()
-                    .unwrap_or_else(|| panic!("Loaded a missing image artifact"));
                 commands
                     .entity(entity)
                     .insert(ImageEntry {
