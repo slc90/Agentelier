@@ -4,7 +4,8 @@ use crate::{
 };
 use agentelier_agent_codex_client::{CodexClient, ReplyOutput, RequestInput};
 use agentelier_agent_context::{
-    CHAT_DEVELOPER_MESSAGE, ContextUsage, EffectiveContext, MemoryTool, rebuild_history,
+    CHAT_DEVELOPER_MESSAGE, COMPUTER_TOOL, ContextUsage, EffectiveContext, MemoryTool, SPEAK_TOOL,
+    rebuild_history,
 };
 use agentelier_agent_models::{AssistantMessage, AssistantPhase, ModelCapacity};
 use agentelier_agent_session_store::{
@@ -1042,7 +1043,19 @@ impl SessionManager {
                     })
             };
             let may_stream_final = !gate_final || delegations_ready(&session);
+            // A turn that inspected the screen may still need to validate a pointing cue.
+            let may_speak_early = may_stream_final
+                && declarations
+                    .items
+                    .iter()
+                    .any(|tool| tool["type"] == "function" && tool["name"] == SPEAK_TOOL)
+                && !session
+                    .tool_tasks()
+                    .values()
+                    .any(|task| task.origin.turn == turn && task.name == COMPUTER_TOOL);
             let mut final_answer_started = false;
+            let mut opening = None;
+            let mut partial_arguments = String::new();
             let summary_hash = context
                 .memory_summary()
                 .map(|summary| BuildHasherDefault::<DefaultHasher>::default().hash_one(summary));
@@ -1079,6 +1092,35 @@ impl SessionManager {
                     };
                     client.reply(session.channel, selected, &session_id, request, &mut output, |progress| {
                         let output = progress.output;
+                        if progress.reconnecting {
+                            partial_arguments.clear();
+                        }
+                        if let Some(args) = progress.arguments {
+                            const MAX_PREFIX_BYTES: usize = 1024;
+                            let call = args.call;
+                            if call["name"] == SPEAK_TOOL
+                                && may_speak_early && !final_answer_started
+                                && !stop.is_cancelled() && !shutdown.is_cancelled()
+                                && call["namespace"].as_str().is_none_or(|name| name == "functions")
+                                && call.get("async").is_none_or(|flag| flag == false)
+                                && output.function_calls().count() == 1
+                                && partial_arguments.len() < MAX_PREFIX_BYTES
+                                && let Some(call_id) = call["call_id"].as_str().filter(|id| !id.is_empty())
+                            {
+                                let room = MAX_PREFIX_BYTES - partial_arguments.len();
+                                partial_arguments.push_str(&args.delta[..args.delta.floor_char_boundary(room)]);
+                                if args.delta.contains(',')
+                                    && !session.tool_tasks().values().any(|task| task.origin.call_id == call_id)
+                                    && let Some(lead) = tools.start_opening(&partial_arguments, call_id, &destination, &stop)
+                                {
+                                    opening = Some(lead);
+                                    args.mark_delivered();
+                                    final_answer_started = true;
+                                    tracing::debug!(session = %id, %response, elapsed_ms = sent_at.elapsed().as_millis(), "发言开场句已交给本机合成");
+                                }
+                            }
+                            return;
+                        }
                         let show_final = !gate_final || final_answer_started
                             || (may_stream_final && !output.function_calls().any(T::is_delegation_call));
                         let visible = |message: &AssistantMessage| show_final || message.phase == Some(AssistantPhase::Commentary);
@@ -1172,7 +1214,22 @@ impl SessionManager {
                     instructions.active_bytes(),
                 ));
             }
-            let mut calls = match tools::admit(&session, turn, &reply, &declarations) {
+            let admitted = tools::admit(&session, turn, &reply, &declarations).and_then(|calls| {
+                if let Some(lead) = &opening
+                    && status == ReplyStatus::Completed
+                {
+                    let mut speech = calls.iter().filter(|call| call.task.name == SPEAK_TOOL);
+                    if speech
+                        .next()
+                        .is_none_or(|call| call.task.origin.call_id != lead.call_id)
+                        || speech.next().is_some()
+                    {
+                        return Err("发言调用与已经播放的开场不一致。".to_owned());
+                    }
+                }
+                Ok(calls)
+            });
+            let mut calls = match admitted {
                 Ok(calls) => calls,
                 Err(reason) => {
                     reply = Reply::new(
@@ -1186,13 +1243,32 @@ impl SessionManager {
                     Vec::new()
                 }
             };
-            let model_continues = !end_turn.unwrap_or_else(|| {
-                calls.is_empty()
-                    || reply.messages().iter().any(|message| {
-                        message.phase == Some(AssistantPhase::FinalAnswer)
-                            && !message.text.is_empty()
-                    })
-            });
+            // A speech proposal must never enter replay, even when the process stops mid-stream.
+            // Keep only the tool receipt or the interrupted opening confirmed by the device.
+            if let ResponseResult::Completed(items) = &mut reply.result {
+                for item in items {
+                    if item["type"] == "function_call"
+                        && item["name"] == agentelier_agent_context::SPEAK_TOOL
+                        && item["namespace"]
+                            .as_str()
+                            .is_none_or(|namespace| namespace == "functions")
+                    {
+                        item["arguments"] = serde_json::json!("{}");
+                    }
+                }
+            }
+            let closing_speech = match calls.as_slice() {
+                [call] if tools.voice_only(call) => Some(call.task.origin.task),
+                _ => None,
+            };
+            let model_continues = closing_speech.is_none()
+                && !end_turn.unwrap_or_else(|| {
+                    calls.is_empty()
+                        || reply.messages().iter().any(|message| {
+                            message.phase == Some(AssistantPhase::FinalAnswer)
+                                && !message.text.is_empty()
+                        })
+                });
             let proposes_final = !model_continues
                 || reply.messages().iter().any(|message| {
                     !message.text.is_empty() && message.phase != Some(AssistantPhase::Commentary)
@@ -1203,6 +1279,10 @@ impl SessionManager {
                 && proposes_final
                 && (!delegations_ready(&conversation.snapshot())
                     || reply.context_items().iter().any(T::is_delegation_call));
+            if defer_final && closing_speech.is_some() {
+                reply.withhold_final_speech();
+                calls.clear();
+            }
             if gate_final
                 && !final_answer_started
                 && (defer_final || status != ReplyStatus::Completed)
@@ -1227,6 +1307,20 @@ impl SessionManager {
                     calls.clear();
                 }
             });
+            if let Some(mut lead) = opening {
+                if let Some(call) = calls.iter_mut().find(|call| {
+                    call.task.name == SPEAK_TOOL && call.task.origin.call_id == lead.call_id
+                }) {
+                    call.opening = Some(lead);
+                } else {
+                    lead.active.cancel();
+                    if let Ok(spoken) = lead.played().await
+                        && !spoken.is_empty()
+                    {
+                        reply.record_interrupted_opening(spoken);
+                    }
+                }
+            }
             let tasks = calls.iter().map(|call| call.task.clone()).collect();
             session = conversation
                 .persist(store, move |conversation, store| {
@@ -1327,7 +1421,14 @@ impl SessionManager {
                     Err(reason) => status = ReplyStatus::Failed(reason),
                 }
             }
-            match self.boundary(id, status, model_continues || defer_final) {
+            // A stale screen rectangle can reject the closing utterance before playback.
+            let speech_failed = !defer_final
+                && status == ReplyStatus::Completed
+                && closing_speech.is_some_and(|task| {
+                    conversation.snapshot().tool_tasks()[&task].execution
+                        == sessions::TaskExecution::Failed
+                });
+            match self.boundary(id, status, model_continues || defer_final || speech_failed) {
                 TurnBoundary::Continue => {}
                 TurnBoundary::Stop => break self.stop_and_end(id, &destination, tools).await,
                 TurnBoundary::Finished(ending) => break ending,
