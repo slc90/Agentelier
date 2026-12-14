@@ -7,6 +7,7 @@ mod scan;
 pub(crate) mod schedule;
 mod summary;
 
+use agentelier_agent_models::{GPT_6_3_ASTRA, ModelSelection};
 use agentelier_agent_records::now;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,15 @@ use std::{
     sync::{Arc, Mutex, MutexGuard},
 };
 use uuid::Uuid;
+
+fn background_model() -> ModelSelection {
+    ModelSelection {
+        model: GPT_6_3_ASTRA.to_owned(),
+        effort: "low".to_owned(),
+        fast: false,
+        subagent: None,
+    }
+}
 
 pub struct Memory {
     root: PathBuf,
