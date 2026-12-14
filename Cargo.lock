@@ -351,15 +351,18 @@ dependencies = [
  "futures-channel",
  "http-body-util",
  "hyper",
+ "num-integer",
  "reqwest",
  "schemars",
  "serde_json",
  "symphonia",
  "tempfile",
+ "tiny-skia",
  "tinyvec",
  "tokio",
  "typenum",
  "url",
+ "winsafe",
 ]
 
 [[package]]
