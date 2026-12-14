@@ -1197,22 +1197,11 @@ impl SessionManager {
                     ReplyStatus::Failed(reason),
                     None,
                 ),
-                None => {
-                    let items = output
-                        .into_items()
-                        .filter(|item| {
-                            item["type"] != "function_call"
-                                && item["status"]
-                                    .as_str()
-                                    .is_none_or(|status| status == "completed")
-                        })
-                        .collect();
-                    (
-                        Reply::stopped(response, text, messages, items),
-                        ReplyStatus::Stopped,
-                        None,
-                    )
-                }
+                None => (
+                    Reply::stopped(response, text, messages, output.into_indexed_items()),
+                    ReplyStatus::Stopped,
+                    None,
+                ),
             };
             if reply.usage().is_some() {
                 reply.set_memory_context_tokens(context.memory_tokens());

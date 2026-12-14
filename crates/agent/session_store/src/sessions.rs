@@ -357,19 +357,33 @@ impl Reply {
         id: MessageId,
         text: String,
         messages: Vec<AssistantMessage>,
-        completed_before_stop: Vec<serde_json::Value>,
+        items: impl Iterator<Item = (usize, serde_json::Value)>,
     ) -> Self {
-        Self {
-            id,
-            text,
-            messages,
-            result: ResponseResult::Stopped,
-            usage: None,
-            task_instruction_tokens: None,
-            recalled_memory_tokens: None,
-            memory_context_tokens: None,
-            tool_declaration_tokens: None,
-            completed_before_stop,
+        let mut reply = Self::new(id, text, messages, ResponseResult::Stopped, None);
+        reply.retain_stopped_output(items);
+        reply
+    }
+
+    fn retain_stopped_output(&mut self, items: impl Iterator<Item = (usize, serde_json::Value)>) {
+        // A stopped response can contain many individually completed reasoning items.
+        for (index, item) in items {
+            if matches!(item["type"].as_str(), Some("reasoning" | "function_call"))
+                || item["status"]
+                    .as_str()
+                    .is_some_and(|status| status != "completed")
+            {
+                continue;
+            }
+            // Citations refer to positions in the retained output.
+            if item["type"] == "message"
+                && let Some(message) = self
+                    .messages
+                    .iter_mut()
+                    .find(|m| m.output_index == Some(index))
+            {
+                message.output_index = Some(self.completed_before_stop.len());
+            }
+            self.completed_before_stop.push(item);
         }
     }
 
@@ -466,10 +480,7 @@ impl Reply {
         if let ResponseResult::Completed(items) =
             std::mem::replace(&mut self.result, ResponseResult::Stopped)
         {
-            self.completed_before_stop = items
-                .into_iter()
-                .filter(|item| item["type"] != "function_call")
-                .collect();
+            self.retain_stopped_output(items.into_iter().enumerate());
         }
         self.usage = None;
         self.task_instruction_tokens = None;

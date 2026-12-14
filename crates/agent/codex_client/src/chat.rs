@@ -111,8 +111,8 @@ impl ReplyOutput {
             .chain(self.open_calls.values())
     }
 
-    pub fn into_items(self) -> impl Iterator<Item = Value> {
-        self.items.into_values()
+    pub fn into_indexed_items(self) -> impl Iterator<Item = (usize, Value)> {
+        self.items.into_iter()
     }
 
     pub fn text(&self) -> String {
