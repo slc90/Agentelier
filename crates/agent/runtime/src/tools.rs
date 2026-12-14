@@ -631,14 +631,16 @@ impl ToolRuntime {
                         }
                     }
                 };
-                let output = match permit {
+                let (output, execution_us) = match permit {
                     Ok(_permit) => {
                         destination.start(&origin).await.map_err(|error| format!("无法保存工具启动记录：{error}"))?;
-                        run(invocation, cancel, destination.clone()).await
+                        let started = std::time::Instant::now();
+                        let output = run(invocation, cancel, destination.clone()).await;
+                        (output, Some(started.elapsed().as_micros()))
                     }
-                    Err(rejection) => rejection,
+                    Err(rejection) => (rejection, None),
                 };
-                tracing::debug!(session = %origin.session, task_id = %origin.task, ?output.execution, "工具任务已结束");
+                tracing::debug!(session = %origin.session, task_id = %origin.task, ?output.execution, ?execution_us, "工具任务已结束");
                 let computer = computer.filter(|_| !output.attachments.is_empty());
                 let saved = destination.finish(ToolCompletion {
                     origin: origin.clone(), execution: output.execution, resources: output.resources,
