@@ -26,6 +26,19 @@ pub struct ReplyProgress<'a> {
     pub output: &'a ReplyOutput,
     pub reconnecting: bool,
     pub appended: Option<&'a str>,
+    pub arguments: Option<ArgumentDelta<'a>>,
+}
+
+pub struct ArgumentDelta<'a> {
+    pub call: &'a Value,
+    pub delta: &'a str,
+    delivered: &'a mut bool,
+}
+
+impl ArgumentDelta<'_> {
+    pub fn mark_delivered(self) {
+        *self.delivered = true;
+    }
 }
 
 struct ReplyRetry {
@@ -376,6 +389,7 @@ impl CodexClient {
             ReplyReader {
                 output,
                 report: Some(&mut report),
+                delivered: false,
                 chat: Some(&payload),
             },
         )
@@ -423,6 +437,7 @@ impl CodexClient {
             ReplyReader {
                 output,
                 report,
+                delivered: false,
                 chat: None,
             },
         )
@@ -505,7 +520,9 @@ impl CodexClient {
                     })
                     .await
             };
-            let (Err(ModelRequestError::Send(error)), true) = (&result, recover) else {
+            let (Err(ModelRequestError::Send(error)), true) =
+                (&result, recover && reader.may_retry())
+            else {
                 return result.map_err(service::request_error);
             };
             let Some(delay) = retry.next_delay(&error.cause) else {
@@ -536,6 +553,9 @@ trait ResponseReader {
     ) -> Result<Option<Self::Output>, SendError> {
         Ok(None)
     }
+    fn may_retry(&self) -> bool {
+        true
+    }
     fn reconnecting(&mut self) {}
     async fn read(
         &mut self,
@@ -547,6 +567,7 @@ trait ResponseReader {
 }
 
 struct ReplyReader<'a, 'b> {
+    delivered: bool,
     chat: Option<&'a RequestPayload<'a>>,
     output: &'a mut ReplyOutput,
     report: Option<&'b mut (dyn FnMut(ReplyProgress<'_>) + Send)>,
@@ -554,6 +575,11 @@ struct ReplyReader<'a, 'b> {
 
 impl ResponseReader for ReplyReader<'_, '_> {
     type Output = Completion;
+
+    fn may_retry(&self) -> bool {
+        // A spoken opening cannot be rolled back when a stream reconnects.
+        !self.delivered
+    }
 
     async fn try_socket(
         &mut self,
@@ -576,6 +602,7 @@ impl ResponseReader for ReplyReader<'_, '_> {
             report(ReplyProgress {
                 output: self.output,
                 reconnecting: true,
+                arguments: None,
                 appended: None,
             });
         }
@@ -592,6 +619,7 @@ impl ResponseReader for ReplyReader<'_, '_> {
             report(ReplyProgress {
                 output: self.output,
                 reconnecting: false,
+                arguments: None,
                 appended: None,
             });
         }
@@ -612,11 +640,37 @@ impl ReplyReader<'_, '_> {
         includes_reasoning: bool,
     ) -> Result<Option<Completion>, SendError> {
         let output = &mut *self.output;
+        if event["type"] == "response.function_call_arguments.delta" {
+            if !self.delivered
+                && let Some(report) = &mut self.report
+            {
+                let index = event_index(&event, "output_index")?;
+                if let Some(call) = output.open_calls.get(&index)
+                    && let Some(delta) = event["delta"].as_str()
+                {
+                    report(ReplyProgress {
+                        output,
+                        reconnecting: false,
+                        appended: None,
+                        arguments: Some(ArgumentDelta {
+                            call,
+                            delta,
+                            delivered: &mut self.delivered,
+                        }),
+                    });
+                    if self.delivered {
+                        boundary.mark_started();
+                    }
+                }
+            }
+            return Ok(None);
+        }
         let report = &mut |output: &ReplyOutput, appended: Option<&str>| {
             if let Some(report) = &mut self.report {
                 report(ReplyProgress {
                     output,
                     reconnecting: false,
+                    arguments: None,
                     appended,
                 });
             }
