@@ -1,84 +1,164 @@
-# 按任务查 BRP 方法
+# 业务方法范围
 
-在 `brp_list_agent_tools` 查参数与返回值。下表省略共同前缀 `agentelier/`。例如要读取当前聊天，给 `brp_execute` 的方法名是 `agentelier/chat_state`，参数为 `{}`。
+- [BRP 调试](BRP%20调试.md)开启后，`brp_list_agent_tools` 返回当前实例发布的方法、参数和结果结构。
+- `brp_execute` 调用业务方法时须使用完整名称，以下各项省略共同前缀 `agentelier/`。
+- [登记的操作](../../design/工程/BRP%20登记.md)使用当前运行实例的真实账号、文件、会话、设备和剪贴板。
+- 改动登录状态或发起交互授权受[登录状态保护](../../../rules/project-context.md#登录状态保护)约束。
 
-调用使用运行中应用的账号、文件、会话、设备与系统剪贴板。**修改会实际发生**。恢复已有登录时只需观察 `login_state`，账号操作遵守[登录保护](../../../rules/project-context.md#登录状态保护)。先读[调试步骤](BRP%20调试.md)了解窗口、输入和结束流程。
+# 工作区
 
-## 工作区和设置
+## 窗口和输入
 
-| 目标 | 方法 | 结果或注意事项 |
-| --- | --- | --- |
-| 定位控件 | `list_entities`、`resolve_entity`、`ui_focus` | 查询作用域、语义键和应用内焦点 |
-| 确认后台启动 | `startup_state`、`window_placement`、`tray_status`、`agent_state` | 区分启动演出、原生窗口、托盘和后台生命周期 |
-| 隐藏、恢复或退出 | `main_window_close`、`main_window_restore`、`app_close` | 前两个操作保留进程，最后一个请求正常退出 |
-| 打开或关闭设置 | `settings_open`、`settings_close` | 重复打开会复用窗口 |
-| 缩放与启动演出 | `settings_get_scale`、`settings_set_scale`、`settings_get_splash`、`settings_set_splash` | `scale_factor` 可用 1、1.25、1.5 或 2。演出开关下次启动生效 |
-| 读取和设置聊天模型 | `model_directory`、`model_defaults`、`settings_edit_model`、`model_error_dismiss` | 一次只写 `model`、`effort` 或 `fast` 之一。关闭错误提示后仍要检查目录是否可用 |
-| 看登录进度 | `login_state`、`agent_api_config` | 确认凭据读取阶段与 API 登录目录 |
-| 选择登录目录 | `login_open_directory`、`login_confirm_directory`、`login_cancel_directory` | 确认后检查已有凭据，可能进入浏览器授权 |
-| 处理授权窗口 | `login_copy_authorization_link`、`login_cancel_authorization`、`login_dismiss_error` | 复制操作写入系统剪贴板 |
-| 编辑用户头像 | `avatar_open`、`avatar_choose`、`avatar_state`、`avatar_save`、`avatar_cancel_edit` | 观察裁剪、保存原图与裁剪结果或放弃修改 |
-| 检查指针和精灵 | `ui_cursors`、`ui_cursor_frame`、`sprite_animation_control` | 读取指针图集与单帧，或按实体查看和控制精灵播放 |
+- `list_entities` 列举当前已登记实体，可按作用域筛选。
+- `resolve_entity` 按作用域及语义键定位当前实体，未绑定时返回空值。
+- `ui_focus` 返回当前持有应用内键盘焦点的实体。
+- `startup_state` 返回启动演出、窗口可见性和焦点状态。
+- `window_placement` 返回系统前台及窗口层叠关系。
+- `tray_status` 返回托盘初始化状态，`agent_state` 返回后台助手生命周期。
+- `main_window_close` 收起主窗口到托盘，`main_window_restore` 恢复主窗口，二者均保留进程。
+- `app_close` 请求正常退出并触发后台清理。
+- `ui_cursors` 读取指针图集、热点、时序和当前帧，`ui_cursor_frame` 按意图和帧号返回单帧 PNG。
+- `sprite_animation_control` 按实体查询精灵状态，支持暂停、继续、停止和调整速度。
 
-## 项目和历史会话
+## 设置与模型
 
-| 目标 | 方法 | 结果或注意事项 |
-| --- | --- | --- |
-| 找到项目和会话 | `chat_projects`、`chat_sessions` | 按侧栏或最近聊天顺序查标识、归属、归档、活动和未读 |
-| 创建项目 | `project_open_create`、`project_confirm_create`、`project_cancel_create` | 确认时取名称框当前内容 |
-| 项目改名 | `project_open_rename`、`project_confirm_rename`、`project_cancel_rename` | 用 `project_id` 指定目标 |
-| 项目目录 | `project_open_directory`、`project_directory_state`、`project_browse_directory`、`project_clear_directory`、`project_save_directory`、`project_cancel_directory` | 浏览或清除改变待保存路径。保存后检查新草稿 |
-| 会话改名 | `session_open_rename`、`session_confirm_rename`、`session_cancel_rename` | 用 `session_id` 打开已有名称 |
-| 恢复聊天 | `chat_open`、`chat_loading_session`、`chat_session_cache` | 按 `id` 打开未归档会话，区分后台加载和缓存命中 |
-| 整理归档 | `chat_archive`、`settings_archive_open`、`settings_archive_state`、`settings_archive_clear_filters`、`settings_archive_unarchive`、`settings_archive_close` | 在归档窗口按筛选后的可见条目恢复 |
-| 打开永久删除确认 | `chat_open_delete`、`settings_archive_delete`、`project_open_delete` | 核对目标。删除项目会连同其会话一起删除 |
-| 结束删除确认 | `chat_cancel_delete`、`chat_confirm_delete` | 取消保留目标。确认会永久删除当前对话框里的目标 |
+- `settings_open` 打开或复用设置窗口，`settings_close` 请求关闭。
+- `settings_get_scale` 返回实际缩放，`settings_set_scale` 保存并应用 `scale_factor`，可选 1、1.25、1.5 或 2。
+- `settings_get_splash` 和 `settings_set_splash` 分别读取和保存下次启动是否播放演出。
+- `model_directory` 按服务顺序返回可选型号，`model_defaults` 返回实际采用的默认型号、推理档位和 Fast。
+- `settings_edit_model` 每次只修改 `model`、`effort` 或 `fast` 中的一项。
+- `model_error_dismiss` 关闭模型列表错误提示，不改变目录可用状态。
 
-## 输入、请求和阅读
+## 登录与头像
 
-| 目标 | 方法 | 结果或注意事项 |
-| --- | --- | --- |
-| 准备聊天 | `chat_prepare`、`chat_state`、`chat_set_channel` | 省略 `project_id` 创建独立草稿。首条接纳前可设置 `codex` 或 `api` |
-| 修改工作目录 | `chat_browse_directory`、`chat_clear_directory` | 修改草稿路径，已有会话路径只读 |
-| 查询文件与修订草稿 | `chat_files_query`、`chat_files_result`、`chat_remove_screenshot`、`chat_undo` | 查看查询来源，按截图标识移除或撤销一步编辑 |
-| 修改 Ultra 委派设置 | `chat_set_subagent_selection` | 更新新子助手的模型或推理强度 |
-| 提交与停止 | `chat_submit`、`chat_compact`、`chat_stop` | 提交会真实请求模型。压缩发送要求已有空闲会话及非空草稿。停止也会处理该会话后台任务 |
-| 读上下文和额度 | `chat_session_context`、`chat_status_report` | 前者按 `id` 查询，后者看当前状态卡和独立的额度缓存 |
-| 读消息和位置 | `chat_transcript`、`chat_reading_position`、`chat_reply_selection`、`chat_reply_images` | 查看有序内容、跟随底部状态、焦点块选文和正文图片引用 |
-| 观察并行动作 | `chat_reply_motion`、`chat_tool_motion`、`chat_compaction_motion` | 分别查看回复、工具和压缩动作。动作行与消息数不同 |
+- `login_state` 返回账号、凭据恢复及授权阶段和能否打开登录目录选择器。
+- `agent_api_config` 返回 API 请求使用的登录目录。
+- `login_open_directory` 打开目录选择器，`login_cancel_directory` 放弃当前选择。
+- `login_confirm_directory` 确认目录并检查已有凭据，必要时进入浏览器授权。
+- `login_copy_authorization_link` 将当前授权链接写入系统剪贴板。
+- `login_cancel_authorization` 关闭授权窗口并请求取消，`login_dismiss_error` 关闭登录错误提示。
+- `avatar_open` 打开已登录账号的[头像窗口](../工作区/用户头像.md)，`avatar_choose` 打开本地图片选择器。
+- `avatar_state` 返回编辑阶段、裁剪范围和反馈。
+- `avatar_save` 保存原图和裁剪结果，`avatar_cancel_edit` 放弃草稿并关闭编辑器。
 
-## 媒体和交互产物
+# 项目与会话
 
-| 目标 | 方法 | 结果或注意事项 |
-| --- | --- | --- |
-| 复制或导出媒体 | `chat_artifact_images`、`chat_artifact_audio`、`chat_artifact_copy`、`chat_artifact_save_as` | 取卡片的 `entity`。复制会写剪贴板，另存会打开文件窗口 |
-| 预览或编辑图片 | `chat_image_preview`、`chat_image_editor_open`、`chat_image_editor_send`、`chat_image_window_close` | 从图片打开窗口。发送会提交编辑草稿，关闭时传窗口根实体 |
-| 直接提交图片编辑 | `image_edit_submit`、`image_edit_status` | 指定来源会话和保存的图片，按 `request_id` 查请求进度 |
-| 查看独立滑块 | `chat_artifact_sliders` | 对比当前输入、有效值和显示结果 |
-| 读取组合产物 | `chat_reply_artifacts`、`chat_reply_actions`、`chat_reply_artifact_revisions` | 核对版本、挂载错误、本地事件队列和更新中的定义数量 |
-| 核对控件联动 | `chat_reply_number_bindings`、`chat_reply_selection_bindings`、`chat_reply_text_bindings` | 分别检查数字、选项与开关、文字的订阅者和呈现结果 |
-| 核对保存 | `chat_reply_saved_states`、`chat_reply_state_writes` | 对比选择、计算和已写状态，查看等待写入与在途批次 |
-| 查看画布 | `chat_reply_canvases_2d`、`chat_reply_canvases_3d` | 检查投影、图元、视角、纹理和重绘情况 |
+## 项目管理
 
-## 助手与桌面
+- `chat_projects` 按侧栏顺序返回项目标识、目录、展开状态和汇总未读状态。
+- `project_open_create` 打开新建窗口，`project_confirm_create` 按当前输入名称创建，`project_cancel_create` 放弃创建。
+- `project_open_rename` 按 `project_id` 打开改名窗口，`project_confirm_rename` 保存，`project_cancel_rename` 放弃修改。
+- `project_open_directory` 打开项目默认目录设置，`project_directory_state` 返回待保存路径和选择器状态。
+- `project_browse_directory` 浏览目录，`project_clear_directory` 清空待保存路径，均不直接改动已保存目录。
+- `project_save_directory` 保存后影响新草稿，`project_cancel_directory` 放弃待保存路径。
 
-| 目标 | 方法 | 结果或注意事项 |
-| --- | --- | --- |
-| 看助手反应 | `portrait_state` | 动作、互动部位、视线、表情耗时、笔尖和口型 |
-| 设置语音 | `settings_get_voice`、`settings_set_voice`、`voice_state` | 前两个读写下次启动的选择，最后一个读本次运行状态 |
-| 检查朗读与处理故障 | `voice_reading`、`voice_preview`、`voice_error_dismiss` | 依次用于只看发音请求、本地试播并替换当前发言、处理故障并退出 |
-| 设置麦克风和过滤 | `settings_get_microphone`、`settings_set_microphone`、`settings_get_speaker_filter`、`settings_set_speaker_filter` | 开启麦克风可能立即采集并发送语音。过滤要求已登记声纹 |
-| 浏览或修改收藏 | `space_search`、`space_change` | 写入来源限文字和本地绝对路径。移动、替换和删除作用于真实收藏 |
-| 检查桌面标记 | `doodle_show`、`doodle_state`、`doodle_snapshot`、`doodle_clear` | 导出透明标记层。清除会影响所有会话已显示及待播的标记 |
+## 历史、归档与删除
 
-## 记忆和扩展
+- `chat_sessions` 按最近聊天时间倒序返回会话标识、项目归属、归档、活动和未读状态。
+- `chat_open` 按 `id` 打开未归档会话，`chat_loading_session` 返回正在后台加载的会话标识。
+- `chat_session_cache` 按最近打开顺序返回已缓存的完整会话标识。
+- `session_open_rename` 以 `session_id` 打开原名称，`session_confirm_rename` 保存，`session_cancel_rename` 放弃修改。
+- `chat_archive` 请求归档已结束回复的指定会话。
+- `settings_archive_open` 打开归档管理，`settings_archive_close` 关闭窗口。
+- `settings_archive_state` 返回搜索条件、选中项目和按显示顺序排列的匹配分组。
+- `settings_archive_clear_filters` 清除搜索和项目筛选，`settings_archive_unarchive` 请求恢复可见的指定条目。
+- `chat_open_delete` 和 `settings_archive_delete` 分别为侧栏会话及可见归档会话打开永久删除确认。
+- `project_open_delete` 打开项目及其全部会话的永久删除确认。
+- `chat_cancel_delete` 取消并保留目标，`chat_confirm_delete` 对当前确认窗口的目标执行[永久删除](../会话/会话管理与历史.md)。
 
-| 目标 | 方法 | 结果或注意事项 |
-| --- | --- | --- |
-| 浏览记忆 | `memory_window_open`、`memory_window_state`、`memory_window_select_topic`、`memory_window_close` | 在只读窗口按主题标识定位 |
-| 查看记忆整理进度 | `memory_active`、`memory_scan`、`memory_schedule`、`memory_job_state` | 区分已生效内容、待处理轮次、调度时间和最近任务 |
-| 执行记忆操作 | `memory_extract`、`memory_consolidate`、`memory_publish` | 提取和整合会请求模型，整合与发布可修改跨会话记忆 |
-| 核对 Skill | `skills_open`、`skill_catalog`、`resolve_skill_references`、`skills_close` | 按名称查目录、诊断，或解析消息里的显式引用 |
-| 核对 MCP | `mcp_open`、`mcp_catalog`、`mcp_card_details`、`mcp_close` | 查看连接、能力目录、服务器卡片展开及当前标签 |
+# 输入、执行与阅读
 
-[调试步骤](BRP%20调试.md) · [登记机制](../../design/工程/BRP%20登记.md)
+## 聊天草稿
+
+- `chat_prepare` 按默认设置准备新聊天，指定 `project_id` 时归入项目，省略时准备独立聊天。
+- `chat_state` 返回当前项目、会话、渠道、目录、只读状态、输入内容、附件、候选和反馈。
+- `chat_set_channel` 在首条消息接纳前设置 `codex` 或 `api` 渠道。
+- `chat_browse_directory` 和 `chat_clear_directory` 分别选择和清除草稿工作目录，已有会话的目录只读。
+- `chat_files_query` 按目录和项目发起后台文件查询，`chat_files_result` 返回最近查询、路径及缓存或扫描来源。
+- `chat_remove_screenshot` 按草稿中的截图标识移除一张，`chat_undo` 撤销一步编辑。
+- `chat_set_subagent_selection` 调整 Ultra 会话之后新建的子助手型号或推理档位。
+
+## 发送和上下文
+
+- `chat_submit` 通过输入框提交当前内容，普通消息会真实发起模型请求。
+- `chat_compact` 在已有空闲会话中提交非空草稿，先压缩已保存的上下文，再判断能否接纳草稿并发出普通请求。
+- 新聊天、空草稿和忙碌会话的强制压缩请求返回失败，受理成功不代表压缩或回复完成。
+- `chat_stop` 请求停止当前会话的回复及后台工作，遵循[压缩期间的限制](../会话/聊天轮次与队列.md)。
+- `chat_session_context` 按 `id` 返回模型、上下文容量、当前用量、执行阶段及持久发送限制，无需先切换会话。
+- `chat_status_report` 返回当前状态卡读数与填充比例，并单独返回 Codex 额度缓存和刷新状态。
+
+## 消息与动作
+
+- `chat_transcript` 返回有序消息、提示、准备状态和回复来源，跳过独立工具行。
+- `chat_reading_position` 返回滚动偏移、最大偏移与底部跟随状态。
+- `chat_reply_selection` 返回当前焦点回复块的选中文字，`chat_reply_images` 返回正文图片引用和加载状态。
+- `chat_reply_motion` 返回回复动作及当前帧，`chat_tool_motion` 单独返回工具活动。
+- `chat_compaction_motion` 返回可见压缩动作、角色帧及对应会话、轮次和压缩请求标识。
+
+# 媒体与交互产物
+
+## 图片和音频
+
+- `chat_artifact_images` 返回可见产物图片和加载状态，`chat_artifact_audio` 返回音频卡片、时长与波形。
+- `chat_artifact_copy` 按媒体卡片的 `entity` 启动系统剪贴板复制，`chat_artifact_save_as` 打开文件保存窗口。
+- `chat_image_preview` 打开已加载截图或回复图片的预览，`chat_image_window_close` 按窗口根实体关闭图片窗口。
+- `chat_image_editor_open` 打开静态图片编辑器，`chat_image_editor_send` 向来源会话提交当前编辑草稿。
+- `image_edit_submit` 直接对指定来源会话中已保存的图片发起文字编辑，`image_edit_status` 按 `request_id` 查询进度。
+
+## 参数、画布和状态
+
+- `chat_artifact_sliders` 返回独立滑块控件、当前输入、有效值和显示结果。
+- `chat_reply_artifacts` 返回已显示的组合产物、定义版本和恢复错误。
+- `chat_reply_actions` 返回本地事件队列、有效参数和最近一次计算错误。
+- `chat_reply_artifact_revisions` 返回正在更新的产物定义数量。
+- `chat_reply_number_bindings` 返回数字参数、关联控件和文字。
+- `chat_reply_selection_bindings` 返回选项、开关及对应的条件显示内容。
+- `chat_reply_text_bindings` 返回文本框、呈现文字及最近的本地输入和提交。
+- `chat_reply_saved_states` 区分当前输入、有效状态和已确认保存的状态。
+- `chat_reply_state_writes` 返回待写入数量及是否存在正在写入的批次。
+- `chat_reply_canvases_2d` 返回二维画布的投影、图元、边界和已应用画面。
+- `chat_reply_canvases_3d` 返回三维场景、相机、观察视角、纹理、几何和重绘状态。
+
+# 助手、收音与桌面
+
+- `portrait_state` 返回书桌助手的动作、互动部位、视线、表情耗时、笔尖、播音和口型。
+
+## 语音与麦克风
+
+- `settings_get_voice` 和 `settings_set_voice` 分别读取和保存下次启动的播音开关，`voice_state` 返回本次运行状态。
+- `voice_reading` 只检查整次发音请求与原文位置，不播放声音。
+- `voice_preview` 本机试播并替换当前发言，不发送聊天消息。
+- `voice_error_dismiss` 处理故障提示并进入退出流程，可同时关闭下次启动的播音。
+- `settings_get_microphone` 读取收音偏好，`settings_set_microphone` 保存并立即应用，开启后可能实际采集和发送语音。
+- `settings_get_speaker_filter` 读取声纹过滤偏好，`settings_set_speaker_filter` 修改过滤开关，开启要求已登记声纹。
+
+## 收藏和桌面标记
+
+- `space_search` 按路径、说明和标签检索收藏，`space_change` 实际新增、修改、移动或删除收藏。
+- BRP 写入收藏的内容来源限于 UTF-8 文字或本地绝对路径。
+- `doodle_show` 按物理屏幕像素绘制临时标记，可指定会话联动书桌助手。
+- `doodle_state` 返回待播及已显示的标记、物理位置、透明度和窗口样式。
+- `doodle_snapshot` 只导出透明标记层 PNG，返回临时路径。
+- `doodle_clear` 清除所有会话已显示及待播的标记，返回移除数量。
+
+# 记忆与扩展
+
+## 长期记忆
+
+- `memory_window_open` 打开或聚焦只读窗口，`memory_window_close` 关闭窗口。
+- `memory_window_state` 返回当前选择和主题标识，`memory_window_select_topic` 按标识选中可见主题。
+- `memory_active` 读取当前生效的全局条目，`memory_scan` 返回待整理轮次和各会话扫描位置。
+- `memory_schedule` 返回材料等待时长、下次可启动时间和上批启动时间。
+- `memory_job_state` 返回最近的整理任务及可用的提取结果。
+- `memory_extract` 仅请求模型提取观察，`memory_consolidate` 请求模型完成一批提取、整合与发布。
+- 两类后台操作均返回开始时间，已有任务运行时返回空值。
+- `memory_publish` 发布校验通过的全局记忆变更，时间采用 Unix 毫秒，结果影响各会话。
+
+## Skills 与 MCP
+
+- `skills_open` 和 `skills_close` 分别打开和关闭 Skills 窗口。
+- `skill_catalog` 返回本地目录和诊断，可按名称查询。
+- `resolve_skill_references` 解析消息中的显式引用并读取完整说明。
+- `mcp_open` 和 `mcp_close` 分别打开和关闭 MCP 窗口。
+- `mcp_catalog` 返回配置、连接状态和三类能力目录。
+- `mcp_card_details` 返回指定服务器卡片的展开状态与当前标签。
