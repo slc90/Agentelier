@@ -42,7 +42,7 @@ pub(super) fn catalog_entry() -> Value {
 pub(super) fn definition() -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
-            "type": "function", "name": PUBLISH, "async": true, "strict": false,
+            "type": "function", "name": PUBLISH, "strict": false,
             "description": "Publish a slider directly. Example Rhai: (value * value).to_string(). Put its marker alone in a Markdown paragraph or explain the failure.",
             "parameters": artifact_catalog::parameters::<PublishArguments>()
         }),

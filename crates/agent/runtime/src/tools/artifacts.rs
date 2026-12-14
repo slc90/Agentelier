@@ -26,7 +26,7 @@ pub(super) fn local_definition(gpt_space: &Path) -> ToolDefinition {
     let gpt_space = gpt_space.to_owned();
     ToolDefinition {
         declaration: json!({
-            "type": "function", "name": LOCAL, "async": true, "strict": false,
+            "type": "function", "name": LOCAL, "strict": false,
             "description": "Deliver a local image (JPEG, PNG, WebP, GIF, BMP) or audio file (WAV, MP3, FLAC) to this chat. Insert the returned marker verbatim in its own ordinary Markdown paragraph where the media should appear.",
             "parameters": {
                 "type": "object", "required": ["path"], "additionalProperties": false,
@@ -52,7 +52,7 @@ pub(super) fn local_definition(gpt_space: &Path) -> ToolDefinition {
 pub(super) fn web_definition() -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
-            "type": "function", "name": WEB, "async": true, "strict": false,
+            "type": "function", "name": WEB, "strict": false,
             "description": "After using web_search to find suitable images or audio, deliver the selected actual media file by its HTTP(S) download URL. A page containing the media will fail. Insert the returned marker verbatim in its own ordinary Markdown paragraph.",
             "parameters": {
                 "type": "object", "required": ["url"], "additionalProperties": false,
@@ -76,7 +76,7 @@ pub(super) fn generation_definition(client: &Arc<CodexClient>) -> ToolDefinition
     let parameters = super::artifact_catalog::parameters::<GenerateArguments>();
     ToolDefinition {
         declaration: json!({
-            "type": "function", "name": GENERATE, "async": true, "strict": false,
+            "type": "function", "name": GENERATE, "strict": false,
             "description": "Generate an original image from a text prompt and deliver it to this chat. Insert the returned marker verbatim in its own ordinary Markdown paragraph. If generation or delivery fails, explain the returned reason.",
             "parameters": parameters
         }),

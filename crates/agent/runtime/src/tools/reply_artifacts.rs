@@ -188,7 +188,7 @@ pub(super) fn definition(skills: &Arc<SkillLibrary>) -> ToolDefinition {
         .remove("$defs");
     ToolDefinition {
         declaration: json!({
-            "type": "function", "name": PUBLISH, "async": true, "strict": false,
+            "type": "function", "name": PUBLISH, "strict": false,
             "description": "Publish native controls, layouts and 2D/3D canvases. Match Agentelier watercolor by default. Use world_execute artifact_catalog(\"theme\") for Rhai helpers and semantic colors. Reserve exact hex for task-specific colors or requested styles. For simple controls publish directly using the root fields below. Insert the returned marker in its own Markdown paragraph or explain the failure.",
             "parameters": parameters
         }),

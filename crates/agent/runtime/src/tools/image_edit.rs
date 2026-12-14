@@ -26,7 +26,7 @@ pub(super) fn definition(edits: &Arc<ImageEdits>, client: &Arc<CodexClient>) -> 
     let client = Arc::clone(client);
     ToolDefinition {
         declaration: json!({
-            "type": "function", "name": TOOL, "async": true, "strict": false,
+            "type": "function", "name": TOOL, "strict": false,
             "description": "Only for a submitted image edit. Use its request_id once. Return the marker in its own paragraph.",
             "parameters": {"type": "object", "required": ["request_id"], "additionalProperties": false,
                 "properties": {"request_id": {"type": "string"}}}
