@@ -2,6 +2,8 @@
 compile_error!("This application supports Windows x64 only");
 
 mod groups;
+mod stationery;
+pub use stationery::new_chat;
 mod row_menu;
 
 use agentelier_ui_runtime as _;
@@ -21,6 +23,7 @@ pub struct SidebarPlugin;
 impl Plugin for SidebarPlugin {
     fn build(&self, app: &mut App) {
         groups::install(app);
+        stationery::install(app);
         row_menu::install(app);
         #[cfg(feature = "brp")]
         agentelier_ui_runtime::brp::track_named_entities(
