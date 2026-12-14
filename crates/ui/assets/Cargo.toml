@@ -5,12 +5,11 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-dev = ["bevy_asset/embedded_watcher", "dep:bevy_dylib"]
+dev = ["bevy_asset/embedded_watcher"]
 
 [dependencies]
 bevy_app.workspace = true
 bevy_asset.workspace = true
-bevy_dylib = { workspace = true, optional = true }
 bevy_widgetry_window.workspace = true
 
 [lints]

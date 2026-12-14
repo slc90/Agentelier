@@ -40,7 +40,6 @@ dev = [
   "agentelier_ui_assets/dev",
   "dep:agentelier_ui_dev_host",
   "agentelier_ui_agent_host/dev",
-  "bevy/dynamic_linking",
 ]
 
 [dependencies]
