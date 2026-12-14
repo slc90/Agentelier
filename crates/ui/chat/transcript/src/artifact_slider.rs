@@ -1,7 +1,5 @@
 use crate::transcript;
-use agentelier_bridge_connection::{
-    ArtifactId, SessionId, SliderDefinition, SliderScript, SliderVersion,
-};
+use agentelier_bridge_connection::{SliderDefinition, SliderScript, SliderVersion};
 use agentelier_ui_agent_host::{InteractiveArtifactRoot, MountedSlider};
 use agentelier_ui_chat_session::address_scene;
 use agentelier_ui_chat_session::{Chat, Records, SliderValueWrites};
@@ -21,12 +19,8 @@ use {bevy::ui::Pressed, bevy_widgetry::slider::WidgetrySliderLinear};
 const MAX_WIDTH: f32 = 360.0;
 const ERROR_COLOR: Color = Color::srgb_u8(0x93, 0x37, 0x32);
 
-#[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct SliderReference {
-    pub session: SessionId,
-    pub artifact: ArtifactId,
-    pub version: u32,
-}
+#[derive(Component, Clone, Copy)]
+struct SliderReference(SliderVersion);
 
 #[derive(Component)]
 struct SliderLoading(Task<Result<PreparedSlider, String>>);
@@ -70,13 +64,13 @@ pub(super) fn install(app: &mut App) {
     );
 }
 
-pub(super) fn scene(reference: SliderReference, address: String) -> impl Scene {
+pub(super) fn scene(reference: SliderVersion, address: String) -> impl Scene {
     let address = format!("{}/{}/{address}", reference.session, reference.artifact);
     let result_address = format!("{address}/result");
     bsn! {
         Name("ChatArtifactSlider")
         InteractiveArtifactRoot
-        template(move |_| Ok(reference))
+        template(move |_| Ok(SliderReference(reference)))
         SliderContent { entity: #SliderContent, result: #SliderResult, error: #SliderError }
         @address_scene(address)
         Node { width: percent(100), max_width: px(MAX_WIDTH), min_width: px(0),
@@ -106,7 +100,7 @@ fn start(
     records: Res<Records>,
     mut commands: Commands,
 ) {
-    for (entity, &reference) in &added {
+    for (entity, &SliderReference(reference)) in &added {
         let store = Arc::clone(records.sessions());
         let task = IoTaskPool::get().spawn(async move {
             let loaded = store
@@ -140,7 +134,7 @@ fn finish(
     mut commands: Commands,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    for (entity, &reference, content, mut task) in &mut loading {
+    for (entity, &SliderReference(reference), content, mut task) in &mut loading {
         redraw.write(RequestRedraw);
         let Some(result) = check_ready(&mut task.0) else {
             continue;
@@ -157,11 +151,7 @@ fn finish(
                     error: content.error,
                 };
                 let mounted = MountedSlider {
-                    key: SliderVersion {
-                        session: reference.session,
-                        artifact: reference.artifact,
-                        version: reference.version,
-                    },
+                    key: reference,
                     selected_value: ready.value,
                     effective_value: ready.value,
                 };

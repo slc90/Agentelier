@@ -1,4 +1,4 @@
-use crate::artifact_slider::SliderReference;
+use agentelier_bridge_connection::SliderVersion;
 use agentelier_bridge_connection::{
     Artifact, ArtifactId, ArtifactMedia, ReplyArtifactVersion, Session, TurnId,
 };
@@ -18,7 +18,7 @@ pub(super) enum Part {
     },
     Slider {
         range: Range<usize>,
-        reference: SliderReference,
+        reference: SliderVersion,
     },
     Interactive {
         range: Range<usize>,
@@ -65,7 +65,7 @@ pub(super) fn parts(raw: &str, complete: bool, session: &Session, turn: TurnId) 
             } else if let Some(slider) = id.and_then(|id| session.slider(id)) {
                 Part::Slider {
                     range,
-                    reference: SliderReference {
+                    reference: SliderVersion {
                         session: session.id,
                         artifact: slider.id,
                         version: slider.version,
