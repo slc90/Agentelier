@@ -41,6 +41,19 @@ fn resolve_path(base: Option<&Path>, path: &Path) -> Option<PathBuf> {
     resolved.is_absolute().then_some(resolved)
 }
 
+fn media_path(root: &Path, base: Option<&Path>, path: &Path) -> Result<PathBuf, String> {
+    if let Ok(relative) = path.strip_prefix("data/gpt_space") {
+        let name = relative
+            .strip_prefix(crate::space::COLLECTION)
+            .ok()
+            .and_then(Path::to_str)
+            .ok_or("只能按收藏路径访问 data/gpt_space/collection/ 内的资料。")?;
+        return crate::space::resolve(root, name).map_err(|error| error.to_string());
+    }
+    resolve_path(base, path)
+        .ok_or_else(|| "请提供绝对路径、会话工作目录下的路径或完整收藏路径。".to_owned())
+}
+
 fn working_directory(
     session: Option<&Path>,
     workdir: Option<&Path>,
@@ -198,7 +211,7 @@ impl ToolRuntime {
             process::exec_definition(&processes),
             process::stdin_definition(&processes),
             patch::definition(),
-            view_image::definition(),
+            view_image::definition(gpt_space),
             artifacts::local_definition(gpt_space),
             artifacts::web_definition(),
             artifacts::generation_definition(client),

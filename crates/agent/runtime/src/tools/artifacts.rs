@@ -1,4 +1,4 @@
-use super::{ToolDefinition, ToolResult, resolve_path};
+use super::{ToolDefinition, ToolResult, media_path};
 use crate::openai_api::{OpenAiApi, images::ImageOptions};
 use agentelier_agent_codex_client::{CodexClient, RequestSource};
 use agentelier_agent_session_store::{Artifact, TaskExecution, TaskOrigin, TaskResources};
@@ -31,7 +31,7 @@ pub(super) fn local_definition(gpt_space: &Path) -> ToolDefinition {
             "parameters": {
                 "type": "object", "required": ["path"], "additionalProperties": false,
                 "properties": {
-                    "path": {"type": "string", "description": "Absolute path, path relative to the session working directory, or data/gpt_space/<file> for your personal materials."},
+                    "path": {"type": "string", "description": "Absolute path, path relative to the session working directory, or data/gpt_space/collection/<file> for your personal materials."},
                     "name": {"type": "string", "description": "Optional display name for the delivered media."}
                 }
             }
@@ -182,7 +182,19 @@ struct WebArguments {
 
 async fn download(raw: &str) -> Result<(Vec<u8>, Option<String>), String> {
     let arguments: WebArguments = serde_json::from_str(raw).map_err(|error| error.to_string())?;
-    if !matches!(arguments.url.scheme(), "http" | "https") {
+    Ok((
+        fetch(arguments.url)
+            .await?
+            .bytes()
+            .await
+            .map_err(|error| format!("媒体下载中断：{error}"))?
+            .to_vec(),
+        arguments.name,
+    ))
+}
+
+pub(super) async fn fetch(url: Url) -> Result<reqwest::Response, String> {
+    if !matches!(url.scheme(), "http" | "https") {
         return Err("媒体下载地址必须使用 HTTP 或 HTTPS。".to_owned());
     }
     let client = Client::builder()
@@ -190,16 +202,12 @@ async fn download(raw: &str) -> Result<(Vec<u8>, Option<String>), String> {
         .read_timeout(DOWNLOAD_IDLE)
         .build()
         .map_err(|error| format!("无法初始化下载：{error}"))?;
-    let bytes = client
-        .get(arguments.url)
+    client
+        .get(url)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(|error| format!("媒体下载失败：{error}"))?
-        .bytes()
-        .await
-        .map_err(|error| format!("媒体下载中断：{error}"))?;
-    Ok((bytes.to_vec(), arguments.name))
+        .map_err(|error| format!("文件下载失败：{error}"))
 }
 
 #[derive(Deserialize)]
@@ -218,13 +226,12 @@ fn local(
     let result = (|| {
         let arguments: LocalArguments =
             serde_json::from_str(&invocation.arguments).map_err(|error| error.to_string())?;
-        let path = if let Ok(relative) = arguments.path.strip_prefix("data/gpt_space") {
-            gpt_space.join(relative)
-        } else {
-            resolve_path(invocation.task.directory.as_deref(), &arguments.path).ok_or(
-                "媒体路径必须是绝对路径、相对于会话工作目录的路径或 data/gpt_space/ 下的资料路径。",
-            )?
-        };
+        let path = media_path(
+            gpt_space,
+            invocation.task.directory.as_deref(),
+            &arguments.path,
+        )?;
+        let sticker = path.starts_with(gpt_space.join(crate::space::COLLECTION).join("表情包"));
         let mut file = File::open(&path).map_err(|error| format!("无法打开媒体文件：{error}"))?;
         if !file
             .metadata()
@@ -241,7 +248,7 @@ fn local(
             invocation.task.origin,
             arguments.name,
             bytes,
-            false,
+            sticker,
             cancel,
         )
     })();

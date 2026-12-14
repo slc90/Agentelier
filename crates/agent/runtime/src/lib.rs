@@ -11,6 +11,7 @@ mod openai_api;
 mod reference_image;
 mod reference_text;
 mod skills;
+use agentelier_agent_library as space;
 mod tools;
 pub mod worker;
 

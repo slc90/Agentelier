@@ -12,6 +12,7 @@ brp = ["agentelier_agent_audio/brp", "agentelier_agent_turns/brp"]
 dev = ["agentelier_agent_audio/dev", "agentelier_agent_session_store/dev"]
 
 [dependencies]
+agentelier_agent_library = { path = "../library" }
 agentelier_agent_audio = { path = "../audio" }
 agentelier_agent_turns = { path = "../turns" }
 agentelier_agent_codex_client = { path = "../codex_client" }

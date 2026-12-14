@@ -1,4 +1,4 @@
-use super::{ToolDefinition, ToolResult, resolve_path};
+use super::{ToolDefinition, ToolResult, media_path};
 use agentelier_agent_session_store::{TaskExecution, TaskResources, ToolAttachment};
 use agentelier_agent_turns::ToolInvocation;
 use image::{
@@ -13,7 +13,7 @@ use std::{
     fs::File,
     io::{Cursor, Read},
     panic::catch_unwind,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 use tokio_util::sync::CancellationToken;
@@ -24,19 +24,21 @@ const MAX_DECODED_PIXELS: u64 = 10_240_000;
 const MAX_ATTACHMENT_EDGE: u32 = 2048;
 const JPEG_QUALITY: u8 = 90;
 
-pub(super) fn definition() -> ToolDefinition {
+pub(super) fn definition(root: &Path) -> ToolDefinition {
+    let root = root.to_owned();
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": "view_image", "async": true, "strict": false,
-            "description": "Read a local PNG, JPEG, GIF, or WebP image into the model context as a static PNG or JPEG.",
+            "description": "Read a local PNG/JPEG/GIF/WebP (absolute, session-relative or data/gpt_space/collection/...).",
             "parameters": {
                 "type": "object", "required": ["path"], "additionalProperties": false,
-                "properties": {"path": {"type": "string", "description": "Absolute image path, or a path relative to the session directory when set."}}
+                "properties": {"path": {"type": "string"}}
             }
         }),
-        run: Arc::new(|invocation, cancel, _| {
+        run: Arc::new(move |invocation, cancel, _| {
+            let root = root.clone();
             Box::pin(async move {
-                tokio::task::spawn_blocking(move || read(invocation, &cancel))
+                tokio::task::spawn_blocking(move || read(invocation, &cancel, &root))
                     .await
                     .unwrap_or_else(|error| panic!("Image worker failed: {error}"))
             })
@@ -50,12 +52,11 @@ struct Arguments {
     path: PathBuf,
 }
 
-fn read(invocation: ToolInvocation, cancel: &CancellationToken) -> ToolResult {
+fn read(invocation: ToolInvocation, cancel: &CancellationToken, root: &Path) -> ToolResult {
     let result = (|| {
         let arguments: Arguments =
             serde_json::from_str(&invocation.arguments).map_err(|error| error.to_string())?;
-        let path = resolve_path(invocation.task.directory.as_deref(), &arguments.path)
-            .ok_or_else(|| "图像路径必须是绝对路径，或相对于会话工作目录的路径".to_owned())?;
+        let path = media_path(root, invocation.task.directory.as_deref(), &arguments.path)?;
         if cancel.is_cancelled() {
             return Err("图像读取已取消。".to_owned());
         }
