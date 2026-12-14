@@ -11,7 +11,7 @@ pub use assistant::{
     assistant_avatar, assistant_compaction_atlas, assistant_compaction_motion,
     assistant_failure_atlas, assistant_failure_motion, assistant_reconnect_atlas,
     assistant_reconnect_motion, assistant_reply_atlas, assistant_reply_motion,
-    assistant_tool_atlas, assistant_tool_motion,
+    assistant_tool_atlas, assistant_tool_motion, hide_portrait,
 };
 
 use bevy_app::{App, Plugin};
@@ -35,6 +35,9 @@ pub fn install(app: &mut App) {
     embedded_asset!(app, "assets/cursors/grabbing.png");
     install_image_editor_icons(app);
     embedded_asset!(app, "assets/backgrounds/main-window-background.png");
+    embedded_asset!(app, "assets/live2d/assistant.model3.json");
+    embedded_asset!(app, "assets/live2d/assistant.moc3");
+    embedded_asset!(app, "assets/live2d/atlas.png");
     embedded_asset!(app, "assets/backgrounds/window-background.wesl");
     embedded_asset!(app, "assets/backgrounds/splash-glyphs.wesl");
     embedded_asset!(app, "assets/avatars/user.svg");
@@ -42,11 +45,13 @@ pub fn install(app: &mut App) {
     embedded_asset!(app, "assets/chat/audio-play.svg");
     embedded_asset!(app, "assets/chat/audio-pause.svg");
     embedded_asset!(app, "assets/navigation/add.svg");
+    embedded_asset!(app, "assets/navigation/quill.svg");
     embedded_asset!(app, "assets/navigation/folder-open.svg");
     embedded_asset!(app, "assets/navigation/settings.svg");
     embedded_asset!(app, "assets/navigation/skill.svg");
     embedded_asset!(app, "assets/navigation/mcp.svg");
     embedded_asset!(app, "assets/navigation/memory.svg");
+    embedded_asset!(app, "assets/navigation/codex-update.svg");
     embedded_asset!(app, "assets/model/fast-on.svg");
     embedded_asset!(app, "assets/model/fast-off.svg");
 }
@@ -144,6 +149,11 @@ pub fn main_window_background() -> AssetPath<'static> {
     .with_source("embedded")
 }
 
+pub fn watercolor_assistant() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/live2d/assistant.model3.json"))
+        .with_source("embedded")
+}
+
 pub fn window_background_shader() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/backgrounds/window-background.wesl"))
         .with_source("embedded")
@@ -170,6 +180,10 @@ pub fn audio_pause_icon() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/chat/audio-pause.svg")).with_source("embedded")
 }
 
+pub fn quill_icon() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/navigation/quill.svg")).with_source("embedded")
+}
+
 pub fn add_icon() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/navigation/add.svg")).with_source("embedded")
 }
@@ -194,6 +208,11 @@ pub fn mcp_icon() -> AssetPath<'static> {
 
 pub fn memory_icon() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/navigation/memory.svg")).with_source("embedded")
+}
+
+pub fn codex_update_icon() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/navigation/codex-update.svg"))
+        .with_source("embedded")
 }
 
 pub fn fast_icon(enabled: bool) -> AssetPath<'static> {

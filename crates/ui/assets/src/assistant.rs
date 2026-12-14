@@ -3,6 +3,7 @@ use bevy_asset::{AssetPath, embedded_asset, embedded_path};
 
 pub(super) fn install(app: &mut App) {
     embedded_asset!(app, "assets/avatars/assistant.png");
+    embedded_asset!(app, "assets/assistant/hide.png");
     embedded_asset!(app, "assets/assistant/reply-motion.png");
     embedded_asset!(app, "assets/assistant/reply-motion.assistant-animation");
     embedded_asset!(app, "assets/assistant/failure-motion.png");
@@ -16,6 +17,10 @@ pub(super) fn install(app: &mut App) {
         app,
         "assets/assistant/compaction-motion.assistant-animation"
     );
+}
+
+pub fn hide_portrait() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/assistant/hide.png")).with_source("embedded")
 }
 
 pub fn assistant_avatar() -> AssetPath<'static> {
