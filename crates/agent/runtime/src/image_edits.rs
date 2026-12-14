@@ -188,6 +188,7 @@ impl ImageEdits {
             id,
             text,
             screenshots: Vec::new(),
+            documents: Vec::new(),
         })
     }
 

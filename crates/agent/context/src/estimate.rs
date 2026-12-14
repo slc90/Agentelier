@@ -18,8 +18,39 @@ fn audio_tokens(bytes: u64) -> u64 {
     bytes.div_ceil(WAV_BASE64_BYTES_PER_SECOND) * AUDIO_TOKENS_PER_SECOND
 }
 
+fn document_bytes(data_url: &str) -> u64 {
+    let (mime, _) = data_url
+        .strip_prefix("data:")
+        .and_then(|data| data.split_once(';'))
+        .unwrap_or_else(|| panic!("Missing document media type"));
+    // The server extracts pages, Office text or spreadsheet samples. Counting
+    // the entire container as text would reject even a single large illustration.
+    if mime.starts_with("application/vnd.")
+        || matches!(
+            mime,
+            "application/pdf"
+                | "application/msword"
+                | "application/rtf"
+                | "text/csv"
+                | "text/tsv"
+                | "text/x-iif"
+                | "message/rfc822"
+        )
+    {
+        const EXTRACTED_FILE_TOKENS: u64 = 4_096;
+        EXTRACTED_FILE_TOKENS * BYTES_PER_TOKEN
+    } else {
+        agentelier_agent_models::file_input::decoded_bytes(data_url) as u64
+    }
+}
+
 pub(super) fn user_tokens(user: &agentelier_agent_session_store::UserMessage) -> u64 {
-    (user.text.len() as u64 + user.screenshots.len() as u64 * RESIZED_IMAGE_BYTES)
+    let documents: u64 = user
+        .documents
+        .iter()
+        .map(|file| document_bytes(&file.data_url))
+        .sum();
+    (user.text.len() as u64 + user.screenshots.len() as u64 * RESIZED_IMAGE_BYTES + documents)
         .div_ceil(BYTES_PER_TOKEN)
         + user
             .microphone_wav
@@ -84,6 +115,7 @@ fn content_bytes(content: &Value) -> u64 {
             Some("input_text" | "output_text") => text_bytes(&part["text"]),
             Some("refusal") => text_bytes(&part["refusal"]),
             Some("input_image") => image_bytes(part),
+            Some("input_file") => part["file_data"].as_str().map_or(0, document_bytes),
             Some("input_audio") => audio_tokens(text_bytes(&part["audio_url"])) * BYTES_PER_TOKEN,
             Some("encrypted_content") => (text_bytes(&part["encrypted_content"]) * 9).div_ceil(16),
             _ => 0,

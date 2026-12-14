@@ -236,6 +236,7 @@ impl SessionName {
 
 pub type TurnId = uuid::Uuid;
 pub type MessageId = uuid::Uuid;
+pub type DocumentId = uuid::Uuid;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Turn {
@@ -270,15 +271,34 @@ pub struct UserMessage {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub screenshots: Vec<UserScreenshot>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub documents: Vec<UserDocument>,
 }
 
 impl UserMessage {
     fn title_text(&self) -> &str {
-        if self.text.trim().is_empty() && !self.screenshots.is_empty() {
+        if !self.text.trim().is_empty() {
+            &self.text
+        } else if let Some(document) = self.documents.first() {
+            &document.filename
+        } else if !self.screenshots.is_empty() {
             "截图"
         } else {
             &self.text
         }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserDocument {
+    pub id: DocumentId,
+    pub filename: String,
+    pub data_url: Arc<str>,
+}
+
+impl UserDocument {
+    pub fn size(&self) -> usize {
+        agentelier_agent_models::file_input::decoded_bytes(&self.data_url)
     }
 }
 

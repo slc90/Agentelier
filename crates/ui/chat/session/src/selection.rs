@@ -442,6 +442,7 @@ fn submit_message(
             draft.text
         },
         screenshots: draft.screenshots,
+        documents: Vec::new(),
     };
     if let Err(reason) = dispatch(world, target, user.clone(), &draft.files) {
         let mut chat = world.resource_mut::<Chat>();

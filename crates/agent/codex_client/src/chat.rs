@@ -3,7 +3,9 @@ use crate::{
     service::{self, RequestFailure, SendError, protocol_error as protocol},
 };
 use agentelier_agent_account::{AccountBinding, ModelRequestError, OutputBoundary};
-use agentelier_agent_models::{AssistantMessage, ChatChannel, ModelSelection, ResponseUsage};
+use agentelier_agent_models::{
+    AssistantMessage, ChatChannel, ModelSelection, ResponseUsage, file_input,
+};
 use reqwest::Response;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
@@ -301,6 +303,7 @@ fn request_payload<'a>(
                 .unwrap_or(item),
         )
     }));
+    let mut document_budget = file_input::MAX_BYTES;
     let mut remaining = if selected.supports_audio_input() {
         MAX_AUDIO_URL_BYTES
     } else {
@@ -314,6 +317,19 @@ fn request_payload<'a>(
             continue;
         };
         for index in (0..parts.len()).rev() {
+            if let Some(data) = item["content"][index]["file_data"].as_str() {
+                let bytes = file_input::decoded_bytes(data);
+                if bytes > document_budget || bytes >= file_input::MAX_BYTES {
+                    let filename = item["content"][index]["filename"]
+                        .as_str()
+                        .unwrap_or_else(|| panic!("Missing inline document filename"));
+                    let omitted =
+                        format!("[Earlier file omitted for the request size limit: {filename}]");
+                    item.to_mut()["content"][index] = json!({"type":"input_text","text":omitted});
+                } else {
+                    document_budget -= bytes;
+                }
+            }
             if let Some(url) = item["content"][index]["audio_url"].as_str() {
                 if url.len() > remaining {
                     item.to_mut()["content"][index] = json!({"type":"input_text","text":"[Earlier microphone audio omitted for model or audio budget.]"});

@@ -1032,6 +1032,7 @@ impl SessionTools {
                 microphone_wav: None,
                 id: MessageId::new_v4(),
                 screenshots: Vec::new(),
+                documents: Vec::new(),
                 text: format!("Delegated task: {}\n\n{}", task.name, task.instructions),
             },
             Vec::new(),

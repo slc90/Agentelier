@@ -653,6 +653,7 @@ impl Worker {
                 && skills.is_empty()
                 && mcp_references.is_empty()
                 && user.microphone_wav.is_none()
+                && user.documents.is_empty()
                 && user.screenshots.is_empty())
             .then_some(user.id);
             (QueuedUser::new(user, skills, mcp_references), candidate)

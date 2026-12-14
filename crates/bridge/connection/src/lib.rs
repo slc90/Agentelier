@@ -14,12 +14,13 @@ pub use agentelier_agent_session_store::{
 use std::path::Path;
 
 pub use agentelier_agent_projects::{Project, ProjectId, ProjectStore};
+pub use agentelier_agent_session_store::DocumentId;
 pub use agentelier_agent_session_store::SliderUpdate;
 pub use agentelier_agent_session_store::{
     Artifact, ArtifactId, ArtifactMedia, AttachmentCopy, AudioFormat, HistoryMessage, ImageFormat,
     ImageSequence, MessageId, NameSource, Reply, ReplyStatus, ResponseResult, SendRestriction,
     Session, SessionId, SessionImage, SessionImageSource, SessionPrepareError, SessionStore,
-    SessionSummary, Turn, TurnId, UserMessage, UserScreenshot, WebCitation,
+    SessionSummary, Turn, TurnId, UserDocument, UserMessage, UserScreenshot, WebCitation,
 };
 pub use agentelier_agent_session_store::{
     PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactCondition,
@@ -33,6 +34,7 @@ pub use connection::Connection;
 
 pub use agentelier_agent_account::{AccountState, AccountUnavailable, LoginError};
 pub use agentelier_agent_codex_oauth::CredentialDirectoryError;
+pub use agentelier_agent_models::file_input;
 pub use agentelier_agent_models::{
     AssistantMessage, AssistantPhase, ChatChannel, Model, ModelEdit, ModelSelection,
     SubagentSelection,

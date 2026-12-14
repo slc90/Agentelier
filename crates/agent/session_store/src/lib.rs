@@ -6,6 +6,7 @@ mod sessions;
 mod slider_script;
 
 pub use image_sequence::ImageSequence;
+pub use sessions::DocumentId;
 pub use slider_script::{SliderInput, SliderScript, SliderScriptError};
 
 pub use sessions::{
@@ -16,7 +17,7 @@ pub use sessions::{
     Session, SessionId, SessionImage, SessionImageSource, SessionPrepareError, SessionStore,
     SessionSummary, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment,
     ToolCompletion, ToolHistoryPosition, ToolOutput, ToolResult, ToolTask, Turn, TurnId,
-    UserMessage, UserScreenshot, WebCitation, expect_execution,
+    UserDocument, UserMessage, UserScreenshot, WebCitation, expect_execution,
 };
 pub use sessions::{
     ArtifactColor, CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,
