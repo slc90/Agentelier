@@ -812,6 +812,7 @@ version = "0.1.0"
 dependencies = [
  "agentelier_ui_agent_host",
  "agentelier_ui_archive_window",
+ "agentelier_ui_assets",
  "agentelier_ui_config",
  "agentelier_ui_model_controls",
  "agentelier_ui_runtime",

@@ -17,6 +17,7 @@ brp = [
 ]
 
 [dependencies]
+agentelier_ui_assets = { path = "../assets" }
 agentelier_ui_archive_window = { path = "../archive_window" }
 agentelier_ui_theme = { path = "../theme" }
 agentelier_ui_config = { path = "../config" }

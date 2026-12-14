@@ -32,7 +32,7 @@ use tracing::{error, info};
 mod brp;
 mod switches;
 
-const WINDOW_SIZE: (u32, u32) = (960, 445);
+const WINDOW_SIZE: (u32, u32) = (960, 520);
 const LABEL_WIDTH: f32 = 165.0;
 const CONTENT_PADDING: f32 = 20.0;
 const FIELD_GAP: f32 = 10.0;
@@ -122,7 +122,11 @@ fn open_settings(world: &mut World) -> bool {
         return focus_settings(world, root);
     }
     let config = world.resource::<AppConfig>();
-    let scene = window(settings.scales, !config.skip_startup_splash());
+    let scene = window(
+        settings.scales,
+        !config.skip_startup_splash(),
+        config.voice_enabled(),
+    );
     let root =
         spawn_scene(world, scene).unwrap_or_else(|error| panic!("Cannot open Settings: {error}"));
     world.resource_mut::<SettingsUi>().window = Some(root);
@@ -149,7 +153,7 @@ fn focus_settings(world: &mut World, root: Entity) -> bool {
     true
 }
 
-fn window(scales: Entity, splash_enabled: bool) -> impl Scene {
+fn window(scales: Entity, splash_enabled: bool, voice_enabled: bool) -> impl Scene {
     bsn! {
         Name("SettingsWindow")
         template(|_| Ok(SettingsWindow))
@@ -168,12 +172,12 @@ fn window(scales: Entity, splash_enabled: bool) -> impl Scene {
                 Node { margin: UiRect::left(px(CONTENT_PADDING)) }
                 template(|_| Ok(Pickable::IGNORE))
             },
-            bsn_list! { @settings_content(scales, splash_enabled) }
+            bsn_list! { @settings_content(scales, splash_enabled, voice_enabled) }
         )
     }
 }
 
-fn settings_content(scales: Entity, splash_enabled: bool) -> impl Scene {
+fn settings_content(scales: Entity, splash_enabled: bool, voice_enabled: bool) -> impl Scene {
     bsn! {
         Node {
             width: percent(100), height: percent(100), padding: UiRect::all(px(CONTENT_PADDING)),
@@ -225,7 +229,8 @@ fn settings_content(scales: Entity, splash_enabled: bool) -> impl Scene {
                 },
                 ()
             )--
-            @switches::splash_row(splash_enabled)
+            @switches::row(switches::Setting::Splash, splash_enabled)--
+            @switches::row(switches::Setting::Voice, voice_enabled)
         ]
     }
 }

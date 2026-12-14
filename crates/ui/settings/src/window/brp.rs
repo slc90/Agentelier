@@ -35,13 +35,15 @@ pub(super) fn install(app: &mut App) {
             ("SettingsModelFeedback", "model.feedback"),
             ("SettingsSplashToggle", "splash.toggle"),
             ("SettingsSplashFeedback", "splash.feedback"),
+            ("SettingsVoiceToggle", "voice.toggle"),
+            ("SettingsVoiceFeedback", "voice.feedback"),
         ],
     );
     app.add_systems(Last, (track_window, track_selector, track_scale_options));
     register_method(
         app,
         "settings_open",
-        "Open Settings or request focus for its existing window. Returns whether the request was accepted.",
+        "Open or reuse Settings without taking focus during background debugging.",
         open,
     );
     register_method(
@@ -87,7 +89,22 @@ pub(super) fn install(app: &mut App) {
         app,
         "settings_set_splash",
         "Save whether to play Splash on the next startup. Returns whether it changed.",
-        set_splash,
+        set_switch(switches::Setting::Splash),
+    );
+    register_method(
+        app,
+        "settings_get_voice",
+        "Read whether assistant voice is enabled for the next startup.",
+        |In(params): Request, config: Res<AppConfig>| {
+            params?;
+            Ok(config.voice_enabled())
+        },
+    );
+    register_method(
+        app,
+        "settings_set_voice",
+        "Save whether to enable assistant voice at the next startup. Returns whether it changed.",
+        set_switch(switches::Setting::Voice),
     );
 }
 
@@ -218,19 +235,28 @@ struct SwitchParams {
     enabled: bool,
 }
 
-fn set_splash(
-    In(params): Request<SwitchParams>,
-    host: Res<AgentHost>,
-    file: Res<ConfigFile>,
-    mut config: ResMut<AppConfig>,
-    mut feedback: Query<&mut Text, With<switches::SplashFeedback>>,
-) -> Result<bool, BrpError> {
-    let enabled = params?.enabled;
-    if host.is_closing() {
-        return Ok(false);
+fn set_switch(
+    setting: switches::Setting,
+) -> impl Fn(
+    Request<SwitchParams>,
+    Res<AgentHost>,
+    Res<ConfigFile>,
+    ResMut<AppConfig>,
+    Query<&mut switches::SwitchFeedback>,
+) -> Result<bool, BrpError>
++ Clone {
+    move |In(params): Request<SwitchParams>,
+          host: Res<AgentHost>,
+          file: Res<ConfigFile>,
+          mut config: ResMut<AppConfig>,
+          mut feedback: Query<&mut switches::SwitchFeedback>| {
+        let enabled = params?.enabled;
+        if host.is_closing() {
+            return Ok(false);
+        }
+        switches::save(setting, &file, &mut config, enabled, &mut feedback)
+            .map_err(BrpError::internal)
     }
-    switches::save_splash_enabled(&file, &mut config, enabled, &mut feedback)
-        .map_err(BrpError::internal)
 }
 
 #[derive(Deserialize, JsonSchema)]

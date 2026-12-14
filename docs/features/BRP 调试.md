@@ -105,3 +105,7 @@
 `main` 下的 `window.background` 和 `window.background.camera` 对应助手和画布相机。用 `agentelier/portrait_state` 观察当前动作、部位 `spot`、局部位移 `pull`、互动反馈 `warmth` 和 `teasing`。`gaze`、`head` 和 `tilt` 分别表示视线、头部朝向和侧倾。`lamp` 表示灯光增量。`reaction` 和 `gesture` 是本轮 Decisions 的选择。`send_ms`、`headers_ms` 和 `decision_ms` 分别表示从接纳表情请求到开始发送、收到响应头和结束的累计毫秒数。`processing_ms` 是服务端报告的处理时长，包含在等待响应的时间中。未到达的阶段和缺失的服务端耗时显示为空。`speech`、`brightness`、`accent`、`mouth` 和 `mouth_form` 可对照当前语音与嘴形。
 
 `pencil_tip` 是 1920 × 1080 插画画布上的当前笔尖中心。
+
+## 检查语音设置
+
+`agentelier/settings_get_voice` 读取下次启动的语音开关。`agentelier/settings_set_voice` 接收 `{"enabled":true}` 并返回保存值是否改变。`agentelier/voice_state` 读取本次运行的状态，取值为 `disabled`、`starting`、`ready`、`synthesizing` 或 `playing`。语音故障弹窗使用 `voice.error` 作用域，`agentelier/voice_error_dismiss` 接收 `{"disable_voice":true}`，保存关闭选择并完成退出。
