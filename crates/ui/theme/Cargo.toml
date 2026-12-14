@@ -4,9 +4,6 @@ publish = false
 version.workspace = true
 edition.workspace = true
 
-[lib]
-crate-type = ["rlib", "dylib"]
-
 [dependencies]
 agentelier_ui_assets = { path = "../assets" }
 agentelier_ui_runtime = { path = "../runtime" }
