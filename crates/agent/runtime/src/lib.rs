@@ -12,6 +12,8 @@ mod reference_image;
 mod reference_text;
 mod skills;
 use agentelier_agent_library as space;
+#[cfg(feature = "brp")]
+pub use space::{SpaceChange, SpacePage, SpaceQuery};
 mod tools;
 pub mod worker;
 

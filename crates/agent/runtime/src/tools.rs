@@ -33,6 +33,7 @@ mod process;
 mod reply_artifacts;
 mod skills;
 mod sliders;
+pub(crate) mod space;
 mod view_image;
 pub(crate) mod world;
 
@@ -177,6 +178,8 @@ impl Admission {
 }
 
 pub(crate) struct ToolRuntime {
+    #[cfg(feature = "brp")]
+    pub(crate) space: Arc<crate::space::Space>,
     definitions: Vec<ToolDefinition>,
     memory: Arc<Memory>,
     servers: Arc<McpServers>,
@@ -207,11 +210,14 @@ impl ToolRuntime {
         let computer = Arc::new(computer::SessionEnvironments::default());
         let desktop = Arc::new(computer::DesktopAccess::default());
         let active = Arc::new(ActiveTools::default());
+        let space = Arc::new(crate::space::Space::new(gpt_space));
         let mut definitions = vec![
             process::exec_definition(&processes),
             process::stdin_definition(&processes),
             patch::definition(),
             view_image::definition(gpt_space),
+            space::search(&space),
+            space::change(&space),
             artifacts::local_definition(gpt_space),
             artifacts::web_definition(),
             artifacts::generation_definition(client),
@@ -234,6 +240,8 @@ impl ToolRuntime {
         definitions.push(world::definition(world_requests));
         definitions.extend(mcp::definitions(servers));
         Self {
+            #[cfg(feature = "brp")]
+            space,
             definitions,
             memory: Arc::clone(memory),
             servers: Arc::clone(servers),

@@ -57,6 +57,8 @@ pub use agentelier_agent_runtime::{ExpressionRequest, ExpressionSample, Gesture}
 pub use agentelier_agent_runtime::{
     Microphone, MicrophoneEvent, MicrophoneMode, VoiceEmotion, VoiceSample,
 };
+#[cfg(feature = "brp")]
+pub use agentelier_agent_runtime::{SpaceChange, SpacePage, SpaceQuery};
 pub use agentelier_bridge_delivery::{DeliveryError, WakeFailed};
 
 pub fn check_login_directory(directory: &Path) -> Result<(), CredentialDirectoryError> {

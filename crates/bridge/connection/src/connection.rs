@@ -86,6 +86,16 @@ impl Connection {
         self.worker().mcp_catalog()
     }
 
+    #[cfg(feature = "brp")]
+    pub fn space_search(&self, query: crate::SpaceQuery) -> io::Result<crate::SpacePage> {
+        self.worker().space_search(query)
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn space_change(&self, change: crate::SpaceChange) -> io::Result<String> {
+        self.worker().space_change(change)
+    }
+
     pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {
         self.worker().skill_catalog()
     }

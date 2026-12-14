@@ -119,6 +119,13 @@ impl TurnDestination {
         self.commit(|store, session| store.publish_slider(session, origin, definition, source))
     }
 
+    pub fn open_artifact(
+        &self,
+        id: agentelier_agent_session_store::ArtifactId,
+    ) -> io::Result<std::fs::File> {
+        self.store.open_artifact(self.snapshot().id, id)
+    }
+
     pub fn submit_artifact(
         &self,
         origin: TaskOrigin,

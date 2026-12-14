@@ -331,6 +331,16 @@ impl Worker {
         self.shared.mcp.catalog()
     }
 
+    #[cfg(feature = "brp")]
+    pub fn space_search(&self, query: crate::SpaceQuery) -> io::Result<crate::SpacePage> {
+        self.shared.tools.space.search(query)
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn space_change(&self, change: crate::SpaceChange) -> io::Result<String> {
+        crate::tools::space::local_change(&self.shared.tools.space, change)
+    }
+
     pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {
         self.shared.skills.catalog()
     }
