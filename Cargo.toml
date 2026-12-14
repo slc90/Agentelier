@@ -33,6 +33,7 @@ members = [
   "crates/ui/navigation/sessions",
   "crates/ui/navigation/sidebar",
   "crates/ui/portrait",
+  "crates/ui/question_card",
   "crates/ui/runtime",
   "crates/ui/settings",
   "crates/ui/shell",

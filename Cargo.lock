@@ -896,6 +896,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_ui_question_card"
+version = "0.1.0"
+dependencies = [
+ "agentelier_bridge_connection",
+ "agentelier_ui_shell",
+ "agentelier_ui_theme",
+ "bevy",
+ "bevy_widgetry",
+]
+
+[[package]]
 name = "agentelier_ui_runtime"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,15 @@
+[package]
+name = "agentelier_ui_question_card"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+agentelier_bridge_connection = { path = "../../bridge/connection" }
+agentelier_ui_shell = { path = "../shell" }
+agentelier_ui_theme = { path = "../theme" }
+bevy.workspace = true
+bevy_widgetry = { workspace = true, features = ["scroll_area", "text_field"] }
+
+[lints]
+workspace = true
