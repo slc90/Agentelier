@@ -1,4 +1,5 @@
 use crate::voice::Voice;
+mod device;
 mod speaker;
 use speaker::Filter;
 use std::path::PathBuf;
@@ -13,7 +14,6 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
-use wasapi::{DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
 
 const RATE: usize = 16_000;
 const MONO: usize = 1;
@@ -27,7 +27,6 @@ const POST_ROLL: usize = 80 / FRAME_MS;
 const MAX_SAMPLES: usize = RATE * 60;
 const ECHO_TAIL: Duration = Duration::from_millis(160);
 const POLL: Duration = Duration::from_millis(5);
-const BUFFER_PERIODS: i64 = 6;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 pub enum MicrophoneMode {
@@ -66,6 +65,22 @@ impl Events {
 }
 
 impl Microphone {
+    #[cfg(feature = "brp")]
+    pub fn native_echo_cancellation() -> std::result::Result<bool, String> {
+        thread::Builder::new()
+            .name("agentelier-microphone-capabilities".to_owned())
+            .spawn(|| {
+                let _com = winsafe::CoInitializeEx(winsafe::co::COINIT::MULTITHREADED)
+                    .map_err(|error| error.to_string())?;
+                device::with_echo()
+                    .map(|stream| stream.is_some())
+                    .map_err(|error| error.to_string())
+            })
+            .map_err(|error| error.to_string())?
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+
     pub fn open(
         voice: Option<Arc<Voice>>,
         mode: MicrophoneMode,
@@ -112,19 +127,7 @@ fn capture(
     let enrolling = matches!(mode, MicrophoneMode::Enroll);
     let filter = Filter::open(mode, directory, sender)?;
     let _com = winsafe::CoInitializeEx(winsafe::co::COINIT::MULTITHREADED)?;
-    let device = DeviceEnumerator::new()?.get_default_device(Direction::Capture)?;
-    let mut client = device.get_iaudioclient()?;
-    let (period, _) = client.get_device_period()?;
-    let format = WaveFormat::new(BITS, BITS, SampleType::Int, RATE, MONO, None);
-    client.initialize_client(
-        &format,
-        Direction::Capture,
-        StreamMode::PollingShared {
-            autoconvert: true,
-            buffer_duration_hns: period * BUFFER_PERIODS,
-        },
-        None,
-    )?;
+    let (client, _) = device::open(!enrolling && voice.is_some())?;
     let reader = client.get_audiocaptureclient()?;
     let mut bytes = vec![0; client.get_buffer_size()? as usize * size_of::<i16>()];
     let mut frame = [0i16; FRAME_SIZE];

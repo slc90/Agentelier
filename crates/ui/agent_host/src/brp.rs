@@ -199,6 +199,16 @@ pub(crate) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "microphone_native_echo",
+        "Check whether the default microphone can cancel the default speaker output using Windows AEC. Opens the stream without starting capture.",
+        |In(params): Request| {
+            params?;
+            agentelier_bridge_connection::Microphone::native_echo_cancellation()
+                .map_err(BrpError::internal)
+        },
+    );
+    register_method(
+        app,
         "voice_preview",
         "Play a local speak request through the assistant voice and replace current speech without sending a chat message.",
         |In(params): Request<VoiceReadingParams>, host: Res<AgentHost>| {

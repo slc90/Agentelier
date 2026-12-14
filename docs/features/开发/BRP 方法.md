@@ -130,6 +130,7 @@
 - `voice_preview` 本机试播并替换当前发言，不发送聊天消息。
 - `voice_error_dismiss` 处理故障提示并进入退出流程，可同时关闭下次启动的播音。
 - `settings_get_microphone` 读取收音偏好，`settings_set_microphone` 保存并立即应用，开启后可能实际采集和发送语音。
+- `microphone_native_echo` 检查 Windows 默认输入能否关联默认扬声器并启用回声消除，只初始化设备，不启动录音。
 - `settings_get_speaker_filter` 读取声纹过滤偏好，`settings_set_speaker_filter` 修改过滤开关，开启要求已登记声纹。
 
 ## 收藏和桌面标记

@@ -132,6 +132,7 @@ dependencies = [
  "tracing",
  "uuid",
  "wasapi",
+ "windows",
  "winsafe",
 ]
 
