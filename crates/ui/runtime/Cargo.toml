@@ -15,10 +15,7 @@ brp = [
   "dep:serde_json",
 ]
 
-dev = ["dep:agentelier_dev_dependencies"]
-
 [dependencies]
-agentelier_dev_dependencies = { path = "../../dev_dependencies", optional = true }
 bevy.workspace = true
 bevy_brp_extras = { workspace = true, optional = true }
 bevy_remote = { workspace = true, optional = true, features = [

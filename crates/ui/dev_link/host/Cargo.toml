@@ -1,0 +1,20 @@
+[package]
+name = "agentelier_ui_dev_host"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["dylib"]
+
+[features]
+dev = ["dep:agentelier_ui_agent_host", "dep:agentelier_ui_dev_render"]
+
+[dependencies]
+agentelier_ui_agent_host = { path = "../../agent_host", optional = true }
+agentelier_ui_dev_render = { path = "../render", features = [
+  "dev",
+], optional = true }
+
+[lints]
+workspace = true

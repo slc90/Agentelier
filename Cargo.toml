@@ -3,7 +3,6 @@ resolver = "3"
 default-members = ["app"]
 members = [
   "app",
-  "crates/dev_dependencies",
   "crates/ui/agent_host",
   "crates/ui/archive_window",
   "crates/ui/assets",
@@ -18,6 +17,8 @@ members = [
   "crates/ui/circle_button",
   "crates/ui/config",
   "crates/ui/cursor",
+  "crates/ui/dev_link/host",
+  "crates/ui/dev_link/render",
   "crates/ui/login",
   "crates/ui/markdown",
   "crates/ui/mcp_window",
@@ -86,12 +87,7 @@ earshot = "2.0"
 # Without the dev-only shared feature, sherpa-onnx-sys uses its static Windows libraries.
 sherpa-onnx = { version = "=2.0.4", default-features = false }
 hound = "3.5"
-futures-channel = "0.3"
 futures-util = { version = "0.3", features = ["sink"] }
-http-body-util = "0.1"
-hyper = "1"
-tinyvec = "1"
-typenum = "1"
 getrandom = "0.4"
 gif = "0.14"
 httparse = "1.10"
@@ -116,7 +112,6 @@ latex-rust = "=3.0.3"
 merman = { version = "0.12.1", features = ["png", "system-fonts"] }
 mocari = { version = "0.4.1", default-features = false }
 notify = "8.2.2"
-num-integer = "0.1"
 resvg = { version = "0.48.1", default-features = false }
 rhai = "1.27"
 rmcp = { version = "3.12.1", default-features = false }

@@ -340,29 +340,6 @@ name = "agentelier_bridge_delivery"
 version = "0.1.0"
 
 [[package]]
-name = "agentelier_dev_dependencies"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "bevy_dylib",
- "futures-channel",
- "http-body-util",
- "hyper",
- "num-integer",
- "reqwest",
- "schemars",
- "serde_json",
- "symphonia",
- "tempfile",
- "tiny-skia",
- "tinyvec",
- "tokio",
- "typenum",
- "url",
- "winsafe",
-]
-
-[[package]]
 name = "agentelier_markdown"
 version = "0.1.0"
 dependencies = [
@@ -465,6 +442,7 @@ dependencies = [
  "agentelier_ui_circle_button",
  "agentelier_ui_config",
  "agentelier_ui_cursor",
+ "agentelier_ui_dev_host",
  "agentelier_ui_login",
  "agentelier_ui_mcp_window",
  "agentelier_ui_memory_window",
@@ -628,6 +606,23 @@ dependencies = [
  "schemars",
  "serde",
  "tiny-skia",
+]
+
+[[package]]
+name = "agentelier_ui_dev_host"
+version = "0.1.0"
+dependencies = [
+ "agentelier_ui_agent_host",
+ "agentelier_ui_dev_render",
+]
+
+[[package]]
+name = "agentelier_ui_dev_render"
+version = "0.1.0"
+dependencies = [
+ "agentelier_markdown",
+ "agentelier_ui_theme",
+ "bevy",
 ]
 
 [[package]]
@@ -802,7 +797,6 @@ dependencies = [
 name = "agentelier_ui_runtime"
 version = "0.1.0"
 dependencies = [
- "agentelier_dev_dependencies",
  "bevy",
  "bevy_brp_extras",
  "bevy_remote",

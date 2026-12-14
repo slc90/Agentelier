@@ -1,0 +1,19 @@
+[package]
+name = "agentelier_ui_dev_render"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["dylib"]
+
+[features]
+dev = ["dep:agentelier_markdown", "dep:agentelier_ui_theme", "dep:bevy"]
+
+[dependencies]
+agentelier_markdown = { path = "../../markdown", optional = true }
+agentelier_ui_theme = { path = "../../theme", optional = true }
+bevy = { workspace = true, features = ["dynamic_linking"], optional = true }
+
+[lints]
+workspace = true

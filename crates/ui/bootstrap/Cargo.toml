@@ -38,12 +38,15 @@ brp = [
 dev = [
   "brp",
   "agentelier_ui_assets/dev",
-  "agentelier_ui_runtime/dev",
+  "dep:agentelier_ui_dev_host",
   "agentelier_ui_agent_host/dev",
   "bevy/dynamic_linking",
 ]
 
 [dependencies]
+agentelier_ui_dev_host = { path = "../dev_link/host", optional = true, features = [
+  "dev",
+] }
 agentelier_bridge_connection = { path = "../../bridge/connection" }
 agentelier_ui_archive_window = { path = "../archive_window" }
 agentelier_ui_avatar = { path = "../avatar" }
