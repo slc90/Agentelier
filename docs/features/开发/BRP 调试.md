@@ -34,7 +34,7 @@
 - 动态列表按业务标识定位，替换、重新绑定、解绑或销毁后不再返回旧实体。
 - `main` 包含 `window.background`、`settings.entry`、登录入口和工作区控件。
 - `settings` 包含 `scale.selector`、展开后绑定的比例选项、`scale.feedback`、`microphone.feedback`、`speaker.enroll` 和 `speaker.clear`。
-- `chat` 包含 `composer`、`transcript.scroll`、项目与会话行、草稿目录和当前会话信息。
+- `chat` 包含 `composer`、`transcript.scroll`、项目与会话行、草稿目录和当前会话信息。悬停带标题的网页引用时可用 `link.preview` 定位浮层。
 - `project.create`、`project.rename`、`session.rename` 和 `project.directory` 分别对应新建项目、两类改名和项目目录窗口。
 - `settings.archive` 只为当前可见的归档条目提供对应操作。
 - `chat.artifact.save` 包含媒体菜单的 `copy` 和 `save.as`，可编辑静态图片另有 `edit`。

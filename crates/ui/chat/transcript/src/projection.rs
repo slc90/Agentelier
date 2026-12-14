@@ -1,6 +1,6 @@
 use agentelier_bridge_connection::{
-    AssistantMessage, AssistantPhase, HistoryMessage, MessageId, ReplyStatus, ResponseResult,
-    Session, SessionId, TurnId, UserMessage,
+    AssistantMessage, AssistantPhase, HistoryMessage, MessageId, Reply, ReplyStatus,
+    ResponseResult, Session, SessionId, TurnId, UserMessage, WebCitation,
 };
 use agentelier_ui_chat_activity::{
     ChatActivity, CompactionTarget, MotionTarget, ReplyTarget, Stage,
@@ -47,6 +47,7 @@ pub(super) struct ReplyLine {
     pub turn: TurnId,
     pub phase: Option<AssistantPhase>,
     pub sources: Vec<SourceMessage>,
+    pub citations: Vec<crate::citations::Source>,
     pub terminal: bool,
     pub speech: bool,
 }
@@ -63,6 +64,7 @@ pub(super) struct Entry<'a> {
     pub turn: Option<TurnId>,
     pub screenshots: &'a [agentelier_bridge_connection::UserScreenshot],
     pub text: Cow<'a, str>,
+    pub annotations: Vec<WebCitation<'a>>,
     pub line: Option<ReplyLine>,
     pub live: Option<LiveReply>,
     pub motion: Option<(MotionTarget, Stage)>,
@@ -76,6 +78,7 @@ impl<'a> Entry<'a> {
             turn,
             screenshots: &[],
             text: Cow::Borrowed(text),
+            annotations: Vec::new(),
             line: None,
             live: None,
             motion: None,
@@ -175,7 +178,7 @@ pub(super) fn project<'a>(
                         placeholder.take(),
                         stage,
                         false,
-                        turn.status != ReplyStatus::Pending,
+                        (turn.status != ReplyStatus::Pending).then_some(reply),
                     );
                 }
                 HistoryMessage::Collaboration(_) => {}
@@ -213,7 +216,7 @@ pub(super) fn project<'a>(
                 placeholder,
                 stage,
                 opening.is_none(),
-                false,
+                None,
             );
         }
         let notice = match &turn.status {
@@ -306,8 +309,9 @@ fn push_response<'a>(
     placeholder: Option<EntryKey>,
     stage: Stage,
     active: bool,
-    terminal: bool,
+    completed: Option<&'a Reply>,
 ) {
+    let terminal = completed.is_some();
     let empty = EntryKey::placeholder(target.session, target.response);
     let visible = messages
         .iter()
@@ -330,6 +334,7 @@ fn push_response<'a>(
         return;
     }
     for (index, (position, message)) in visible.enumerate() {
+        let annotations = completed.map_or_else(Vec::new, |reply| reply.web_citations(message));
         let source = SourceMessage {
             response: target.response,
             output_index: message.output_index,
@@ -346,6 +351,7 @@ fn push_response<'a>(
                 && agentelier_bridge_connection::repeats_speech(&message.text, &entry.text)
             {
                 entry.text.to_mut().clear();
+                entry.annotations.clear();
             }
             if !entry.text.is_empty()
                 && (speech
@@ -365,6 +371,13 @@ fn push_response<'a>(
             line.speech |= speech;
             line.sources.push(source);
             line.terminal = terminal;
+            let base = entry.text.len();
+            entry
+                .annotations
+                .extend(annotations.into_iter().map(|mut annotation| {
+                    annotation.range = base + annotation.range.start..base + annotation.range.end;
+                    annotation
+                }));
             entry.text.to_mut().push_str(&message.text);
             continue;
         }
@@ -377,6 +390,7 @@ fn push_response<'a>(
             },
             turn: Some(turn),
             screenshots: &[],
+            annotations,
             text: match &messages {
                 Cow::Borrowed(slice) => Cow::Borrowed(&slice[position].text),
                 Cow::Owned(_) => Cow::Owned(message.text.clone()),
@@ -385,6 +399,7 @@ fn push_response<'a>(
                 turn,
                 phase: message.phase,
                 sources: vec![source],
+                citations: Vec::new(),
                 speech,
                 terminal,
             }),

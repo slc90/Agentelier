@@ -89,7 +89,7 @@
 
 ## 消息与动作
 
-- `chat_transcript` 返回有序消息、提示、准备状态和回复来源，跳过独立工具行。
+- `chat_transcript` 返回有序消息、提示、准备状态和回复来源，跳过独立工具行。`sources` 标明响应和输出项，`citations` 按正文编号顺序返回引用的网页标题和网址。
 - `chat_reading_position` 返回滚动偏移、最大偏移与底部跟随状态。
 - `chat_reply_selection` 返回当前焦点回复块的选中文字，`chat_reply_images` 返回正文图片引用和加载状态。
 - `chat_reply_motion` 返回回复动作及当前帧，`chat_tool_motion` 单独返回工具活动。

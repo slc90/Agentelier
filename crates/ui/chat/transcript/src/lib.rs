@@ -11,6 +11,7 @@ mod attachments;
 mod body;
 #[cfg(feature = "brp")]
 mod brp;
+mod citations;
 mod copy;
 mod projection;
 mod reading;

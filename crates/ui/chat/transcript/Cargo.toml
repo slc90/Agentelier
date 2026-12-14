@@ -44,6 +44,7 @@ arboard.workspace = true
 base64.workspace = true
 clipboard-win = { workspace = true, features = ["std"] }
 image = { workspace = true, features = ["bmp"] }
+pulldown-cmark.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
 rodio = { workspace = true, features = [
   "playback",

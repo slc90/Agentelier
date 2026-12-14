@@ -210,7 +210,8 @@ pub(super) fn render(
             .iter()
             .rev()
             .find_map(|entry| entry.key.speaker());
-        for entry in entries.into_iter().skip(range.start).take(range.len()) {
+        for mut entry in entries.into_iter().skip(range.start).take(range.len()) {
+            crate::citations::format_links(&mut entry);
             let formatted = entry.line.as_ref().is_some_and(|line| line.terminal);
             let switches_speaker = entry.key.speaker().is_some_and(|speaker| {
                 previous_speaker

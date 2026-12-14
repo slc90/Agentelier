@@ -14,7 +14,7 @@ use agentelier_bridge_connection::ArtifactMedia;
 use agentelier_markdown::ImageReference;
 use agentelier_ui_chat_activity::MotionTarget;
 use agentelier_ui_runtime::brp::{
-    BrpError, Request, register_method, track_file_picker, track_named_entities,
+    BrpEntity, BrpError, Request, register_method, track_file_picker, track_named_entities,
 };
 use agentelier_ui_sprite_animation::{AnimationNodes, animation_visible};
 use bevy::{
@@ -26,11 +26,12 @@ use serde::{Deserialize, Serialize};
 
 pub(crate) fn install(app: &mut App) {
     presentation::install(app);
+    app.add_systems(Update, register_link_preview);
     track_named_entities(app, "chat", &[("ChatTranscript", "transcript")]);
     register_method(
         app,
         "chat_transcript",
-        "Read ordered messages and notices, preparation state and assistant reply sources. Use chat_tool_motion for tool activity.",
+        "Read ordered messages, notices, preparation state, reply sources and numbered web citations. Use chat_tool_motion for tool activity.",
         transcript,
     );
     register_method(
@@ -81,6 +82,28 @@ pub(crate) fn install(app: &mut App) {
         "Open the save-file dialog for the selected chat media block entity.",
         save_artifact,
     );
+}
+
+fn register_link_preview(
+    previews: Query<
+        (Entity, &Node, Has<BrpEntity>),
+        (With<agentelier_markdown::LinkPreview>, Changed<Node>),
+    >,
+    mut commands: Commands,
+) {
+    for (entity, node, registered) in &previews {
+        match (node.display != Display::None, registered) {
+            (true, false) => {
+                commands
+                    .entity(entity)
+                    .insert(BrpEntity::new("chat", "link.preview"));
+            }
+            (false, true) => {
+                commands.entity(entity).remove::<BrpEntity>();
+            }
+            _ => {}
+        }
+    }
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -266,6 +289,7 @@ struct TranscriptRow {
     preparing: bool,
     phase: Option<&'static str>,
     sources: Vec<SourceView>,
+    citations: Vec<crate::citations::Source>,
     text: String,
     formatted: bool,
     parts: Vec<ReplyPart>,
@@ -333,6 +357,7 @@ fn transcript(
                         output_index: source.output_index,
                     })
                     .collect(),
+                citations: reply.map_or_else(Vec::new, |line| line.citations.clone()),
                 text: raw.clone(),
                 formatted: body.is_some_and(|body| body.formatted),
                 parts: body

@@ -659,6 +659,7 @@ dependencies = [
  "bevy_widgetry_asset",
  "clipboard-win",
  "image",
+ "pulldown-cmark",
  "reqwest",
  "rodio",
  "schemars",
