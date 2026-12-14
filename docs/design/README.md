@@ -44,4 +44,4 @@
 | 桌面操作如何选中目标 | [桌面控制权](Computer%20Use/01-会话调用与桌面控制.md) · [截图与键鼠输入](Computer%20Use/02-窗口截图与键鼠输入.md) · [控件语义操作](Computer%20Use/03-控件定位与语义操作.md) |
 | 脚本怎样安排画圈和讲解 | [Rhai 函数注册](Computer%20Use/04-Rhai%20接入与函数注册.md) · [桌面标记与播音](Computer%20Use/05-桌面标记与播音.md) |
 
-[使用指南](../README.md) · [已知问题](../known_issues.md)
+[已知问题](../known_issues.md)
