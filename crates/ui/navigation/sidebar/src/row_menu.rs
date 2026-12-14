@@ -194,7 +194,7 @@ fn highlight(
         let background = if hovered.get() || focus.get() == Some(entity) {
             match control {
                 Control::Button(_) => ACTION_HOVER,
-                _ => Color::srgb_u8(48, 48, 48),
+                _ => agentelier_ui_theme::HOVER,
             }
         } else {
             Color::NONE

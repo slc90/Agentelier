@@ -16,11 +16,11 @@ const TOOLTIP_PADDING_Y: f32 = 3.0;
 const TOOLTIP_BORDER: f32 = 1.0;
 const TOOLTIP_RADIUS: f32 = 5.0;
 const TOOLTIP_WINDOW_MARGIN: f32 = 14.0;
-const TOOLTIP_TOP: Color = Color::srgb_u8(0xce, 0xe3, 0xc2);
-const TOOLTIP_BOTTOM: Color = Color::srgb_u8(0x83, 0xaf, 0x89);
-const TOOLTIP_TEXT: Color = Color::srgb_u8(0x20, 0x38, 0x2a);
-const TOOLTIP_HIGHLIGHT: Color = Color::srgba_u8(0xf0, 0xff, 0xe7, 0xa0);
-const TOOLTIP_SHADE: Color = Color::srgba_u8(0x33, 0x58, 0x3d, 0x88);
+const TOOLTIP_TOP: Color = Color::srgb_u8(0xff, 0xee, 0xd6);
+const TOOLTIP_BOTTOM: Color = Color::srgb_u8(0xf6, 0xbe, 0xb6);
+const TOOLTIP_TEXT: Color = Color::srgb_u8(0x40, 0x2b, 0x46);
+const TOOLTIP_HIGHLIGHT: Color = Color::srgba_u8(0xff, 0xf9, 0xd9, 0xa0);
+const TOOLTIP_SHADE: Color = Color::srgba_u8(0x63, 0x40, 0x6d, 0x88);
 const TOOLTIP_CAST_SHADOW: ShadowStyle = ShadowStyle {
     color: Color::srgba_u8(0, 0, 0, 0xb8),
     x_offset: Val::Px(0.0),

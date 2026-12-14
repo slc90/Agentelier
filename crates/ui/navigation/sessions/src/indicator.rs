@@ -27,8 +27,8 @@ struct ActivityDot {
     index: usize,
 }
 
-const BUBBLE: Color = Color::srgb_u8(69, 95, 105);
-const FAILURE: Color = Color::srgb_u8(238, 103, 108);
+const BUBBLE: Color = Color::srgb_u8(106, 85, 147);
+const FAILURE: Color = Color::srgb_u8(255, 155, 171);
 const DOT_SPACING_SECONDS: f32 = 0.20;
 const DOT_CYCLE_SECONDS: f32 = 3.0 * DOT_SPACING_SECONDS;
 
@@ -197,7 +197,7 @@ fn animate(
         let offset = dot.index as f32 * DOT_SPACING_SECONDS;
         let degrees = (time.elapsed_secs_wrapped() - offset) / DOT_CYCLE_SECONDS * 360.0;
         let brightness = 0.58 + 0.38 * degrees.to_radians().cos();
-        background.set_if_neq(BackgroundColor(Color::srgba(0.90, 0.97, 1.0, brightness)));
+        background.set_if_neq(BackgroundColor(Color::srgba(1.0, 0.88, 0.64, brightness)));
         animating = true;
     }
     if animating {

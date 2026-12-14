@@ -2,6 +2,7 @@ use agentelier_bridge_connection::ProjectId;
 use agentelier_ui_shell::flat_button::{
     flat_button, flat_button_colors, flat_button_scene, flat_colors, label,
 };
+use agentelier_ui_theme as theme;
 use bevy::{asset::AssetPath, prelude::*, ui_widgets::Activate};
 use bevy_widgetry::{
     button::WidgetryButtonColorOverrides, icon::WidgetryIcon, scroll_area::WidgetryScrollArea,
@@ -39,7 +40,7 @@ pub fn scene(projects: impl SceneList, recent: impl SceneList) -> impl Scene {
     bsn! {
         Name("ChatNavigation")
         @WidgetryScrollArea { @children: bsn_list! {
-            Node { width: percent(100), flex_direction: FlexDirection::Column, flex_shrink: 0.0 }
+            Node { width: percent(100), flex_direction: FlexDirection::Column, flex_shrink: 0.0, row_gap: px(4) }
             Children [
                 {projects}--
                 {recent}
@@ -138,11 +139,7 @@ pub fn sidebar_action(path: AssetPath<'static>) -> impl Scene {
 
 pub fn row_colors(selected: bool) -> WidgetryButtonColorOverrides {
     if selected {
-        flat_colors(
-            Color::srgb_u8(0x4e, 0x65, 0x54),
-            Color::srgb_u8(0x59, 0x70, 0x5e),
-            Color::srgb_u8(0x65, 0x7c, 0x6a),
-        )
+        flat_colors(theme::SELECTED, Color::srgb_u8(111, 94, 143), theme::HOVER)
     } else {
         flat_button_colors()
     }
@@ -152,7 +149,7 @@ pub fn sidebar_row(content: impl SceneList + 'static) -> impl Scene {
     bsn! {
         @flat_button(JustifyContent::Start, content)
         Node {
-            min_height: px(36), align_items: AlignItems::Center, column_gap: px(4),
+            min_height: px(36), border_radius: BorderRadius::all(px(10)), align_items: AlignItems::Center, column_gap: px(4),
             padding: UiRect { left: px(12), right: px(6), top: px(1), bottom: px(1) },
         }
     }
@@ -181,6 +178,6 @@ pub fn unread_dot() -> impl Scene {
         template(|_| Ok(AccessibleLabel::new("有未读回复")))
         Node { display: Display::None, width: px(7), height: px(7), margin: UiRect::horizontal(px(4)),
             flex_shrink: 0.0, border_radius: BorderRadius::MAX }
-        BackgroundColor(Color::srgb_u8(89, 167, 255))
+        BackgroundColor(Color::srgb_u8(136, 210, 255))
     }
 }
