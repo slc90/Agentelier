@@ -58,9 +58,34 @@ pub(crate) fn linked(metadata: &fs::Metadata) -> bool {
     metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0
 }
 
+pub(crate) fn shared_file(path: &Path) -> io::Result<bool> {
+    use winsafe::{HFILE, co};
+    // NTFS hard links do not set FILE_ATTRIBUTE_REPARSE_POINT.
+    let (handle, _) = HFILE::CreateFile(
+        path.to_str()
+            .ok_or_else(|| io::Error::other("收藏文件路径不是有效的 Unicode。"))?,
+        co::GENERIC::default(),
+        Some(co::FILE_SHARE::READ | co::FILE_SHARE::WRITE | co::FILE_SHARE::DELETE),
+        None,
+        co::DISPOSITION::OPEN_EXISTING,
+        co::FILE_ATTRIBUTE::NORMAL,
+        Some(co::FILE_FLAG::OPEN_REPARSE_POINT),
+        None,
+        None,
+    )
+    .map_err(|error| io::Error::other(error.to_string()))?;
+    let info = handle
+        .GetFileInformationByHandle()
+        .map_err(|error| io::Error::other(error.to_string()))?;
+    Ok(info.nNumberOfLinks > 1)
+}
+
 pub(crate) fn check(path: &Path) -> io::Result<()> {
     match path.symlink_metadata() {
         Ok(meta) if linked(&meta) => Err(io::Error::other("收藏路径不能经过链接或目录联接。")),
+        Ok(meta) if meta.is_file() && shared_file(path)? => {
+            Err(io::Error::other("收藏不能使用与其他路径共享的硬链接文件。"))
+        }
         Ok(_) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error),

@@ -1,6 +1,6 @@
 use crate::{
     collection::{Details, PAGE_SIZE, Space, SpacePage},
-    paths::{DATABASE, PREFIX, checked_path, key, linked, reserved},
+    paths::{DATABASE, PREFIX, checked_path, key, linked, reserved, shared_file},
 };
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind};
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
@@ -278,7 +278,7 @@ fn reconcile(db: &Connection, path: &Path, name: &str) -> io::Result<()> {
     let mut actual = BTreeSet::new();
     match path.symlink_metadata() {
         Ok(meta) if !linked(&meta) && meta.is_dir() => scan(path, name, &mut actual)?,
-        Ok(meta) if !linked(&meta) && meta.is_file() => {
+        Ok(meta) if !linked(&meta) && meta.is_file() && !shared_file(path)? => {
             actual.insert(name.to_owned());
         }
         Ok(_) => {}
@@ -335,7 +335,7 @@ fn scan(directory: &Path, folder: &str, entries: &mut BTreeSet<String>) -> io::R
         }
         if meta.is_dir() {
             scan(&entry.path(), &path, entries)?;
-        } else if meta.is_file() {
+        } else if meta.is_file() && !shared_file(&entry.path())? {
             entries.insert(path);
         }
     }
