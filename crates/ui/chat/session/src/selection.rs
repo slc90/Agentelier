@@ -137,8 +137,7 @@ impl Chat {
         self.cache.ids()
     }
 
-    #[cfg(feature = "brp")]
-    pub(super) fn loading(&self) -> Option<SessionId> {
+    pub fn loading(&self) -> Option<SessionId> {
         self.loading.as_ref().map(|load| load.id)
     }
 
@@ -282,6 +281,7 @@ fn show_draft(
     remember_view(world, field);
     let mut chat = world.resource_mut::<Chat>();
     chat.loading = None;
+    chat.session_open_revision += 1;
     chat.state = ChatState::Preparing {
         project_id,
         directory,
@@ -326,6 +326,32 @@ pub(crate) fn set_default_selection(defaults: Res<ModelDefaults>, mut chat: ResM
 pub fn submit(
     world: &mut World,
     draft: ChatDraft,
+    dispatch: impl FnOnce(
+        &World,
+        SessionTarget,
+        UserMessage,
+        &[FileReference],
+    ) -> Result<(), SubmitChatError>,
+) -> bool {
+    submit_message(world, draft, None, dispatch)
+}
+
+pub fn submit_microphone(world: &mut World, wav: Arc<str>, seconds: f32) -> bool {
+    let draft = ChatDraft {
+        text: format!("语音消息 · {seconds:.1} 秒"),
+        ..default()
+    };
+    submit_message(world, draft, Some(wav), |world, target, user, files| {
+        world
+            .resource::<agentelier_ui_agent_host::AgentHost>()
+            .submit_chat(target, user, files)
+    })
+}
+
+fn submit_message(
+    world: &mut World,
+    draft: ChatDraft,
+    microphone_wav: Option<Arc<str>>,
     dispatch: impl FnOnce(
         &World,
         SessionTarget,
@@ -407,7 +433,7 @@ pub fn submit(
         .unwrap_or_else(|| panic!("Missing submitted session"))
         .id;
     let user = UserMessage {
-        microphone_wav: None,
+        microphone_wav,
         id: MessageId::new_v4(),
         text: if draft.text.trim().is_empty() {
             String::new()
