@@ -13,6 +13,7 @@ brp = [
 dev = ["agentelier_agent_audio/dev"]
 
 [dependencies]
+agentelier_agent_memory = { path = "../memory" }
 webp.workspace = true
 agentelier_agent_library = { path = "../library" }
 agentelier_agent_audio = { path = "../audio" }

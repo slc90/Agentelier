@@ -375,7 +375,7 @@ impl ToolDispatcher for SessionTools {
             if output.result.execution != TaskExecution::Succeeded {
                 return text.clone();
             }
-            use crate::memory::dialogue;
+            use agentelier_agent_memory::dialogue;
             match output.tool {
                 MemoryTool::Inspect => {
                     dialogue::refresh_inspection(&wiki, text, at, output.turn == turn)

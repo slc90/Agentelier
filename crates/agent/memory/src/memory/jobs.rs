@@ -37,7 +37,7 @@ pub enum MemoryJobState {
 }
 
 #[derive(Default)]
-pub(crate) struct MemoryJobs(Mutex<MemoryJobState>);
+pub struct MemoryJobs(Mutex<MemoryJobState>);
 
 impl MemoryJobs {
     fn lock(&self) -> MutexGuard<'_, MemoryJobState> {
@@ -46,7 +46,7 @@ impl MemoryJobs {
             .unwrap_or_else(|_| panic!("Background memory job state lock was poisoned"))
     }
 
-    pub(crate) fn begin_extraction(&self) -> Option<u64> {
+    pub fn begin_extraction(&self) -> Option<u64> {
         let mut state = self.lock();
         if state.running() {
             return None;
@@ -56,7 +56,7 @@ impl MemoryJobs {
         Some(started_at)
     }
 
-    pub(crate) fn begin_consolidation(&self) -> Option<u64> {
+    pub fn begin_consolidation(&self) -> Option<u64> {
         let mut state = self.lock();
         if state.running() {
             return None;
@@ -66,11 +66,7 @@ impl MemoryJobs {
         Some(started_at)
     }
 
-    pub(crate) fn finish_consolidation(
-        &self,
-        started_at: u64,
-        result: Result<MemoryBatchResult, String>,
-    ) {
+    pub fn finish_consolidation(&self, started_at: u64, result: Result<MemoryBatchResult, String>) {
         let finished_at = now();
         *self.lock() = match result {
             Ok(batch) => MemoryJobState::Consolidated {
@@ -86,7 +82,7 @@ impl MemoryJobs {
         };
     }
 
-    pub(crate) fn finish_extraction(
+    pub fn finish_extraction(
         &self,
         started_at: u64,
         result: Result<Vec<MemoryObservation>, String>,
@@ -106,15 +102,15 @@ impl MemoryJobs {
         };
     }
 
-    pub(crate) fn state(&self) -> MemoryJobState {
+    pub fn state(&self) -> MemoryJobState {
         self.lock().clone()
     }
 
-    pub(crate) fn running(&self) -> bool {
+    pub fn running(&self) -> bool {
         self.lock().running()
     }
 
-    pub(crate) fn cancel(&self, started_at: u64) {
+    pub fn cancel(&self, started_at: u64) {
         *self.lock() = MemoryJobState::Cancelled {
             started_at,
             finished_at: now(),
@@ -124,7 +120,7 @@ impl MemoryJobs {
 }
 
 impl MemoryJobState {
-    pub(crate) fn running(&self) -> bool {
+    fn running(&self) -> bool {
         matches!(self, Self::Extracting { .. } | Self::Consolidating { .. })
     }
 }

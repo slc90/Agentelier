@@ -63,7 +63,7 @@ impl From<SavedTurnRange> for MemoryScanRange {
 }
 
 impl Memory {
-    pub(crate) fn scan(&self, store: &SessionStore) -> io::Result<Vec<SavedTurnRange>> {
+    pub fn scan(&self, store: &SessionStore) -> io::Result<Vec<SavedTurnRange>> {
         let scan = self.published().scan.clone();
         store.scan_memory_turns(&scan.offsets)
     }

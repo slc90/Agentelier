@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-pub(crate) const CHECK_INTERVAL: Duration = Duration::from_secs(5);
+pub const CHECK_INTERVAL: Duration = Duration::from_secs(5);
 const WAIT_MILLIS: u64 = 30 * 60 * 1000;
 
 #[derive(Clone, Default, Serialize, JsonSchema)]
@@ -31,13 +31,13 @@ struct State {
     probe_error: Option<String>,
 }
 
-pub(crate) struct MemorySchedule {
+pub struct MemorySchedule {
     file: PathBuf,
     state: Mutex<State>,
 }
 
 impl MemorySchedule {
-    pub(crate) fn open(gpt_space: &Path) -> io::Result<Self> {
+    pub fn open(gpt_space: &Path) -> io::Result<Self> {
         let file = gpt_space.join("memory").join("last-start.json");
         let last_started_at = match read_record::<LastStart>(&file) {
             Ok(start) => Some(start.started_at),
@@ -62,11 +62,11 @@ impl MemorySchedule {
             .unwrap_or_else(|_| panic!("Memory scheduler state lock was poisoned"))
     }
 
-    pub(crate) fn status(&self) -> MemoryScheduleStatus {
+    pub fn status(&self) -> MemoryScheduleStatus {
         self.lock().status.clone()
     }
 
-    pub(crate) fn observe(&self, ranges: &[SavedTurnRange], at: u64) -> bool {
+    pub fn observe(&self, ranges: &[SavedTurnRange], at: u64) -> bool {
         let mut state = self.lock();
         if state.probe_error.take().is_some() {
             tracing::debug!("已恢复长期记忆待处理范围检查");
@@ -93,7 +93,7 @@ impl MemorySchedule {
         ready
     }
 
-    pub(crate) fn waiting_for_chat(&self) {
+    pub fn waiting_for_chat(&self) {
         let mut state = self.lock();
         if !state.status.waiting_for_chat {
             state.status.waiting_for_chat = true;
@@ -101,7 +101,7 @@ impl MemorySchedule {
         }
     }
 
-    pub(crate) fn record_start(&self, started_at: u64) -> io::Result<()> {
+    pub fn record_start(&self, started_at: u64) -> io::Result<()> {
         let directory = self
             .file
             .parent()
@@ -115,7 +115,7 @@ impl MemorySchedule {
         Ok(())
     }
 
-    pub(crate) fn scan_failed(&self, error: String) {
+    pub fn scan_failed(&self, error: String) {
         let mut state = self.lock();
         if state.probe_error.as_ref() != Some(&error) {
             tracing::error!(%error, "无法读取长期记忆的待处理范围");

@@ -13,11 +13,6 @@ use crate::{
     chat_files::{self, FileCatalogs, FileQueryListener, FileReference, FileReferenceError},
     expression::{ExpressionJob, ExpressionRequests},
     mcp::McpServers,
-    memory::Memory,
-    memory::{
-        jobs::MemoryJobs,
-        schedule::{self, MemorySchedule},
-    },
     reference_text::ReferenceText,
     skills::{library::SkillLibrary, references},
     tools::ToolRuntime,
@@ -27,6 +22,7 @@ use agentelier_agent_account::{
     AccessCredential, AccessError, AccountHandle, AccountState, LoginError,
 };
 use agentelier_agent_codex_client::CodexClient;
+use agentelier_agent_memory::{CHECK_INTERVAL, Memory, MemoryJobs, MemorySchedule};
 use agentelier_agent_projects::ProjectStore;
 use agentelier_agent_session_store::{
     MessageId, SendRestriction, SessionId, SessionStore, UserMessage,
@@ -827,7 +823,7 @@ async fn run_worker(
             }
         });
     }
-    let mut memory_ticks = tokio::time::interval(schedule::CHECK_INTERVAL);
+    let mut memory_ticks = tokio::time::interval(CHECK_INTERVAL);
     memory_ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         tokio::select! {

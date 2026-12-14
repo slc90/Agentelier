@@ -58,7 +58,7 @@ pub struct MemoryBatchResult {
     edits: usize,
 }
 
-pub(crate) async fn process(
+pub async fn process(
     memory: &Memory,
     store: &SessionStore,
     client: &CodexClient,

@@ -1,5 +1,6 @@
-use crate::{mcp::McpServers, memory::Memory, skills::library::SkillLibrary};
+use crate::{mcp::McpServers, skills::library::SkillLibrary};
 use agentelier_agent_codex_client::CodexClient;
+use agentelier_agent_memory::Memory;
 use agentelier_agent_session_store::{
     SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment, ToolCompletion,
 };

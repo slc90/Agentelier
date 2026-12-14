@@ -1,6 +1,6 @@
 use super::Shared;
-use crate::memory::{Memory, consolidation, observation};
 use agentelier_agent_account::AccountState;
+use agentelier_agent_memory::{Memory, consolidate, extract};
 use agentelier_agent_session_store::{SavedTurnRange, SessionStore};
 use std::sync::Arc;
 use tokio::task::JoinSet;
@@ -17,7 +17,7 @@ pub(super) fn start_extraction(tasks: &mut JoinSet<()>, shared: Arc<Shared>, sta
             }
             result = async {
                 let ranges = scan(memory, store).await?;
-                observation::extract(&shared.client, &ranges).await
+                extract(&shared.client, &ranges).await
             } => result,
         };
         if let Err(error) = &result {
@@ -62,7 +62,7 @@ pub(super) fn start_batch(
                     Some(ranges) => ranges,
                     None => scan(Arc::clone(&shared.memory), Arc::clone(&shared.store)).await?,
                 };
-                consolidation::process(&shared.memory, &shared.store, &shared.client, &ranges).await
+                consolidate(&shared.memory, &shared.store, &shared.client, &ranges).await
             } => result,
         };
         if let Err(error) = &result {

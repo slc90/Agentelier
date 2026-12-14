@@ -1,5 +1,5 @@
 pub(crate) mod consolidation;
-pub(crate) mod dialogue;
+pub mod dialogue;
 pub(crate) mod jobs;
 mod markdown;
 pub(crate) mod observation;
@@ -18,7 +18,7 @@ use std::{
 };
 use uuid::Uuid;
 
-pub(crate) struct Memory {
+pub struct Memory {
     root: PathBuf,
     published: Mutex<Publication>,
     on_publish: Box<dyn Fn() + Send + Sync>,
@@ -104,7 +104,7 @@ pub enum MemoryEdit {
 }
 
 impl Memory {
-    pub(crate) fn open(
+    pub fn open(
         gpt_space: &Path,
         on_publish: impl Fn() + Send + Sync + 'static,
     ) -> io::Result<Self> {
@@ -128,11 +128,11 @@ impl Memory {
             .unwrap_or_else(|_| panic!("Published memory lock was poisoned"))
     }
 
-    pub(crate) fn snapshot(&self) -> Arc<MemoryWiki> {
+    pub fn snapshot(&self) -> Arc<MemoryWiki> {
         Arc::clone(&self.published().wiki)
     }
 
-    pub(crate) fn publish(&self, edits: Vec<MemoryEdit>) -> io::Result<Arc<MemoryWiki>> {
+    pub fn publish(&self, edits: Vec<MemoryEdit>) -> io::Result<Arc<MemoryWiki>> {
         self.update(|_| Ok(edits))
     }
 

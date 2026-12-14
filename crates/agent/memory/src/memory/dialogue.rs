@@ -5,7 +5,7 @@ use std::io;
 use uuid::Uuid;
 
 #[derive(Deserialize)]
-pub(crate) struct ExplicitChange {
+pub struct ExplicitChange {
     revision: Option<Uuid>,
     #[serde(flatten)]
     intent: Intent,
@@ -55,7 +55,7 @@ impl From<Preference> for MemoryContent {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Inspection {
+pub struct Inspection {
     topic: Option<String>,
     id: Option<Uuid>,
     #[serde(default)]
@@ -95,7 +95,7 @@ impl View {
     }
 }
 
-pub(crate) fn inspect(wiki: &MemoryWiki, query: Inspection, at: u64) -> io::Result<Value> {
+pub fn inspect(wiki: &MemoryWiki, query: Inspection, at: u64) -> io::Result<Value> {
     let view = query.view;
     if let Some(id) = query.id {
         if query.topic.is_some() {
@@ -171,12 +171,7 @@ fn inspection_result(wiki: &MemoryWiki, view: View, key: &str, values: Vec<Value
     result
 }
 
-pub(crate) fn refresh_inspection(
-    wiki: &MemoryWiki,
-    text: &str,
-    at: u64,
-    same_turn: bool,
-) -> String {
+pub fn refresh_inspection(wiki: &MemoryWiki, text: &str, at: u64, same_turn: bool) -> String {
     let inspected: Inspected = serde_json::from_str(text)
         .unwrap_or_else(|error| panic!("Invalid stored memory lookup: {error}"));
     let Some(view) = inspected.view else {
@@ -212,7 +207,7 @@ pub(crate) fn refresh_inspection(
     entries(wiki, view, refreshed).to_string()
 }
 
-pub(crate) fn change_receipt(text: &str) -> String {
+pub fn change_receipt(text: &str) -> String {
     let mut result: Value = serde_json::from_str(text)
         .unwrap_or_else(|error| panic!("Invalid stored memory change result: {error}"));
     result
@@ -223,7 +218,7 @@ pub(crate) fn change_receipt(text: &str) -> String {
 }
 
 impl Memory {
-    pub(crate) fn apply_explicit(&self, change: ExplicitChange) -> io::Result<Value> {
+    pub fn apply_explicit(&self, change: ExplicitChange) -> io::Result<Value> {
         let (id, action) = match &change.intent {
             Intent::Remember { .. } => (Uuid::new_v4(), "remember"),
             Intent::Revise { id, .. } => (*id, "revise"),

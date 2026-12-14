@@ -1,6 +1,6 @@
 use super::{ToolDefinition, ToolResult};
-use crate::memory::{Memory, dialogue};
 use agentelier_agent_context::MemoryTool;
+use agentelier_agent_memory::{Memory, dialogue};
 use agentelier_agent_records::now;
 use agentelier_agent_session_store::{TaskExecution, TaskResources};
 use serde_json::{Value, json};

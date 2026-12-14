@@ -49,7 +49,7 @@ struct Extraction {
     observations: Vec<Observation>,
 }
 
-pub(crate) async fn extract(
+pub async fn extract(
     client: &CodexClient,
     ranges: &[SavedTurnRange],
 ) -> Result<Vec<MemoryObservation>, String> {

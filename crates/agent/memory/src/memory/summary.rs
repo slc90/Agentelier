@@ -71,7 +71,7 @@ impl PublishedSummary {
 }
 
 impl Memory {
-    pub(crate) fn chat_snapshot(&self) -> (Arc<MemoryWiki>, Option<Arc<str>>, u64) {
+    pub fn chat_snapshot(&self) -> (Arc<MemoryWiki>, Option<Arc<str>>, u64) {
         let mut published = self.published();
         let at = now();
         let wiki = Arc::clone(&published.wiki);
