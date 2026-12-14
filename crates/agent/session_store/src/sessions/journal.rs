@@ -702,6 +702,15 @@ impl SessionStore {
     }
 
     pub(super) fn commit_entry(&self, session: &mut Session, entry: Entry) -> io::Result<()> {
+        self.commit_record(session, entry, false)
+    }
+
+    pub(super) fn commit_record(
+        &self,
+        session: &mut Session,
+        mut entry: Entry,
+        append_output: bool,
+    ) -> io::Result<()> {
         let started = std::time::Instant::now();
         removal::recover(self, session.id)?;
         let _base = self.base_for_write(session.id)?;
@@ -716,6 +725,7 @@ impl SessionStore {
             Some(file) => file.metadata()?.len(),
             None => 0,
         };
+        let open_us = started.elapsed().as_micros();
         if len < session.log_bytes {
             return Err(invalid(format!(
                 "会话 {} 的日志短于缓存中的记录位置",
@@ -746,9 +756,32 @@ impl SessionStore {
                 _ => false,
             };
         let mut end = current.log_bytes;
+        let mut write_us = 0;
+        let sync_start;
         if changed {
             let mut bytes = serde_json::to_vec(&entry)?;
             bytes.push(b'\n');
+            // Keep both journal lines replayable on their own, but share a single
+            // durable write when the result can immediately enter model history.
+            if append_output
+                && let Entry::ToolResultSaved { origin, .. } = &entry
+                && !current.tool_tasks().values().any(|task| {
+                    task.result.is_some() && task.output_id.is_none() && task.conflict.is_none()
+                })
+            {
+                let output = Entry::ToolOutputAppended {
+                    origin: origin.clone(),
+                    id: uuid::Uuid::new_v4(),
+                };
+                let mut staged = current.clone();
+                entry.apply(&mut staged);
+                staged.log_bytes = end + bytes.len() as u64;
+                assert!(output.changes(&staged)?, "New tool output already exists");
+                serde_json::to_writer(&mut bytes, &output)?;
+                bytes.push(b'\n');
+                restored = Some(staged);
+                entry = output;
+            }
             if file.is_none() {
                 file = Some(open.create_new(true).open(path)?);
             }
@@ -758,12 +791,14 @@ impl SessionStore {
             if len != end {
                 writer.set_len(end)?;
             }
-            if let Err(error) = writer
+            let write_start = std::time::Instant::now();
+            let written = writer
                 .seek(SeekFrom::Start(end))
                 .and_then(|_| writer.write_all(&bytes))
-                .and_then(|()| writer.flush())
-                .and_then(|()| writer.sync_all())
-            {
+                .and_then(|()| writer.flush());
+            write_us = write_start.elapsed().as_micros();
+            sync_start = std::time::Instant::now();
+            if let Err(error) = written.and_then(|()| writer.sync_all()) {
                 writer
                     .set_len(end)
                     .and_then(|()| writer.sync_all())
@@ -773,10 +808,14 @@ impl SessionStore {
                 return Err(error);
             }
             end += bytes.len() as u64;
-        } else if let Some(mut file) = file {
-            file.flush()?;
-            file.sync_all()?;
+        } else {
+            sync_start = std::time::Instant::now();
+            if let Some(mut file) = file {
+                file.flush()?;
+                file.sync_all()?;
+            }
         }
+        let sync_us = sync_start.elapsed().as_micros();
         if let Some(restored) = restored {
             *session = restored;
         }
@@ -788,7 +827,7 @@ impl SessionStore {
         if publish {
             self.publish_summary(session);
         }
-        tracing::debug!(session = %session.id, changed, journal_us, publish, total_us = started.elapsed().as_micros(), "已提交会话日志");
+        tracing::debug!(session = %session.id, changed, open_us, write_us, sync_us, journal_us, publish, total_us = started.elapsed().as_micros(), "已提交会话日志");
         Ok(())
     }
 }

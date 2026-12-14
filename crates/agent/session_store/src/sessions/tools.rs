@@ -438,6 +438,7 @@ impl SessionStore {
         &self,
         session: &mut Session,
         completion: ToolCompletion,
+        append_output: bool,
     ) -> io::Result<()> {
         let ToolCompletion {
             origin,
@@ -466,8 +467,14 @@ impl SessionStore {
             }
             result.attachments = attachment_references(&origin, "tool-conflict", &attachments);
         }
-        let saved =
-            self.save_tool_result(session, &origin, Arc::new(result), attachments, conflict);
+        let saved = self.save_tool_result(
+            session,
+            &origin,
+            Arc::new(result),
+            attachments,
+            conflict,
+            append_output,
+        );
         if let Err(error) = &saved
             && error.kind() != io::ErrorKind::AlreadyExists
             && session.find_task(&origin)?.result.is_none()
@@ -492,7 +499,11 @@ impl SessionStore {
                 });
             }
         }
-        saved
+        saved?;
+        if append_output {
+            self.flush_tool_outputs(session)?;
+        }
+        Ok(())
     }
 
     fn save_tool_result(
@@ -502,6 +513,7 @@ impl SessionStore {
         result: Arc<ToolResult>,
         attachments: Vec<ToolAttachment>,
         conflict: bool,
+        append_output: bool,
     ) -> io::Result<()> {
         for (reference, attachment) in result.attachments.iter().zip(attachments) {
             if let AttachmentCopy::Existing(mut file) =
@@ -525,12 +537,13 @@ impl SessionStore {
             )?;
             return Err(result_conflict());
         }
-        self.commit_entry(
+        self.commit_record(
             session,
             Entry::ToolResultSaved {
                 origin: origin.clone(),
                 result,
             },
+            append_output,
         )
     }
 

@@ -41,15 +41,13 @@ Runner 不用一份旧的完整 Session 状态覆盖 Conversation 的最新状�
 
 原始调用与工具结果通过 `call_id` 配对。一个原始调用只允许形成一份对应的协议结果。
 
-## 4. 结果先持久化，再进入协议历史
+## 4. 让工具结果和协议历史按顺序生效
 
-工具执行器只返回结果事实。Conversation 校验任务来源、调用身份和当前任务状态，随后按以下顺序处理：
+申请共享或独占许可时，先尝试直接进入执行。需要等待时，保持原排队位置并记下等待状态。取得许可后先提交启动记录，再让工具开始工作。
 
-1.  保存工具实际结果；结果包含附件时先提交附件。
-2.  确认结果持久化成功。
-3.  检查原始调用存在且尚未追加结果。
-4.  追加唯一的 `function_call_output`。
-5.  允许后续模型请求使用该结果。
+工具完成时，由 Conversation 校验来源、调用身份和当前任务状态，先保存附件，再把真实结果排在对应的 `function_call_output` 之前。若当前没有进行中的模型请求，也没有更早的结果等待追加，就在会话副本上校验这两条记录，共用一次磁盘同步。同步成功后，才让下一次请求看到输出。恢复时若只留下完整的第一条记录，按原调用身份补齐输出。
+
+请求还在进行时，先提交工具结果。等请求结束，再按结果保存顺序把待交付项追加到历史。工具结果刚好接在当前历史末尾时，只向有效上下文补入新增项。若结果与消息交错或协作消息改变了历史顺序，就从会话恢复有效上下文。
 
 重复完成通知由任务账本去重。相同身份却出现不同结果时，阻断该 Session 的后续执行并保留冲突信息，不能自行选择其中一份。
 
@@ -93,13 +91,3 @@ Runner 不用一份旧的完整 Session 状态覆盖 Conversation 的最新状�
 ## 7. 与 main 当前 Session 结构的关系
 
 main 已经保存 Reply 中的原始模型响应项，并通过 Session Store journal 持久化。原生异步协议历史和结果追加沿用 prototype 的 Conversation 统一历史与任务账本设计，与现有 Session / Turn / Reply 结构衔接，不另建独立任务数据库，也不建立面向 UI 的工具日志系统。
-
-## 8. 参考
-
-- Agentelier main：`crates/agent/session_store/src/sessions.rs`
-- Agentelier main：`crates/agent/session_store/src/sessions/journal.rs`
-- Agentelier main：`crates/agent/turns/src/conversation.rs`
-- Agentelier main：`crates/agent/context/src/context.rs`
-- Agentelier main：`crates/ui/chat/transcript/src/projection.rs`
-- Agentelier prototype：`docs/design/native-async-tools/02-history-and-delivery.md`
-- Agentelier prototype：`docs/design/native-async-tools/04-durability-and-context.md`

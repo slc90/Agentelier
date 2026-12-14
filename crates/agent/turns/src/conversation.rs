@@ -281,15 +281,7 @@ impl Conversation {
         let mut state = self.state();
         let append = !state.request_in_flight;
         let session = Arc::make_mut(&mut state.session);
-        let result = store
-            .save_tool_completion(session, completion)
-            .and_then(|()| {
-                if append {
-                    store.flush_tool_outputs(session)
-                } else {
-                    Ok(())
-                }
-            });
+        let result = store.save_tool_completion(session, completion, append);
         self.updates.send_replace(());
         result
     }
@@ -782,7 +774,11 @@ impl SessionManager {
                 break self.end(id, ReplyStatus::Failed(reason.to_owned()));
             }
             if received || visible_outputs != session.tool_outputs().len() {
-                context = EffectiveContext::load(store, &session);
+                if received {
+                    context = EffectiveContext::load(store, &session);
+                } else {
+                    context.refresh_tool_outputs(store, &session, visible_outputs);
+                }
                 visible_outputs = session.tool_outputs().len();
             }
             if stop.is_cancelled() {

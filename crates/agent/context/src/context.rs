@@ -316,6 +316,34 @@ impl EffectiveContext {
         }
     }
 
+    pub fn refresh_tool_outputs(&mut self, store: &SessionStore, session: &Session, from: usize) {
+        let turn = session
+            .turns
+            .last()
+            .unwrap_or_else(|| panic!("Session {} has tool outputs without a turn", session.id));
+        let tail = turn
+            .messages
+            .last()
+            .map_or(ToolHistoryPosition::TurnStarted(turn.id), |message| {
+                ToolHistoryPosition::Message(message.id())
+            });
+        // A concurrent result can belong before the last reply. A delegation can
+        // also insert synthetic context. Rebuild in journal order in both cases.
+        if let Some(added) = session.tool_outputs().get(from..)
+            && added.iter().all(|output| output.after == tail)
+            && !turn
+                .messages
+                .iter()
+                .any(|message| matches!(message, HistoryMessage::Collaboration(_)))
+        {
+            for output in added {
+                self.record_tool_output(store, session, output);
+            }
+        } else {
+            *self = Self::load(store, session);
+        }
+    }
+
     fn record_tool_output(&mut self, store: &SessionStore, session: &Session, output: &ToolOutput) {
         let body = if let Some(memory) = memory_output(session, output) {
             assert!(
