@@ -22,8 +22,7 @@ use std::time::Duration;
 
 const CANVAS_SIZE: UVec2 = UVec2::new(1920, 1080);
 const PORTRAIT_LAYER: usize = 1;
-const FOCUSED_TICK: Duration = Duration::from_nanos(1_000_000_000 / 60);
-const UNFOCUSED_TICK: Duration = Duration::from_nanos(1_000_000_000 / 24);
+const PORTRAIT_TICK: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
 #[derive(Resource)]
 pub struct PortraitTarget {
@@ -219,8 +218,8 @@ fn refresh(
     // Direct startup temporarily owns the event loop until the first visible frame.
     if camera.is_active && previous.is_none() && settings.focused_mode != UpdateMode::Continuous {
         let animated = WinitSettings {
-            focused_mode: UpdateMode::reactive(FOCUSED_TICK),
-            unfocused_mode: UpdateMode::reactive_low_power(UNFOCUSED_TICK),
+            focused_mode: UpdateMode::reactive(PORTRAIT_TICK),
+            unfocused_mode: UpdateMode::reactive_low_power(PORTRAIT_TICK),
         };
         *previous = Some(std::mem::replace(&mut *settings, animated));
     } else if !camera.is_active
