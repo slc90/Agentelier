@@ -8,6 +8,7 @@ edition.workspace = true
 brp = [
   "agentelier_markdown/brp",
   "agentelier_ui_chat_images/brp",
+  "agentelier_ui_chat_session/brp",
   "agentelier_ui_agent_host/brp",
   "agentelier_ui_runtime/brp",
   "dep:schemars",

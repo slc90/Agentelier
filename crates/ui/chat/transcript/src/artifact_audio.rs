@@ -1,9 +1,10 @@
 use crate::{
     artifact_playback::{self, Playback, PlaybackIcon},
-    artifacts::{self, MediaBlock},
+    artifacts::MediaBlock,
     transcript,
 };
 use agentelier_ui_chat_session::Records;
+use agentelier_ui_chat_session::address_scene;
 use agentelier_ui_theme::{CONTROL, MUTED, Wash, surface};
 use bevy::{
     prelude::*,
@@ -81,7 +82,7 @@ fn play_button(address: String) -> impl Scene {
             border: UiRect::ZERO, border_radius: BorderRadius::all(percent(50)) }
         @surface(Wash::Glaze) InteractionDisabled
         template(|_| Ok(AccessibleLabel::new("播放或暂停音频")))
-        @artifacts::address_scene(address)
+        @address_scene(address)
         on(artifact_playback::toggle)
     }
 }

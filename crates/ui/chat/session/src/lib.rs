@@ -42,7 +42,7 @@ pub use status::{ContextTokens, StatusReport, show_status};
 pub use titles::NamingRequests;
 pub use view::{
     ChatDraft, Composer, DraftSnapshot, DraftView, ReadingPosition, ReadingView, SavedDraft,
-    ScreenshotThumbnail, TranscriptBackdrop, screenshot_thumbnail,
+    ScreenshotThumbnail, TranscriptBackdrop, address_scene, screenshot_thumbnail,
 };
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]

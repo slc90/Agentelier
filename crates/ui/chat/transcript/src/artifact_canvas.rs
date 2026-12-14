@@ -1,7 +1,8 @@
+use agentelier_ui_chat_session::address_scene;
 mod flat;
 mod render;
 
-use crate::{artifact_action, artifact_canvas3d, artifacts::address_scene};
+use crate::{artifact_action, artifact_canvas3d};
 #[cfg(feature = "brp")]
 use agentelier_bridge_connection::Canvas2dDrawing;
 use agentelier_bridge_connection::{CANVAS_2D_SIZE, ReplyArtifactDrawing, ReplyArtifactDrawings};

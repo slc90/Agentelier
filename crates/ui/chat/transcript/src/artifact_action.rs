@@ -1,13 +1,11 @@
-use crate::{
-    artifact_canvas, artifact_choice, artifact_number, artifact_state, artifact_text,
-    artifacts::address_scene,
-};
+use crate::{artifact_canvas, artifact_choice, artifact_number, artifact_state, artifact_text};
 use agentelier_bridge_connection::{
     ReplyArtifactCondition, ReplyArtifactDrawings, ReplyArtifactEvent, ReplyArtifactOutput,
     ReplyArtifactScript, ReplyArtifactState, ReplyArtifactValue, ReplyArtifactValues,
     ReplyButtonCommand, ReplyButtonRole, ReplyPlaybackSpec,
 };
 use agentelier_ui_agent_host::MountedReplyArtifact;
+use agentelier_ui_chat_session::address_scene;
 use agentelier_ui_theme::secondary_button_color_overrides;
 use bevy::{
     input::{ButtonState, InputSystems, keyboard::KeyboardInput},

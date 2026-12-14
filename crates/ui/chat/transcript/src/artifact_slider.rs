@@ -1,8 +1,9 @@
-use crate::{artifacts::address_scene, transcript};
+use crate::transcript;
 use agentelier_bridge_connection::{
     ArtifactId, SessionId, SliderDefinition, SliderScript, SliderVersion,
 };
 use agentelier_ui_agent_host::{InteractiveArtifactRoot, MountedSlider};
+use agentelier_ui_chat_session::address_scene;
 use agentelier_ui_chat_session::{Chat, Records, SliderValueWrites};
 use bevy::{
     input_focus::tab_navigation::TabIndex,

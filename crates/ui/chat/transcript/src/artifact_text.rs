@@ -1,10 +1,8 @@
-use crate::{
-    artifact_action::{self, ActionTarget},
-    artifacts::address_scene,
-};
+use crate::artifact_action::{self, ActionTarget};
 use agentelier_bridge_connection::{
     ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactParameter, ReplyArtifactValue,
 };
+use agentelier_ui_chat_session::address_scene;
 use agentelier_ui_theme::REPLY_ARTIFACT_GAP;
 use bevy::{
     input::{

@@ -6,7 +6,6 @@ use crate::{
     artifact_number::{self, Numbers, Surface},
     artifact_state::SaveStatus,
     artifact_text::{self, Texts},
-    artifacts::address_scene,
     transcript,
 };
 use agentelier_bridge_connection::{
@@ -16,6 +15,7 @@ use agentelier_markdown::ResolvedImage;
 use agentelier_ui_agent_host::{InteractiveArtifactRoot, MountedReplyArtifact};
 use agentelier_ui_chat_images::render_image;
 use agentelier_ui_chat_session::Records;
+use agentelier_ui_chat_session::address_scene;
 use agentelier_ui_theme::{REPLY_ARTIFACT_COLUMN_WIDTH, REPLY_ARTIFACT_GAP};
 use bevy::{
     prelude::*,

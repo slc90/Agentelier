@@ -1,8 +1,9 @@
+use agentelier_ui_chat_session::address_scene;
 mod controls;
 mod geometry;
 mod labels;
 
-use crate::{artifact_action, artifact_canvas::CanvasRedraw, artifacts::address_scene};
+use crate::{artifact_action, artifact_canvas::CanvasRedraw};
 use agentelier_bridge_connection::{
     Canvas3dDrawing, Canvas3dView, ProjectedSpatialGeometry, ProjectedSpatialItem,
 };

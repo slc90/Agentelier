@@ -2,6 +2,7 @@ use crate::artifact_slider::SliderReference;
 use agentelier_bridge_connection::{
     Artifact, ArtifactId, ArtifactMedia, ReplyArtifactVersion, Session, TurnId,
 };
+use agentelier_ui_chat_session::address_scene;
 use bevy::prelude::*;
 use std::{collections::HashSet, ops::Range};
 
@@ -130,11 +131,4 @@ pub(super) fn scene(artifact: Option<Artifact>, address: String) -> impl Scene {
 
 fn label(text: &'static str) -> impl Scene {
     bsn! { Text(text) @agentelier_markdown::message_ink() }
-}
-
-pub(super) fn address_scene(_address: String) -> impl Scene {
-    #[cfg(feature = "brp")]
-    return bsn! { template(move |_| Ok(agentelier_ui_runtime::brp::BrpEntity::new("chat", _address.clone()))) };
-    #[cfg(not(feature = "brp"))]
-    bsn! {}
 }

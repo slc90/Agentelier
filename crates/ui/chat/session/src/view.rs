@@ -103,3 +103,10 @@ pub(crate) fn restore(world: &mut World, field: Entity, view: SessionView) {
     (draft.restore)(world, field, view.draft);
     (reading.restore)(world, view.position);
 }
+
+pub fn address_scene(_address: String) -> impl Scene {
+    #[cfg(feature = "brp")]
+    return bsn! { template(move |_| Ok(agentelier_ui_runtime::brp::BrpEntity::new("chat", _address.clone()))) };
+    #[cfg(not(feature = "brp"))]
+    bsn! {}
+}
