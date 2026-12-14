@@ -34,5 +34,6 @@ pub struct CompactionTarget {
 pub enum MotionTarget {
     Preparing,
     Reply(ReplyTarget),
+    Tool(SessionId),
     Compaction(CompactionTarget),
 }

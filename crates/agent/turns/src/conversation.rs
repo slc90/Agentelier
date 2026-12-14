@@ -122,11 +122,8 @@ pub enum ChatEvent {
     ResponseRecorded {
         session: Arc<Session>,
         response: MessageId,
-    },
-    ToolPhase {
-        session: SessionId,
-        response: MessageId,
-        active: bool,
+        has_speech: bool,
+        using_tools: bool,
     },
     Finished {
         operation_id: u64,
@@ -1352,9 +1349,16 @@ impl SessionManager {
                     .current,
             );
             record_first_text(&reply.text);
+            let using_tools = calls
+                .iter()
+                .any(|call| call.task.name != agentelier_agent_context::SPEAK_TOOL);
             deliver(ChatEvent::ResponseRecorded {
                 session: Arc::clone(&session),
                 response,
+                has_speech: calls
+                    .iter()
+                    .any(|call| call.task.name == agentelier_agent_context::SPEAK_TOOL),
+                using_tools,
             });
             if let Err(reason) = output_delivery {
                 break self.end(
@@ -1363,14 +1367,8 @@ impl SessionManager {
                 );
             }
             let mut synchronous = Vec::new();
-            let using_tools = !calls.is_empty();
             if using_tools {
                 self.set_phase(id, ContextPhase::UsingTools);
-                deliver(ChatEvent::ToolPhase {
-                    session: id,
-                    response,
-                    active: true,
-                });
             }
             let request_tools = Arc::new(declarations);
             for call in calls {
@@ -1409,11 +1407,6 @@ impl SessionManager {
             tokio::task::yield_now().await;
             if using_tools {
                 self.set_phase(id, ContextPhase::Preparing);
-                deliver(ChatEvent::ToolPhase {
-                    session: id,
-                    response,
-                    active: false,
-                });
             }
             if defer_final && status == ReplyStatus::Completed && !using_tools {
                 match wait_for_delegations(&destination, turn, &stop, tools).await {

@@ -28,11 +28,6 @@ impl Unread {
     }
 }
 
-enum ToolPhase {
-    Running(MessageId),
-    Returning(MessageId),
-}
-
 struct Active {
     speech: HashMap<String, String>,
     assistant: String,
@@ -41,8 +36,7 @@ struct Active {
     turn: TurnId,
     preparing: Option<MessageId>,
     response: Option<MessageId>,
-    boundary: Option<MessageId>,
-    tool_activity: Option<ToolPhase>,
+    boundary: Option<(MessageId, Stage)>,
     returning: bool,
     reconnecting: bool,
 }
@@ -125,7 +119,7 @@ impl ChatActivity {
                     self.structure += 1;
                 }
             }
-            MotionTarget::Preparing | MotionTarget::Reply(_) => {}
+            MotionTarget::Preparing | MotionTarget::Reply(_) | MotionTarget::Tool(_) => {}
         }
     }
 
@@ -164,19 +158,15 @@ impl ChatActivity {
             return stage;
         }
         if let Some(active) = self.active.get(&session) {
-            match active.tool_activity {
-                Some(ToolPhase::Running(target)) if target == response => {
-                    return Stage::UsingTools;
-                }
-                Some(ToolPhase::Returning(target)) if target == response => {
-                    return Stage::Thinking { returning: true };
-                }
-                _ => {}
+            if let Some((recorded, stage)) = active.boundary
+                && recorded == response
+            {
+                return stage;
             }
             if active.response == Some(response) {
                 return if active.reconnecting {
                     Stage::Reconnecting
-                } else if text.is_empty() {
+                } else if text.is_empty() && active.speech.is_empty() {
                     Stage::Thinking {
                         returning: active.returning,
                     }
@@ -303,11 +293,10 @@ impl ChatActivity {
                         turn: *turn,
                         preparing,
                         response: None,
+                        speech: HashMap::new(),
                         boundary: None,
                         returning: false,
                         reconnecting: false,
-                        tool_activity: None,
-                        speech: HashMap::new(),
                         assistant: String::new(),
                         messages: Vec::new(),
                     },
@@ -331,29 +320,18 @@ impl ChatActivity {
                 assert!(active.response.replace(*response).is_none());
                 active.preparing = None;
                 active.returning = active.boundary.take().is_some();
-                active.tool_activity = None;
                 active.reconnecting = false;
                 active.speech.clear();
                 active.assistant.clear();
                 active.messages.clear();
                 self.structure += 1;
             }
-            ChatEvent::ToolPhase {
+            ChatEvent::ResponseRecorded {
                 session,
                 response,
-                active: using_tools,
+                has_speech,
+                using_tools,
             } => {
-                let active = self.active.get_mut(session).unwrap_or_else(|| {
-                    panic!("Tool phase changed without an active turn in {session}")
-                });
-                active.tool_activity = Some(if *using_tools {
-                    ToolPhase::Running(*response)
-                } else {
-                    ToolPhase::Returning(*response)
-                });
-                self.structure += 1;
-            }
-            ChatEvent::ResponseRecorded { session, response } => {
                 let active = self.active.get_mut(&session.id).unwrap_or_else(|| {
                     panic!("Response ended without an active turn in {}", session.id)
                 });
@@ -364,8 +342,16 @@ impl ChatActivity {
                     .and_then(|turn| turn.last_reply())
                     .unwrap_or_else(|| panic!("Missing recorded response {response}"));
                 assert_eq!(saved.id, *response);
-                active.boundary =
-                    matches!(saved.result, ResponseResult::Completed(_)).then_some(*response);
+                // A recorded response still owns its row while speech or tools run.
+                if matches!(saved.result, ResponseResult::Completed(_)) {
+                    let stage = if *has_speech || (!using_tools && !saved.text.is_empty()) {
+                        Stage::Speaking
+                    } else {
+                        Stage::Thinking { returning: true }
+                    };
+                    active.boundary = Some((*response, stage));
+                }
+                self.structure += 1;
                 if matches!(saved.result, ResponseResult::Failed(_)) && selected == Some(session.id)
                 {
                     self.settle(session.id, *response, Stage::Failure);
@@ -407,7 +393,6 @@ impl ChatActivity {
                     {
                         self.structure += 1;
                     }
-                    active.speech.clear();
                     active.assistant.clear();
                     for message in messages.iter().filter(|message| !message.text.is_empty()) {
                         if !active.assistant.is_empty() {
@@ -432,8 +417,10 @@ impl ChatActivity {
                     active.response.is_none(),
                     "Compaction overlapped an open reply in {session}"
                 );
-                active.tool_activity = None;
-                let after_reply = active.boundary;
+                let after_reply = active.boundary.map(|(response, _)| response);
+                // A new request can arrive before the previous compaction's closing pose ends.
+                self.compactions
+                    .retain(|activity| activity.target.session != *session);
                 self.compactions.push(CompactionActivity {
                     target: CompactionTarget {
                         session: *session,
@@ -491,7 +478,7 @@ impl ChatActivity {
                     if selected != Some(session.id) {
                         unread.0.insert(session.id);
                     } else if self.pending(session.id).is_empty()
-                        && let Some(response) = active.boundary
+                        && let Some((response, _)) = active.boundary
                     {
                         self.settle(session.id, response, Stage::Settling);
                     }
