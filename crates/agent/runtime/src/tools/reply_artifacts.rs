@@ -48,13 +48,13 @@ pub(super) fn catalog_entry() -> Value {
             "output": "Return a map of valid parameter updates. Returning params keeps the native proposed values.",
             "materials": "image_size(source) reads dimensions of declared images already validated within this session.",
             "drawings": "For artifacts with canvases, assign a complete replacement batch to drawings[id] on any event. On mount and restore, generate from params and event.elapsed_ms when present. Use the node's kind, canvas2d or canvas3d, in each scripted batch. Return params as usual.",
-            "drawing_positions": "To move items in an existing batch, assign drawing_positions[canvas_id] = [[item, coordinates], ...]. Use a stable item ID or its zero-based index in the latest accepted batch. Coordinates are [x,y] for canvas2d or [x,y,z] for canvas3d. This moves the anchor or center of points, circles, ellipses, rectangles, 2D text and 3D labels. Use a complete batch for other geometry or appearance changes. Supply at most one update per item, and use one output form per canvas per event. Prefer a static initial batch and numeric indices when moving many items. Rebuild positions from params and event.elapsed_ms on mount and restore.",
+            "drawing_positions": "To move items in an existing batch, assign drawing_positions[canvas_id] = [[item, coordinates], ...]. Use a stable item ID or its zero-based index in the latest accepted batch. Coordinates are [x,y] for canvas2d or [x,y,z] for canvas3d. This moves the anchor or center of points, circles, ellipses, rectangles, nodes, 2D text and 3D labels. Use a complete batch for other geometry or appearance changes. Supply at most one update per item, and use one output form per canvas per event. Prefer a static initial batch and numeric indices when moving many items. Rebuild positions from params and event.elapsed_ms on mount and restore.",
             "playback": "Set playback.period_ms for periodic tick events while playing. With playback configured, elapsed_ms is also available on mount and ordinary input events. Tick events also have delta_ms. Reset starts with the values from mount and elapsed_ms zero. Set playback.play_after_reset to resume automatically after a successful reset."
         },
         "canvas2d": {
             "axes": "X points right and Y points up. Supply finite increasing x and y bounds. The view clips geometry at its edges.",
-            "items": "An item has a unique non-empty id, an optional theme or #RRGGBB color, and a geometry object. Rectangle size and ellipse radii use task coordinates. Point radius, line width and text size are drawing style sizes.",
-            "geometries": ["point", "line", "path", "circle", "ellipse", "rectangle", "text"],
+            "items": "An item has a unique non-empty id, an optional theme or #RRGGBB color, and a geometry object. A node is a rounded outlined rectangle with center and size. Rectangle size and ellipse radii use task coordinates. Point radius, line width and text size are drawing style sizes.",
+            "geometries": ["point", "line", "path", "circle", "ellipse", "rectangle", "node", "text"],
             "example": {
                 "root": {
                     "kind": "canvas2d",

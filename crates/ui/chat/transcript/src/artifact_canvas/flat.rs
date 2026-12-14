@@ -367,6 +367,31 @@ impl Appearance {
                 ),
                 translation(center),
             ),
+            ProjectedCanvasGeometry::Node { center, size } => {
+                let size = Vec2::from_array(size);
+                let mesh_size = size.max(Vec2::ONE);
+                let max_corner_radius = 9.0_f32;
+                let radius = max_corner_radius.min(mesh_size.min_element() * 0.5);
+                let outline = CanvasStroke {
+                    color: agentelier_ui_theme::MUTED.with_alpha(0.65),
+                    width: 1.25,
+                    cap: CanvasLineCap::Round,
+                    join: CanvasLineJoin::Round,
+                };
+                (
+                    Geometry::Rectangle(
+                        CanvasRectangle {
+                            size: mesh_size,
+                            corner_radius: radius,
+                        },
+                        CanvasPaint {
+                            stroke: Some(outline),
+                            ..fill
+                        },
+                    ),
+                    translation(center).with_scale((size / mesh_size).extend(1.0)),
+                )
+            }
             ProjectedCanvasGeometry::Rectangle { center, size } => {
                 let size = Vec2::from_array(size);
                 let mesh_size = size.max(Vec2::ONE);

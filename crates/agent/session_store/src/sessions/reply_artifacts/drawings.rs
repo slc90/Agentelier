@@ -69,6 +69,7 @@ impl ReplyArtifactDrawing {
                         }
                         Canvas2dGeometry::Circle { center, .. }
                         | Canvas2dGeometry::Ellipse { center, .. }
+                        | Canvas2dGeometry::Node { center, .. }
                         | Canvas2dGeometry::Rectangle { center, .. } => *center = position,
                         _ => return Err("该图元没有单一位置，请提交包含其几何数据的完整批次"),
                     }
@@ -179,6 +180,10 @@ pub enum Canvas2dGeometry {
         center: [f32; 2],
         radii: [f32; 2],
     },
+    Node {
+        center: [f32; 2],
+        size: [f32; 2],
+    },
     Rectangle {
         center: [f32; 2],
         size: [f32; 2],
@@ -200,6 +205,10 @@ pub enum ProjectedCanvasGeometry {
     Ellipse {
         center: [f32; 2],
         radii: [f32; 2],
+    },
+    Node {
+        center: [f32; 2],
+        size: [f32; 2],
     },
     Rectangle {
         center: [f32; 2],
@@ -249,6 +258,7 @@ impl Canvas2dDrawing {
                 let project = || {
                     let default_color = match item.geometry {
                         Canvas2dGeometry::Text { .. } => ArtifactColor::Text,
+                        Canvas2dGeometry::Node { .. } => ArtifactColor::Surface,
                         _ => ArtifactColor::Lavender,
                     };
                     let color = ArtifactColor::resolve(item.color.as_deref(), default_color)?;
@@ -292,6 +302,10 @@ impl Canvas2dDrawing {
                                 radii: dimensions(*radii)?,
                             }
                         }
+                        Canvas2dGeometry::Node { center, size } => ProjectedCanvasGeometry::Node {
+                            center: position(*center)?,
+                            size: dimensions(*size)?,
+                        },
                         Canvas2dGeometry::Rectangle { center, size } => {
                             ProjectedCanvasGeometry::Rectangle {
                                 center: position(*center)?,
