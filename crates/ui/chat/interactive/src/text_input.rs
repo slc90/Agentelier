@@ -1,4 +1,4 @@
-use crate::artifact_action::{self, ActionTarget};
+use crate::action::{self, ActionTarget};
 use agentelier_bridge_connection::{
     ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactParameter, ReplyArtifactValue,
 };
@@ -257,7 +257,7 @@ fn sync_edits(world: &mut World) {
             .value
             .clone_from(&edit.value);
         texts.last_input = Some(edit.clone());
-        let scripted = artifact_action::enqueue(
+        let scripted = action::enqueue(
             world,
             owner,
             ReplyArtifactEvent::Change {
@@ -301,7 +301,7 @@ fn record_submissions(
         texts.last_submission = Some(edit.clone());
         let owner = field.owner;
         commands.queue(move |world: &mut World| {
-            artifact_action::enqueue(
+            action::enqueue(
                 world,
                 owner,
                 ReplyArtifactEvent::Submit {

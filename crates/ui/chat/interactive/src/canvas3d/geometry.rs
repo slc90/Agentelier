@@ -102,7 +102,7 @@ impl GeometryLayer {
                 world
                     .resource_mut::<Assets<StandardMaterial>>()
                     .add(StandardMaterial {
-                        base_color: crate::artifact_reply::artifact_color(key.color),
+                        base_color: crate::mount::artifact_color(key.color),
                         unlit: true,
                         cull_mode: if key.surface {
                             None

@@ -40,7 +40,7 @@ pub(super) fn scene(
         font_size: size.into(),
         ..default()
     };
-    let ink = crate::artifact_reply::artifact_color(role);
+    let ink = crate::mount::artifact_color(role);
     bsn! {
         Name(id)
         Pickable::IGNORE
@@ -61,7 +61,7 @@ pub(super) fn update(
     size: f32,
 ) {
     let mut label = world.entity_mut(entity);
-    let ink = crate::artifact_reply::artifact_color(role);
+    let ink = crate::mount::artifact_color(role);
     label
         .get_mut::<SpatialLabel>()
         .unwrap_or_else(|| panic!("Missing spatial label at {entity}"))

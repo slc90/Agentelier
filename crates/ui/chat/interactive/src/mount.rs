@@ -1,12 +1,11 @@
 use crate::{
-    artifact_action::{self, ActionError, LocalActions},
-    artifact_canvas::{self, InitialDrawings},
-    artifact_canvas3d,
-    artifact_choice::{self, Selections},
-    artifact_number::{self, Numbers, Surface},
-    artifact_state::SaveStatus,
-    artifact_text::{self, Texts},
-    transcript,
+    action::{self, ActionError, LocalActions},
+    canvas::{self, InitialDrawings},
+    canvas3d,
+    choice::{self, Selections},
+    number::{self, Numbers, Surface},
+    state::SaveStatus,
+    text_input::{self, Texts},
 };
 use agentelier_bridge_connection::{
     PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactVersion, Session,
@@ -54,13 +53,13 @@ pub(super) fn install(app: &mut App) {
     );
     app.add_systems(
         Update,
-        (start, finish, artifact_canvas::mount)
+        (start, finish, canvas::mount)
             .chain()
-            .after(transcript::show_progress),
+            .in_set(crate::MountInteractive),
     );
 }
 
-pub(super) fn scene(
+pub fn scene(
     reference: ReplyArtifactVersion,
     session: &Session,
     font: &Handle<Font>,
@@ -307,7 +306,7 @@ fn node_scene(
                 Children [@{content}]
             })
         }
-        PreparedReplyArtifactNode::Slider { parameter, id } => artifact_number::control(
+        PreparedReplyArtifactNode::Slider { parameter, id } => number::control(
             view.numbers,
             view.owner,
             parameter,
@@ -315,7 +314,7 @@ fn node_scene(
             Surface::Slider,
             address,
         ),
-        PreparedReplyArtifactNode::NumberInput { parameter, id } => artifact_number::control(
+        PreparedReplyArtifactNode::NumberInput { parameter, id } => number::control(
             view.numbers,
             view.owner,
             parameter,
@@ -323,7 +322,7 @@ fn node_scene(
             Surface::NumberInput,
             address,
         ),
-        PreparedReplyArtifactNode::PreviewText { text, font_size } => artifact_number::text(
+        PreparedReplyArtifactNode::PreviewText { text, font_size } => number::text(
             view.numbers,
             view.owner,
             text,
@@ -332,7 +331,7 @@ fn node_scene(
             ink,
             address,
         ),
-        PreparedReplyArtifactNode::Choice { parameter, id } => Box::new(artifact_choice::choice(
+        PreparedReplyArtifactNode::Choice { parameter, id } => Box::new(choice::choice(
             view.selections,
             view.owner,
             parameter,
@@ -343,7 +342,7 @@ fn node_scene(
             id,
             parameter,
             disabled,
-        } => Box::new(artifact_choice::toggle(
+        } => Box::new(choice::toggle(
             view.selections,
             view.owner,
             parameter,
@@ -357,7 +356,7 @@ fn node_scene(
             content,
         } => {
             let content = node_scene(*content, view, &format!("{address}/content"), ink);
-            Box::new(artifact_choice::when(
+            Box::new(choice::when(
                 view.selections,
                 view.owner,
                 parameter,
@@ -370,19 +369,19 @@ fn node_scene(
             id,
             parameter,
             disabled,
-        } => Box::new(artifact_text::input(
+        } => Box::new(text_input::input(
             view.texts, view.owner, parameter, id, disabled, address,
         )),
-        PreparedReplyArtifactNode::BoundText(parameter) => Box::new(artifact_text::text(
+        PreparedReplyArtifactNode::BoundText(parameter) => Box::new(text_input::text(
             view.texts, view.owner, parameter, view.font, ink, address,
         )),
         PreparedReplyArtifactNode::Canvas2d { id } => {
-            Box::new(artifact_canvas::scene(view.owner, id, address))
+            Box::new(canvas::scene(view.owner, id, address))
         }
         PreparedReplyArtifactNode::Canvas3d {
             id,
             view: observing,
-        } => Box::new(artifact_canvas3d::scene(
+        } => Box::new(canvas3d::scene(
             view.owner,
             id,
             observing,
@@ -397,10 +396,9 @@ fn node_scene(
             command,
             disabled,
         } => {
-            let button =
-                artifact_action::button(view.owner, id, label, role, command, disabled, address);
+            let button = action::button(view.owner, id, label, role, command, disabled, address);
             let feedback = result.map(|parameter| {
-                artifact_text::text(
+                text_input::text(
                     view.texts,
                     view.owner,
                     parameter,

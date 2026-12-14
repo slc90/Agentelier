@@ -12,6 +12,7 @@ members = [
   "crates/ui/chat/activity",
   "crates/ui/chat/composer",
   "crates/ui/chat/images",
+  "crates/ui/chat/interactive",
   "crates/ui/chat/microphone",
   "crates/ui/chat/session",
   "crates/ui/chat/transcript",

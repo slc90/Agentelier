@@ -143,13 +143,13 @@ fn content(
             ));
         }
         Part::Slider { reference, .. } => {
-            return Box::new(crate::artifact_slider::scene(
+            return Box::new(agentelier_ui_chat_interactive::slider_scene(
                 *reference,
                 format!("{address}/artifact/{index}"),
             ));
         }
         Part::Interactive { reference, .. } => {
-            return Box::new(crate::artifact_reply::scene(
+            return Box::new(agentelier_ui_chat_interactive::scene(
                 *reference,
                 session,
                 font,

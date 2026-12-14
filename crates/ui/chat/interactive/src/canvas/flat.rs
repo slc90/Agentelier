@@ -362,7 +362,7 @@ impl Appearance {
         role: agentelier_bridge_connection::ArtifactColor,
     ) -> Self {
         let translation = |[x, y]: [f32; 2]| Transform::from_xyz(x, y, 0.0);
-        let color = crate::artifact_reply::artifact_color(role);
+        let color = crate::mount::artifact_color(role);
         let fill = CanvasPaint {
             fill: Some(color.into()),
             ..default()

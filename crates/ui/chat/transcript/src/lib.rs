@@ -1,19 +1,10 @@
 #[cfg(not(all(target_os = "windows", target_pointer_width = "64")))]
 compile_error!("This application supports Windows x64 only");
 
-mod artifact_action;
 mod artifact_audio;
-mod artifact_canvas;
-mod artifact_canvas3d;
-mod artifact_choice;
 mod artifact_export;
 mod artifact_image;
-mod artifact_number;
 mod artifact_playback;
-mod artifact_reply;
-mod artifact_slider;
-mod artifact_state;
-mod artifact_text;
 mod artifacts;
 mod assistant;
 mod attachments;
@@ -42,7 +33,7 @@ impl Plugin for TranscriptPlugin {
             Update,
             (
                 transcript::render,
-                transcript::show_progress,
+                transcript::show_progress.before(agentelier_ui_chat_interactive::MountInteractive),
                 copy::visibility,
             )
                 .chain()
@@ -60,15 +51,7 @@ impl Plugin for TranscriptPlugin {
         screenshots::install(app);
         artifact_image::install(app);
         artifact_audio::install(app);
-        artifact_action::install(app);
-        artifact_canvas::install(app);
-        artifact_canvas3d::install(app);
-        artifact_state::install(app);
-        artifact_choice::install(app);
-        artifact_number::install(app);
-        artifact_reply::install(app);
-        artifact_slider::install(app);
-        artifact_text::install(app);
+        app.add_plugins(agentelier_ui_chat_interactive::InteractiveRepliesPlugin);
         artifact_export::install(app);
         reading::install(app);
         status::install(app);

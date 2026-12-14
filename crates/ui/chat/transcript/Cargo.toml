@@ -6,6 +6,7 @@ edition.workspace = true
 
 [features]
 brp = [
+  "agentelier_ui_chat_interactive/brp",
   "agentelier_markdown/brp",
   "agentelier_ui_chat_images/brp",
   "agentelier_ui_chat_session/brp",
@@ -16,6 +17,7 @@ brp = [
 ]
 
 [dependencies]
+agentelier_ui_chat_interactive = { path = "../interactive" }
 agentelier_ui_chat_images = { path = "../images" }
 agentelier_markdown = { path = "../../markdown" }
 agentelier_ui_assets = { path = "../../assets" }
@@ -29,23 +31,15 @@ agentelier_ui_chat_session = { path = "../session" }
 agentelier_ui_runtime = { path = "../../runtime" }
 agentelier_ui_shell = { path = "../../shell" }
 agentelier_ui_theme = { path = "../../theme" }
-bevy = { workspace = true, features = ["bevy_mesh", "bevy_pbr"] }
+bevy.workspace = true
 bevy_widgetry = { workspace = true, features = [
   "button",
-  "canvas",
   "file_dialog",
-  "job",
-  "number_input",
-  "radio_group",
   "scroll_area",
-  "slider",
-  "text_field",
-  "toggle_button",
   "ui_scale",
   "window",
 ] }
 bevy_widgetry_asset.workspace = true
-bevy_widgetry_core.workspace = true
 arboard.workspace = true
 base64.workspace = true
 clipboard-win = { workspace = true, features = ["std"] }

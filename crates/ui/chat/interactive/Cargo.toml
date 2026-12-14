@@ -1,0 +1,41 @@
+[package]
+name = "agentelier_ui_chat_interactive"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[features]
+brp = [
+  "agentelier_ui_agent_host/brp",
+  "agentelier_ui_chat_session/brp",
+  "agentelier_ui_runtime/brp",
+  "dep:schemars",
+  "dep:serde",
+]
+
+[dependencies]
+agentelier_bridge_connection = { path = "../../../bridge/connection" }
+agentelier_markdown = { path = "../../markdown" }
+agentelier_ui_agent_host = { path = "../../agent_host" }
+agentelier_ui_chat_images = { path = "../images" }
+agentelier_ui_chat_session = { path = "../session" }
+agentelier_ui_runtime = { path = "../../runtime" }
+agentelier_ui_theme = { path = "../../theme" }
+bevy = { workspace = true, features = ["bevy_mesh", "bevy_pbr"] }
+bevy_widgetry = { workspace = true, features = [
+  "button",
+  "canvas",
+  "job",
+  "number_input",
+  "radio_group",
+  "slider",
+  "text_field",
+  "toggle_button",
+] }
+bevy_widgetry_core.workspace = true
+image.workspace = true
+schemars = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+
+[lints]
+workspace = true

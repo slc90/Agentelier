@@ -1,4 +1,4 @@
-use crate::{artifact_canvas, artifact_choice, artifact_number, artifact_state, artifact_text};
+use crate::{canvas, choice, number, state, text_input};
 use agentelier_bridge_connection::{
     ReplyArtifactCondition, ReplyArtifactDrawings, ReplyArtifactEvent, ReplyArtifactOutput,
     ReplyArtifactScript, ReplyArtifactState, ReplyArtifactValue, ReplyArtifactValues,
@@ -197,7 +197,7 @@ fn clicked(
 }
 
 fn enqueue_playback(world: &mut World, target: ActionTarget, command: ReplyButtonCommand) {
-    if !artifact_state::is_active(world, target.owner) {
+    if !state::is_active(world, target.owner) {
         return;
     }
     let Some(mut actions) = world.get_mut::<LocalActions>(target.owner) else {
@@ -260,21 +260,21 @@ fn key_events(
 }
 
 pub(super) fn enqueue(world: &mut World, owner: Entity, event: ReplyArtifactEvent) -> bool {
-    if !artifact_state::is_active(world, owner) {
+    if !state::is_active(world, owner) {
         return false;
     }
     if let ReplyArtifactEvent::Change {
         parameter, value, ..
     } = &event
     {
-        artifact_state::select(world, owner, parameter.clone(), value.clone());
+        state::select(world, owner, parameter.clone(), value.clone());
     }
     let Some(mut actions) = world.get_mut::<LocalActions>(owner) else {
         if let ReplyArtifactEvent::Change {
             parameter, value, ..
         } = event
         {
-            artifact_state::native_change(world, owner, parameter, value);
+            state::native_change(world, owner, parameter, value);
         }
         return false;
     };
@@ -290,7 +290,7 @@ fn advance(world: &mut World) {
         .iter(world)
         .collect();
     for root in roots {
-        if !artifact_state::is_active(world, root) {
+        if !state::is_active(world, root) {
             continue;
         }
         let actions = world
@@ -321,7 +321,7 @@ fn advance(world: &mut World) {
         if let Some((running, result)) = finished {
             if !running.skip {
                 let result = result.and_then(|output| {
-                    artifact_canvas::apply(world, root, &output.drawings)?;
+                    canvas::apply(world, root, &output.drawings)?;
                     remember_drawings(world, root, output.drawings);
                     Ok(output.values)
                 });
@@ -414,7 +414,7 @@ fn apply(
                 elapsed_ms,
                 camera_views: mounted(world, root).effective.camera_views.clone(),
             };
-            let previous = artifact_state::accept(world, root, state);
+            let previous = state::accept(world, root, state);
             for (name, value) in accepted {
                 let changed = previous.values.get(&name) != Some(&value);
                 let sync_input = !pending.contains(&name)
@@ -423,13 +423,13 @@ fn apply(
                     continue;
                 }
                 if sync_input {
-                    artifact_state::select(world, root, name.clone(), value.clone());
+                    state::select(world, root, name.clone(), value.clone());
                 }
                 match value {
                     ReplyArtifactValue::Number(value) => {
-                        artifact_number::apply(world, root, &name, value, sync_input)
+                        number::apply(world, root, &name, value, sync_input)
                     }
-                    ReplyArtifactValue::Flag(value) => artifact_choice::apply(
+                    ReplyArtifactValue::Flag(value) => choice::apply(
                         world,
                         root,
                         &name,
@@ -437,8 +437,8 @@ fn apply(
                         sync_input,
                     ),
                     ReplyArtifactValue::Text(value) => {
-                        if !artifact_text::apply(world, root, &name, &value, sync_input) {
-                            artifact_choice::apply(
+                        if !text_input::apply(world, root, &name, &value, sync_input) {
+                            choice::apply(
                                 world,
                                 root,
                                 &name,

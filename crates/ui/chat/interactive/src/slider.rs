@@ -1,4 +1,3 @@
-use crate::transcript;
 use agentelier_bridge_connection::{SliderDefinition, SliderScript, SliderVersion};
 use agentelier_ui_agent_host::{InteractiveArtifactRoot, MountedSlider};
 use agentelier_ui_chat_session::address_scene;
@@ -53,7 +52,7 @@ pub(super) fn install(app: &mut App) {
         Update,
         (start, finish, complete_calculations, dispatch_calculations)
             .chain()
-            .after(transcript::show_progress),
+            .in_set(crate::MountInteractive),
     );
     #[cfg(feature = "brp")]
     agentelier_ui_runtime::brp::register_method(
@@ -64,7 +63,7 @@ pub(super) fn install(app: &mut App) {
     );
 }
 
-pub(super) fn scene(reference: SliderVersion, address: String) -> impl Scene {
+pub fn scene(reference: SliderVersion, address: String) -> impl Scene {
     let address = format!("{}/{}/{address}", reference.session, reference.artifact);
     let result_address = format!("{address}/result");
     bsn! {

@@ -1,13 +1,13 @@
-use agentelier_ui_chat_session::address_scene;
 mod controls;
 mod geometry;
 mod labels;
 
-use crate::{artifact_action, artifact_canvas::CanvasRedraw};
+use crate::{action, canvas::CanvasRedraw};
 use agentelier_bridge_connection::{
     Canvas3dDrawing, Canvas3dView, ProjectedSpatialGeometry, ProjectedSpatialItem,
 };
 use agentelier_ui_agent_host::{InteractiveArtifactRoot, MountedReplyArtifact};
+use agentelier_ui_chat_session::address_scene;
 use agentelier_ui_theme::REPLY_ARTIFACT_GAP;
 use bevy::{
     camera::visibility::{RenderLayers, VisibilitySystems},
@@ -445,11 +445,7 @@ fn update_viewports(world: &mut World) {
                     .get::<SpatialCanvas>(viewport)
                     .unwrap_or_else(|| panic!("Missing spatial canvas at {viewport}"))
                     .owner;
-                artifact_action::set_error(
-                    world,
-                    owner,
-                    Some(format!("无法更新三维视口：{error}")),
-                );
+                action::set_error(world, owner, Some(format!("无法更新三维视口：{error}")));
             }
         }
     }
@@ -472,7 +468,7 @@ struct SpatialState {
     view: Canvas3dView,
     drawing: Canvas3dDrawing,
     labels: Vec<labels::LabelProjection>,
-    render: crate::artifact_canvas::CanvasRenderState,
+    render: crate::canvas::CanvasRenderState,
 }
 
 #[cfg(feature = "brp")]

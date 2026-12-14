@@ -1,12 +1,12 @@
-use agentelier_ui_chat_session::address_scene;
 mod flat;
 mod render;
 
-use crate::{artifact_action, artifact_canvas3d};
+use crate::{action, canvas3d};
 #[cfg(feature = "brp")]
 use agentelier_bridge_connection::Canvas2dDrawing;
 use agentelier_bridge_connection::{CANVAS_2D_SIZE, ReplyArtifactDrawing, ReplyArtifactDrawings};
 use agentelier_ui_agent_host::InteractiveArtifactRoot;
+use agentelier_ui_chat_session::address_scene;
 use bevy::{prelude::*, ui::UiSystems, ui::widget::ViewportNode, window::RequestRedraw};
 use bevy_widgetry::canvas::{CanvasPlugin, CanvasView};
 use bevy_widgetry_core::offscreen::OffscreenUpdate;
@@ -29,7 +29,7 @@ struct Canvas2d {
 
 enum StagedDrawing {
     Flat(FlatBatch),
-    Spatial(artifact_canvas3d::StagedSpatial),
+    Spatial(canvas3d::StagedSpatial),
 }
 
 impl StagedDrawing {
@@ -110,8 +110,8 @@ pub(super) fn mount(world: &mut World) {
             .take::<InitialDrawings>()
             .unwrap_or_else(|| panic!("Initial drawings disappeared from {owner}"));
         match apply(world, owner, &initial.0) {
-            Ok(()) => artifact_action::remember_drawings(world, owner, initial.0),
-            Err(error) => artifact_action::set_error(world, owner, Some(error)),
+            Ok(()) => action::remember_drawings(world, owner, initial.0),
+            Err(error) => action::set_error(world, owner, Some(error)),
         }
     }
 }
@@ -138,10 +138,8 @@ pub(super) fn apply(
                 .ok_or_else(|| format!("找不到二维回复画布 {id:?}"))
                 .and_then(|&view| flat::prepare(world, view, drawing))
                 .map(|batch| batch.map(StagedDrawing::Flat)),
-            ReplyArtifactDrawing::Canvas3d(drawing) => {
-                artifact_canvas3d::prepare(world, owner, id, drawing)
-                    .map(|candidate| candidate.map(StagedDrawing::Spatial))
-            }
+            ReplyArtifactDrawing::Canvas3d(drawing) => canvas3d::prepare(world, owner, id, drawing)
+                .map(|candidate| candidate.map(StagedDrawing::Spatial)),
         };
         match candidate {
             Ok(Some(candidate)) => staged.push(candidate),

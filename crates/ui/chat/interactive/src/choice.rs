@@ -1,4 +1,4 @@
-use crate::artifact_action::{self, ActionTarget};
+use crate::action::{self, ActionTarget};
 use agentelier_bridge_connection::{
     ReplyArtifactCondition, ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactOption,
     ReplyArtifactParameter, ReplyArtifactValue,
@@ -303,7 +303,7 @@ fn update(world: &mut World, source: Entity, change: Change) {
             ReplyArtifactValue::Flag(*value),
         ),
     };
-    let scripted = artifact_action::enqueue(
+    let scripted = action::enqueue(
         world,
         binding.owner,
         ReplyArtifactEvent::Change {

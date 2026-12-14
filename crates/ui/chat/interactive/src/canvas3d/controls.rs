@@ -1,5 +1,5 @@
 use super::{ResetView, SpatialCanvas, view_projection, view_transform};
-use crate::{artifact_canvas::CanvasRedraw, artifact_state};
+use crate::{canvas::CanvasRedraw, state};
 use agentelier_bridge_connection::Canvas3dView;
 use agentelier_ui_agent_host::MountedReplyArtifact;
 use agentelier_ui_theme::secondary_button;
@@ -82,7 +82,7 @@ fn change(world: &mut World, viewport: Entity, gesture: Gesture) {
         return;
     };
     let owner = canvas.owner;
-    if !artifact_state::is_active(world, owner) {
+    if !state::is_active(world, owner) {
         return;
     }
     let Some(scene) = canvas.scene.as_ref() else {
@@ -109,7 +109,7 @@ fn change(world: &mut World, viewport: Entity, gesture: Gesture) {
         .effective
         .clone();
     state.camera_views.insert(id, view);
-    artifact_state::accept(world, owner, state);
+    state::accept(world, owner, state);
 }
 
 fn view_for_gesture(

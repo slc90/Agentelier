@@ -1,4 +1,4 @@
-use crate::artifact_action::{self, ActionTarget};
+use crate::action::{self, ActionTarget};
 use agentelier_bridge_connection::{
     ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactParameter, ReplyArtifactValue,
     SliderInput,
@@ -241,7 +241,7 @@ fn update(world: &mut World, source: Entity, changed: NumericEdit) {
     }
     number.value = value;
     let widget_value = number.input.widget_value(value);
-    let scripted = artifact_action::enqueue(
+    let scripted = action::enqueue(
         world,
         binding.owner,
         ReplyArtifactEvent::Change {
