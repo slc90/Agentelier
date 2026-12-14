@@ -4,7 +4,7 @@ use bevy::{
     ui::{CalculatedClip, UiGlobalTransform},
 };
 
-pub(super) fn intersects_view(
+pub fn intersects_view(
     transform: &UiGlobalTransform,
     size: Vec2,
     target: UVec2,

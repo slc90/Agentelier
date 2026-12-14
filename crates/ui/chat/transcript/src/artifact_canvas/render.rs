@@ -1,4 +1,4 @@
-use crate::viewport::intersects_view;
+use agentelier_ui_runtime::viewport::intersects_view;
 use bevy::{
     camera::visibility::VisibilitySystems,
     prelude::*,

@@ -30,7 +30,6 @@ mod row_window;
 mod screenshots;
 mod status;
 mod transcript;
-mod viewport;
 
 use agentelier_ui_chat_session::SessionSystems;
 use bevy::prelude::*;

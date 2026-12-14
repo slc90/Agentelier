@@ -493,7 +493,7 @@ fn tool_motion(
             .get(entity)
             .unwrap_or_else(|reason| panic!("Missing tool animation bounds: {reason}"));
         if !animation_visible(entity, &nodes)
-            || !crate::viewport::intersects_view(
+            || !agentelier_ui_runtime::viewport::intersects_view(
                 transform,
                 computed.size(),
                 target_info.physical_size(),
