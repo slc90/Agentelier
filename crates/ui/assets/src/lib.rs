@@ -28,6 +28,11 @@ pub fn main_window_icon() -> Result<impl Plugin, WindowFailure> {
 
 pub fn install(app: &mut App) {
     assistant::install(app);
+    embedded_asset!(app, "assets/cursors/default.png");
+    embedded_asset!(app, "assets/cursors/pointer.png");
+    embedded_asset!(app, "assets/cursors/text.png");
+    embedded_asset!(app, "assets/cursors/grab.png");
+    embedded_asset!(app, "assets/cursors/grabbing.png");
     install_image_editor_icons(app);
     embedded_asset!(app, "assets/backgrounds/main-window-background.png");
     embedded_asset!(app, "assets/backgrounds/window-background.wesl");
@@ -110,6 +115,26 @@ fn install_image_editor_icons(app: &mut App) {
     embedded_asset!(app, "assets/image-editor/landscape.svg");
     embedded_asset!(app, "assets/image-editor/wide.svg");
     embedded_asset!(app, "assets/image-editor/circle.svg");
+}
+
+pub fn default_cursor() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/cursors/default.png")).with_source("embedded")
+}
+
+pub fn pointer_cursor() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/cursors/pointer.png")).with_source("embedded")
+}
+
+pub fn text_cursor() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/cursors/text.png")).with_source("embedded")
+}
+
+pub fn grab_cursor() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/cursors/grab.png")).with_source("embedded")
+}
+
+pub fn grabbing_cursor() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/cursors/grabbing.png")).with_source("embedded")
 }
 
 pub fn main_window_background() -> AssetPath<'static> {
