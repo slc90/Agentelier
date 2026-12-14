@@ -49,6 +49,7 @@ members = [
   "crates/agent/context",
   "crates/agent/desktop",
   "crates/agent/library",
+  "crates/agent/mcp",
   "crates/agent/memory",
   "crates/agent/models",
   "crates/agent/projects",

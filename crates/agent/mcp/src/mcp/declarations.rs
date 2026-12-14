@@ -17,7 +17,7 @@ pub(super) struct Declaration {
 }
 
 impl McpServers {
-    pub(crate) fn append_tool_declarations(
+    pub fn append_tool_declarations(
         &self,
         declarations: &mut Vec<Value>,
     ) -> HashMap<String, McpToolTarget> {

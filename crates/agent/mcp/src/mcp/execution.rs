@@ -25,7 +25,7 @@ pub(super) struct ActivePeer {
     cancel: CancellationToken,
 }
 
-pub(crate) enum RequestError {
+pub enum RequestError {
     Cancelled,
     Failed(String),
 }
@@ -87,7 +87,7 @@ impl McpServers {
         execute(config, attempt, catalog, tools)
     }
 
-    pub(crate) fn search_tools(
+    pub fn search_tools(
         &self,
         target: &McpToolTarget,
         query: &str,
@@ -107,7 +107,7 @@ impl McpServers {
         })
     }
 
-    pub(crate) async fn call_tool(
+    pub async fn call_tool(
         &self,
         target: &McpToolTarget,
         name: String,
@@ -138,7 +138,7 @@ impl McpServers {
 }
 
 impl McpServers {
-    pub(crate) fn list_resources(&self, server: &str) -> Result<Value, RequestError> {
+    pub fn list_resources(&self, server: &str) -> Result<Value, RequestError> {
         let registry = self.registry();
         let configs = registry
             .configs
@@ -158,7 +158,7 @@ impl McpServers {
         Ok(json!({"server_id": config.id, "server": config.name, "resources": resources}))
     }
 
-    pub(crate) async fn read_resource(
+    pub async fn read_resource(
         &self,
         server_id: Uuid,
         uri: String,
@@ -205,7 +205,7 @@ impl McpServers {
 }
 
 impl McpServers {
-    pub(crate) fn list_prompts(&self, server: &str) -> Result<Value, RequestError> {
+    pub fn list_prompts(&self, server: &str) -> Result<Value, RequestError> {
         let registry = self.registry();
         let configs = registry
             .configs
@@ -220,7 +220,7 @@ impl McpServers {
         Ok(json!({"server_id": config.id, "server": config.name, "prompts": prompts}))
     }
 
-    pub(crate) async fn get_prompt(
+    pub async fn get_prompt(
         &self,
         server_id: Uuid,
         name: String,

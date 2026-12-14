@@ -6,7 +6,7 @@ mod references;
 
 pub use references::is_mcp_reference_start;
 
-pub(super) use execution::RequestError;
+pub use execution::RequestError;
 
 pub use catalog::{McpCatalog, McpConnection, McpDirectory, McpEntry, McpServer, McpTransport};
 
@@ -32,7 +32,7 @@ struct ServerConfig {
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub(super) enum TransportConfig {
+pub enum TransportConfig {
     Stdio { command: PathBuf, args: Vec<String> },
     StreamableHttp { endpoint: Url },
 }
@@ -61,7 +61,7 @@ pub fn is_mcp_name_character(character: char) -> bool {
     character.is_alphanumeric() || matches!(character, '-' | '_')
 }
 
-pub(super) struct McpServers {
+pub struct McpServers {
     file: PathBuf,
     registry: Mutex<Registry>,
     on_changed: Box<dyn Fn() + Send + Sync>,
@@ -94,7 +94,7 @@ fn snapshot(
 }
 
 impl McpServers {
-    pub(super) fn new(gpt_space: &Path, on_changed: impl Fn() + Send + Sync + 'static) -> Self {
+    pub fn new(gpt_space: &Path, on_changed: impl Fn() + Send + Sync + 'static) -> Self {
         let file = gpt_space.join("mcp_servers.json");
         let configs = match read_record(&file) {
             Ok(configs) => Ok(configs),
@@ -123,15 +123,15 @@ impl McpServers {
             .unwrap_or_else(|_| panic!("MCP server registry lock was poisoned"))
     }
 
-    pub(super) fn catalog(&self) -> Result<Arc<McpCatalog>, String> {
+    pub fn catalog(&self) -> Result<Arc<McpCatalog>, String> {
         self.registry().catalog.clone()
     }
 
-    pub(super) fn list(&self) -> Result<Value, String> {
+    pub fn list(&self) -> Result<Value, String> {
         self.catalog().map(|catalog| json!(catalog.as_ref()))
     }
 
-    pub(super) fn add(&self, name: String, transport: TransportConfig) -> Result<Value, String> {
+    pub fn add(&self, name: String, transport: TransportConfig) -> Result<Value, String> {
         if name.is_empty()
             || !name.chars().all(is_mcp_name_character)
             || Uuid::parse_str(&name).is_ok()
@@ -161,7 +161,7 @@ impl McpServers {
         Ok(json!(McpServer::new(&config, None)))
     }
 
-    pub(super) async fn delete(self: Arc<Self>, server: String) -> Result<Value, String> {
+    pub async fn delete(self: Arc<Self>, server: String) -> Result<Value, String> {
         let (config, attempt) = tokio::task::spawn_blocking(move || {
             let mut registry = self.registry();
             let mut updated = registry.configs.as_ref().map_err(Clone::clone)?.clone();
@@ -183,7 +183,7 @@ impl McpServers {
         Ok(json!({"deleted": McpServer::new(&config, None)}))
     }
 
-    pub(super) async fn enable(
+    pub async fn enable(
         self: &Arc<Self>,
         server: &str,
         cancel: &CancellationToken,
@@ -199,7 +199,7 @@ impl McpServers {
         connection::wait_ready(ready, cancel).await
     }
 
-    pub(super) async fn disable(&self, server: &str) -> Result<Value, String> {
+    pub async fn disable(&self, server: &str) -> Result<Value, String> {
         let (config, attempt) = {
             let mut registry = self.registry();
             let configs = registry.configs.as_ref().map_err(Clone::clone)?;
@@ -239,11 +239,11 @@ impl McpServers {
             .cloned()
     }
 
-    pub(super) fn stop_all(&self) {
+    pub fn stop_all(&self) {
         self.registry().connections.stop_all();
     }
 
-    pub(super) async fn drain(&self) {
+    pub async fn drain(&self) {
         let mut jobs = self.registry().connections.take_jobs();
         while let Some(result) = jobs.join_next().await {
             result.unwrap_or_else(|error| panic!("MCP connection task failed: {error}"));

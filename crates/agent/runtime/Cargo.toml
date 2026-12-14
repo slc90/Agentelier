@@ -13,6 +13,7 @@ brp = [
 dev = ["agentelier_agent_audio/dev"]
 
 [dependencies]
+agentelier_agent_mcp = { path = "../mcp" }
 agentelier_agent_skills = { path = "../skills" }
 agentelier_agent_references = { path = "../references" }
 agentelier_agent_memory = { path = "../memory" }
@@ -33,12 +34,6 @@ image = { workspace = true, features = ["gif", "webp"] }
 process-wrap.workspace = true
 reqwest.workspace = true
 rhai = { workspace = true, features = ["sync", "no_module", "serde"] }
-rmcp = { workspace = true, features = [
-  "client",
-  "reqwest-native-tls",
-  "transport-child-process",
-  "transport-streamable-http-client-reqwest",
-] }
 serde_json.workspace = true
 schemars.workspace = true
 tempfile.workspace = true

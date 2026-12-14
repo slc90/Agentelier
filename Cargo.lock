@@ -213,6 +213,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_agent_mcp"
+version = "0.1.0"
+dependencies = [
+ "agentelier_agent_records",
+ "agentelier_agent_references",
+ "agentelier_agent_turns",
+ "process-wrap",
+ "rmcp",
+ "schemars",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
+ "uuid",
+ "windows",
+]
+
+[[package]]
 name = "agentelier_agent_memory"
 version = "0.1.0"
 dependencies = [
@@ -274,6 +294,7 @@ dependencies = [
  "agentelier_agent_context",
  "agentelier_agent_desktop",
  "agentelier_agent_library",
+ "agentelier_agent_mcp",
  "agentelier_agent_memory",
  "agentelier_agent_models",
  "agentelier_agent_projects",
@@ -287,7 +308,6 @@ dependencies = [
  "process-wrap",
  "reqwest",
  "rhai",
- "rmcp",
  "schemars",
  "serde",
  "serde_json",

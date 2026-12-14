@@ -1,5 +1,5 @@
 use super::{ToolDefinition, ToolFuture, ToolResult};
-use crate::mcp::{McpServers, RequestError, TransportConfig};
+use agentelier_agent_mcp::{McpServers, RequestError, TransportConfig};
 use agentelier_agent_session_store::{TaskExecution, TaskResources};
 use agentelier_agent_turns::{McpOperation, ToolInvocation};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -282,7 +282,7 @@ struct Search {
 struct Invoke {
     generation: Uuid,
     name: String,
-    arguments: rmcp::model::JsonObject,
+    arguments: serde_json::Map<String, Value>,
 }
 
 pub(super) fn call_tool(

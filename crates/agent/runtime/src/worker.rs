@@ -11,7 +11,6 @@ use crate::{
     MemoryScanRange, MemoryScheduleStatus, MemoryWiki, SelectedSkill, SkillCatalog,
     SkillReferenceError,
     expression::{ExpressionJob, ExpressionRequests},
-    mcp::McpServers,
     tools::ToolRuntime,
     voice::{Service, Voice},
 };
@@ -19,6 +18,7 @@ use agentelier_agent_account::{
     AccessCredential, AccessError, AccountHandle, AccountState, LoginError,
 };
 use agentelier_agent_codex_client::CodexClient;
+use agentelier_agent_mcp::McpServers;
 use agentelier_agent_memory::{CHECK_INTERVAL, Memory, MemoryJobs, MemorySchedule};
 use agentelier_agent_projects::ProjectStore;
 use agentelier_agent_references::{

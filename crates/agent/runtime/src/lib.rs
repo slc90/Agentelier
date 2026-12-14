@@ -5,7 +5,6 @@ use agentelier_agent_audio::voice;
 mod expression;
 pub use expression::{ExpressionRequest, ExpressionSample, Gesture};
 mod image_edits;
-mod mcp;
 mod openai_api;
 mod reference_image;
 use agentelier_agent_library as space;
@@ -22,6 +21,10 @@ pub use agentelier_agent_context::{SPEAK_TOOL, repeats_speech};
 pub use agentelier_agent_desktop::doodle::DoodleCue;
 #[cfg(feature = "brp")]
 pub use agentelier_agent_desktop::doodle::LayerState as DoodleLayer;
+pub use agentelier_agent_mcp::{
+    McpCatalog, McpConnection, McpDirectory, McpEntry, McpServer, McpTransport,
+    is_mcp_name_character, is_mcp_reference_start,
+};
 pub use agentelier_agent_memory::{
     MemoryEdit, MemoryEntry, MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryTopic,
     MemoryWiki,
@@ -35,10 +38,6 @@ pub use agentelier_agent_skills::{
     is_skill_name_character,
 };
 pub use agentelier_agent_turns::SelectedSkill;
-pub use mcp::{
-    McpCatalog, McpConnection, McpDirectory, McpEntry, McpServer, McpTransport,
-    is_mcp_name_character, is_mcp_reference_start,
-};
 pub use tools::speech_receipts;
 #[cfg(feature = "brp")]
 pub use tools::voice_reading;
