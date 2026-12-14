@@ -43,7 +43,7 @@ pub(super) fn definition() -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": PUBLISH, "async": true, "strict": false,
-            "description": "Publish an interactive numerical slider in this chat. For a working example, call artifact_catalog() in world_execute. Put the returned marker verbatim in its own ordinary Markdown paragraph. If publishing ultimately fails, explain the actual reason in your reply.",
+            "description": "Publish a slider directly. Example Rhai: (value * value).to_string(). Put its marker alone in a Markdown paragraph or explain the failure.",
             "parameters": artifact_catalog::parameters::<PublishArguments>()
         }),
         run: Arc::new(|invocation, cancel, destination| {

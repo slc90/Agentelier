@@ -57,19 +57,11 @@ pub(super) fn definition(dispatch: Dispatch) -> ToolDefinition {
         declaration: json!({
             "type": "function", "name": "world_execute", "async": true, "strict": false,
             "description": concat!(
-                "Run a Rhai script with read-only access to the public Agentelier ECS World. Interactive artifact UI is accessed through its session-scoped functions. ",
-                "component_types() and resource_types() list registered reflected types by full path. ",
-                "entities(#{components: [path], with: [], without: []}) returns rows containing entity IDs and a components map. Query fields may be omitted. ",
-                "component(entity, path) and resource(path) return individual values. Results are Rhai arrays, maps, scalars or (). Each read runs on the app thread at the time of the request. ",
-                "When the user asks about the value of a slider already in the conversation, call slider_value(artifact_id) using the art_... ID in the original marker. ",
-                "The ID must belong to this conversation. The result includes version, effective value, selected_value and source (live or saved). Saved uses the initial value before the first save. ",
-                "For a composed reply artifact, call reply_artifact_state(artifact_id) with the ID from its original marker. The result includes version, current input, effective parameters and elapsed playback time from this conversation. ",
-                "When asked to edit an existing composed artifact, call update_reply_artifact(artifact_id, expected_version, update). Use the version from reply_artifact_state and the update schema in artifact_catalog. Keep the existing reply marker. ",
-                "Call artifact_catalog() to discover the native controls available for interactive replies and their composition rules. Keep actions close to the results they change. ",
-                "Entity example: let path = \"bevy_ecs::name::Name\"; let rows = entities(#{components: [path]}); if rows.is_empty() { () } else { component(rows[0].entity, path) }"
+                "Rhai for Agentelier ECS. component_types(), resource_types(), entities(#{components:[path],with:[],without:[]}), component(entity,path), resource(path). Use full paths. ",
+                "Chat art_ IDs: slider_value(id), reply_artifact_state(id), update_reply_artifact(id,version,update). For advanced help use artifact_catalog(\"index\") or a topic such as canvas2d."
             ),
             "parameters": {"type": "object", "required": ["script"], "additionalProperties": false,
-                "properties": {"script": {"type": "string", "description": "Rhai source returning the value to include in this turn's tool result."}}}
+                "properties": {"script": {"type": "string"}}}
         }),
         run: Arc::new(move |invocation, cancel, _destination| {
             let dispatch = Arc::clone(&dispatch);
@@ -164,6 +156,10 @@ fn evaluate(
     engine.register_fn("artifact_catalog", || {
         let catalog = super::artifact_catalog::controls();
         rhai::serde::to_dynamic(catalog).map_err(|error| script_error(error.to_string()))
+    });
+    engine.register_fn("artifact_catalog", |topic: ImmutableString| {
+        let section = super::artifact_catalog::section(topic.as_str()).map_err(script_error)?;
+        rhai::serde::to_dynamic(section).map_err(|error| script_error(error.to_string()))
     });
     let slider_value = Arc::clone(&request);
     engine.register_fn("slider_value", move |id: ImmutableString| {

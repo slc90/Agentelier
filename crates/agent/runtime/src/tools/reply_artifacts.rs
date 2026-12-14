@@ -161,11 +161,30 @@ pub(super) fn catalog_entry() -> Value {
 
 pub(super) fn definition(skills: &Arc<SkillLibrary>) -> ToolDefinition {
     let skills = Arc::clone(skills);
+    // Recursive layout and drawing schemas are available through artifact_catalog().
+    let mut parameters = artifact_catalog::parameters::<ReplyArtifactDefinition>();
+    parameters["properties"]["root"] = json!({
+        "type": "object", "required": ["kind"],
+        "properties": {
+            "kind": {"type": "string"},
+            "parameter": {"type": "string", "description": "Key in parameters, e.g. {kind:'toggle',parameter:'enabled'} binds a boolean. Labels and initial values belong to the parameter."},
+            "children": {"type": "array", "items": {"type": "object"}}
+        },
+        "description": concat!(
+            "Each node has kind plus the named fields. row/column: children (array of nodes). markdown: markdown. image: source. list: items,template. preview: background,foreground,content. ",
+            "slider/number_input/choice/toggle/text_input/bound_text: parameter. when: parameter,equals,content. preview_text: text,font_size (number parameter key). button: label,id. ",
+            "canvas2d: id,initial. canvas3d: id,view,initial. For advanced fields use world_execute with artifact_catalog().controls[1].canvas2d, .canvas3d, .script or .parameters."
+        )
+    });
+    parameters
+        .as_object_mut()
+        .unwrap_or_else(|| panic!("Invalid reply artifact schema"))
+        .remove("$defs");
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": PUBLISH, "async": true, "strict": false,
-            "description": "Publish a native reply artifact in this conversation, optionally using skill_script from an installed Skill. Call artifact_catalog() in world_execute for nodes and examples. Insert the returned marker in its own Markdown paragraph. If publishing fails, explain the actual reason in your reply.",
-            "parameters": artifact_catalog::parameters::<ReplyArtifactDefinition>()
+            "description": "Publish native controls, layouts and 2D/3D canvases. For simple controls publish directly using the root fields below. Insert the returned marker in its own Markdown paragraph or explain the failure.",
+            "parameters": parameters
         }),
         run: Arc::new(move |invocation, cancel, destination| {
             let skills = Arc::clone(&skills);
