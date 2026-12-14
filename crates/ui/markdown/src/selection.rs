@@ -118,7 +118,8 @@ pub(super) fn install(app: &mut App) {
 
 pub(super) fn selectable() -> impl Scene {
     let cursor = TextCursorStyle {
-        unfocused_selection_color: Color::srgba(0.22, 0.65, 0.9, 0.45),
+        selection_color: Color::srgba_u8(224, 151, 87, 118),
+        unfocused_selection_color: Color::srgba_u8(172, 142, 197, 105),
         ..default()
     };
     bsn! {

@@ -15,7 +15,7 @@ pub use image_reference::{ImageReference, ResolvedImage, resolved_image_scene};
 pub use parse::top_level_paragraphs;
 #[cfg(feature = "brp")]
 pub use selection::selected_text;
-pub use view::{artifact_scene, scene, scene_range};
+pub use view::{INK, SingleParagraph, artifact_scene, scene, scene_range};
 
 pub fn install(app: &mut bevy::prelude::App) {
     selection::install(app);

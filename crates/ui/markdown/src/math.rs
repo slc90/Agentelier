@@ -51,9 +51,10 @@ pub(super) fn render(latex: &str, size: f32, style: MathStyle) -> Option<Picture
     let points = Dim::ratio((size * 3.0) as i64, 4);
     let tree = latex_rust::parse(latex).ok()?;
     let layout = latex_rust::layout_with_em_size_pt(&tree, font, style, &points).ok()?;
+    let [red, green, blue, _] = crate::INK.to_srgba().to_u8_array();
     let options = SvgOptions {
         font_size_pt: points.clone(),
-        color: latex_rust::Color::rgb(36, 36, 36),
+        color: latex_rust::Color::rgb(red, green, blue),
         display: style == MathStyle::Display,
     };
     let vector = latex_rust::render_svg_with_metrics(&layout, font, &options).ok()?;

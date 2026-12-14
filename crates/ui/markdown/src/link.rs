@@ -13,8 +13,8 @@ use bevy::{
 use bevy_widgetry::button::{WidgetryOpenUrl, WidgetryOpenUrlState};
 use std::sync::Arc;
 
-const NORMAL: Color = Color::srgb_u8(0x38, 0x86, 0x70);
-const HOVER: Color = Color::srgb_u8(0x21, 0x60, 0x4F);
+const NORMAL: Color = Color::srgb_u8(0x10, 0x52, 0x59);
+const HOVER: Color = Color::srgb_u8(0x09, 0x37, 0x45);
 
 #[derive(PartialEq, Eq)]
 pub(super) struct Link {

@@ -49,7 +49,7 @@ pub(super) fn scene(reference: ImageReference, font: &Handle<Font>) -> Box<dyn S
             Text("正在加载图片…") TextColor(view::INK)
             TextLayout::linebreak(LineBreak::WordOrCharacter)
             template(move |_| Ok(font.clone()))
-            BackgroundColor(Color::srgb_u8(204, 220, 210))
+            BackgroundColor(Color::srgb_u8(236, 219, 222))
             Node { padding: UiRect::all(px(8)), border_radius: BorderRadius::all(px(4)) }
         ]
     })

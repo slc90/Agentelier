@@ -17,9 +17,9 @@ const PARAGRAPH_GAP: f32 = 10.0;
 const BLOCK_GAP: f32 = 14.0;
 const RULE_SPACE: f32 = 8.0;
 const RULE_WIDTH: f32 = 1.0;
-pub(super) const INK: Color = Color::srgb_u8(0x24, 0x24, 0x24);
-const INLINE_CODE: Color = Color::srgb_u8(0x66, 0xBF, 0xA4);
-const RULE_INK: Color = Color::srgb_u8(0x98, 0xAA, 0x9E);
+pub const INK: Color = Color::srgb_u8(0x2B, 0x21, 0x38);
+const INLINE_CODE: Color = Color::srgb_u8(0x77, 0x24, 0x49);
+const RULE_INK: Color = Color::srgb_u8(0xB9, 0x97, 0xAA);
 const QUOTE_INSET: f32 = 16.0;
 const QUOTE_BORDER: f32 = 3.0;
 const QUOTE_GAP: f32 = 8.0;
@@ -76,15 +76,24 @@ impl<'a> RenderStyle<'a> {
     }
 }
 
+#[derive(Component)]
+pub struct SingleParagraph;
+
 fn styled_scene(
     source: &str,
     range: std::ops::Range<usize>,
     style: RenderStyle,
 ) -> impl Scene + use<> {
-    let blocks = block_scenes(parse::document(source, range), style);
+    let document = parse::document(source, range);
+    // Let a single paragraph contribute its intrinsic width to a compact chat bubble.
+    let compact = style.images.is_none()
+        && matches!(document.as_slice(),
+        [Block::Paragraph(runs)] if runs.iter().all(|run| run.image.is_none()));
+    let single = compact.then_some(bsn! { template(|_| Ok(SingleParagraph)) });
+    let blocks = block_scenes(document, style);
     bsn! {
         Name("ChatMarkdown")
-        @column()
+        @column() @single
         Children [{blocks}]
     }
 }
@@ -227,7 +236,7 @@ fn list_marker(marker: String, style: RenderStyle) -> Box<dyn Scene> {
 
 fn task_box(checked: bool, ink: Color) -> Box<dyn Scene> {
     let (name, color) = if checked {
-        ("MarkdownTaskChecked", INLINE_CODE)
+        ("MarkdownTaskChecked", Color::srgb_u8(0x29, 0x73, 0x69))
     } else {
         ("MarkdownTaskUnchecked", ink)
     };
