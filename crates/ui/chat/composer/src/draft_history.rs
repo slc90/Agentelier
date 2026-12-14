@@ -204,9 +204,25 @@ fn apply_edit(
     let selection = *editor.editor().raw_selection();
     let before = (starts_composition || edit.is_destructive() || matches!(edit, TextEdit::Paste))
         .then(|| snapshot(editor, files, &context.attachments));
+    let mut attached = false;
     let edit = match edit {
-        TextEdit::Paste => match file_paste::resolve()? {
+        TextEdit::Paste => match file_paste::resolve(&context.attachments.documents)? {
             file_paste::Paste::Text(edit) => edit,
+            file_paste::Paste::Files { paths, documents } => {
+                attached = !documents.is_empty();
+                if attached {
+                    context.attachments.documents.extend(documents);
+                }
+                if paths.is_empty() {
+                    history.record(
+                        before
+                            .unwrap_or_else(|| panic!("File paste is missing its draft snapshot")),
+                        None,
+                    );
+                    return Ok(());
+                }
+                TextEdit::Insert(paths.into())
+            }
             file_paste::Paste::Screenshot(image) => {
                 history.record(
                     before.unwrap_or_else(|| panic!("Paste is missing its draft snapshot")),
@@ -247,7 +263,7 @@ fn apply_edit(
         if starts_composition {
             history.typing = None;
             history.composition = Some(before);
-        } else if changed && history.composition.is_none() {
+        } else if (changed || attached) && history.composition.is_none() {
             let typing_caret = (typing && range.is_empty()).then(|| after.focus().index());
             history.record(before, typing_caret);
         }

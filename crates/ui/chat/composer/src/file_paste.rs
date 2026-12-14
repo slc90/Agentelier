@@ -1,4 +1,5 @@
 use agentelier_bridge_connection::UserScreenshot;
+use agentelier_ui_chat_session::DraftDocument;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bevy::text::TextEdit;
 use clipboard_win::{Clipboard, formats::FileList, get, raw::is_format_avail};
@@ -8,14 +9,20 @@ use image::{
 };
 use std::path::PathBuf;
 
+mod documents;
+
 pub(super) enum Paste {
     Text(TextEdit),
     Screenshot(UserScreenshot),
+    Files {
+        paths: String,
+        documents: Vec<DraftDocument>,
+    },
 }
 
-pub(super) fn resolve() -> Result<Paste, String> {
+pub(super) fn resolve(existing: &[DraftDocument]) -> Result<Paste, String> {
     if let Some(paths) = read_clipboard()? {
-        return Ok(Paste::Text(TextEdit::Insert(paths.into())));
+        return documents::prepare(paths, existing);
     }
     let mut clipboard =
         arboard::Clipboard::new().map_err(|error| format!("无法访问剪贴板（{error}）"))?;
@@ -42,7 +49,7 @@ pub(super) fn resolve() -> Result<Paste, String> {
     }))
 }
 
-fn read_clipboard() -> Result<Option<String>, String> {
+fn read_clipboard() -> Result<Option<Vec<String>>, String> {
     let clipboard = Clipboard::new().map_err(|error| format!("无法打开剪贴板（{error}）"))?;
     if !is_format_avail((&FileList).into()) {
         return Ok(None);
@@ -72,5 +79,5 @@ fn read_clipboard() -> Result<Option<String>, String> {
                 .map_err(|_| format!("剪贴板中的第 {number} 条路径无法转换为文本。"))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Some(paths.join(" ")))
+    Ok(Some(paths))
 }
