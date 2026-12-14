@@ -11,6 +11,7 @@ mod draft_files;
 mod draft_history;
 mod file_paste;
 mod panel;
+mod questions;
 mod readout;
 
 use agentelier_ui_chat_session::DraftView;
@@ -38,6 +39,7 @@ impl Plugin for ComposerPlugin {
         draft_history::install(app);
         attachments::install(app);
         panel::install(app);
+        questions::install(app);
         #[cfg(feature = "brp")]
         brp::install(app);
     }

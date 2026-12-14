@@ -29,7 +29,10 @@ struct Row {
 impl EntryKey {
     fn anchor(self) -> (MessageId, Option<usize>) {
         match self {
-            Self::User(_, id) | Self::Notice(_, id, _) | Self::Preparing(_, id) => (id, None),
+            Self::Question(_, id)
+            | Self::User(_, id)
+            | Self::Notice(_, id, _)
+            | Self::Preparing(_, id) => (id, None),
             Self::Assistant(_, source) => (source.response, source.output_index),
             Self::Tool(session) => (session, None),
             Self::Compaction(target) => (target.id, None),

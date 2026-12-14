@@ -32,6 +32,9 @@ pub fn scene() -> impl Scene {
         row_gap: px(8),
     }
     Children [
+        Name("ChatQuestions") crate::questions::Slot
+        Node { display: Display::None, flex_direction: FlexDirection::Column,
+            width: percent(100), min_width: px(0) }--
         @crate::completion::popup()--
         Name("ChatFeedback") template(|_| Ok(Feedback { draft_error: false }))
         Text("") WidgetryText TextLayout { linebreak: LineBreak::WordOrCharacter }

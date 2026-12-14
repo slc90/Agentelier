@@ -17,6 +17,7 @@ brp = [
 ]
 
 [dependencies]
+agentelier_ui_question_card = { path = "../../question_card" }
 agentelier_ui_chat_interactive = { path = "../interactive" }
 agentelier_ui_chat_images = { path = "../images" }
 agentelier_markdown = { path = "../../markdown" }
@@ -54,6 +55,7 @@ rodio = { workspace = true, features = [
   "symphonia-adpcm",
 ] }
 time = { workspace = true, features = ["local-offset"] }
+serde_json.workspace = true
 tracing.workspace = true
 url.workspace = true
 schemars = { workspace = true, optional = true }

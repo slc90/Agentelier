@@ -8,6 +8,8 @@ struct UnreadMarker(SessionId);
 
 #[derive(Clone, Copy, Component)]
 struct ActivityBubble(SessionId);
+#[derive(Component)]
+struct QuestionMarker(SessionId);
 
 #[derive(Clone, Default, SceneComponent)]
 #[scene(SessionFailureIndicatorProps)]
@@ -36,6 +38,9 @@ pub(super) fn session(id: SessionId, failed: bool) -> impl SceneList {
     bsn_list! {
         @agentelier_ui_navigation_sidebar::unread_dot() template(move |_| Ok(UnreadMarker(id)))--
         @activity_bubble(id)--
+        Text("?") bevy_widgetry::text::WidgetryText Pickable::IGNORE
+        template(move |_| Ok(QuestionMarker(id)))
+        Node{display:Display::None,padding:UiRect::horizontal(px(6)),border_radius:BorderRadius::all(px(6))} BackgroundColor(BUBBLE)--
         @SessionFailureIndicator { @visible: failed, session: id }
     }
 }
@@ -116,6 +121,19 @@ pub(super) fn install(app: &mut App) {
             },
         );
         app.add_observer(
+            |event: On<Insert<QuestionMarker>>,
+             markers: Query<&QuestionMarker>,
+             mut commands: Commands| {
+                let id = markers
+                    .get(event.entity)
+                    .unwrap_or_else(|error| panic!("Missing question marker: {error}"))
+                    .0;
+                commands
+                    .entity(event.entity)
+                    .insert(BrpEntity::new("chat", format!("session/{id}/question")));
+            },
+        );
+        app.add_observer(
             |event: On<Insert<ActivityBubble>>,
              bubbles: Query<&ActivityBubble>,
              mut commands: Commands| {
@@ -160,6 +178,10 @@ fn sync(
     requests: Res<ChatActivity>,
     mut markers: Query<(Ref<UnreadMarker>, &mut Node), Without<ActivityBubble>>,
     mut bubbles: Query<(&ActivityBubble, &mut Node)>,
+    mut questions: Query<
+        (&QuestionMarker, &mut Node),
+        (Without<ActivityBubble>, Without<UnreadMarker>),
+    >,
 ) {
     for (marker, mut node) in &mut markers {
         if marker.is_added() || unread.is_changed() {
@@ -168,7 +190,17 @@ fn sync(
         }
     }
     for (bubble, mut node) in &mut bubbles {
-        set_display(&mut node, requests.is_working(bubble.0));
+        set_display(
+            &mut node,
+            requests.is_working(bubble.0)
+                && !requests.background().questions.contains_key(&bubble.0),
+        );
+    }
+    for (question, mut node) in &mut questions {
+        set_display(
+            &mut node,
+            requests.background().questions.contains_key(&question.0),
+        );
     }
 }
 

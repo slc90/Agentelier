@@ -44,7 +44,9 @@ impl EntryKey {
             | Self::Assistant(..)
             | Self::Notice(_, _, NoticeStyle::Assistant) => MESSAGE_BODY,
             Self::Notice(_, _, NoticeStyle::Status) | Self::Compaction(..) => 0,
-            Self::Tool(_) => unreachable!("Tool animations have no message body"),
+            Self::Question(..) | Self::Tool(_) => {
+                unreachable!("Tool animations have no message body")
+            }
         }
     }
 
@@ -228,7 +230,9 @@ pub(super) fn render(
                 .chain(entry.replaces.into_iter().flatten())
                 .find_map(|key| previous.remove(&key));
             let entity = match existing {
-                Some(entity) if matches!(entry.key, EntryKey::Tool(_)) => entity,
+                Some(entity) if matches!(entry.key, EntryKey::Tool(_) | EntryKey::Question(..)) => {
+                    entity
+                }
                 Some(entity) => {
                     let (old_key, children, mut row) = rows
                         .get_mut(entity)
@@ -343,6 +347,21 @@ pub(super) fn render(
                                 address,
                             ))
                         }
+                        (EntryKey::Question(..), None) => {
+                            let (args, output) = entry
+                                .question
+                                .unwrap_or_else(|| panic!("Question entry missing"));
+                            let set = agentelier_ui_question_card::QuestionSet::parse(args)
+                                .unwrap_or_else(|error| panic!("Invalid saved question: {error}"));
+                            let answers = output.map(|value| {
+                                serde_json::from_str(value).unwrap_or_else(|error| {
+                                    panic!("Invalid saved answers: {error}")
+                                })
+                            });
+                            commands.spawn_scene_with_error_handler(
+                                agentelier_ui_question_card::QuestionCard::history(set, answers),
+                            )
+                        }
                         (EntryKey::Tool(session), None) => {
                             commands.spawn_scene_with_error_handler(assistant::tool_motion(session))
                         }
@@ -390,6 +409,9 @@ pub(super) fn render(
                                 entry.key.reply_address()
                             }
                             EntryKey::Notice(session, turn, _) => notice_address(session, turn),
+                            EntryKey::Question(session, id) => {
+                                format!("session/{session}/answer/{id}")
+                            }
                             EntryKey::Tool(session) => format!("session/{session}/tools"),
                             EntryKey::Compaction(target) => {
                                 format!("session/{}/compaction/{}", target.session, target.id)

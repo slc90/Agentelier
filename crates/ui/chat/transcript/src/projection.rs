@@ -19,6 +19,7 @@ pub(super) enum EntryKey {
     User(SessionId, MessageId),
     Preparing(SessionId, MessageId),
     Assistant(SessionId, SourceMessage),
+    Question(SessionId, MessageId),
     Tool(SessionId),
     Notice(SessionId, TurnId, NoticeStyle),
     Compaction(CompactionTarget),
@@ -60,6 +61,7 @@ pub(super) struct LiveReply {
 
 pub(super) struct Entry<'a> {
     pub key: EntryKey,
+    pub question: Option<(&'a str, Option<&'a str>)>,
     pub replaces: [Option<EntryKey>; 2],
     pub turn: Option<TurnId>,
     pub screenshots: &'a [agentelier_bridge_connection::UserScreenshot],
@@ -75,6 +77,7 @@ impl<'a> Entry<'a> {
     fn simple(key: EntryKey, turn: Option<TurnId>, text: &'a str) -> Self {
         Self {
             key,
+            question: None,
             replaces: [None; 2],
             turn,
             screenshots: &[],
@@ -103,6 +106,16 @@ pub(super) fn project<'a>(
 ) -> Vec<Entry<'a>> {
     let mut entries = Vec::new();
     let receipts = agentelier_bridge_connection::speech_receipts(session);
+    let questions: HashMap<_, _> = session
+        .tool_tasks()
+        .values()
+        .filter(|t| {
+            t.name == agentelier_bridge_connection::QUESTION_TOOL
+                && t.result.is_some()
+                && t.execution != agentelier_bridge_connection::TaskExecution::Failed
+        })
+        .map(|t| (t.origin.call_id.as_str(), t))
+        .collect();
     let pending = requests.pending(session.id);
     let mut later_users = pending.len()
         + session
@@ -167,22 +180,47 @@ pub(super) fn project<'a>(
                         if mounted.contains_key(&key) {
                             placeholder = Some(key);
                         }
-                        continue;
+                    } else {
+                        push_response(
+                            &mut entries,
+                            turn.id,
+                            ReplyTarget {
+                                session: session.id,
+                                response: reply.id,
+                            },
+                            messages,
+                            speech,
+                            placeholder.take(),
+                            stage,
+                            false,
+                            (turn.status != ReplyStatus::Pending).then_some(reply),
+                        );
                     }
-                    push_response(
-                        &mut entries,
-                        turn.id,
-                        ReplyTarget {
-                            session: session.id,
-                            response: reply.id,
-                        },
-                        messages,
-                        speech,
-                        placeholder.take(),
-                        stage,
-                        false,
-                        (turn.status != ReplyStatus::Pending).then_some(reply),
-                    );
+                    for item in reply.context_items() {
+                        if item["type"] == "function_call"
+                            && item["name"] == agentelier_bridge_connection::QUESTION_TOOL
+                            && let Some(task) =
+                                item["call_id"].as_str().and_then(|id| questions.get(id))
+                            && let Some(args) = item["arguments"].as_str()
+                        {
+                            let mut entry = Entry::simple(
+                                EntryKey::Question(session.id, task.origin.task),
+                                Some(turn.id),
+                                "",
+                            );
+                            let answers = task
+                                .result
+                                .as_ref()
+                                .filter(|r| {
+                                    r.execution
+                                        == agentelier_bridge_connection::TaskExecution::Succeeded
+                                })
+                                .map(|r| r.text.as_str());
+                            entry.question = Some((args, answers));
+                            entries.push(entry);
+                            placeholder = None;
+                        }
+                    }
                 }
                 HistoryMessage::Collaboration(_) => {}
             }
@@ -386,6 +424,7 @@ fn push_response<'a>(
         }
         entries.push(Entry {
             key: EntryKey::Assistant(target.session, source),
+            question: None,
             replaces: if index == 0 {
                 [Some(empty), placeholder]
             } else {

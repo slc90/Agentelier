@@ -20,6 +20,7 @@ pub(crate) fn install(app: &mut App) {
         "chat",
         &[
             ("ChatComposer", "composer"),
+            ("ChatQuestions", "questions"),
             ("ChatDraftScreenshots", "draft.screenshots"),
             ("ChatModelFooter", "footer"),
             ("ChatDraftDirectory", "draft.directory"),
@@ -29,6 +30,18 @@ pub(crate) fn install(app: &mut App) {
         ],
     );
     app.add_systems(Update, register_screenshot_buttons);
+    register_method(
+        app,
+        "chat_question_action",
+        "Act on a question card by entity. Choose uses a zero-based option index.",
+        question_action,
+    );
+    register_method(
+        app,
+        "chat_questions",
+        "Inspect mounted questions and their answers.",
+        questions,
+    );
     register_method(
         app,
         "chat_remove_screenshot",
@@ -482,4 +495,92 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
 fn stop(In(params): Request, chat: Res<Chat>, host: Res<AgentHost>) -> Result<bool, BrpError> {
     params?;
     Ok(stop_reply(&chat, &host))
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+enum QuestionAction {
+    Toggle,
+    Choose(usize),
+    Back,
+    Skip,
+    Next,
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct CardAction {
+    entity: u64,
+    action: QuestionAction,
+}
+
+fn question_action(In(params): Request<CardAction>, world: &mut World) -> Result<bool, BrpError> {
+    use agentelier_ui_question_card::{Action, QuestionCard, apply};
+    let params = params?;
+    let Some(entity) = Entity::try_from_bits(params.entity) else {
+        return Ok(false);
+    };
+    if world.get::<QuestionCard>(entity).is_none()
+        || !world
+            .get::<InheritedVisibility>(entity)
+            .is_some_and(|v| v.get())
+    {
+        return Ok(false);
+    }
+    Ok(apply(
+        world,
+        entity,
+        match params.action {
+            QuestionAction::Toggle => Action::Toggle,
+            QuestionAction::Choose(i) => Action::Choose(i),
+            QuestionAction::Back => Action::Back,
+            QuestionAction::Skip => Action::Skip,
+            QuestionAction::Next => Action::Next,
+        },
+    ))
+}
+
+#[derive(Serialize, JsonSchema)]
+struct CardView {
+    entity: u64,
+    editing: bool,
+    expanded: bool,
+    page: usize,
+    prompts: Vec<String>,
+    selected: Vec<Vec<String>>,
+}
+
+fn questions(
+    In(params): Request,
+    cards: Query<(
+        Entity,
+        &agentelier_ui_question_card::QuestionCard,
+        Option<&crate::questions::RequestCard>,
+    )>,
+    chat: Res<Chat>,
+) -> Result<Vec<CardView>, BrpError> {
+    params?;
+    Ok(cards
+        .iter()
+        .filter(|(_, _, request)| {
+            request.is_none_or(|r| chat.session().is_some_and(|s| s.id == r.session))
+        })
+        .map(|(entity, card, request)| CardView {
+            entity: entity.to_bits(),
+            editing: request.is_some(),
+            expanded: card.expanded(),
+            page: card.page(),
+            prompts: card
+                .questions()
+                .questions
+                .iter()
+                .map(|q| q.prompt.clone())
+                .collect(),
+            selected: card
+                .answers()
+                .answers
+                .iter()
+                .map(|a| a.as_ref().map(|v| v.selected.clone()).unwrap_or_default())
+                .collect(),
+        })
+        .collect())
 }
