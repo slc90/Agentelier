@@ -3,7 +3,7 @@ use crate::{
     paths::{DATABASE, PREFIX, checked_path, key, linked, reserved, shared_file},
 };
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind};
-use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
+use rusqlite::{Connection, OptionalExtension, functions::FunctionFlags, params, params_from_iter};
 use std::{
     collections::BTreeSet,
     fs, io,
@@ -69,6 +69,20 @@ impl Catalog {
             .watch(&space.root, RecursiveMode::Recursive)
             .map_err(io::Error::other)?;
         let mut db = Connection::open(space.root.join(DATABASE)).map_err(io::Error::other)?;
+        // Match the Unicode folding used by the index, including the extension.
+        db.create_scalar_function(
+            "file_name",
+            1,
+            FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+            |context| {
+                let path = context.get::<String>(0)?;
+                Ok(path
+                    .rsplit_once('/')
+                    .map_or(path.as_str(), |(_, name)| name)
+                    .to_lowercase())
+            },
+        )
+        .map_err(io::Error::other)?;
         let tx = db.transaction().map_err(io::Error::other)?;
         let initialized: bool = tx
             .query_row(
@@ -188,7 +202,7 @@ impl Catalog {
             filters.push(format!("instr(searchable, ?{n}) > 0"));
             ranks.push(format!(
                 "(CASE
-                WHEN stem = ?{n} THEN 3
+                WHEN stem = ?{n} OR file_name(path) = ?{n} THEN 3
                 WHEN instr(tags, char(0) || ?{n} || char(0)) > 0 THEN 2
                 WHEN instr(stem, ?{n}) > 0 THEN 1
                 ELSE 0 END)"
@@ -198,11 +212,6 @@ impl Catalog {
             String::new()
         } else {
             format!(" WHERE {}", filters.join(" AND "))
-        };
-        let order = if ranks.is_empty() {
-            "path".to_owned()
-        } else {
-            format!("{} DESC, path", ranks.join(" + "))
         };
         let total: usize = self
             .db
@@ -220,6 +229,19 @@ impl Catalog {
         if offset >= total {
             return Ok(page);
         }
+        let mut order = Vec::new();
+        if ranks.len() > 1 {
+            args.push(query.trim().to_lowercase());
+            let n = args.len();
+            order.push(format!(
+                "(stem = ?{n} OR file_name(path) = ?{n} OR instr(tags, char(0) || ?{n} || char(0)) > 0) DESC"
+            ));
+        }
+        if !ranks.is_empty() {
+            order.push(format!("{} DESC", ranks.join(" + ")));
+        }
+        order.push("path".to_owned());
+        let order = order.join(", ");
         let sql = format!(
             "SELECT path, details FROM files{condition} ORDER BY {order} LIMIT {PAGE_SIZE} OFFSET {offset}"
         );
