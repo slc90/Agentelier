@@ -12,7 +12,7 @@ flowchart TD
 
 ## 复用已有的创建和发现入口
 
-助手按用户要求使用内置的 `skill-creator` 与 `skill_create` 创建包含说明和 Rhai 演示材料的 Skill。已有工具支持相对于 Skill 目录的 UTF-8 文本资源，`SkillLibrary` 负责创建与校验，`SkillCatalog` 可解析已安装名称。后续任务可以按已有规则显式选择或匹配该 Skill，助手从说明获知演示用途和入口。[现有 Skills 设计](../../docs/design/Skills.md)
+助手按用户要求使用内置的 `skill-creator` 与 `skill_create` 创建包含说明和 Rhai 演示材料的 Skill。已有工具支持相对于 Skill 目录的 UTF-8 文本资源，`SkillLibrary` 负责创建与校验，`SkillCatalog` 可解析已安装名称。后续任务可以按已有规则显式选择或匹配该 Skill，助手从说明获知演示用途和入口。[现有 Skills 设计](../../docs/design/工具/Skills.md)
 
 从已选 Skill 发布时，由 Agent 侧按目录解析入口，将其作为这次定义的来源。工具、Bridge、Session 存储与回复宿主沿用普通发布契约，校验当前会话材料、定义、资源及初始运行结果。共享代码若需要输入图片，应使用这次发布所属会话的有效引用。发布成功的同一份会话记录能确定关联 Skill、其脚本入口、发布时实际使用的脚本备份与该产物的初始定义。备份可以供下次重开使用，用户当次选择与计算结果仍归各自的产物。
 
