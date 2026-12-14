@@ -80,6 +80,7 @@ pub struct ThemePlugin;
 impl Plugin for ThemePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(WidgetryThemePlugin);
+        crate::wash::install(app);
         WidgetryTheme::set_in_world(app.world_mut(), app_theme())
             .unwrap_or_else(|error| panic!("Invalid application theme: {error}"));
     }
@@ -316,6 +317,7 @@ pub fn secondary_button(children: impl SceneList + 'static) -> impl Scene {
             @colors: {secondary_button_color_overrides()},
             @children: {Some(Box::new(children) as Box<dyn SceneList>)},
         }
+        @crate::wash::surface(crate::Wash::Glaze)
         Node { border_radius: BorderRadius::all(px(10)) }
     }
 }

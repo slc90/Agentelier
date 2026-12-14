@@ -8,9 +8,14 @@ edition.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [dependencies]
+agentelier_ui_assets = { path = "../assets" }
 agentelier_ui_runtime = { path = "../runtime" }
 bevy.workspace = true
-bevy_widgetry = { workspace = true, features = ["button"] }
+bevy_widgetry = { workspace = true, features = [
+  "button",
+  "combo_box",
+  "text_field",
+] }
 
 [lints]
 workspace = true

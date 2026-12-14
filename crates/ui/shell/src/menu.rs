@@ -1,3 +1,4 @@
+use agentelier_ui_theme::{Wash, surface};
 use bevy::prelude::*;
 
 pub const WIDTH: f32 = 144.0;
@@ -10,9 +11,9 @@ pub const SINGLE_ITEM_HEIGHT: f32 = ITEM_HEIGHT + 2.0 * (PADDING + BORDER);
 pub fn panel(children: impl SceneList) -> impl Scene {
     bsn! {
         Node { position_type: PositionType::Absolute, width: px(WIDTH), flex_direction: FlexDirection::Column,
-            padding: UiRect::all(px(PADDING)), border: UiRect::all(px(BORDER)), border_radius: BorderRadius::all(px(5)) }
-        BackgroundColor(Color::srgb_u8(37, 37, 37))
-        template(|_| Ok(BorderColor::all(Color::srgb_u8(65, 65, 65))))
+            padding: UiRect::all(px(PADDING)), border: UiRect::all(px(BORDER)), border_radius: BorderRadius::all(px(10)) }
+        @surface(Wash::Glaze) BackgroundColor(agentelier_ui_theme::DIALOG)
+        template(|_| Ok(BorderColor::all(agentelier_ui_theme::DIVIDER)))
         Children [{children}]
     }
 }

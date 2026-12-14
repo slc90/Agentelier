@@ -4,6 +4,9 @@ compile_error!("This application supports Windows x64 only");
 use agentelier_ui_runtime as _;
 
 mod palette;
+mod wash;
+
+pub use wash::{Wash, surface};
 
 pub const REPLY_ARTIFACT_GAP: f32 = 8.0;
 pub const REPLY_ARTIFACT_COLUMN_WIDTH: f32 = 240.0;

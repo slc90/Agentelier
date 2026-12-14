@@ -853,6 +853,7 @@ dependencies = [
 name = "agentelier_ui_theme"
 version = "0.1.0"
 dependencies = [
+ "agentelier_ui_assets",
  "agentelier_ui_runtime",
  "bevy",
  "bevy_widgetry",
