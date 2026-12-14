@@ -76,6 +76,7 @@
 - `chat_browse_directory` 和 `chat_clear_directory` 分别选择和清除草稿工作目录，已有会话的目录只读。
 - `chat_files_query` 按目录和项目发起后台文件查询，`chat_files_result` 返回最近查询、路径及缓存或扫描来源。
 - `chat_remove_screenshot` 按草稿中的截图标识移除一张，`chat_undo` 撤销一步编辑。
+- `chat_state` 的 `draft_documents` 返回文件标识、名称、大小和读取状态。`chat_remove_document` 移除文件，`chat_document_path` 将指定文件改为路径。两者都按附件标识操作。
 - `chat_set_subagent_selection` 调整 Ultra 会话之后新建的子助手型号或推理档位。
 
 ## 发送和上下文

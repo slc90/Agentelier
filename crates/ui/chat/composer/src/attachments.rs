@@ -19,6 +19,10 @@ use bevy_widgetry_asset::BuiltinIcon;
 use std::collections::HashMap;
 use uuid::Uuid;
 
+mod documents;
+#[cfg(feature = "brp")]
+pub(super) use documents::{DocumentAction, edit_document};
+
 #[derive(Component)]
 struct Strip;
 
@@ -36,7 +40,7 @@ pub(super) struct RemoveScreenshot(pub Uuid);
 
 pub(super) fn install(app: &mut App) {
     app.init_resource::<DraftAttachments>()
-        .add_systems(Update, sync_strip)
+        .add_systems(Update, (sync_strip, documents::refresh))
         .add_systems(PostUpdate, keep_editor_selection);
 }
 
@@ -97,7 +101,7 @@ fn sync_strip(
         .iter()
         .map(|(entity, item)| (item.0, entity))
         .collect();
-    let mut ordered = Vec::with_capacity(draft.screenshots.len());
+    let mut ordered = Vec::with_capacity(draft.screenshots.len() + draft.documents.len());
     for image in &draft.screenshots {
         let id = image.id;
         if let Some(item) = previous.remove(&id) {
@@ -118,6 +122,15 @@ fn sync_strip(
                 on(remove_click)
             ]
         }).id();
+        ordered.push(item);
+    }
+    for document in &draft.documents {
+        let id = document.id;
+        let item = previous.remove(&id).unwrap_or_else(|| {
+            commands
+                .spawn_scene_with_error_handler(documents::card(document))
+                .id()
+        });
         ordered.push(item);
     }
     for removed in previous.into_values() {

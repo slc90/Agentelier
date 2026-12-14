@@ -1,4 +1,5 @@
 use crate::{
+    attachments::{DocumentAction, edit_document},
     completion::{CompletionKind, ComposerCompletion},
     composer::{composer_entity, send_draft, send_draft_with, stop as stop_reply},
     draft_history::DraftHistory,
@@ -6,7 +7,7 @@ use crate::{
 use agentelier_bridge_connection::{AssistantMessage, ChatChannel, ProjectId, ReplyStatus};
 use agentelier_ui_agent_host::{AgentHost, ModelDirectory, ModelEdit, brp::SelectionView};
 use agentelier_ui_chat_activity::ChatActivity;
-use agentelier_ui_chat_session::{Chat, ChatState, prepare};
+use agentelier_ui_chat_session::{Chat, ChatState, DraftAttachments, prepare};
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method, track_named_entities};
 use bevy::{prelude::*, text::TextReadWriteMode, ui::InteractionDisabled};
 use bevy_widgetry::text_field::WidgetryTextFieldHeadless;
@@ -32,9 +33,27 @@ pub(crate) fn install(app: &mut App) {
         app,
         "chat_remove_screenshot",
         "Remove one screenshot by its draft ID.",
-        |In(params): Request<ScreenshotId>, world: &mut World| -> Result<bool, BrpError> {
+        |In(params): Request<AttachmentId>, world: &mut World| -> Result<bool, BrpError> {
             Ok(uuid::Uuid::parse_str(&params?.id)
                 .is_ok_and(|id| crate::attachments::remove(world, id)))
+        },
+    );
+    register_method(
+        app,
+        "chat_remove_document",
+        "Remove one document from the draft by ID.",
+        |In(params): Request<AttachmentId>, world: &mut World| -> Result<bool, BrpError> {
+            Ok(uuid::Uuid::parse_str(&params?.id)
+                .is_ok_and(|id| edit_document(world, id, DocumentAction::Remove)))
+        },
+    );
+    register_method(
+        app,
+        "chat_document_path",
+        "Replace a draft document with its original absolute path as editable text.",
+        |In(params): Request<AttachmentId>, world: &mut World| -> Result<bool, BrpError> {
+            Ok(uuid::Uuid::parse_str(&params?.id)
+                .is_ok_and(|id| edit_document(world, id, DocumentAction::Path)))
         },
     );
     register_method(
@@ -64,7 +83,7 @@ pub(crate) fn install(app: &mut App) {
     register_method(
         app,
         "chat_undo",
-        "Undo one edit of the current chat draft and restore its text, selection, screenshots and file references.",
+        "Undo one edit of the current chat draft and restore its text, selection, attachments and file references.",
         undo,
     );
     register_method(
@@ -105,8 +124,16 @@ fn new_chat(In(params): Request<PrepareParams>, world: &mut World) -> Result<boo
 }
 
 #[derive(Deserialize, JsonSchema)]
-struct ScreenshotId {
+struct AttachmentId {
     id: String,
+}
+
+#[derive(Serialize, JsonSchema)]
+struct DraftDocumentView {
+    id: String,
+    filename: String,
+    bytes: usize,
+    state: &'static str,
 }
 
 fn register_screenshot_buttons(
@@ -216,6 +243,7 @@ struct View {
     subagent_selection: Option<SubagentView>,
     draft: String,
     draft_screenshots: Vec<String>,
+    draft_documents: Vec<DraftDocumentView>,
     selection_anchor_byte: Option<usize>,
     caret_byte: Option<usize>,
     can_undo: bool,
@@ -402,10 +430,25 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         },
         draft,
         draft_screenshots: world
-            .resource::<agentelier_ui_chat_session::DraftAttachments>()
+            .resource::<DraftAttachments>()
             .screenshots
             .iter()
             .map(|image| image.id.to_string())
+            .collect(),
+        draft_documents: world
+            .resource::<DraftAttachments>()
+            .documents
+            .iter()
+            .map(|file| DraftDocumentView {
+                id: file.id.to_string(),
+                filename: file.filename.clone(),
+                bytes: file.bytes,
+                state: match file.data.get() {
+                    None => "loading",
+                    Some(Ok(_)) => "ready",
+                    Some(Err(_)) => "failed",
+                },
+            })
             .collect(),
         selection_anchor_byte,
         caret_byte,
