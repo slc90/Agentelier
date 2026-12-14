@@ -58,9 +58,9 @@ pub(super) fn scene(duration: Duration, address: &str) -> impl Scene + use<> {
             BackgroundColor(TIMELINE_SURFACE) @surface(Wash::Paper)
             Children [
                 @waveform::scene()--
-                Text(time) Pickable::IGNORE @transcript::message_ink()
+                Text(time) Pickable::IGNORE @agentelier_markdown::message_ink()
                 Node { flex_shrink: 0.0 }--
-                Text::default() Pickable::IGNORE @transcript::message_ink()
+                Text::default() Pickable::IGNORE @agentelier_markdown::message_ink()
                 Node { display: Display::None, min_width: px(0), flex_grow: 1.0 }
             ]
         ]

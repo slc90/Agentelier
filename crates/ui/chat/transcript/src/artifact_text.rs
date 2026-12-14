@@ -1,7 +1,6 @@
 use crate::{
     artifact_action::{self, ActionTarget},
     artifacts::address_scene,
-    transcript,
 };
 use agentelier_bridge_connection::{
     ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactParameter, ReplyArtifactValue,
@@ -137,7 +136,7 @@ pub(super) fn input(
         Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column,
             row_gap: px(REPLY_ARTIFACT_GAP) }
         Children [
-            Text(label) @transcript::message_ink()
+            Text(label) @agentelier_markdown::message_ink()
             --
             Name("ChatReplyTextInput")
             @WidgetryTextField { @value: value }
@@ -165,7 +164,7 @@ pub(super) fn text(
     };
     bsn! {
         Name("ChatReplyBoundText")
-        Text(value) @transcript::message_ink()
+        Text(value) @agentelier_markdown::message_ink()
         @{ink.map(|color| bsn! { TextColor(color) })}
         TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
         template(move |_| Ok(font.clone()))

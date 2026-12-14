@@ -162,7 +162,7 @@ fn content(
     } else {
         let raw = raw[range.clone()].to_owned();
         Box::new(bsn! {
-            Name("ChatReplyRaw") Text(raw) @crate::transcript::message_ink()
+            Name("ChatReplyRaw") Text(raw) @agentelier_markdown::message_ink()
             TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
             // Keep intrinsic text overflow out of the transcript's scroll extent.
             Node { width: percent(100), min_width: px(0), overflow: Overflow::clip_y() }

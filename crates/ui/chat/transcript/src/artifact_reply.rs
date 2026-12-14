@@ -80,13 +80,13 @@ pub(super) fn scene(
         StatusLabel { loading: #Status, action_error: #ActionError, save_message: #SaveMessage }
         Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column }
         Children [
-            #Status Text("正在准备交互产物…") @transcript::message_ink()
+            #Status Text("正在准备交互产物…") @agentelier_markdown::message_ink()
             TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
             Node { width: percent(100), min_width: px(0) }--
-            #ActionError Text("") @transcript::message_ink()
+            #ActionError Text("") @agentelier_markdown::message_ink()
             TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
             Node { display: Display::None, width: percent(100), min_width: px(0) }--
-            #SaveMessage Text("") @transcript::message_ink()
+            #SaveMessage Text("") @agentelier_markdown::message_ink()
             TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
             Node { display: Display::None, width: percent(100), min_width: px(0) }
         ]

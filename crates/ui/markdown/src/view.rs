@@ -7,6 +7,9 @@ use bevy::prelude::*;
 use bevy::text::{
     FontSource, FontStyle, FontWeight, Justify, LineBreak, LineHeight, Strikethrough,
 };
+use bevy_widgetry::text::{
+    WidgetryText, WidgetryTextColorOverrides, WidgetryTextStateColorOverrides,
+};
 use latex_rust::MathStyle;
 use pulldown_cmark::Alignment;
 use std::collections::BTreeMap;
@@ -17,7 +20,7 @@ const PARAGRAPH_GAP: f32 = 10.0;
 const BLOCK_GAP: f32 = 14.0;
 const RULE_SPACE: f32 = 8.0;
 const RULE_WIDTH: f32 = 1.0;
-pub const INK: Color = Color::srgb_u8(0x2B, 0x21, 0x38);
+pub(super) const INK: Color = Color::srgb_u8(0x2B, 0x21, 0x38);
 const INLINE_CODE: Color = Color::srgb_u8(0x77, 0x24, 0x49);
 const RULE_INK: Color = Color::srgb_u8(0xB9, 0x97, 0xAA);
 const QUOTE_INSET: f32 = 16.0;
@@ -32,6 +35,16 @@ const TASK_BORDER: f32 = 1.0;
 const CELL_INSET_X: f32 = 8.0;
 const CELL_INSET_Y: f32 = 4.0;
 const DISPLAY_FORMULA_SIZE: f32 = 24.0;
+
+pub fn message_ink() -> impl Scene {
+    let colors = WidgetryTextColorOverrides {
+        normal: WidgetryTextStateColorOverrides {
+            foreground: Some(INK),
+        },
+        ..default()
+    };
+    bsn! { @WidgetryText { @colors: colors } }
+}
 
 pub fn scene(source: &str, font: &Handle<Font>) -> impl Scene + use<> {
     scene_range(source, 0..source.len(), font)

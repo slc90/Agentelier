@@ -1,7 +1,6 @@
 use crate::{
     artifact_action::{self, ActionTarget},
     artifacts::address_scene,
-    transcript,
 };
 use agentelier_bridge_connection::{
     ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactParameter, ReplyArtifactValue,
@@ -139,7 +138,7 @@ pub(super) fn control(
         Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column,
             row_gap: px(REPLY_ARTIFACT_GAP) }
         Children [
-            Text(label) @transcript::message_ink()
+            Text(label) @agentelier_markdown::message_ink()
             TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
             -- @{control}
         ]
@@ -169,7 +168,7 @@ pub(super) fn text(
     };
     Box::new(bsn! {
         Name("ChatReplyBoundPreviewText")
-        Text(value) @transcript::message_ink()
+        Text(value) @agentelier_markdown::message_ink()
         @{ink.map(|color| bsn! { TextColor(color) })}
         TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
         template(move |_| Ok(font.clone()))

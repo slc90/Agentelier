@@ -129,7 +129,7 @@ pub(super) fn scene(artifact: Option<Artifact>, address: String) -> impl Scene {
 }
 
 fn label(text: &'static str) -> impl Scene {
-    bsn! { Text(text) @crate::transcript::message_ink() }
+    bsn! { Text(text) @agentelier_markdown::message_ink() }
 }
 
 pub(super) fn address_scene(_address: String) -> impl Scene {

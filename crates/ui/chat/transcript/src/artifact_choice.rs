@@ -1,7 +1,6 @@
 use crate::{
     artifact_action::{self, ActionTarget},
     artifacts::address_scene,
-    transcript,
 };
 use agentelier_bridge_connection::{
     ReplyArtifactCondition, ReplyArtifactEvent, ReplyArtifactInteraction, ReplyArtifactOption,
@@ -159,7 +158,7 @@ pub(super) fn choice(
         Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column,
             row_gap: px(REPLY_ARTIFACT_GAP) }
         Children [
-            Text(label) @transcript::message_ink()
+            Text(label) @agentelier_markdown::message_ink()
             --
             Name("ChatReplyChoice") @WidgetryRadioGroup
             Node { align_self: AlignSelf::Start, max_width: percent(100), flex_wrap: FlexWrap::Wrap }

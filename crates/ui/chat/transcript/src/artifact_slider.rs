@@ -179,7 +179,7 @@ fn finish(
 
 fn result_scene(result: String, address: String) -> impl Scene {
     bsn! {
-        Name("ChatArtifactSliderResult") Text(result) @transcript::message_ink()
+        Name("ChatArtifactSliderResult") Text(result) @agentelier_markdown::message_ink()
         @address_scene(address)
         TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
         Node { width: percent(100), min_width: px(0) }
@@ -199,10 +199,10 @@ fn control(definition: SliderDefinition, run: SliderRun, mounted: MountedSlider)
         Children [
             Node { width: percent(100), min_width: px(0), justify_content: JustifyContent::SpaceBetween, column_gap: px(8) }
             Children [
-                Text(label) @transcript::message_ink()
+                Text(label) @agentelier_markdown::message_ink()
                 TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
                 Node { min_width: px(0), flex_grow: 1.0 }--
-                #SliderValue Name("ChatArtifactSliderValue") Text(value_text) @transcript::message_ink()
+                #SliderValue Name("ChatArtifactSliderValue") Text(value_text) @agentelier_markdown::message_ink()
             ]--
             Name("ChatArtifactSliderInput")
             template(|_| Ok(SliderQueue::default()))

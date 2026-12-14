@@ -76,7 +76,7 @@ struct ExportStatus;
 
 pub(super) fn status() -> impl Scene {
     bsn! {
-        Name("ChatArtifactExportStatus") Text::default() @transcript::message_ink()
+        Name("ChatArtifactExportStatus") Text::default() @agentelier_markdown::message_ink()
         template(|_| Ok(ExportStatus))
         Node { display: Display::None, max_width: percent(100) }
     }

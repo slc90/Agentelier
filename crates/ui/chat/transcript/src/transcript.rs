@@ -12,7 +12,7 @@ use bevy::prelude::*;
 use bevy_widgetry::{
     scene::WidgetrySceneCommandsExt,
     scroll_area::{ScrollbarPolicy, ScrollbarVisibility, WidgetryScrollArea},
-    text::{WidgetryText, WidgetryTextColorOverrides, WidgetryTextStateColorOverrides},
+    text::WidgetryText,
 };
 
 #[derive(Component, Default)]
@@ -551,7 +551,7 @@ fn message_body(message: &str) -> impl Scene + use<> {
     let display = body_display(message);
     let message = message.to_owned();
     bsn! {
-        Text({message.clone()}) @message_ink()
+        Text({message.clone()}) @agentelier_markdown::message_ink()
         TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
         Name("ChatUserNote")
         Node { display, max_width: percent(100), padding: UiRect::axes(px(16), px(11)),
@@ -559,16 +559,6 @@ fn message_body(message: &str) -> impl Scene + use<> {
         BackgroundColor(USER_BUBBLE)
         @surface(Wash::Mist)
     }
-}
-
-pub(super) fn message_ink() -> impl Scene {
-    let colors = WidgetryTextColorOverrides {
-        normal: WidgetryTextStateColorOverrides {
-            foreground: Some(agentelier_markdown::INK),
-        },
-        ..default()
-    };
-    bsn! { @WidgetryText { @colors: colors } }
 }
 
 fn notice_address(session: SessionId, turn: TurnId) -> String {
