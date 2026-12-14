@@ -3,7 +3,7 @@ mod controls;
 mod drawing;
 mod markup;
 
-use crate::image_window::{ImageEntry, ImageWindow, entry_image, image_surface, open_image_window};
+use crate::window::{ImageEntry, ImageWindow, entry_image, image_surface, open_image_window};
 use agentelier_bridge_connection::{ImageEditOperation, ImageEditRequest, SessionImage};
 use agentelier_ui_agent_host::AgentHost;
 use agentelier_ui_assets::ImageEditorIcon as Icon;
@@ -78,7 +78,7 @@ pub(super) fn install(app: &mut App) {
     brp::install(app);
 }
 
-pub(super) fn open(world: &mut World, entry: Entity) -> Option<Entity> {
+pub fn open(world: &mut World, entry: Entity) -> Option<Entity> {
     let (entry_image, image) = entry_image(world, entry)?;
     if entry_image.animated {
         return None;
@@ -395,7 +395,7 @@ fn set_feedback(world: &mut World, entity: Entity, value: String) {
         .0 = value;
 }
 
-pub(super) fn can_open(entry: &ImageEntry) -> bool {
+pub fn can_open(entry: &ImageEntry) -> bool {
     !entry.animated
 }
 
@@ -448,7 +448,7 @@ mod brp {
             .unwrap_or_else(|| panic!("Image editor was not mounted"));
         let parts = *parts;
         let native = world
-            .get::<crate::image_window::ImageWindow>(root)
+            .get::<crate::window::ImageWindow>(root)
             .unwrap_or_else(|| panic!("Missing editor native window"))
             .native;
         let prefix = format!("editor/{}/{}", state.source.session, root.to_bits());

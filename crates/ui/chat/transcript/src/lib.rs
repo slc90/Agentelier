@@ -2,7 +2,6 @@
 compile_error!("This application supports Windows x64 only");
 
 mod artifact_action;
-mod artifact_animation;
 mod artifact_audio;
 mod artifact_canvas;
 mod artifact_canvas3d;
@@ -22,9 +21,6 @@ mod body;
 #[cfg(feature = "brp")]
 mod brp;
 mod copy;
-mod image_decode;
-mod image_editor;
-mod image_window;
 mod projection;
 mod reading;
 mod row_window;
@@ -60,9 +56,8 @@ impl Plugin for TranscriptPlugin {
         );
         assistant::install(app);
         attachments::install(app);
-        image_window::install(app);
+        app.add_plugins(agentelier_ui_chat_images::ChatImagesPlugin);
         screenshots::install(app);
-        image_editor::install(app);
         artifact_image::install(app);
         artifact_audio::install(app);
         artifact_action::install(app);

@@ -1,4 +1,4 @@
-use crate::artifact_animation::Animation;
+use crate::animation::Animation;
 use agentelier_bridge_connection::SessionImage;
 use agentelier_ui_agent_host::AgentHost;
 use agentelier_ui_chat_session::ScreenshotThumbnail;
@@ -34,7 +34,7 @@ const CONTROLS: WidgetryWindowControlsConfig = WidgetryWindowControlsConfig {
 };
 
 #[derive(Component, Clone)]
-pub(super) struct ImageEntry {
+pub struct ImageEntry {
     pub source: SessionImage,
     pub surface: Entity,
     pub animated: bool,
@@ -52,7 +52,7 @@ pub(super) struct ImageWindow {
 struct Preview;
 
 #[derive(Component)]
-pub(super) struct ImageFit(Vec2);
+struct ImageFit(Vec2);
 
 pub(super) fn install(app: &mut App) {
     app.add_systems(PostUpdate, fit_images.before(UiSystems::Layout))
@@ -66,7 +66,7 @@ pub(super) fn install(app: &mut App) {
     brp::install(app);
 }
 
-pub(super) fn preview_click(
+pub fn preview_click(
     mut event: On<PointerClick>,
     entries: Query<(), Or<(With<ImageEntry>, With<ScreenshotThumbnail>)>>,
     parents: Query<&ChildOf>,

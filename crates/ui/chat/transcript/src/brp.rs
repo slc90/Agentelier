@@ -1,7 +1,7 @@
+use agentelier_ui_chat_images::Animation;
 mod presentation;
 
 use crate::{
-    artifact_animation::Animation,
     artifact_audio::{AudioCard, PLAY, TIMELINE, WAVEFORM, Waveform},
     artifact_export::{DIALOG_NAME, copy_media, open_dialog},
     artifact_image::ImageLoad,
@@ -247,10 +247,10 @@ fn artifact_images(
                 .iter()
                 .find_map(|child| animations.get(child).ok())
                 .map(|animation| {
-                    let (delays_seconds, plays) = animation.timing();
+                    let (frame, finished, delays_seconds, plays) = animation.timing();
                     ArtifactAnimation {
-                        frame: animation.frame,
-                        finished: animation.finished,
+                        frame,
+                        finished,
                         delays_seconds,
                         plays,
                     }

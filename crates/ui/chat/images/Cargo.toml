@@ -1,0 +1,35 @@
+[package]
+name = "agentelier_ui_chat_images"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[features]
+brp = ["agentelier_ui_runtime/brp", "dep:schemars", "dep:serde"]
+
+[dependencies]
+agentelier_bridge_connection = { path = "../../../bridge/connection" }
+agentelier_ui_agent_host = { path = "../../agent_host" }
+agentelier_ui_assets = { path = "../../assets" }
+agentelier_ui_chat_session = { path = "../session" }
+agentelier_ui_runtime = { path = "../../runtime" }
+agentelier_ui_shell = { path = "../../shell" }
+agentelier_ui_theme = { path = "../../theme" }
+bevy.workspace = true
+bevy_widgetry = { workspace = true, features = [
+  "button",
+  "slider",
+  "text_field",
+  "ui_scale",
+  "window",
+] }
+gif.workspace = true
+image = { workspace = true, features = ["bmp", "gif", "webp"] }
+image-webp.workspace = true
+png.workspace = true
+schemars = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+tracing.workspace = true
+
+[lints]
+workspace = true

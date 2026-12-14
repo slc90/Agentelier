@@ -1,4 +1,4 @@
-use crate::{artifact_animation::render_image, image_window::preview_click};
+use agentelier_ui_chat_images::{preview_click, render_image};
 use agentelier_ui_chat_session::ScreenshotThumbnail;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bevy::{

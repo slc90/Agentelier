@@ -97,7 +97,7 @@ struct Frame {
 
 type Stream = Arc<Mutex<Receiver<Result<Frame, String>>>>;
 
-pub(super) struct DecodedImage {
+pub struct DecodedImage {
     first: Image,
     playback: Option<(Source, Duration)>,
 }
@@ -158,20 +158,20 @@ impl DecodedImage {
     }
 }
 
-pub(super) fn render_image(image: DynamicImage) -> Image {
+pub fn render_image(image: DynamicImage) -> Image {
     Image::from_dynamic(image, true, RenderAssetUsages::RENDER_WORLD)
 }
 
 #[derive(Component, Clone)]
-pub(super) struct Animation {
+pub struct Animation {
     source: Source,
     first: Handle<Image>,
     first_delay: Duration,
     stream: Option<Stream>,
     next_at: Duration,
     paused: Option<Duration>,
-    pub frame: usize,
-    pub finished: bool,
+    frame: usize,
+    finished: bool,
     #[cfg(feature = "brp")]
     delays: Vec<f64>,
 }
@@ -192,7 +192,7 @@ impl Animation {
         }
     }
 
-    pub fn restart(&self, started: Duration, image: &mut ImageNode) -> Self {
+    pub(super) fn restart(&self, started: Duration, image: &mut ImageNode) -> Self {
         image.image = self.first.clone();
         Self::new(
             self.source.clone(),
@@ -203,8 +203,13 @@ impl Animation {
     }
 
     #[cfg(feature = "brp")]
-    pub fn timing(&self) -> (Vec<f64>, Option<u32>) {
-        (self.delays.clone(), self.source.plays)
+    pub fn timing(&self) -> (usize, bool, Vec<f64>, Option<u32>) {
+        (
+            self.frame,
+            self.finished,
+            self.delays.clone(),
+            self.source.plays,
+        )
     }
 }
 

@@ -1,11 +1,6 @@
-use crate::{
-    artifact_animation::{self, DecodedImage},
-    artifacts::MediaBlock,
-    image_decode::decode,
-    image_window::{ImageEntry, preview_click},
-    transcript,
-};
+use crate::{artifacts::MediaBlock, transcript};
 use agentelier_bridge_connection::{ArtifactMedia, SessionImage, SessionImageSource};
+use agentelier_ui_chat_images::{DecodedImage, ImageEntry, ImagePlayback, decode, preview_click};
 use agentelier_ui_chat_session::Records;
 use bevy::{
     prelude::*,
@@ -27,9 +22,10 @@ pub(super) enum ImageLoad {
 pub(super) fn install(app: &mut App) {
     app.add_systems(
         Update,
-        (start, finish, artifact_animation::advance)
+        (start, finish)
             .chain()
-            .after(transcript::show_progress),
+            .after(transcript::show_progress)
+            .before(ImagePlayback),
     );
 }
 

@@ -1,14 +1,9 @@
-use crate::{
-    artifact_animation::DecodedImage,
-    image_decode::decode,
-    image_window::{ImageEntry, preview_click},
-    projection::EntryKey,
-    transcript,
-};
+use crate::{projection::EntryKey, transcript};
 use agentelier_bridge_connection::{
     AttachmentCopy, SessionId, SessionImage, SessionImageSource, SessionStore,
 };
 use agentelier_markdown::ImageReference;
+use agentelier_ui_chat_images::{DecodedImage, ImageEntry, decode, preview_click};
 use agentelier_ui_chat_session::{Chat, Records, SessionSystems};
 use bevy::{
     prelude::*,

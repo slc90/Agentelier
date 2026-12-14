@@ -1,8 +1,8 @@
-use crate::artifact_animation::{DecodedImage, render_image};
+use crate::animation::{DecodedImage, render_image};
 use image::{ImageDecoder, ImageReader};
 use std::io::{BufRead, Seek};
 
-pub(super) fn decode(
+pub fn decode(
     mut original: impl BufRead + Seek,
 ) -> Result<(image::ImageFormat, DecodedImage), String> {
     let format =
@@ -73,7 +73,7 @@ fn decode_image(
     decode_static(original, format).map(|image| DecodedImage::still(render_image(image)))
 }
 
-pub(super) fn decode_static(
+pub fn decode_static(
     original: impl BufRead + Seek,
     format: image::ImageFormat,
 ) -> Result<image::DynamicImage, String> {

@@ -7,6 +7,7 @@ edition.workspace = true
 [features]
 brp = [
   "agentelier_markdown/brp",
+  "agentelier_ui_chat_images/brp",
   "agentelier_ui_agent_host/brp",
   "agentelier_ui_runtime/brp",
   "dep:schemars",
@@ -14,6 +15,7 @@ brp = [
 ]
 
 [dependencies]
+agentelier_ui_chat_images = { path = "../images" }
 agentelier_markdown = { path = "../../markdown" }
 agentelier_ui_assets = { path = "../../assets" }
 agentelier_ui_agent_host = { path = "../../agent_host" }
@@ -47,9 +49,6 @@ arboard.workspace = true
 base64.workspace = true
 clipboard-win = { workspace = true, features = ["std"] }
 image = { workspace = true, features = ["bmp"] }
-gif.workspace = true
-image-webp.workspace = true
-png.workspace = true
 reqwest = { workspace = true, features = ["blocking"] }
 rodio = { workspace = true, features = [
   "playback",

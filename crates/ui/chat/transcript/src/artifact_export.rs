@@ -1,7 +1,8 @@
-use crate::{artifacts::MediaBlock, image_editor, image_window::ImageEntry, transcript};
+use crate::{artifacts::MediaBlock, transcript};
 use agentelier_bridge_connection::{
     ArtifactId, ArtifactMedia, AudioFormat, ImageFormat, SessionId, SessionImage,
 };
+use agentelier_ui_chat_images::{self as images, ImageEntry};
 use agentelier_ui_chat_session::{Chat, Records};
 use agentelier_ui_runtime::window::fixed_window;
 use agentelier_ui_shell::{
@@ -122,7 +123,7 @@ pub(super) fn context_menu(
     if image.is_none() && block.is_none_or(|block| block.0.is_none()) {
         return;
     }
-    let editable = image.is_some_and(image_editor::can_open);
+    let editable = image.is_some_and(images::can_edit);
     let Some(camera) = camera.get() else {
         return;
     };
@@ -212,7 +213,7 @@ fn activate_edit(
     let (layer, source) = menu_source(event.entity, &parents, &menus);
     commands.entity(layer).despawn();
     commands.queue(move |world: &mut World| {
-        image_editor::open(world, source);
+        images::open_editor(world, source);
     });
 }
 
@@ -277,7 +278,7 @@ pub(super) fn copy_media(world: &mut World, source: Entity) -> bool {
                     return copy_file(path);
                 }
                 let original = BufReader::new(image.open(&store)?);
-                let pixels = crate::image_decode::decode_static(original, format)
+                let pixels = images::decode_static(original, format)
                     .map_err(io::Error::other)?
                     .into_rgba8();
                 copy_image(pixels)

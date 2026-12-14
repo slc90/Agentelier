@@ -1,6 +1,5 @@
 use crate::{
     artifact_action::{self, ActionError, LocalActions},
-    artifact_animation::render_image,
     artifact_canvas::{self, InitialDrawings},
     artifact_canvas3d,
     artifact_choice::{self, Selections},
@@ -15,6 +14,7 @@ use agentelier_bridge_connection::{
 };
 use agentelier_markdown::ResolvedImage;
 use agentelier_ui_agent_host::{InteractiveArtifactRoot, MountedReplyArtifact};
+use agentelier_ui_chat_images::render_image;
 use agentelier_ui_chat_session::Records;
 use agentelier_ui_theme::{REPLY_ARTIFACT_COLUMN_WIDTH, REPLY_ARTIFACT_GAP};
 use bevy::{

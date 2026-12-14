@@ -21,6 +21,7 @@
   - `ui/sprite_animation` 提供正文的精灵帧播放、结束事件和侧栏复用的节点可见性查询。
   - `ui/model_controls` 为设置窗口与聊天区提供同一组模型、推理强度和 Fast 控件。
   - `ui/chat/activity` 按会话管理待接纳消息、回复进度、终态动作和未读。
+  - `ui/chat/images` 管理解码、动图和图片窗口。
   - `ui/chat/session` 管理项目和会话目录、选中会话、快照缓存与草稿和阅读位置恢复。
   - `ui/chat/composer` 提供输入区、模型栏和会话工作目录选择，并经宿主提交消息。
   - `ui/chat/transcript` 渲染会话快照和活动中的回复，维护阅读位置与助手动作。

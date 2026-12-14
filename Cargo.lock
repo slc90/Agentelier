@@ -508,6 +508,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_ui_chat_images"
+version = "0.1.0"
+dependencies = [
+ "agentelier_bridge_connection",
+ "agentelier_ui_agent_host",
+ "agentelier_ui_assets",
+ "agentelier_ui_chat_session",
+ "agentelier_ui_runtime",
+ "agentelier_ui_shell",
+ "agentelier_ui_theme",
+ "bevy",
+ "bevy_widgetry",
+ "gif",
+ "image",
+ "image-webp",
+ "png",
+ "schemars",
+ "serde",
+ "tracing",
+]
+
+[[package]]
 name = "agentelier_ui_chat_microphone"
 version = "0.1.0"
 dependencies = [
@@ -543,6 +565,7 @@ dependencies = [
  "agentelier_ui_assistant_animation",
  "agentelier_ui_avatar",
  "agentelier_ui_chat_activity",
+ "agentelier_ui_chat_images",
  "agentelier_ui_chat_session",
  "agentelier_ui_runtime",
  "agentelier_ui_shell",
@@ -555,10 +578,7 @@ dependencies = [
  "bevy_widgetry_asset",
  "bevy_widgetry_core",
  "clipboard-win",
- "gif",
  "image",
- "image-webp",
- "png",
  "reqwest",
  "rodio",
  "schemars",
