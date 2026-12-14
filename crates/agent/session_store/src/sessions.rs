@@ -19,6 +19,7 @@ pub use uuid::Uuid as SessionId;
 mod artifacts;
 mod attachments;
 mod checkpoint;
+mod citations;
 mod collaboration;
 mod journal;
 pub use journal::memory::{SavedExchange, SavedTurn, SavedTurnRange};
@@ -32,6 +33,7 @@ pub use artifacts::{
 };
 pub use attachments::AttachmentCopy;
 pub use checkpoint::{ContextEvent, ContextSource};
+pub use citations::WebCitation;
 pub use collaboration::{
     CollaborationContent, CollaborationInput, Collaborator, DelegatedTask, DelegationKind,
     DelegationStatus,
