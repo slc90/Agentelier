@@ -26,10 +26,10 @@ const ROW_GAP: f32 = 8.0;
 const TAB_RADIUS: f32 = 6.0;
 const TAB_GAP: f32 = 6.0;
 
-const ENABLED_DOT: Color = Color::srgb_u8(0x82, 0xBC, 0x90);
-const DISABLED_DOT: Color = Color::srgb_u8(0x85, 0x85, 0x85);
-const FAILED_DOT: Color = Color::srgb_u8(0xD4, 0x6E, 0x75);
-const SAGE_SELECTION: Color = Color::srgb_u8(0x4C, 0x65, 0x57);
+const ENABLED_DOT: Color = Color::srgb_u8(0x8B, 0xDD, 0xC8);
+const DISABLED_DOT: Color = Color::srgb_u8(0xA4, 0x9A, 0xB8);
+const FAILED_DOT: Color = Color::srgb_u8(0xFF, 0x9F, 0xAC);
+const TAB_SELECTION: Color = agentelier_ui_theme::SELECTED;
 
 #[derive(Component, Default)]
 struct RestoreExpanded(bool);
@@ -384,9 +384,9 @@ fn tabs_colors() -> WidgetryTabsColorOverrides {
         ..default()
     };
     let selected = WidgetryTabStateColorOverrides {
-        background: Some(SAGE_SELECTION),
-        border: Some(SAGE_SELECTION),
-        foreground: Some(Color::WHITE),
+        background: Some(TAB_SELECTION),
+        border: Some(TAB_SELECTION),
+        foreground: Some(agentelier_ui_theme::TEXT),
     };
     WidgetryTabsColorOverrides {
         bar_background: Some(Color::NONE),
@@ -405,7 +405,7 @@ fn tabs_colors() -> WidgetryTabsColorOverrides {
                 pressed: selected.clone(),
                 disabled: selected,
             },
-            focus_border: Some(SAGE_SELECTION),
+            focus_border: Some(TAB_SELECTION),
         },
     }
 }

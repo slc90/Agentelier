@@ -672,6 +672,7 @@ version = "0.1.0"
 dependencies = [
  "agentelier_ui_agent_host",
  "agentelier_ui_runtime",
+ "agentelier_ui_theme",
  "bevy",
  "bevy_widgetry",
 ]

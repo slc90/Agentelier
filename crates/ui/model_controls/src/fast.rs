@@ -1,5 +1,6 @@
 use crate::row::{ModelControls, address, edit};
 use agentelier_ui_agent_host::{ModelDirectory, ModelEdit};
+use agentelier_ui_theme::{FOCUS, HOVER, SELECTED};
 use bevy::{
     asset::AssetPath,
     input_focus::{InputFocus, tab_navigation::TabIndex},
@@ -49,7 +50,7 @@ fn bolt(row: Entity, filled: bool, path: AssetPath<'static>) -> impl Scene {
             foreground: Some(Color::WHITE),
         },
         disabled: WidgetryIconStateColorOverrides {
-            foreground: Some(Color::srgb_u8(0x9c, 0x9c, 0x9c)),
+            foreground: Some(Color::srgb_u8(0xa4, 0x9a, 0xb8)),
         },
     };
     bsn! {
@@ -68,8 +69,8 @@ pub(super) fn field(row: Entity, scope: &'static str, icons: &Icons) -> impl Sce
         border: Some(Color::NONE),
         ..default()
     };
-    let hover = Color::srgb_u8(0x36, 0x36, 0x36);
-    let press = Color::srgb_u8(0x43, 0x43, 0x43);
+    let hover = HOVER;
+    let press = SELECTED;
     let colors = WidgetryToggleButtonColorOverrides {
         normal: state(Color::NONE),
         hovered: state(hover),
@@ -89,7 +90,7 @@ pub(super) fn field(row: Entity, scope: &'static str, icons: &Icons) -> impl Sce
         template(move |_| Ok(Fast(row)))
         template(|_| Ok(AccessibleLabel::new("Fast")))
         template(|_| Ok(Outline::new(px(2), px(2), Color::NONE)))
-        TabIndex(0) Node { width: px(CONTROL_SIZE), height: px(CONTROL_SIZE), padding: UiRect::ZERO, border_radius: BorderRadius::all(px(6)) }
+        TabIndex(0) Node { width: px(CONTROL_SIZE), height: px(CONTROL_SIZE), padding: UiRect::ZERO, border_radius: BorderRadius::all(px(CONTROL_SIZE * 0.5)) }
         on(toggle)
     }
 }
@@ -166,7 +167,7 @@ pub(super) fn sync(
             .reborrow()
             .map_unchanged(|outline| &mut outline.color)
             .set_if_neq(if enabled && focus.get() == Some(entity) {
-                Color::WHITE
+                FOCUS
             } else {
                 Color::NONE
             });
