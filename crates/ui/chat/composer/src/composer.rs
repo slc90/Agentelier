@@ -14,8 +14,7 @@ use bevy::{
 };
 use bevy_widgetry::text_field::WidgetryTextFieldHeadless;
 
-#[derive(Component)]
-pub(crate) struct Composer;
+pub(crate) use agentelier_ui_chat_session::Composer;
 
 pub(super) const STATUS_COMMAND: &str = "/status";
 

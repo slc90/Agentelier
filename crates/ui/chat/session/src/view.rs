@@ -2,6 +2,12 @@ use agentelier_bridge_connection::{FileReference, MessageId, SessionId, UserScre
 use bevy::prelude::*;
 use std::collections::{HashMap, VecDeque};
 
+#[derive(Component)]
+pub struct Composer;
+
+#[derive(Component, FromTemplate)]
+pub struct TranscriptBackdrop;
+
 #[derive(Resource, Clone, Copy)]
 pub struct DraftView {
     pub editor: fn(&mut World) -> Option<Entity>,

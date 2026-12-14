@@ -6,7 +6,7 @@ use agentelier_ui_assistant_animation::AssistantAssets;
 use agentelier_ui_avatar::DefaultUserAvatar;
 use agentelier_ui_chat_activity::ChatActivity;
 use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, Stage};
-use agentelier_ui_chat_session::Chat;
+use agentelier_ui_chat_session::{Chat, TranscriptBackdrop};
 use bevy::prelude::*;
 use bevy_widgetry::{
     scene::WidgetrySceneCommandsExt,
@@ -128,13 +128,15 @@ pub fn scene() -> impl Scene {
         Name("ChatTranscriptScroll") template(|_| Ok(crate::reading::ScrollRoot))
         @WidgetryScrollArea {
             @scrollbar_visibility: scrollbar_visibility,
+            @content: bsn! { TranscriptBackdrop },
             @children: bsn_list! {
+                TranscriptBackdrop
                 Node {
                     width: percent(100), padding: UiRect::all(px(TRANSCRIPT_PADDING)),
                     flex_direction: FlexDirection::Column, row_gap: px(TRANSCRIPT_ROW_GAP),
                 }
                 Children [
-                    Name("ChatTranscript") template(|_| Ok(Transcript::default()))
+                    Name("ChatTranscript") TranscriptBackdrop template(|_| Ok(Transcript::default()))
                     Node { width: percent(100), flex_direction: FlexDirection::Column, row_gap: px(TRANSCRIPT_ROW_GAP) }--
                     @crate::status::scene()
                 ]
