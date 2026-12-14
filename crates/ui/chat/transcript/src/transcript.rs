@@ -7,6 +7,7 @@ use agentelier_ui_avatar::DefaultUserAvatar;
 use agentelier_ui_chat_activity::ChatActivity;
 use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, Stage};
 use agentelier_ui_chat_session::{Chat, TranscriptBackdrop};
+use agentelier_ui_theme::{self as theme, Wash, surface};
 use bevy::prelude::*;
 use bevy_widgetry::{
     scene::WidgetrySceneCommandsExt,
@@ -58,8 +59,7 @@ impl EntryKey {
 
 const MESSAGE_AVATAR_SIZE: u32 = 64;
 const SPEAKER_CHANGE_MARGIN: f32 = 8.0;
-const USER_BUBBLE: Color = Color::srgb_u8(0xCB, 0xE5, 0xFA);
-const MESSAGE_TEXT: Color = Color::srgb_u8(0x24, 0x24, 0x24);
+const USER_BUBBLE: Color = Color::srgba_u8(213, 247, 245, 147);
 const MESSAGE_BODY: usize = 1;
 const USER_TEXT: usize = 2;
 const REPLY_MOTION: usize = 2;
@@ -496,7 +496,7 @@ fn compaction_bubble(message: &str, stage: Stage, target: CompactionTarget) -> i
         Node { max_width: percent(85), align_self: AlignSelf::Start, padding: UiRect::axes(px(12), px(8)),
             flex_direction: FlexDirection::Column, align_items: AlignItems::Start, row_gap: px(4),
             border_radius: BorderRadius::all(px(8)) }
-        BackgroundColor(Color::srgb_u8(43, 43, 43))
+        BackgroundColor(theme::DIALOG) @surface(Wash::Glaze)
         Children [
             Text({message.clone()}) WidgetryText--
             @assistant::compaction_motion(stage, target)
@@ -512,7 +512,7 @@ fn user_bubble(
     avatar: &DefaultUserAvatar,
     top_margin: Val,
 ) -> impl Scene + use<> {
-    let body = message_body(text, USER_BUBBLE);
+    let body = message_body(text);
     let display = if screenshots.is_empty() {
         Display::None
     } else {
@@ -547,22 +547,24 @@ fn message_row(speaker: Speaker, top_margin: Val) -> impl Scene {
     }
 }
 
-fn message_body(message: &str, background: Color) -> impl Scene + use<> {
+fn message_body(message: &str) -> impl Scene + use<> {
     let display = body_display(message);
     let message = message.to_owned();
     bsn! {
         Text({message.clone()}) @message_ink()
         TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
-        Node { display, max_width: percent(100), padding: UiRect::axes(px(12), px(8)),
-            border_radius: BorderRadius::all(px(8)) }
-        BackgroundColor(background)
+        Name("ChatUserNote")
+        Node { display, max_width: percent(100), padding: UiRect::axes(px(16), px(11)),
+            border_radius: BorderRadius { top_left: px(23), top_right: px(7), bottom_right: px(21), bottom_left: px(17) } }
+        BackgroundColor(USER_BUBBLE)
+        @surface(Wash::Mist)
     }
 }
 
 pub(super) fn message_ink() -> impl Scene {
     let colors = WidgetryTextColorOverrides {
         normal: WidgetryTextStateColorOverrides {
-            foreground: Some(MESSAGE_TEXT),
+            foreground: Some(agentelier_markdown::INK),
         },
         ..default()
     };
@@ -605,7 +607,7 @@ fn notice_text(message: &str) -> impl Scene + use<> {
 fn notice_surface(max_width: Val) -> impl Scene {
     bsn! {
         Node { max_width, align_self: AlignSelf::Start, padding: UiRect::axes(px(12), px(8)), border_radius: BorderRadius::all(px(8)) }
-        BackgroundColor(Color::srgb_u8(43, 43, 43))
+        BackgroundColor(theme::DIALOG) @surface(Wash::Glaze)
     }
 }
 

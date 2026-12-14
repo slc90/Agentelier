@@ -14,11 +14,11 @@ const CARD_RADIUS: f32 = 8.0;
 const METER_GAP: f32 = 15.0;
 const DETAIL_GAP: f32 = 5.0;
 const TRACK_HEIGHT: f32 = 7.0;
-const TRACK: Color = Color::srgb_u8(58, 65, 68);
-const CONTEXT_FILL: Color = Color::srgb_u8(157, 190, 238);
+const TRACK: Color = agentelier_ui_theme::DIVIDER;
+const CONTEXT_FILL: Color = agentelier_ui_theme::FOCUS;
 const QUOTA_FILL: Color = Color::srgb_u8(143, 218, 190);
-const LABEL_INK: Color = Color::srgb_u8(234, 234, 234);
-const DETAIL_INK: Color = Color::srgb_u8(185, 192, 195);
+const LABEL_INK: Color = agentelier_ui_theme::TEXT;
+const DETAIL_INK: Color = agentelier_ui_theme::MUTED;
 const LABEL_SIZE: f32 = 17.0;
 const DETAIL_SIZE: f32 = 14.0;
 const WHOLE_PERCENT: f32 = 100.0;
@@ -55,6 +55,7 @@ pub(super) fn scene() -> impl Scene {
         Name("ChatStatusCard")
         StatusCard { context: #Context, five_hour: #FiveHour, week: #Week, usage_hint: #Hint }
         BackgroundColor(WORKSPACE) BorderColor::all(DIVIDER)
+        @agentelier_ui_theme::surface(agentelier_ui_theme::Wash::Paper)
         Node {
             display: Display::None, width: px(CARD_WIDTH), max_width: percent(100),
             flex_direction: FlexDirection::Column, align_self: AlignSelf::Start,

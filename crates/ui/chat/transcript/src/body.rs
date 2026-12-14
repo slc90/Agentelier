@@ -1,10 +1,11 @@
 use crate::artifacts::{self, Part};
 use agentelier_bridge_connection::{Session, TurnId};
-use bevy::prelude::*;
+use agentelier_ui_theme::{Wash, surface};
+use bevy::{prelude::*, text::ComputedTextBlock};
 use bevy_widgetry::scene::WidgetrySceneCommandsExt;
 
-const BACKGROUND: Color = Color::srgb_u8(0xD8, 0xEB, 0xDF);
-pub(super) const HORIZONTAL_PADDING: f32 = 12.0;
+const STATIONERY: Color = Color::srgba_u8(255, 242, 220, 142);
+pub(super) const HORIZONTAL_PADDING: f32 = 16.0;
 
 #[derive(Component, Clone)]
 pub(super) struct ReplyBody {
@@ -43,9 +44,10 @@ impl ReplyBody {
             Name("ChatReplyBody")
             template(move |_| Ok(body.clone()))
             Node { display, width: percent(100), max_width: percent(100), min_width: px(0),
-                flex_direction: FlexDirection::Column, padding: UiRect::axes(px(HORIZONTAL_PADDING), px(8)),
-                border_radius: BorderRadius::all(px(8)) }
-            BackgroundColor(BACKGROUND)
+                flex_direction: FlexDirection::Column, padding: UiRect::axes(px(HORIZONTAL_PADDING), px(13)),
+                border_radius: BorderRadius { top_left: px(7), top_right: px(23), bottom_right: px(17), bottom_left: px(21) } }
+            BackgroundColor(STATIONERY)
+            @surface(Wash::Letter)
             Children [
                 Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column, row_gap: px(6) }
                 Children [{children}]--
@@ -165,6 +167,50 @@ fn content(
             // Keep intrinsic text overflow out of the transcript's scroll extent.
             Node { width: percent(100), min_width: px(0), overflow: Overflow::clip_y() }
         })
+    }
+}
+
+// Measure the shaped line before flex layout so a short reply does not fill the entire row.
+// Rich blocks and media keep their available width. The row caps long lines for wrapping.
+pub(super) fn fit_text(
+    mut bodies: Query<(Ref<ReplyBody>, &Children, &mut Node)>,
+    children: Query<&Children>,
+    paragraphs: Query<(), With<agentelier_markdown::SingleParagraph>>,
+    text: Query<(Ref<ComputedTextBlock>, &ComputedUiRenderTargetInfo)>,
+) {
+    for (body, slots, mut node) in &mut bodies {
+        let content = slots[0];
+        let line = children.get(content).ok().and_then(|parts| {
+            if parts.len() != 1 || !matches!(body.parts.as_slice(), [Part::Markdown(_)]) {
+                return None;
+            }
+            let part = parts[0];
+            if !body.formatted {
+                return text.get(part).ok();
+            }
+            if !paragraphs.contains(part) {
+                return None;
+            }
+            children
+                .iter_descendants(part)
+                .find_map(|entity| text.get(entity).ok())
+        });
+        let width = if let Some((block, target)) = line {
+            if !body.is_changed() && !block.is_changed() && !node.is_changed() {
+                continue;
+            }
+            let measure = block.buffer().calculate_content_widths().max;
+            let (Val::Px(left), Val::Px(right)) = (node.padding.left, node.padding.right) else {
+                continue;
+            };
+            // Leave one physical pixel for glyph and UI rounding.
+            px((measure.ceil() + 1.0) / target.scale_factor() + left + right)
+        } else {
+            percent(100)
+        };
+        node.reborrow()
+            .map_unchanged(|node| &mut node.width)
+            .set_if_neq(width);
     }
 }
 

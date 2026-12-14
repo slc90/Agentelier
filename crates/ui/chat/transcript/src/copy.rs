@@ -12,21 +12,24 @@ use bevy_widgetry::{
 
 const BUTTON_SIZE: f32 = 32.0;
 const BUTTON_INSET: f32 = 8.0;
-const ICON_SIZE: u32 = 20;
+const ICON_SIZE: u32 = 19;
 
 #[derive(Component)]
 pub(super) struct CopyReply;
 
 pub(super) fn scene(address: String) -> impl Scene {
-    let state = |background| WidgetryButtonStateColorOverrides {
+    let state = |background, foreground| WidgetryButtonStateColorOverrides {
         background: Some(background),
         border: Some(Color::NONE),
-        foreground: Some(Color::WHITE),
+        foreground: Some(foreground),
     };
     let colors = WidgetryButtonColorOverrides {
-        normal: state(Color::srgb_u8(0x24, 0x57, 0x44)),
-        hovered: state(Color::srgb_u8(0x2F, 0x68, 0x51)),
-        pressed: state(Color::srgb_u8(0x1A, 0x47, 0x37)),
+        normal: state(
+            Color::srgba_u8(255, 248, 228, 170),
+            agentelier_ui_theme::CONTROL,
+        ),
+        hovered: state(agentelier_ui_theme::SELECTED, agentelier_ui_theme::TEXT),
+        pressed: state(agentelier_ui_theme::HOVER, agentelier_ui_theme::FOCUS),
         ..default()
     };
     bsn! {
@@ -43,7 +46,9 @@ pub(super) fn scene(address: String) -> impl Scene {
         }
         Node { display: Display::None, position_type: PositionType::Absolute,
             top: px(BUTTON_INSET), right: px(BUTTON_INSET), width: px(BUTTON_SIZE),
-            height: px(BUTTON_SIZE), min_height: px(BUTTON_SIZE), padding: UiRect::ZERO }
+            height: px(BUTTON_SIZE), min_height: px(BUTTON_SIZE),
+            border_radius: BorderRadius::MAX, border: UiRect::ZERO, padding: UiRect::ZERO }
+        @agentelier_ui_theme::surface(agentelier_ui_theme::Wash::Glaze)
         template(|_| Ok(AccessibleLabel::new("复制整条回复")))
         template(|_| Ok(CopyReply))
         @button_address(address)

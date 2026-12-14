@@ -52,6 +52,12 @@ impl Plugin for TranscriptPlugin {
                 .chain()
                 .after(SessionSystems),
         );
+        app.add_systems(
+            PostUpdate,
+            body::fit_text
+                .after(bevy::ui::UiSystems::Content)
+                .before(bevy::ui::UiSystems::Layout),
+        );
         assistant::install(app);
         attachments::install(app);
         image_window::install(app);
