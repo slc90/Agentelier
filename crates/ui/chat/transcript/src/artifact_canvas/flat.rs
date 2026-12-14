@@ -347,9 +347,12 @@ impl PlannedItem {
 }
 
 impl Appearance {
-    fn new(geometry: ProjectedCanvasGeometry, [r, g, b]: [u8; 3]) -> Self {
+    fn new(
+        geometry: ProjectedCanvasGeometry,
+        role: agentelier_bridge_connection::ArtifactColor,
+    ) -> Self {
         let translation = |[x, y]: [f32; 2]| Transform::from_xyz(x, y, 0.0);
-        let color = Color::srgb_u8(r, g, b);
+        let color = crate::artifact_reply::artifact_color(role);
         let fill = CanvasPaint {
             fill: Some(color.into()),
             ..default()

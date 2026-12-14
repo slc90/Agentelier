@@ -1,4 +1,4 @@
-use super::{Canvas3dDrawing, preview_color, spatial::Canvas3dGeometry};
+use super::{ArtifactColor, Canvas3dDrawing, spatial::Canvas3dGeometry};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -148,8 +148,10 @@ pub struct Canvas2dDrawing {
 #[serde(deny_unknown_fields)]
 pub struct Canvas2dItem {
     pub id: String,
-    #[schemars(description = "Fill, stroke or text color in #RRGGBB format.")]
-    pub color: String,
+    #[schemars(
+        description = "Fill, stroke or text color as a theme role or exact #RRGGBB. Omit for themed defaults."
+    )]
+    pub color: Option<String>,
     pub geometry: Canvas2dGeometry,
 }
 
@@ -190,7 +192,7 @@ pub enum Canvas2dGeometry {
 
 pub struct ProjectedCanvasItem {
     pub id: String,
-    pub color: [u8; 3],
+    pub color: ArtifactColor,
     pub geometry: ProjectedCanvasGeometry,
 }
 
@@ -245,7 +247,11 @@ impl Canvas2dDrawing {
                     return Err(format!("画布图元 ID {:?} 必须非空且唯一", item.id));
                 }
                 let project = || {
-                    let color = preview_color(&item.color)?;
+                    let default_color = match item.geometry {
+                        Canvas2dGeometry::Text { .. } => ArtifactColor::Text,
+                        _ => ArtifactColor::Lavender,
+                    };
+                    let color = ArtifactColor::resolve(item.color.as_deref(), default_color)?;
                     let make_path = |vertices: &[[f32; 2]], width| {
                     let mut points = vertices
                             .iter()

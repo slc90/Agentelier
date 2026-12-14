@@ -85,6 +85,7 @@ pub(super) fn scene(owner: Entity, id: String, address: &str) -> impl Scene + us
     let center = Vec2::from_array(CANVAS_2D_SIZE) * 0.5;
     bsn! {
         Name("ChatReplyCanvas2d")
+        BackgroundColor({agentelier_ui_theme::WORKSPACE.with_alpha(0.92)})
         Pickable::IGNORE
         @CanvasView { @center: center }
         Node {

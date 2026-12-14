@@ -198,6 +198,7 @@ pub(super) fn scene(
     let aspect = Some(2.0);
     let viewport = bsn! {
         Name("ChatReplyCanvas3d")
+        BackgroundColor({agentelier_ui_theme::WORKSPACE.with_alpha(0.92)})
         Pickable::default()
         Node {
             width: percent(100), min_width: px(0), max_width: percent(100),

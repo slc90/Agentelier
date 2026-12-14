@@ -26,7 +26,7 @@ pub(super) fn scene(
     id: String,
     at: [f32; 3],
     content: String,
-    [red, green, blue]: [u8; 3],
+    role: agentelier_bridge_connection::ArtifactColor,
     size: f32,
     font: &Handle<Font>,
 ) -> impl Scene + use<> {
@@ -40,7 +40,7 @@ pub(super) fn scene(
         font_size: size.into(),
         ..default()
     };
-    let ink = Color::srgb_u8(red, green, blue);
+    let ink = crate::artifact_reply::artifact_color(role);
     bsn! {
         Name(id)
         Pickable::IGNORE
@@ -57,11 +57,11 @@ pub(super) fn update(
     entity: Entity,
     at: [f32; 3],
     content: String,
-    [red, green, blue]: [u8; 3],
+    role: agentelier_bridge_connection::ArtifactColor,
     size: f32,
 ) {
     let mut label = world.entity_mut(entity);
-    let ink = Color::srgb_u8(red, green, blue);
+    let ink = crate::artifact_reply::artifact_color(role);
     label
         .get_mut::<SpatialLabel>()
         .unwrap_or_else(|| panic!("Missing spatial label at {entity}"))

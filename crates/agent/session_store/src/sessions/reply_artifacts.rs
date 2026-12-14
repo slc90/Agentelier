@@ -12,6 +12,7 @@ use std::{
 use uuid::Uuid;
 
 mod actions;
+mod color;
 mod drawings;
 mod script_sources;
 mod spatial;
@@ -21,6 +22,7 @@ pub use actions::{
     ReplyArtifactValue, ReplyArtifactValues, ReplyButtonCommand, ReplyButtonRole,
     ReplyPlaybackSpec,
 };
+pub use color::ArtifactColor;
 use drawings::DrawingKind;
 pub use drawings::{
     CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,
@@ -201,10 +203,10 @@ pub enum ReplyArtifactNode {
         alt: Option<String>,
     },
     Preview {
-        #[schemars(description = "The preview background as #RRGGBB.")]
-        background: String,
-        #[schemars(description = "The preview text color as #RRGGBB.")]
-        foreground: String,
+        #[schemars(description = "The preview background as a theme role or exact #RRGGBB.")]
+        background: Option<String>,
+        #[schemars(description = "The preview text color as a theme role or exact #RRGGBB.")]
+        foreground: Option<String>,
         content: Box<ReplyArtifactNode>,
     },
     Slider {
@@ -313,8 +315,8 @@ pub enum PreparedReplyArtifactNode {
         alt: Option<String>,
     },
     Preview {
-        background: [u8; 3],
-        foreground: [u8; 3],
+        background: ArtifactColor,
+        foreground: ArtifactColor,
         content: Box<PreparedReplyArtifactNode>,
     },
     Slider {
@@ -720,9 +722,10 @@ impl ReplyArtifactNode {
                 foreground,
                 content,
             } => {
-                let background = preview_color(background)
-                    .map_err(|reason| format!("{path}.background：{reason}"))?;
-                let foreground = preview_color(foreground)
+                let background =
+                    ArtifactColor::resolve(background.as_deref(), ArtifactColor::Surface)
+                        .map_err(|reason| format!("{path}.background：{reason}"))?;
+                let foreground = ArtifactColor::resolve(foreground.as_deref(), ArtifactColor::Text)
                     .map_err(|reason| format!("{path}.foreground：{reason}"))?;
                 let content = content.prepare(item, &format!("{path}.content"), preparation)?;
                 Ok(PreparedReplyArtifactNode::Preview {
@@ -939,16 +942,6 @@ fn replace_item_fields(markdown: &str, item: Item<'_>) -> Result<String, String>
     }
     result.push_str(rest);
     Ok(result)
-}
-
-fn preview_color(value: &str) -> Result<[u8; 3], &'static str> {
-    let reason = "颜色必须使用 #RRGGBB";
-    let hex = value
-        .strip_prefix('#')
-        .filter(|hex| hex.len() == 6 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
-        .ok_or(reason)?;
-    let channel = |start| u8::from_str_radix(&hex[start..start + 2], 16).map_err(|_| reason);
-    Ok([channel(0)?, channel(2)?, channel(4)?])
 }
 
 fn markdown_image_references(markdown: &str) -> Result<Vec<String>, &'static str> {

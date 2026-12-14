@@ -1,4 +1,4 @@
-use super::preview_color;
+use super::ArtifactColor;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -37,8 +37,10 @@ pub struct Canvas3dDrawing {
 #[serde(deny_unknown_fields)]
 pub struct Canvas3dItem {
     pub id: String,
-    #[schemars(description = "Geometry color in #RRGGBB format.")]
-    pub color: String,
+    #[schemars(
+        description = "Geometry color as a theme role or exact #RRGGBB. Omit for themed defaults."
+    )]
+    pub color: Option<String>,
     pub geometry: Canvas3dGeometry,
 }
 
@@ -79,7 +81,7 @@ pub enum Canvas3dGeometry {
 
 pub struct ProjectedSpatialItem {
     pub id: String,
-    pub color: [u8; 3],
+    pub color: ArtifactColor,
     pub geometry: ProjectedSpatialGeometry,
 }
 
@@ -119,7 +121,12 @@ impl Canvas3dDrawing {
                 if item.id.trim().is_empty() || !ids.insert(item.id.as_str()) {
                     return Err(format!("空间图元 ID {:?} 必须非空且唯一", item.id));
                 }
-                let color = preview_color(&item.color)
+                let default_color = if matches!(item.geometry, Canvas3dGeometry::Label { .. }) {
+                    ArtifactColor::Text
+                } else {
+                    ArtifactColor::Lavender
+                };
+                let color = ArtifactColor::resolve(item.color.as_deref(), default_color)
                     .map_err(|reason| format!("空间图元 {:?}：{reason}", item.id))?;
                 let geometry = item
                     .geometry

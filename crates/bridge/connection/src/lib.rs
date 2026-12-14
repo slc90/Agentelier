@@ -5,7 +5,7 @@ mod connection;
 
 use agentelier_agent_codex_oauth::CredentialStore;
 pub use agentelier_agent_session_store::{
-    CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,
+    ArtifactColor, CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,
     ReplyArtifactDrawing, ReplyArtifactDrawings, ReplyArtifactOutput,
 };
 pub use agentelier_agent_session_store::{
@@ -39,8 +39,6 @@ pub use agentelier_agent_models::{
 };
 pub use agentelier_agent_runtime::DoodleCue;
 pub use agentelier_agent_runtime::MemoryScheduleStatus;
-#[cfg(feature = "brp")]
-pub use agentelier_agent_runtime::voice_reading;
 pub use agentelier_agent_runtime::worker::{
     ChatEvent, CodexUsage, CodexUsageWindow, ContextPhase, ContextStatus, DEFAULT_ERASE_WIDTH,
     ImageComment, ImageEditOperation, ImageEditRequest, ImageEditStatus, ImagePoint, ImageRatio,
@@ -56,7 +54,7 @@ pub use agentelier_agent_runtime::{
     is_mcp_name_character, is_mcp_reference_start, is_skill_name_character,
 };
 #[cfg(feature = "brp")]
-pub use agentelier_agent_runtime::{DoodleLayer, DoodlePreview};
+pub use agentelier_agent_runtime::{DoodleLayer, DoodlePreview, voice_reading};
 pub use agentelier_agent_runtime::{ExpressionRequest, ExpressionSample, Gesture};
 pub use agentelier_agent_runtime::{MemoryJobState, SPEAK_TOOL, repeats_speech, speech_receipts};
 pub use agentelier_agent_runtime::{

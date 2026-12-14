@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct MaterialKey {
-    color: [u8; 3],
+    color: agentelier_bridge_connection::ArtifactColor,
     surface: bool,
 }
 
@@ -77,7 +77,7 @@ impl GeometryLayer {
         &mut self,
         world: &mut World,
         rendered: &mut RenderedGeometry,
-        color: [u8; 3],
+        color: agentelier_bridge_connection::ArtifactColor,
         geometry: ProjectedSpatialGeometry,
         geometry_changed: bool,
     ) {
@@ -89,11 +89,10 @@ impl GeometryLayer {
             .materials
             .entry(key)
             .or_insert_with(|| {
-                let [r, g, b] = key.color;
                 world
                     .resource_mut::<Assets<StandardMaterial>>()
                     .add(StandardMaterial {
-                        base_color: Color::srgb_u8(r, g, b),
+                        base_color: crate::artifact_reply::artifact_color(key.color),
                         unlit: true,
                         cull_mode: if key.surface {
                             None

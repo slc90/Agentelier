@@ -38,7 +38,7 @@ pub use collaboration::{
 };
 use journal::Entry;
 pub use reply_artifacts::{
-    CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,
+    ArtifactColor, CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,
     ReplyArtifactDrawing, ReplyArtifactDrawings, ReplyArtifactOutput,
 };
 pub use reply_artifacts::{

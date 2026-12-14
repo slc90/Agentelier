@@ -280,12 +280,12 @@ fn node_scene(
             Box::new(bsn! { @address_scene(address.to_owned()) @image })
         }
         PreparedReplyArtifactNode::Preview {
-            background: [r, g, b],
-            foreground: [fr, fg, fb],
+            background,
+            foreground,
             content,
         } => {
-            let background = Color::srgb_u8(r, g, b);
-            let foreground = Color::srgb_u8(fr, fg, fb);
+            let background = artifact_color(background);
+            let foreground = artifact_color(foreground);
             let content = node_scene(
                 *content,
                 view,
@@ -447,4 +447,22 @@ fn debug_mount(_reference: ReplyArtifactVersion) -> impl Scene {
     };
     #[cfg(not(feature = "brp"))]
     bsn! {}
+}
+
+pub(crate) fn artifact_color(role: agentelier_bridge_connection::ArtifactColor) -> Color {
+    use agentelier_bridge_connection::ArtifactColor;
+    use agentelier_ui_theme as palette;
+    match role {
+        ArtifactColor::Primary => palette::PRIMARY,
+        ArtifactColor::Secondary => palette::MUTED,
+        ArtifactColor::Accent | ArtifactColor::Gold => palette::FOCUS,
+        ArtifactColor::Surface => palette::CONTROL,
+        ArtifactColor::Text => palette::TEXT,
+        ArtifactColor::Muted => palette::MUTED,
+        ArtifactColor::Grid => palette::DIVIDER,
+        ArtifactColor::Lavender => Color::srgb_u8(0xCA, 0xB8, 0xFA),
+        ArtifactColor::Pink => Color::srgb_u8(0xFF, 0xAD, 0xC7),
+        ArtifactColor::Mint => Color::srgb_u8(0x98, 0xDF, 0xCB),
+        ArtifactColor::Exact([r, g, b]) => Color::srgb_u8(r, g, b),
+    }
 }

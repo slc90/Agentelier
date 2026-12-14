@@ -29,7 +29,7 @@ pub(super) fn catalog_entry() -> Value {
             {"kind": "column", "composition": "Stack children vertically. Supply an optional preferred_width for a column within a row."},
             {"kind": "list", "composition": "Render the same template once per item, in data order. Use {{item.field}} in Markdown inside the template to show an item field."},
             {"kind": "image", "composition": "Use a saved image from the owning session. Use the same artifact:art_… or attachment:… reference as a Markdown image destination."},
-            {"kind": "preview", "composition": "Set #RRGGBB background and foreground for the preview content. Preview colors affect the preview surface and its ordinary text."},
+            {"kind": "preview", "composition": "Omit background and foreground for surface and text, or use theme roles or exact #RRGGBB for the preview content. Preview colors affect the preview surface and its ordinary text."},
             {"kind": "slider", "composition": "Bind a slider to a local number parameter. Drag and keyboard steps set the shared value."},
             {"kind": "number_input", "composition": "Bind a numeric field to a local number parameter. A committed value must match its shared range and step."},
             {"kind": "preview_text", "composition": "Use a positive local number parameter as the font size of preview text."},
@@ -53,7 +53,7 @@ pub(super) fn catalog_entry() -> Value {
         },
         "canvas2d": {
             "axes": "X points right and Y points up. Supply finite increasing x and y bounds. The view clips geometry at its edges.",
-            "items": "An item has a unique non-empty id, a #RRGGBB color, and a geometry object. Rectangle size and ellipse radii use task coordinates. Point radius, line width and text size are drawing style sizes.",
+            "items": "An item has a unique non-empty id, an optional theme or #RRGGBB color, and a geometry object. Rectangle size and ellipse radii use task coordinates. Point radius, line width and text size are drawing style sizes.",
             "geometries": ["point", "line", "path", "circle", "ellipse", "rectangle", "text"],
             "example": {
                 "root": {
@@ -62,9 +62,9 @@ pub(super) fn catalog_entry() -> Value {
                     "initial": {
                         "x": [0, 100], "y": [0, 50],
                         "items": [
-                            {"id": "booth", "color": "#427FD0", "geometry": {"kind": "rectangle", "center": [35, 25], "size": [27, 13]}},
-                            {"id": "route", "color": "#D97F31", "geometry": {"kind": "path", "points": [[-10, 9], [22, 9], [70, 31], [110, 31]]}},
-                            {"id": "label", "color": "#1D2630", "geometry": {"kind": "text", "at": [52, 42], "content": "Tour route"}}
+                            {"id": "booth", "color": "surface", "geometry": {"kind": "rectangle", "center": [35, 25], "size": [27, 13]}},
+                            {"id": "route", "color": "pink", "geometry": {"kind": "path", "points": [[-10, 9], [22, 9], [70, 31], [110, 31]]}},
+                            {"id": "label", "color": "text", "geometry": {"kind": "text", "at": [52, 42], "content": "Tour route"}}
                         ]
                     }
                 }
@@ -73,7 +73,7 @@ pub(super) fn catalog_entry() -> Value {
         "canvas3d": {
             "axes": "Use [x, y, z] task coordinates with Y up. The view orbits target at the given distance, yaw zero views from positive Z and positive pitch raises the viewpoint.",
             "view": "The definition sets the first and reset views. The user can orbit, pan and zoom each viewport independently. These adjustments are saved with this artifact version. Drawing batches retain the user's view.",
-            "items": "Use a unique id within each batch, #RRGGBB color and geometry. Point radius and line or arrow shaft radius use task units. An arrow can specify head_length and head_radius.",
+            "items": "Use a unique id within each batch, optional theme or #RRGGBB color and geometry. Point radius and line or arrow shaft radius use task units. An arrow can specify head_length and head_radius.",
             "geometries": ["point", "line", "path", "arrow", "mesh", "label"],
             "mesh": "Use vertices [[x,y,z], ...] and triangles [[a,b,c], ...]. Each triangle uses three zero-based vertex indices and must enclose a nonzero area. The mesh uses the item's color on both sides.",
             "label": "Use at [x,y,z], content and optional size in logical pixels (default 14). Text follows the anchor through this canvas camera and is clipped to the viewport.",
@@ -82,11 +82,11 @@ pub(super) fn catalog_entry() -> Value {
                     "kind": "canvas3d", "id": "route",
                     "view": {"target": [0, 0.5, 0], "yaw_degrees": 35, "pitch_degrees": 24, "distance": 8},
                     "initial": {"items": [
-                        {"id": "start", "color": "#825ACD", "geometry": {"kind": "point", "at": [-2, 0, 0]}},
-                        {"id": "entrance", "color": "#825ACD", "geometry": {"kind": "label", "at": [-2, 0, 0], "content": "Entrance"}},
-                        {"id": "route", "color": "#D6762C", "geometry": {"kind": "path", "points": [[-2, 0, 0], [-1, 0, 1], [0, 1, 1]]}},
-                        {"id": "next", "color": "#246FC2", "geometry": {"kind": "arrow", "from": [0, 1, 1], "to": [2, 1.5, 0]}},
-                        {"id": "platform", "color": "#44AA88", "geometry": {"kind": "mesh", "vertices": [[0,0,-2],[2,0,-2],[2,1,0],[0,1,0]], "triangles": [[0,1,2],[0,2,3]]}}
+                        {"id": "start", "color": "lavender", "geometry": {"kind": "point", "at": [-2, 0, 0]}},
+                        {"id": "entrance", "color": "text", "geometry": {"kind": "label", "at": [-2, 0, 0], "content": "Entrance"}},
+                        {"id": "route", "color": "pink", "geometry": {"kind": "path", "points": [[-2, 0, 0], [-1, 0, 1], [0, 1, 1]]}},
+                        {"id": "next", "color": "gold", "geometry": {"kind": "arrow", "from": [0, 1, 1], "to": [2, 1.5, 0]}},
+                        {"id": "platform", "color": "mint", "geometry": {"kind": "mesh", "vertices": [[0,0,-2],[2,0,-2],[2,1,0],[0,1,0]], "triangles": [[0,1,2],[0,2,3]]}}
                     ]}
                 }
             }

@@ -17,7 +17,7 @@ pub use sessions::{
     UserMessage, UserScreenshot, expect_execution,
 };
 pub use sessions::{
-    CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,
+    ArtifactColor, CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,
     ReplyArtifactDrawing, ReplyArtifactDrawings, ReplyArtifactOutput,
 };
 pub use sessions::{Canvas3dDrawing, Canvas3dView, ProjectedSpatialGeometry, ProjectedSpatialItem};
