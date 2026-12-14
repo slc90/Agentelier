@@ -176,10 +176,17 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         .insert_resource(loaded.file)
         .add_plugins((
             agentelier_ui_theme::ThemePlugin,
+            agentelier_ui_cursor::CursorPlugin {
+                point: assets::default_cursor(),
+                clickable: assets::pointer_cursor(),
+                text: assets::text_cursor(),
+            },
             ShellPlugin,
             CircleButtonPlugin,
             agentelier_ui_sprite_animation::SpriteAnimationPlugin,
             WidgetryWindowPlugin,
+        ))
+        .add_plugins((
             agent_host,
             LoginUiPlugin,
             AvatarPlugin::new(&data_root, assets::user_avatar()),

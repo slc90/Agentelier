@@ -1,0 +1,29 @@
+[package]
+name = "agentelier_ui_cursor"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[features]
+brp = [
+  "agentelier_ui_runtime/brp",
+  "dep:base64",
+  "dep:image",
+  "dep:schemars",
+  "dep:serde",
+]
+
+[dependencies]
+agentelier_ui_runtime = { path = "../runtime" }
+base64 = { workspace = true, optional = true }
+bevy.workspace = true
+bevy_widgetry.workspace = true
+image = { workspace = true, optional = true }
+schemars = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+
+[lints]
+workspace = true

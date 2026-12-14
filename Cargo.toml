@@ -15,6 +15,7 @@ members = [
   "crates/ui/chat/transcript",
   "crates/ui/circle_button",
   "crates/ui/config",
+  "crates/ui/cursor",
   "crates/ui/login",
   "crates/ui/markdown",
   "crates/ui/mcp_window",

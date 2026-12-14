@@ -468,6 +468,7 @@ dependencies = [
  "agentelier_ui_chat_transcript",
  "agentelier_ui_circle_button",
  "agentelier_ui_config",
+ "agentelier_ui_cursor",
  "agentelier_ui_login",
  "agentelier_ui_mcp_window",
  "agentelier_ui_memory_window",
@@ -601,6 +602,19 @@ dependencies = [
  "tempfile",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "agentelier_ui_cursor"
+version = "0.1.0"
+dependencies = [
+ "agentelier_ui_runtime",
+ "base64 0.23.1",
+ "bevy",
+ "bevy_widgetry",
+ "image",
+ "schemars",
+ "serde",
 ]
 
 [[package]]

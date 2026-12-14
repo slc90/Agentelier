@@ -15,6 +15,7 @@ brp = [
   "agentelier_ui_chat_composer/brp",
   "agentelier_ui_chat_session/brp",
   "agentelier_ui_chat_transcript/brp",
+  "agentelier_ui_cursor/brp",
   "agentelier_ui_navigation_projects/brp",
   "agentelier_ui_navigation_sessions/brp",
   "agentelier_ui_navigation_sidebar/brp",
@@ -55,6 +56,7 @@ agentelier_ui_navigation_project_directory = { path = "../navigation/project_dir
 agentelier_ui_navigation_delete_confirmation = { path = "../navigation/delete_confirmation" }
 agentelier_ui_navigation_naming = { path = "../navigation/naming" }
 agentelier_ui_config = { path = "../config" }
+agentelier_ui_cursor = { path = "../cursor" }
 agentelier_ui_agent_host = { path = "../agent_host" }
 agentelier_ui_assets = { path = "../assets" }
 agentelier_ui_chat_activity = { path = "../chat/activity" }
