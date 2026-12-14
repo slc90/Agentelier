@@ -60,6 +60,7 @@ pub enum ModelDirectory {
 #[derive(Message, Debug, Clone, Copy)]
 pub enum AppShutdownRequested {
     SystemTray,
+    VoiceFailure,
     #[cfg(feature = "brp")]
     Brp,
 }
@@ -69,6 +70,7 @@ pub struct AgentHost {
     store: Arc<SessionStore>,
     connection: Option<Connection>,
     lifecycle: Lifecycle,
+    voice_failed: bool,
 }
 
 enum Lifecycle {
@@ -77,18 +79,59 @@ enum Lifecycle {
     Finished,
 }
 
+#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
+pub enum MicrophoneStatus {
+    #[default]
+    Off,
+    Waiting,
+    Opening,
+    Listening,
+    Speaking,
+    Playback,
+    Enrolling,
+    Filtered,
+    Failed,
+}
+
+impl MicrophoneStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "",
+            Self::Waiting => "在 GPT-6.3 Astra 会话中自动收音",
+            Self::Opening => "正在启动麦克风",
+            Self::Listening => "正在听，停顿后自动发送到当前会话",
+            Self::Speaking => "正在录音",
+            Self::Playback => "助手说话时暂停收音",
+            Self::Failed => "收音已停止，请检查聊天提示后重新开启",
+            Self::Enrolling => "录入声纹期间暂停聊天收音",
+            Self::Filtered => "上一段未通过声纹验证，继续监听",
+        }
+    }
+}
+
+#[derive(Resource, Default)]
+pub struct SpeakerEnrollment {
+    pub device: Option<crate::Microphone>,
+    pub feedback: String,
+}
+
 impl Plugin for AgentHostPlugin {
     fn build(&self, app: &mut App) {
         if !app.is_plugin_added::<JobManagerPlugin>() {
             app.add_plugins(JobManagerPlugin);
         }
+        app.init_resource::<MicrophoneStatus>()
+            .init_resource::<SpeakerEnrollment>();
+        crate::voice_error::install(app);
         #[cfg(feature = "brp")]
         crate::brp::install(app);
         let proxy = (**app.world().resource::<EventLoopProxyWrapper>()).clone();
+        let config = app.world().resource::<AppConfig>();
         let connection = Connection::start(
             &self.gpt_space,
             Arc::clone(&self.store),
             Arc::clone(&self.projects),
+            config.voice_enabled(),
             move || {
                 proxy
                     .send_event(WinitUserEvent::WakeUp)
@@ -96,7 +139,6 @@ impl Plugin for AgentHostPlugin {
             },
         )
         .unwrap_or_else(|error| panic!("Could not start Agent connection: {error}"));
-        let config = app.world().resource::<AppConfig>();
         let directory = config.login_directory().map(ToOwned::to_owned);
         connection.set_api_directory(directory.clone());
         connection
@@ -107,6 +149,7 @@ impl Plugin for AgentHostPlugin {
             store: Arc::clone(&self.store),
             connection: Some(connection),
             lifecycle: Lifecycle::Running,
+            voice_failed: false,
         })
         .init_resource::<ModelDirectory>()
         .init_resource::<CodexUsageCache>()
@@ -171,6 +214,30 @@ impl AgentHost {
             .map(Connection::skills_revision)
     }
 
+    pub fn open_microphone(
+        world: &World,
+        mode: crate::MicrophoneMode,
+    ) -> io::Result<agentelier_bridge_connection::Microphone> {
+        let proxy = (**world.resource::<EventLoopProxyWrapper>()).clone();
+        world
+            .resource::<Self>()
+            .running_connection()?
+            .open_microphone(mode, move || {
+                proxy.send_event(WinitUserEvent::WakeUp).is_ok()
+            })
+    }
+
+    pub fn voice_sample(&self) -> Option<agentelier_bridge_connection::VoiceSample> {
+        self.running_connection().ok()?.voice_sample()
+    }
+
+    pub fn doodle_cue(
+        &self,
+        session: Option<SessionId>,
+    ) -> Option<agentelier_bridge_connection::DoodleCue> {
+        self.running_connection().ok()?.doodle_cue(session)
+    }
+
     pub(crate) fn running_connection(&self) -> io::Result<&Connection> {
         matches!(self.lifecycle, Lifecycle::Running)
             .then(|| self.connection())
@@ -220,6 +287,22 @@ impl AgentHost {
             return Err(SubmitError::Closed);
         }
         self.connection().query_chat_files(scope)
+    }
+
+    pub fn warm_expression_connection(&self) {
+        if let Ok(connection) = self.running_connection() {
+            connection.warm_expression_connection();
+        }
+    }
+
+    pub fn request_expression(
+        &self,
+        session: &agentelier_bridge_connection::Session,
+        messages: &[agentelier_bridge_connection::MessageId],
+    ) -> Option<agentelier_bridge_connection::ExpressionRequest> {
+        self.running_connection()
+            .ok()?
+            .request_expression(session, messages)
     }
 
     pub(crate) fn load_codex_usage(&self) -> Result<u64, SubmitError> {
@@ -345,6 +428,10 @@ fn receive(
     host.drain_batch(
         |event| {
             let event = match event {
+                ConnectionEvent::VoiceFailed(error) => {
+                    commands.queue(move |world: &mut World| crate::voice_error::show(world, error));
+                    return;
+                }
                 ConnectionEvent::WorldRequested(request) => {
                     commands.queue(move |world: &mut World| crate::world::receive(request, world));
                     return;
@@ -403,6 +490,7 @@ fn begin_shutdown(mut host: ResMut<AgentHost>, mut requests: MessageReader<AppSh
         && matches!(host.lifecycle, Lifecycle::Running)
     {
         host.connection().begin_close();
+        host.voice_failed = matches!(source, AppShutdownRequested::VoiceFailure);
         host.lifecycle = Lifecycle::Closing { jobs: None };
         info!(?source, "已请求退出应用，正在等待后台收尾");
     }
@@ -413,6 +501,7 @@ fn finish_shutdown(
     manager: Res<JobManager>,
     mut redraw: MessageWriter<RequestRedraw>,
     mut exit: MessageWriter<AppExit>,
+    voice_error: Query<(), With<crate::voice_error::VoiceError>>,
 ) {
     let Lifecycle::Closing { jobs } = &mut host.lifecycle else {
         return;
@@ -437,12 +526,19 @@ fn finish_shutdown(
         redraw.write(RequestRedraw);
         return;
     }
+    if !voice_error.is_empty() {
+        return;
+    }
     let result = host.connection.take().map_or(Ok(()), Connection::join);
     host.lifecycle = Lifecycle::Finished;
     match result {
         Ok(()) => {
             debug!("Agent 和界面后台任务已回收，退出应用");
-            exit.write(AppExit::Success);
+            exit.write(if host.voice_failed {
+                AppExit::error()
+            } else {
+                AppExit::Success
+            });
         }
         Err(error) => {
             error!(%error, "应用退出时未能确认后台收尾");

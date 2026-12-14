@@ -201,6 +201,7 @@ pub(crate) struct ToolRuntime {
     #[cfg(feature = "brp")]
     pub(crate) space: Arc<crate::space::Space>,
     definitions: Vec<ToolDefinition>,
+    pub(crate) voice: Option<Arc<crate::voice::Voice>>,
     memory: Arc<Memory>,
     servers: Arc<McpServers>,
     processes: Arc<process::Processes>,
@@ -223,12 +224,13 @@ impl ToolRuntime {
         gpt_space: &Path,
         client: &Arc<CodexClient>,
         edits: &Arc<crate::image_edits::ImageEdits>,
+        voice: Option<crate::voice::Voice>,
         world_requests: world::Dispatch,
     ) -> Self {
         let completed = Arc::new(Notify::new());
         let processes = Arc::new(process::Processes::new(Arc::clone(&completed)));
         let computer = Arc::new(computer::SessionEnvironments::default());
-        let desktop = Arc::new(computer::DesktopAccess::new(false));
+        let desktop = Arc::new(computer::DesktopAccess::new(voice.is_some()));
         let active = Arc::new(ActiveTools::default());
         let space = Arc::new(crate::space::Space::new(gpt_space));
         let mut definitions = vec![
@@ -265,6 +267,7 @@ impl ToolRuntime {
             #[cfg(feature = "brp")]
             space,
             definitions,
+            voice: voice.map(Arc::new),
             memory: Arc::clone(memory),
             servers: Arc::clone(servers),
             processes,

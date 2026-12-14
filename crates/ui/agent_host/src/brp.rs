@@ -190,6 +190,18 @@ pub(crate) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "voice_state",
+        "Read the running assistant voice service state: disabled, starting, ready, synthesizing or playing.",
+        |In(params): Request, host: Res<AgentHost>| {
+            params?;
+            Ok(host
+                .running_connection()
+                .map_err(BrpError::internal)?
+                .voice_state())
+        },
+    );
+    register_method(
+        app,
         "agent_state",
         "Read the background Agent's lifecycle state.",
         agent_state,

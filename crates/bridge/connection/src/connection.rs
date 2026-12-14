@@ -36,12 +36,13 @@ impl Connection {
         gpt_space: &Path,
         store: Arc<SessionStore>,
         projects: Arc<ProjectStore>,
+        voice_enabled: bool,
         wake: impl Fn() -> Result<(), WakeFailed> + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let (results, deliver) = ResultQueue::channel(wake);
         let progress = Arc::new(Mutex::new(HashMap::new()));
         let pending = Arc::clone(&progress);
-        let worker = Worker::spawn(gpt_space, store, projects, move |event| {
+        let worker = Worker::spawn(gpt_space, store, projects, voice_enabled, move |event| {
             if let ConnectionEvent::Chat(ChatEvent::Progress { response, .. }) = &event {
                 let id = *response;
                 let mut progress = pending
@@ -86,14 +87,16 @@ impl Connection {
         self.worker().mcp_catalog()
     }
 
-    #[cfg(feature = "brp")]
-    pub fn space_search(&self, query: crate::SpaceQuery) -> io::Result<crate::SpacePage> {
-        self.worker().space_search(query)
+    pub fn open_microphone(
+        &self,
+        mode: crate::MicrophoneMode,
+        wake: impl Fn() -> bool + Sync + Send + 'static,
+    ) -> std::io::Result<crate::Microphone> {
+        self.worker().open_microphone(mode, wake)
     }
 
-    #[cfg(feature = "brp")]
-    pub fn space_change(&self, change: crate::SpaceChange) -> io::Result<String> {
-        self.worker().space_change(change)
+    pub fn voice_sample(&self) -> Option<crate::VoiceSample> {
+        self.worker().voice_sample()
     }
 
     pub fn doodle_cue(&self, session: Option<SessionId>) -> Option<crate::DoodleCue> {
@@ -122,6 +125,21 @@ impl Connection {
     #[cfg(feature = "brp")]
     pub fn doodle_snapshot(&self) -> Result<PathBuf, String> {
         self.worker().doodle_snapshot()
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn voice_state(&self) -> &'static str {
+        self.worker().voice_state()
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn space_search(&self, query: crate::SpaceQuery) -> io::Result<crate::SpacePage> {
+        self.worker().space_search(query)
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn space_change(&self, change: crate::SpaceChange) -> io::Result<String> {
+        self.worker().space_change(change)
     }
 
     pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {

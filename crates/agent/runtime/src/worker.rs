@@ -21,6 +21,7 @@ use crate::{
     reference_text::ReferenceText,
     skills::{library::SkillLibrary, references},
     tools::ToolRuntime,
+    voice::{Service, Voice},
 };
 use agentelier_agent_account::{
     AccessCredential, AccessError, AccountHandle, AccountState, LoginError,
@@ -97,6 +98,7 @@ pub enum WorkerCommand {
 
 pub enum WorkerEvent {
     CodexUpdateAvailable,
+    VoiceFailed(String),
     Chat(ChatEvent),
     ChatFilesUpdated {
         operation_id: u64,
@@ -184,6 +186,7 @@ struct LoginSignal {
 }
 
 struct Shared {
+    voices: PathBuf,
     expressions: ExpressionRequests,
     edits: Arc<ImageEdits>,
     account: AccountHandle,
@@ -207,6 +210,7 @@ impl Shared {
         gpt_space: &Path,
         store: Arc<SessionStore>,
         projects: Arc<ProjectStore>,
+        voice: Option<Voice>,
         deliver: Deliver,
     ) -> io::Result<Self> {
         let account = AccountHandle::default();
@@ -232,6 +236,7 @@ impl Shared {
             gpt_space,
             &client,
             &edits,
+            voice,
             Arc::new(move |request| world_events(WorkerEvent::WorldRequested(request))),
         ));
         let artifact_skills = Arc::clone(&skills);
@@ -239,6 +244,7 @@ impl Shared {
             artifact_skills.read_reply_script(entry)
         });
         Ok(Self {
+            voices: gpt_space.join("voices"),
             edits,
             expressions: ExpressionRequests::default(),
             client,
@@ -295,13 +301,16 @@ impl Worker {
         gpt_space: &Path,
         store: Arc<SessionStore>,
         projects: Arc<ProjectStore>,
+        voice_enabled: bool,
         deliver: impl Fn(WorkerEvent) + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let deliver: Deliver = Arc::new(deliver);
+        let (voice, service) = voice_enabled.then(|| Voice::connect(gpt_space)).unzip();
         let shared = Arc::new(Shared::new(
             gpt_space,
             store,
             projects,
+            voice,
             Arc::clone(&deliver),
         )?);
         let (sender, receiver) = mpsc::unbounded_channel();
@@ -314,8 +323,10 @@ impl Worker {
                     .build()
                     .unwrap_or_else(|error| panic!("Unable to start Agent runtime: {error}"));
                 debug!("Agent 后台线程已启动");
-                let result = tokio::task::LocalSet::new()
-                    .block_on(&runtime, run_worker(thread_shared, receiver, deliver));
+                let result = tokio::task::LocalSet::new().block_on(
+                    &runtime,
+                    run_worker(thread_shared, receiver, deliver, service),
+                );
                 drop(runtime);
                 if let Err(error) = &result {
                     tracing::error!(%error, "Agent 后台未能确认收尾");
@@ -334,22 +345,21 @@ impl Worker {
         self.shared.client.set_api_directory(directory);
     }
 
-    pub fn api_directory(&self) -> Option<PathBuf> {
-        self.shared.client.api_directory()
+    pub fn open_microphone(
+        &self,
+        mode: crate::MicrophoneMode,
+        wake: impl Fn() -> bool + Sync + Send + 'static,
+    ) -> std::io::Result<crate::Microphone> {
+        crate::Microphone::open(
+            self.shared.tools.voice.clone(),
+            mode,
+            self.shared.voices.clone(),
+            wake,
+        )
     }
 
-    pub fn mcp_catalog(&self) -> Result<Arc<McpCatalog>, String> {
-        self.shared.mcp.catalog()
-    }
-
-    #[cfg(feature = "brp")]
-    pub fn space_search(&self, query: crate::SpaceQuery) -> io::Result<crate::SpacePage> {
-        self.shared.tools.space.search(query)
-    }
-
-    #[cfg(feature = "brp")]
-    pub fn space_change(&self, change: crate::SpaceChange) -> io::Result<String> {
-        crate::tools::space::local_change(&self.shared.tools.space, change)
+    pub fn voice_sample(&self) -> Option<crate::VoiceSample> {
+        self.shared.tools.voice.as_deref().and_then(Voice::sample)
     }
 
     pub fn doodle_cue(&self, session: Option<SessionId>) -> Option<crate::DoodleCue> {
@@ -394,6 +404,33 @@ impl Worker {
         )
         .map_err(|error| error.to_string())?;
         Ok(path)
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn voice_state(&self) -> &'static str {
+        self.shared
+            .tools
+            .voice
+            .as_deref()
+            .map_or("disabled", Voice::state)
+    }
+
+    pub fn api_directory(&self) -> Option<PathBuf> {
+        self.shared.client.api_directory()
+    }
+
+    pub fn mcp_catalog(&self) -> Result<Arc<McpCatalog>, String> {
+        self.shared.mcp.catalog()
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn space_search(&self, query: crate::SpaceQuery) -> io::Result<crate::SpacePage> {
+        self.shared.tools.space.search(query)
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn space_change(&self, change: crate::SpaceChange) -> io::Result<String> {
+        crate::tools::space::local_change(&self.shared.tools.space, change)
     }
 
     pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {
@@ -633,6 +670,9 @@ impl Worker {
                 })
             })?;
         self.shared.expressions.submitted(candidate);
+        if let Some(voice) = &self.shared.tools.voice {
+            voice.interrupt();
+        }
         Ok(())
     }
 
@@ -756,6 +796,7 @@ async fn run_worker(
     shared: Arc<Shared>,
     mut receiver: mpsc::UnboundedReceiver<WorkerCommand>,
     deliver: Deliver,
+    service: Option<Service>,
 ) -> Result<(), String> {
     let mut tasks = JoinSet::new();
     let shutdown = shared.shutdown.clone();
@@ -770,6 +811,16 @@ async fn run_worker(
             }
         }
     });
+    if let Some(service) = service {
+        let notify = Arc::clone(&deliver);
+        let shutdown = shared.shutdown.clone();
+        tasks.spawn_local(async move {
+            if let Err(error) = service.run(shutdown).await {
+                tracing::error!(%error, "助手语音服务失败");
+                notify(WorkerEvent::VoiceFailed(error.to_string()));
+            }
+        });
+    }
     let mut memory_ticks = tokio::time::interval(schedule::CHECK_INTERVAL);
     memory_ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
