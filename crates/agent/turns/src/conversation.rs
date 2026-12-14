@@ -316,30 +316,30 @@ impl Conversation {
                 !state.request_in_flight,
                 "Conversation already has an in-flight request"
             );
-            let session = Arc::make_mut(&mut state.session);
+            let session = &state.session;
             let outputs: Vec<_> = session
                 .tool_outputs()
                 .iter()
                 .filter(|output| {
-                    included.contains(output.wire_id().as_str())
-                        && (include_memory
-                            || !session
-                                .tool_tasks()
-                                .get(&output.origin.task)
-                                .is_some_and(|task| MemoryTool::from_name(&task.name).is_some()))
+                    let task = &session.tool_tasks()[&output.origin.task];
+                    task.delivery != RequestDelivery::Succeeded
+                        && (include_memory || MemoryTool::from_name(&task.name).is_none())
+                        && included.contains(output.wire_id().as_str())
                 })
                 .map(|output| output.origin.task)
                 .collect();
-            sessions::expect_execution(
-                session.id,
-                "tool_outputs_in_request",
-                store.record_tool_delivery(
-                    session,
-                    request,
-                    outputs.clone(),
-                    RequestDelivery::Included,
-                ),
-            );
+            if !outputs.is_empty() {
+                sessions::expect_execution(
+                    session.id,
+                    "tool_outputs_in_request",
+                    store.record_tool_delivery(
+                        Arc::make_mut(&mut state.session),
+                        request,
+                        outputs.clone(),
+                        RequestDelivery::Included,
+                    ),
+                );
+            }
             state.request_in_flight = true;
             outputs
         })
