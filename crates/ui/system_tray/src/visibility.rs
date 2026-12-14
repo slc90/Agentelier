@@ -72,11 +72,19 @@ fn restore_on_request(
     let restore = !clicks.is_empty();
     clicks.clear();
     #[cfg(feature = "brp")]
-    let restore = {
-        let requested = !requests.is_empty();
+    if !requests.is_empty() {
         requests.clear();
-        restore || requested
-    };
+        if !restore {
+            commands.queue(|world: &mut World| {
+                if let Some(entity) = world.resource_mut::<HiddenMainWindow>().0.take() {
+                    world
+                        .entity_mut(entity)
+                        .insert(agentelier_ui_runtime::brp::PendingBackgroundShow);
+                    info!(window = %entity, "已请求在后台从托盘恢复主窗口");
+                }
+            });
+        }
+    }
     if restore {
         commands.queue(restore_main_window);
     }

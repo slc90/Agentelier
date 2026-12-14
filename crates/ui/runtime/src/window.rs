@@ -27,6 +27,18 @@ pub const FIXED_WINDOW_CONTROLS: WidgetryWindowControlsConfig = WidgetryWindowCo
     close_visible: true,
 };
 
+pub fn focus_existing(_world: &World, target: Entity) {
+    #[cfg(feature = "brp")]
+    if _world.contains_resource::<crate::brp::BackgroundWindows>() {
+        return;
+    }
+    bevy::winit::WINIT_WINDOWS.with_borrow(|windows| {
+        if let Some(window) = windows.get_window(target) {
+            window.focus_window();
+        }
+    });
+}
+
 pub fn fixed_window(mut window: Window) -> Window {
     window.resizable = FIXED_WINDOW_CONTROLS.resizable;
     window.enabled_buttons = EnabledButtons {

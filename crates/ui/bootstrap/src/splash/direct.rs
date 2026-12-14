@@ -75,7 +75,7 @@ fn present(world: &mut World) {
     let startup = world
         .remove_resource::<DirectStartup>()
         .unwrap_or_else(|| panic!("Missing direct startup state for {main}"));
-    native::enable_main(world, main);
+    native::enable_after_show(world, main);
     if !start_in_background {
         native::focus(main);
     }

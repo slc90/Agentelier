@@ -5,9 +5,9 @@ use winsafe::{DwmAttr, HWND, HwndPlace, POINT, SIZE, co};
 fn handle(world: &World, entity: Entity) -> HWND {
     let raw = world
         .get::<RawHandleWrapper>(entity)
-        .unwrap_or_else(|| panic!("Missing native startup window {entity}"));
+        .unwrap_or_else(|| panic!("Missing native window {entity}"));
     let RawWindowHandle::Win32(raw) = raw.get_window_handle() else {
-        panic!("Unexpected native startup window handle on {entity}");
+        panic!("Unexpected native window handle on {entity}");
     };
     let mut found = None;
     winsafe::EnumWindows(|handle| {
@@ -16,8 +16,8 @@ fn handle(world: &World, entity: Entity) -> HWND {
         }
         true
     })
-    .unwrap_or_else(|error| panic!("Could not locate native startup window {entity}: {error}"));
-    found.unwrap_or_else(|| panic!("Could not resolve native startup window {entity}"))
+    .unwrap_or_else(|error| panic!("Could not locate native window {entity}: {error}"));
+    found.unwrap_or_else(|| panic!("Could not resolve native window {entity}"))
 }
 
 pub(super) fn focus(entity: Entity) {
@@ -29,13 +29,13 @@ pub(super) fn focus(entity: Entity) {
     });
 }
 
-pub(super) enum Placement {
+pub(crate) enum Placement {
     BehindSplash(Entity),
     Foreground,
     Background,
 }
 
-pub(super) fn show(world: &mut World, main: Entity, placement: Placement) {
+pub(crate) fn show(world: &mut World, main: Entity, placement: Placement) {
     let window = handle(world, main);
     window.EnableWindow(false);
     window
@@ -54,14 +54,14 @@ pub(super) fn show(world: &mut World, main: Entity, placement: Placement) {
                 SIZE::default(),
                 co::SWP::NOMOVE | co::SWP::NOSIZE | co::SWP::NOACTIVATE | co::SWP::SHOWWINDOW,
             )
-            .unwrap_or_else(|error| panic!("Could not show main startup window {main}: {error}"))
+            .unwrap_or_else(|error| panic!("Could not show window {main}: {error}"))
     };
     place();
     // Cache visibility in Winit now, then restore the explicit Z order before extraction.
     WINIT_WINDOWS.with_borrow(|windows| {
         windows
             .get_window(main)
-            .unwrap_or_else(|| panic!("Missing main startup window {main}"))
+            .unwrap_or_else(|| panic!("Missing window {main}"))
             .set_visible(true);
     });
     place();
@@ -69,7 +69,7 @@ pub(super) fn show(world: &mut World, main: Entity, placement: Placement) {
     window.EnableWindow(false);
     world
         .get_mut::<Window>(main)
-        .unwrap_or_else(|| panic!("Missing main startup window {main}"))
+        .unwrap_or_else(|| panic!("Missing window {main}"))
         .visible = true;
 }
 
@@ -94,7 +94,7 @@ pub(super) fn verify_overlap(world: &World, main: Entity, splash: Entity) -> boo
     panic!("Main window is not positioned behind the Splash");
 }
 
-pub(super) fn enable_main(world: &World, main: Entity) {
+pub(crate) fn enable_after_show(world: &World, main: Entity) {
     let window = handle(world, main);
     window.EnableWindow(true);
     window

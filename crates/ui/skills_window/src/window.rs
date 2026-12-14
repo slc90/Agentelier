@@ -9,7 +9,6 @@ use bevy::{
     prelude::*,
     text::{FontWeight, LineBreak},
     window::{CursorSystems, MonitorSelection, WindowCloseRequested, WindowPosition},
-    winit::WINIT_WINDOWS,
 };
 use bevy_widgetry::{
     scene::{WidgetrySceneCommandsExt, spawn_scene},
@@ -72,11 +71,7 @@ fn open(world: &mut World) -> bool {
         if world.get::<WindowClosePhase>(root).is_none()
             && let Some(target) = widgetry_window_target(world, root)
         {
-            WINIT_WINDOWS.with_borrow(|windows| {
-                if let Some(window) = windows.get_window(target) {
-                    window.focus_window();
-                }
-            });
+            agentelier_ui_runtime::window::focus_existing(world, target);
         }
         return false;
     }

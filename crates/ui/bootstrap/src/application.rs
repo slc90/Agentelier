@@ -92,7 +92,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
     #[cfg(feature = "brp")]
     let brp_ports = loaded.config.brp_ports();
     #[cfg(feature = "brp")]
-    let start_in_background = brp_ports.is_some() && window_startup::requested_background_start();
+    let start_in_background = brp_ports.is_some() && window_startup::install(&mut app);
     #[cfg(not(feature = "brp"))]
     let start_in_background = false;
     app.add_plugins(
@@ -145,6 +145,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             BrpRuntimePlugin::with_ports(main_port, render_port),
             BrpRegistrationPlugin,
         ));
+        window_startup::register(&mut app);
         track_named_entities(
             &mut app,
             "main",

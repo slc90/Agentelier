@@ -20,6 +20,12 @@ pub type Request<T = EmptyParams> = In<Result<T, BrpError>>;
 #[serde(deny_unknown_fields)]
 pub struct EmptyParams {}
 
+#[derive(Resource)]
+pub struct BackgroundWindows;
+
+#[derive(Component)]
+pub struct PendingBackgroundShow;
+
 pub struct BrpRegistrationPlugin;
 
 impl Plugin for BrpRegistrationPlugin {

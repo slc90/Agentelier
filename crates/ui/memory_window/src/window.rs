@@ -12,7 +12,6 @@ use bevy::{
     text::{FontWeight, LineBreak},
     ui_widgets::Activate,
     window::{CursorSystems, MonitorSelection, WindowCloseRequested, WindowPosition},
-    winit::WINIT_WINDOWS,
 };
 use bevy_widgetry::{
     button::{WidgetryButton, WidgetryButtonColorOverrides},
@@ -93,11 +92,7 @@ fn open(world: &mut World) -> bool {
         if world.get::<WindowClosePhase>(root).is_none()
             && let Some(target) = widgetry_window_target(world, root)
         {
-            WINIT_WINDOWS.with_borrow(|windows| {
-                if let Some(window) = windows.get_window(target) {
-                    window.focus_window();
-                }
-            });
+            agentelier_ui_runtime::window::focus_existing(world, target);
         }
         return false;
     }

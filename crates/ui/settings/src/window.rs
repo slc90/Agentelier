@@ -11,7 +11,6 @@ use bevy::{
     ui::UiSystems,
     ui_widgets::{Activate, ValueChange},
     window::{CursorSystems, MonitorSelection, WindowCloseRequested, WindowPosition},
-    winit::WINIT_WINDOWS,
 };
 use bevy_widgetry::{
     combo_box::{WidgetryComboBox, WidgetryComboBoxAppExt, WidgetryComboBoxParts},
@@ -146,11 +145,7 @@ fn focus_settings(world: &mut World, root: Entity) -> bool {
     }) {
         target = child;
     }
-    WINIT_WINDOWS.with_borrow(|windows| {
-        if let Some(window) = windows.get_window(target) {
-            window.focus_window();
-        }
-    });
+    agentelier_ui_runtime::window::focus_existing(world, target);
     true
 }
 

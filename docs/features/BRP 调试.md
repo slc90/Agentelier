@@ -10,6 +10,14 @@
 
 两个端口须互不相同，且在 `1024..=65534` 内。标准 Release 使用默认 Cargo feature，编译时排除 BRP。Release 可以读取含旧 BRP 字段的配置，生成或保存的配置只包含应用通用设置。
 
+## 在后台调试
+
+开启 BRP 后，主窗口和启动演出默认在后台显示。用 BRP 打开辅助窗口、重复打开或从托盘恢复主窗口时，原前台窗口继续接收键盘输入。主动点击应用仍可正常使用。需要手动前台启动时可在启动前设置环境变量 `BRP_EXTRAS_WINDOW_FOCUSED=true`。
+
+调用 `agentelier/window_placement` 可核对各原生窗口是否可见、是否在前台及是否排在前台窗口之后。系统暂时没有前台窗口时，层级比较返回 `null`。
+
+使用应用内的 Custom Pointer 操作界面，截图和查询无需移动系统鼠标。操作结束后调用 `brp_extras/pointer_control` 的 `release`，再用 `status` 确认阶段为 `inactive` 且没有输入错误。
+
 ## 定位 UI
 
 在 Main 端口调用 `agentelier/list_entities`。例如传入 `{"scope":"settings"}` 列出设置窗口当前已登记的 UI Entity。已知键时用 `agentelier/resolve_entity` 直接查找，例如 `{"scope":"settings","key":"scale.option/125"}` 查询 125% 选项的 row Entity。窗口关闭或选项尚未绑定时，结果中的 `entity` 为 `null`。

@@ -3,7 +3,7 @@ mod brp;
 mod direct;
 mod frame;
 mod glyphs;
-mod native;
+pub(super) mod native;
 
 use self::glyphs::{GlyphMaterial, Glyphs};
 use agentelier_ui_assets as assets;
@@ -437,7 +437,7 @@ fn finish(world: &mut World, startup: &mut StartupSplash) {
         ..
     } = *startup;
     if workspace_visible(world, main) {
-        native::enable_main(world, main);
+        native::enable_after_show(world, main);
     }
     frame::clear(world);
     startup.playback = Playback::Handoff;
