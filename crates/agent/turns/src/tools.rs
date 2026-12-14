@@ -4,8 +4,8 @@ use agentelier_agent_context::EffectiveContext;
 use agentelier_agent_models::ModelSelection;
 use agentelier_agent_session_store::{
     Artifact, ExecutionId, Reply, ReplyArtifact, ReplyArtifactDefinition, ResponseResult, Session,
-    SessionStore, SliderArtifact, SliderDefinition, TaskId, TaskOrigin, ToolCompletion, ToolTask,
-    TurnId,
+    SessionId, SessionStore, SliderArtifact, SliderDefinition, TaskId, TaskOrigin, ToolCompletion,
+    ToolTask, TurnId,
 };
 use serde_json::Value;
 use std::{
@@ -24,6 +24,28 @@ pub struct ToolInvocation {
     pub task: ToolTask,
     pub arguments: String,
     pub mcp_target: Option<McpToolTarget>,
+    pub opening: Option<SpeechOpening>,
+}
+
+pub struct SpeechOpening {
+    pub call_id: String,
+    pub text: String,
+    pub active: CancellationToken,
+    pub playback: tokio::task::JoinHandle<Result<String, &'static str>>,
+}
+
+impl SpeechOpening {
+    pub async fn played(&mut self) -> Result<String, &'static str> {
+        (&mut self.playback)
+            .await
+            .unwrap_or_else(|error| panic!("Speech opening worker failed: {error}"))
+    }
+}
+
+impl Drop for SpeechOpening {
+    fn drop(&mut self) {
+        self.active.cancel();
+    }
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -127,6 +149,13 @@ impl TurnDestination {
         self.store.open_artifact(self.snapshot().id, id)
     }
 
+    pub fn speech_progress(&self, session: SessionId, call_id: &str, text: String) {
+        (self.deliver)(ChatEvent::SpeechProgress {
+            session,
+            call_id: call_id.to_owned(),
+            text,
+        });
+    }
     pub fn submit_artifact(
         &self,
         origin: TaskOrigin,
@@ -393,6 +422,7 @@ pub(crate) fn admit(
             Ok(ToolInvocation {
                 task,
                 arguments: arguments.to_owned(),
+                opening: None,
                 mcp_target: match namespace {
                     None => declarations.mcp_targets.get(name).cloned(),
                     Some(_) => None,

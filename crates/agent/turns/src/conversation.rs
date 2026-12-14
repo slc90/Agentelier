@@ -78,6 +78,11 @@ impl ReplyUpdate {
 }
 
 pub enum ChatEvent {
+    SpeechProgress {
+        session: SessionId,
+        call_id: String,
+        text: String,
+    },
     SessionUpdated {
         session: Arc<Session>,
     },

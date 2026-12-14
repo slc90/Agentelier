@@ -34,6 +34,7 @@ enum ToolPhase {
 }
 
 struct Active {
+    speech: HashMap<String, String>,
     assistant: String,
     messages: Vec<AssistantMessage>,
     operation: u64,
@@ -137,6 +138,22 @@ impl ChatActivity {
     fn settle(&mut self, session: SessionId, response: MessageId, stage: Stage) {
         self.settling = Some((ReplyTarget { session, response }, stage));
         self.structure += 1;
+    }
+
+    pub fn speech(&self, session: SessionId, call_id: &str) -> Option<&str> {
+        self.active
+            .get(&session)?
+            .speech
+            .get(call_id)
+            .map(String::as_str)
+    }
+
+    pub fn opening(&self, session: SessionId, response: MessageId) -> Option<&str> {
+        let active = self.active.get(&session)?;
+        if active.response != Some(response) {
+            return None;
+        }
+        active.speech.values().next().map(String::as_str)
     }
 
     pub fn stage(&self, session: SessionId, response: MessageId, text: &str) -> Stage {
@@ -262,6 +279,16 @@ impl ChatActivity {
 
     pub fn apply(&mut self, event: &ChatEvent, selected: Option<SessionId>, unread: &mut Unread) {
         match event {
+            ChatEvent::SpeechProgress {
+                session,
+                call_id,
+                text,
+            } => {
+                if let Some(active) = self.active.get_mut(session) {
+                    active.speech.insert(call_id.clone(), text.clone());
+                    self.structure += 1;
+                }
+            }
             ChatEvent::SessionUpdated { .. } => {}
             ChatEvent::TurnStarted {
                 session,
@@ -280,6 +307,7 @@ impl ChatActivity {
                         returning: false,
                         reconnecting: false,
                         tool_activity: None,
+                        speech: HashMap::new(),
                         assistant: String::new(),
                         messages: Vec::new(),
                     },
@@ -305,6 +333,7 @@ impl ChatActivity {
                 active.returning = active.boundary.take().is_some();
                 active.tool_activity = None;
                 active.reconnecting = false;
+                active.speech.clear();
                 active.assistant.clear();
                 active.messages.clear();
                 self.structure += 1;
@@ -378,6 +407,7 @@ impl ChatActivity {
                     {
                         self.structure += 1;
                     }
+                    active.speech.clear();
                     active.assistant.clear();
                     for message in messages.iter().filter(|message| !message.text.is_empty()) {
                         if !active.assistant.is_empty() {
