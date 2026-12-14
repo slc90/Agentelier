@@ -7,6 +7,7 @@ use image::{
 use std::io::{BufReader, Cursor, Read};
 
 const MAX_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
+const ANIMATION_EDIT_ERROR: &str = "动图不支持编辑，可预览、复制或另存原件。";
 
 pub(crate) struct ReferenceImage {
     bytes: Vec<u8>,
@@ -51,7 +52,7 @@ impl ReferenceImage {
                     .ok_or("GIF 中没有画面。")?
                     .map_err(decode_error)?;
                 if frames.next().transpose().map_err(decode_error)?.is_some() {
-                    return Err("动图只可预览或另存。".into());
+                    return Err(ANIMATION_EDIT_ERROR.into());
                 }
                 return Self::png(first.into_buffer().into(), false);
             }
@@ -59,7 +60,7 @@ impl ReferenceImage {
             _ => return Err("来源图片格式不受支持。".into()),
         };
         if animated {
-            return Err("动图只可预览或另存。".into());
+            return Err(ANIMATION_EDIT_ERROR.into());
         }
         let mut decoder = ImageReader::with_format(reader(), format)
             .into_decoder()
