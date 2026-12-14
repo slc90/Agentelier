@@ -23,10 +23,7 @@ bevy_widgetry = { workspace = true, features = [
   "ui_scale",
   "window",
 ] }
-gif.workspace = true
 image = { workspace = true, features = ["bmp", "gif", "webp"] }
-image-webp.workspace = true
-png.workspace = true
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 tracing.workspace = true

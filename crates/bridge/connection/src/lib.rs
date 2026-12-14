@@ -17,9 +17,9 @@ pub use agentelier_agent_projects::{Project, ProjectId, ProjectStore};
 pub use agentelier_agent_session_store::SliderUpdate;
 pub use agentelier_agent_session_store::{
     Artifact, ArtifactId, ArtifactMedia, AttachmentCopy, AudioFormat, HistoryMessage, ImageFormat,
-    MessageId, NameSource, Reply, ReplyStatus, ResponseResult, SendRestriction, Session, SessionId,
-    SessionImage, SessionImageSource, SessionPrepareError, SessionStore, SessionSummary, Turn,
-    TurnId, UserMessage, UserScreenshot,
+    ImageSequence, MessageId, NameSource, Reply, ReplyStatus, ResponseResult, SendRestriction,
+    Session, SessionId, SessionImage, SessionImageSource, SessionPrepareError, SessionStore,
+    SessionSummary, Turn, TurnId, UserMessage, UserScreenshot,
 };
 pub use agentelier_agent_session_store::{
     PreparedReplyArtifact, PreparedReplyArtifactNode, ReplyArtifact, ReplyArtifactCondition,
