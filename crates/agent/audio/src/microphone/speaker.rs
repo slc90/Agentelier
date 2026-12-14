@@ -1,4 +1,4 @@
-use super::{Events, MicrophoneEvent, MicrophoneMode, RATE, Result, encode};
+use super::{Ducking, Events, MicrophoneEvent, MicrophoneMode, RATE, Result, encode};
 use sherpa_onnx::{SpeakerEmbeddingExtractor, SpeakerEmbeddingExtractorConfig};
 use std::{
     path::PathBuf,
@@ -19,6 +19,7 @@ pub(super) struct Filter(Option<SyncSender<Segment>>);
 struct Segment {
     samples: Vec<i16>,
     voiced: usize,
+    ducking: Option<Ducking>,
 }
 
 impl Filter {
@@ -71,11 +72,25 @@ impl Filter {
         Ok(Self(Some(tx)))
     }
 
-    pub(super) fn submit(&self, events: &Events, samples: Vec<i16>, voiced: usize) -> Result<()> {
+    pub(super) fn requires_verification(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub(super) fn submit(
+        &self,
+        events: &Events,
+        samples: Vec<i16>,
+        voiced: usize,
+        ducking: Option<Ducking>,
+    ) -> Result<()> {
         match &self.0 {
             None => deliver(&samples, events),
             Some(queue) => queue
-                .try_send(Segment { samples, voiced })
+                .try_send(Segment {
+                    samples,
+                    voiced,
+                    ducking,
+                })
                 .map_err(|_| "声纹处理不可用或积压，已停止收音".into()),
         }
     }
@@ -88,7 +103,11 @@ fn process(
     segment: Segment,
     events: &Events,
 ) -> Result<bool> {
-    let Segment { samples, voiced } = segment;
+    let Segment {
+        samples,
+        voiced,
+        ducking,
+    } = segment;
     match mode {
         MicrophoneMode::Anyone => unreachable!("Unfiltered audio never enters the speaker worker"),
         MicrophoneMode::Verify(profile) => {
@@ -111,6 +130,9 @@ fn process(
                 }
             }
             deliver(&samples, events)?;
+            if let Some(ducking) = ducking {
+                ducking.interrupt();
+            }
         }
         MicrophoneMode::Enroll => {
             let hint = if voiced < MIN_ENROLL {

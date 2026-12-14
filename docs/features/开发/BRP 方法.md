@@ -125,7 +125,7 @@
 
 ## 语音与麦克风
 
-- `settings_get_voice` 和 `settings_set_voice` 分别读取和保存下次启动的播音开关，`voice_state` 返回本次运行状态。
+- `settings_get_voice` 和 `settings_set_voice` 分别读取和保存下次启动的播音开关，`voice_state` 返回本次运行状态，`ducked` 表示检测到插话，正在压低播音音量。
 - `voice_reading` 只检查整次发音请求与原文位置，不播放声音。
 - `voice_preview` 本机试播并替换当前发言，不发送聊天消息。
 - `voice_error_dismiss` 处理故障提示并进入退出流程，可同时关闭下次启动的播音。

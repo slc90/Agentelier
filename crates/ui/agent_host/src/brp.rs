@@ -221,7 +221,7 @@ pub(crate) fn install(app: &mut App) {
     register_method(
         app,
         "voice_state",
-        "Read the running assistant voice service state: disabled, starting, ready, synthesizing or playing.",
+        "Read the running assistant voice service state: disabled, starting, ready, synthesizing, playing or ducked while listening for an interruption.",
         |In(params): Request, host: Res<AgentHost>| {
             params?;
             Ok(host

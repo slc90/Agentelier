@@ -1,13 +1,15 @@
-use super::{Progress, Result, Segment, Status, Utterance, VoiceSample};
+use super::{PlaybackControl, Progress, Result, Segment, Status, Utterance, VoiceSample};
 use agentelier_agent_voice::Packet;
 use std::{
     collections::VecDeque,
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::{
     sync::{mpsc, watch},
     time::sleep,
 };
+use tokio_util::sync::CancellationToken;
 use wasapi::{
     AudioClient, AudioRenderClient, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat,
 };
@@ -18,6 +20,8 @@ const CODEC_FRAMES_PER_SECOND: usize = 15;
 const MAX_FRAME_SAMPLES: usize = SAMPLE_RATE / CODEC_FRAMES_PER_SECOND;
 const DEVICE_POLL: Duration = Duration::from_millis(5);
 const BUFFER_PERIODS: i64 = 5;
+const DUCKED_GAIN: f32 = 0.18;
+const RAMP_SAMPLES: usize = SAMPLE_RATE * 15 / 1000;
 
 pub(super) struct Playback {
     started: Instant,
@@ -29,17 +33,26 @@ pub(super) struct Playback {
     envelope: VecDeque<(usize, VoiceSample)>,
     low_pass: f32,
     loudness: f32,
+    gain: f32,
 }
 
 struct Output {
     client: AudioClient,
     writer: AudioRenderClient,
     flags: Option<wasapi::BufferFlags>,
+    control: Arc<PlaybackControl>,
 }
 
 impl Output {
-    fn open() -> Result<Self> {
+    fn open(replaced: &CancellationToken) -> Result<Self> {
         let device = DeviceEnumerator::new()?.get_default_device(Direction::Render)?;
+        let endpoint = match device.get_id() {
+            Ok(id) => Some(id),
+            Err(error) => {
+                tracing::warn!(%error, "无法确认播音设备，本次播音期间暂停收音");
+                None
+            }
+        };
         let mut client = device.get_iaudioclient()?;
         let (period, _) = client.get_device_period()?;
         const BITS: usize = SAMPLE_BYTES * u8::BITS as usize;
@@ -73,6 +86,11 @@ impl Output {
             client,
             writer,
             flags,
+            control: Arc::new(PlaybackControl {
+                endpoint,
+                replaced: replaced.clone(),
+                listeners: Default::default(),
+            }),
         })
     }
 
@@ -96,6 +114,7 @@ impl Playback {
             envelope: VecDeque::new(),
             low_pass: 0.,
             loudness: 0.,
+            gain: 1.,
         }
     }
 
@@ -112,10 +131,11 @@ impl Playback {
         mut stream: mpsc::Receiver<Packet>,
         utterance: &Utterance,
         status: &watch::Sender<Status>,
+        replaced: &CancellationToken,
     ) -> Result<Progress> {
         let characters = utterance.characters();
         let mut last_spoken = 0;
-        while let Packet::Audio(audio, spoken) = self.receive(&mut stream, status).await? {
+        while let Packet::Audio(mut audio, spoken) = self.receive(&mut stream, status).await? {
             if audio.is_empty() || audio.len() > MAX_FRAME_SAMPLES * SAMPLE_BYTES {
                 return Err("助手语音帧长度异常".into());
             }
@@ -127,7 +147,7 @@ impl Playback {
                     first_pcm_ms = self.started.elapsed().as_secs_f64() * 1_000.,
                     "已收到助手语音首块音频"
                 );
-                self.output = Some(Output::open()?);
+                self.output = Some(Output::open(replaced)?);
             }
             // The header counts characters at the end of a packet. Use the preceding
             // boundary at its start, keeping trailing silence with the final segment.
@@ -136,7 +156,7 @@ impl Playback {
                 .segments
                 .partition_point(|part| part.end <= offset);
             self.measure(&audio, &utterance.segments[index])?;
-            self.write(&audio, status).await?;
+            self.write(&mut audio, status).await?;
             self.markers
                 .push((self.written, utterance.original_offsets[spoken]));
             last_spoken = spoken;
@@ -238,11 +258,11 @@ impl Playback {
                 .unwrap_or_else(|| panic!("Missing voice sample at frame {played}"))
                 .1
         });
-        status.send_replace(Status::Playing(sample));
+        status.send_replace(Status::Playing(sample, Arc::clone(&output.control)));
         Ok(buffered)
     }
 
-    async fn write(&mut self, mut audio: &[u8], status: &watch::Sender<Status>) -> Result<()> {
+    async fn write(&mut self, mut audio: &mut [u8], status: &watch::Sender<Status>) -> Result<()> {
         while !audio.is_empty() {
             let output = self
                 .output
@@ -255,14 +275,26 @@ impl Playback {
                 continue;
             }
             let bytes = audio.len().min(available * SAMPLE_BYTES);
-            output
-                .writer
-                .write_to_device(&audio[..bytes], output.flags)?;
+            let (chunk, remaining) = audio.split_at_mut(bytes);
+            let target = if output.control.ducked() {
+                DUCKED_GAIN
+            } else {
+                1.
+            };
+            if target != 1. || self.gain != 1. {
+                const STEP: f32 = (1. - DUCKED_GAIN) / RAMP_SAMPLES as f32;
+                for sample in chunk.as_chunks_mut::<SAMPLE_BYTES>().0 {
+                    self.gain += (target - self.gain).clamp(-STEP, STEP);
+                    *sample = (f32::from_le_bytes(*sample) * self.gain).to_le_bytes();
+                }
+            }
+            output.writer.write_to_device(chunk, output.flags)?;
             if self.written == 0 {
+                status.send_replace(Status::Playing(None, Arc::clone(&output.control)));
                 output.client.start_stream()?;
             }
             self.written += bytes / SAMPLE_BYTES;
-            audio = &audio[bytes..];
+            audio = remaining;
         }
         Ok(())
     }

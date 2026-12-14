@@ -1,4 +1,4 @@
-use crate::voice::Voice;
+use crate::voice::{Ducking, PlaybackControl, Voice};
 mod device;
 mod speaker;
 use speaker::Filter;
@@ -127,7 +127,7 @@ fn capture(
     let enrolling = matches!(mode, MicrophoneMode::Enroll);
     let filter = Filter::open(mode, directory, sender)?;
     let _com = winsafe::CoInitializeEx(winsafe::co::COINIT::MULTITHREADED)?;
-    let (client, _) = device::open(!enrolling && voice.is_some())?;
+    let (client, reference) = device::open(!enrolling && voice.is_some())?;
     let reader = client.get_audiocaptureclient()?;
     let mut bytes = vec![0; client.get_buffer_size()? as usize * size_of::<i16>()];
     let mut frame = [0i16; FRAME_SIZE];
@@ -147,7 +147,11 @@ fn capture(
         sender.send(MicrophoneEvent::Listening)?;
     }
     while !sender.sender.is_closed() {
-        if voice.is_some_and(Voice::playing) {
+        let playback = voice.and_then(Voice::playing);
+        if playback
+            .as_ref()
+            .is_some_and(|current| !current.echo_matches(reference.as_deref()))
+        {
             if resume.is_none() {
                 sender.send(MicrophoneEvent::Playback)?;
                 vad = Segmenter::default();
@@ -175,7 +179,7 @@ fn capture(
             filled += 1;
             if filled == FRAME_SIZE {
                 let voiced = detector.predict(frame.as_slice()).is_voice();
-                vad.push(&frame, voiced, sender, &filter)?;
+                vad.push(&frame, voiced, sender, &filter, playback.as_ref())?;
                 filled = 0;
             }
         }
@@ -190,6 +194,7 @@ struct Segmenter {
     speech: Vec<i16>,
     voiced: usize,
     quiet: usize,
+    ducking: Option<Ducking>,
 }
 
 impl Segmenter {
@@ -199,6 +204,7 @@ impl Segmenter {
         voice: bool,
         sender: &Events,
         filter: &Filter,
+        playback: Option<&Arc<PlaybackControl>>,
     ) -> Result<()> {
         if self.speech.is_empty() {
             if self.recent.len() == PRE_ROLL + ONSET {
@@ -211,18 +217,37 @@ impl Segmenter {
             }
             self.speech.extend(self.recent.drain(..).flatten());
             sender.send(MicrophoneEvent::Speaking)?;
-            return Ok(());
-        }
-        self.speech.extend_from_slice(frame);
-        if voice {
-            self.voiced += 1;
-            self.quiet = 0;
         } else {
-            self.quiet += 1;
+            self.speech.extend_from_slice(frame);
+            if voice {
+                self.voiced += 1;
+                self.quiet = 0;
+            } else {
+                self.quiet += 1;
+            }
+        }
+        if voice
+            && let Some(playback) = playback
+            && !sender.sender.is_closed()
+        {
+            if self
+                .ducking
+                .as_ref()
+                .is_none_or(|active| !active.matches(playback))
+            {
+                self.ducking = Some(Ducking::begin(playback));
+            }
+            if self.voiced >= MIN_SPEECH
+                && !filter.requires_verification()
+                && let Some(ducking) = &self.ducking
+            {
+                ducking.interrupt();
+            }
         }
         if self.quiet < END_SILENCE && self.speech.len() < MAX_SAMPLES {
             return Ok(());
         }
+        let ducking = self.ducking.take();
         if self.voiced >= MIN_SPEECH {
             let trim = self.quiet.saturating_sub(POST_ROLL) * FRAME_SIZE;
             self.speech.truncate(self.speech.len() - trim);
@@ -230,6 +255,7 @@ impl Segmenter {
                 sender,
                 std::mem::take(&mut self.speech),
                 self.voiced * FRAME_SIZE,
+                ducking,
             )?;
         }
         self.speech.clear();

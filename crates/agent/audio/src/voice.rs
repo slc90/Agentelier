@@ -3,7 +3,10 @@ use serde::Deserialize;
 use serde_json::Value;
 use std::{
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicUsize, Ordering},
+    },
 };
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio_util::sync::CancellationToken;
@@ -62,12 +65,52 @@ impl Utterance {
     }
 }
 
-#[derive(Clone, Copy, PartialEq)]
 enum Status {
     Starting,
     Ready,
     Synthesizing,
-    Playing(Option<VoiceSample>),
+    Playing(Option<VoiceSample>, Arc<PlaybackControl>),
+}
+
+pub(crate) struct PlaybackControl {
+    endpoint: Option<String>,
+    replaced: CancellationToken,
+    listeners: AtomicUsize,
+}
+
+impl PlaybackControl {
+    pub(crate) fn echo_matches(&self, reference: Option<&str>) -> bool {
+        reference.is_some() && self.endpoint.as_deref() == reference
+    }
+
+    fn ducked(&self) -> bool {
+        self.listeners.load(Ordering::Relaxed) != 0
+    }
+}
+
+// Speaker verification can finish after a new utterance has started. Each
+// segment must release and interrupt only the playback it actually heard.
+pub(crate) struct Ducking(Arc<PlaybackControl>);
+
+impl Ducking {
+    pub(crate) fn begin(playback: &Arc<PlaybackControl>) -> Self {
+        playback.listeners.fetch_add(1, Ordering::Relaxed);
+        Self(Arc::clone(playback))
+    }
+
+    pub(crate) fn matches(&self, playback: &Arc<PlaybackControl>) -> bool {
+        Arc::ptr_eq(&self.0, playback)
+    }
+
+    pub(crate) fn interrupt(&self) {
+        self.0.replaced.cancel();
+    }
+}
+
+impl Drop for Ducking {
+    fn drop(&mut self) {
+        self.0.listeners.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 pub struct Voice {
@@ -135,15 +178,19 @@ impl Voice {
         self.current().cancel();
     }
 
-    pub(crate) fn playing(&self) -> bool {
-        self.status.has_changed().is_ok() && matches!(*self.status.borrow(), Status::Playing(_))
+    pub(crate) fn playing(&self) -> Option<Arc<PlaybackControl>> {
+        self.status.has_changed().ok()?;
+        match &*self.status.borrow() {
+            Status::Playing(_, playback) => Some(Arc::clone(playback)),
+            _ => None,
+        }
     }
 
     pub fn sample(&self) -> Option<VoiceSample> {
         // A closed watch channel retains its last sample on a service failure.
         self.status.has_changed().ok()?;
         match *self.status.borrow() {
-            Status::Playing(sample) => sample,
+            Status::Playing(sample, _) => sample,
             _ => None,
         }
     }
@@ -154,7 +201,8 @@ impl Voice {
             Status::Starting => "starting",
             Status::Ready => "ready",
             Status::Synthesizing => "synthesizing",
-            Status::Playing(_) => "playing",
+            Status::Playing(_, ref playback) if playback.ducked() => "ducked",
+            Status::Playing(..) => "playing",
         }
     }
 
@@ -201,7 +249,7 @@ impl Voice {
             biased;
             () = replaced.cancelled() => return Ok(Progress::interrupted(0)),
             () = cancel.cancelled() => return Ok(Progress::interrupted(0)),
-            ready = status.wait_for(|s| *s != Status::Starting) => drop(ready.map_err(|_| CLOSED)?),
+            ready = status.wait_for(|s| !matches!(s, Status::Starting)) => drop(ready.map_err(|_| CLOSED)?),
         }
         let (result, progress) = oneshot::channel();
         self.sender
@@ -273,7 +321,7 @@ impl Service {
                 () = request.cancel.cancelled() => playback.interrupt()?,
                 result = async {
                     let frames = inference::submit(queue, &utterance.body)?;
-                    playback.play(frames, &utterance, &self.status).await
+                    playback.play(frames, &utterance, &self.status, &request.replaced).await
                 } => result?,
             };
             self.status.send_replace(Status::Ready);
