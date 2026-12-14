@@ -285,8 +285,8 @@ impl Connection {
         self.worker().stop_reply(id)
     }
 
-    pub fn busy_sessions(&self) -> std::collections::HashSet<SessionId> {
-        self.worker().busy_sessions()
+    pub fn tool_activity(&self) -> crate::ToolActivity {
+        self.worker().tool_activity()
     }
 
     pub fn check_session_delete(&self, store: &SessionStore, id: SessionId) -> io::Result<()> {

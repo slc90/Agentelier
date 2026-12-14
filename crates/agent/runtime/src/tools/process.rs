@@ -154,12 +154,15 @@ impl Processes {
             .retain(|_, entry| entry.process.origin.session != session);
     }
 
-    pub(super) fn add_busy_sessions(&self, sessions: &mut std::collections::HashSet<SessionId>) {
-        sessions.extend(self.registry().entries.values().filter_map(|entry| {
+    pub(super) fn add_activity(&self, activity: &mut super::ToolActivity) {
+        for entry in self.registry().entries.values() {
             let state = entry.process.state();
-            (state.exit.is_none() || state.release_error.is_some())
-                .then_some(entry.process.origin.session)
-        }));
+            if state.exit.is_none() {
+                activity.record(entry.process.origin.session);
+            } else if state.release_error.is_some() {
+                activity.busy_sessions.insert(entry.process.origin.session);
+            }
+        }
     }
 
     pub(super) fn has_work(&self, session: SessionId) -> bool {

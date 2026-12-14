@@ -259,10 +259,10 @@ impl AgentHost {
         matches!(self.lifecycle, Lifecycle::Running) && self.connection().stop_reply(id)
     }
 
-    pub fn busy_sessions(&self) -> std::collections::HashSet<SessionId> {
+    pub fn tool_activity(&self) -> agentelier_bridge_connection::ToolActivity {
         self.connection
             .as_ref()
-            .map_or_else(Default::default, Connection::busy_sessions)
+            .map_or_else(Default::default, Connection::tool_activity)
     }
 
     pub fn check_session_delete(&self, store: &SessionStore, id: SessionId) -> std::io::Result<()> {

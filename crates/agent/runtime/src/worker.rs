@@ -32,7 +32,7 @@ use agentelier_agent_session_store::{
 };
 use agentelier_agent_turns::{EnqueueError, QueuedUser, SessionManager, SkillSuggestion};
 use std::{
-    collections::{HashMap, HashSet, hash_map::Entry},
+    collections::{HashMap, hash_map::Entry},
     fmt, io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
@@ -45,6 +45,7 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
+pub use crate::tools::ToolActivity;
 pub use crate::tools::world::{WorldOperation, WorldReply, WorldRequest};
 pub use agentelier_agent_codex_client::{CodexUsage, CodexUsageWindow};
 pub use agentelier_agent_turns::{
@@ -648,8 +649,8 @@ impl Worker {
             .stop_session(id, stopped_turn || stopped_collaboration)
     }
 
-    pub fn busy_sessions(&self) -> HashSet<SessionId> {
-        self.shared.tools.busy_sessions()
+    pub fn tool_activity(&self) -> ToolActivity {
+        self.shared.tools.tool_activity()
     }
 
     pub fn check_session_delete(&self, store: &SessionStore, id: SessionId) -> io::Result<()> {

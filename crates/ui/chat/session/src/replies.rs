@@ -6,9 +6,9 @@ use bevy::prelude::*;
 use std::sync::Arc;
 
 pub(super) fn refresh_background(host: Res<AgentHost>, mut activity: ResMut<ChatActivity>) {
-    let sessions = host.busy_sessions();
-    if &sessions != activity.background() {
-        activity.set_background(sessions);
+    let tools = host.tool_activity();
+    if &tools != activity.background() {
+        activity.set_background(tools);
     }
 }
 

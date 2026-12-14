@@ -102,9 +102,23 @@ enum Permit {
     Desktop { _guard: computer::DesktopPermit },
 }
 
+#[derive(Default, PartialEq, Eq)]
+pub struct ToolActivity {
+    pub busy_sessions: HashSet<SessionId>,
+    pub using_tools: HashSet<SessionId>,
+}
+
+impl ToolActivity {
+    fn record(&mut self, session: SessionId) {
+        self.busy_sessions.insert(session);
+        self.using_tools.insert(session);
+    }
+}
+
 #[derive(Clone)]
 struct RunningTool {
     origin: TaskOrigin,
+    speech: bool,
     cancel: CancellationToken,
     done: CancellationToken,
 }
@@ -129,10 +143,12 @@ impl ActiveTools {
     fn track(
         self: &Arc<Self>,
         origin: &TaskOrigin,
+        name: &str,
         cancel: &CancellationToken,
     ) -> RunningToolGuard {
         let task = RunningTool {
             origin: origin.clone(),
+            speech: name == agentelier_agent_context::SPEAK_TOOL,
             cancel: cancel.clone(),
             done: CancellationToken::new(),
         };
@@ -323,16 +339,19 @@ impl ToolRuntime {
         self.collaboration.forget(id);
     }
 
-    pub(crate) fn busy_sessions(&self) -> HashSet<SessionId> {
-        let mut sessions = self
-            .active
-            .entries()
-            .values()
-            .map(|tool| tool.origin.session)
-            .collect();
-        self.processes.add_busy_sessions(&mut sessions);
-        self.collaboration.add_busy_sessions(&mut sessions);
-        sessions
+    pub(crate) fn tool_activity(&self) -> ToolActivity {
+        let mut activity = ToolActivity::default();
+        for tool in self.active.entries().values() {
+            if tool.speech {
+                activity.busy_sessions.insert(tool.origin.session);
+            } else {
+                activity.record(tool.origin.session);
+            }
+        }
+        self.processes.add_activity(&mut activity);
+        self.collaboration
+            .add_busy_sessions(&mut activity.busy_sessions);
+        activity
     }
 
     fn stopping(&self) -> MutexGuard<'_, HashSet<SessionId>> {
@@ -566,7 +585,7 @@ impl ToolRuntime {
             if self.closing.is_cancelled() || stopping.contains(&origin.session) {
                 cancel.cancel();
             }
-            self.active.track(&origin, &cancel)
+            self.active.track(&origin, name, &cancel)
         };
         let completed = Arc::clone(&self.completed);
         let (reply, receiver) = oneshot::channel();

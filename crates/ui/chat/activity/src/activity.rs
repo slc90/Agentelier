@@ -1,7 +1,7 @@
 use crate::{CompactionTarget, MotionTarget, ReplyTarget, Stage};
 use agentelier_bridge_connection::{
     AssistantMessage, ChatEvent, MessageId, ReplyStatus, ReplyUpdate, ResponseResult, SessionId,
-    TurnId, UserMessage,
+    ToolActivity, TurnId, UserMessage,
 };
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -28,7 +28,7 @@ impl Unread {
     }
 }
 
-enum ToolActivity {
+enum ToolPhase {
     Running(MessageId),
     Returning(MessageId),
 }
@@ -41,7 +41,7 @@ struct Active {
     preparing: Option<MessageId>,
     response: Option<MessageId>,
     boundary: Option<MessageId>,
-    tool_activity: Option<ToolActivity>,
+    tool_activity: Option<ToolPhase>,
     returning: bool,
     reconnecting: bool,
 }
@@ -56,23 +56,26 @@ pub struct CompactionActivity {
 pub struct ChatActivity {
     active: HashMap<SessionId, Active>,
     pending: HashMap<SessionId, Vec<UserMessage>>,
-    background: HashSet<SessionId>,
+    background: ToolActivity,
     structure: u64,
     settling: Option<(ReplyTarget, Stage)>,
     compactions: Vec<CompactionActivity>,
 }
 
 impl ChatActivity {
-    pub fn background(&self) -> &HashSet<SessionId> {
+    pub fn background(&self) -> &ToolActivity {
         &self.background
     }
 
-    pub fn set_background(&mut self, sessions: HashSet<SessionId>) {
-        self.background = sessions;
+    pub fn set_background(&mut self, activity: ToolActivity) {
+        if self.background.using_tools != activity.using_tools {
+            self.structure += 1;
+        }
+        self.background = activity;
     }
 
     pub fn is_working(&self, session: SessionId) -> bool {
-        self.is_active(session) || self.background.contains(&session)
+        self.is_active(session) || self.background.busy_sessions.contains(&session)
     }
 
     pub fn structure(&self) -> u64 {
@@ -145,10 +148,10 @@ impl ChatActivity {
         }
         if let Some(active) = self.active.get(&session) {
             match active.tool_activity {
-                Some(ToolActivity::Running(target)) if target == response => {
+                Some(ToolPhase::Running(target)) if target == response => {
                     return Stage::UsingTools;
                 }
-                Some(ToolActivity::Returning(target)) if target == response => {
+                Some(ToolPhase::Returning(target)) if target == response => {
                     return Stage::Thinking { returning: true };
                 }
                 _ => {}
@@ -315,9 +318,9 @@ impl ChatActivity {
                     panic!("Tool phase changed without an active turn in {session}")
                 });
                 active.tool_activity = Some(if *using_tools {
-                    ToolActivity::Running(*response)
+                    ToolPhase::Running(*response)
                 } else {
-                    ToolActivity::Returning(*response)
+                    ToolPhase::Returning(*response)
                 });
                 self.structure += 1;
             }
