@@ -4,7 +4,11 @@ publish = false
 version.workspace = true
 edition.workspace = true
 
+[features]
+brp = ["dep:schemars"]
+
 [dependencies]
+schemars = { workspace = true, optional = true }
 serde.workspace = true
 tracing.workspace = true
 uuid.workspace = true

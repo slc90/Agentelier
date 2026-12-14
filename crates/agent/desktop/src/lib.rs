@@ -3,6 +3,7 @@ compile_error!("This application supports Windows x64 only");
 
 mod bitmap;
 mod capture;
+pub mod doodle;
 mod input;
 mod uia;
 mod window;

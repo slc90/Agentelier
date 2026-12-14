@@ -153,6 +153,7 @@ dependencies = [
 name = "agentelier_agent_desktop"
 version = "0.1.0"
 dependencies = [
+ "schemars",
  "serde",
  "tracing",
  "uuid",
