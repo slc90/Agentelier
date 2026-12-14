@@ -17,7 +17,9 @@ pub(super) struct ChildPermissions {
 impl ChildPermissions {
     pub(super) fn restrict(&self, tools: &mut ToolDeclarations) {
         tools.items.retain_mut(|tool| {
-            if tool["name"] == agentelier_agent_context::SPEAK_TOOL {
+            if tool["name"] == agentelier_agent_context::SPEAK_TOOL
+                || tool["name"] == agentelier_agent_session_store::QUESTION_TOOL
+            {
                 return false;
             }
             let name = tool["name"].as_str().unwrap_or_default();

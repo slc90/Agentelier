@@ -14,8 +14,12 @@ pub use agentelier_agent_session_store::{
 use std::path::Path;
 
 pub use agentelier_agent_projects::{Project, ProjectId, ProjectStore};
-pub use agentelier_agent_session_store::DocumentId;
+pub use agentelier_agent_runtime::PendingQuestion;
 pub use agentelier_agent_session_store::SliderUpdate;
+pub use agentelier_agent_session_store::{
+    Answer, Answers, Choice, DocumentId, QUESTION_TOOL, Question, QuestionSet, TaskExecution,
+    TaskId,
+};
 pub use agentelier_agent_session_store::{
     Artifact, ArtifactId, ArtifactMedia, AttachmentCopy, AudioFormat, HistoryMessage, ImageFormat,
     ImageSequence, MessageId, NameSource, Reply, ReplyStatus, ResponseResult, SendRestriction,

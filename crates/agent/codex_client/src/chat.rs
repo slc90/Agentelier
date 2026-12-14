@@ -68,6 +68,7 @@ impl ReplyRetry {
 
 #[derive(Default)]
 pub struct ReplyOutput {
+    awaiting_input: bool,
     items: BTreeMap<usize, Value>,
     open_calls: BTreeMap<usize, Value>,
     messages: BTreeMap<usize, StreamedMessage>,
@@ -79,6 +80,13 @@ struct StreamedMessage {
 }
 
 impl ReplyOutput {
+    pub fn awaiting_input(awaiting_input: bool) -> Self {
+        Self {
+            awaiting_input,
+            ..Self::default()
+        }
+    }
+
     fn message(&mut self, index: usize) -> &mut StreamedMessage {
         self.messages
             .entry(index)
@@ -229,6 +237,7 @@ impl Completion {
         if !has_final_text
             && !has_calls
             && streamed.messages().all(|message| message.text.is_empty())
+            && !streamed.awaiting_input
             && end_turn != Some(false)
         {
             return Err(protocol("模型完成了请求，但未返回回复文本"));
@@ -630,7 +639,7 @@ impl ResponseReader for ReplyReader<'_, '_> {
         source: RequestSource,
         reconnected: bool,
     ) -> Result<Completion, SendError> {
-        *self.output = ReplyOutput::default();
+        *self.output = ReplyOutput::awaiting_input(self.output.awaiting_input);
         if reconnected && let Some(report) = &mut self.report {
             report(ReplyProgress {
                 output: self.output,

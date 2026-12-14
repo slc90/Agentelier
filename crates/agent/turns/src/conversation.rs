@@ -9,9 +9,9 @@ use agentelier_agent_context::{
 };
 use agentelier_agent_models::{AssistantMessage, AssistantPhase, ModelCapacity};
 use agentelier_agent_session_store::{
-    self as sessions, Collaborator, MessageId, Reply, ReplyStatus, RequestDelivery, ResponseResult,
-    SendRestriction, Session, SessionId, SessionStore, TaskId, TaskOrigin, ToolCompletion,
-    ToolTask, TurnId,
+    self as sessions, Collaborator, MessageId, QUESTION_TOOL, Reply, ReplyStatus, RequestDelivery,
+    ResponseResult, SendRestriction, Session, SessionId, SessionStore, TaskId, TaskOrigin,
+    ToolCompletion, ToolTask, TurnId,
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque, hash_map::Entry},
@@ -326,7 +326,9 @@ impl Conversation {
                 .filter(|output| {
                     let task = &session.tool_tasks()[&output.origin.task];
                     task.delivery != RequestDelivery::Succeeded
-                        && (include_memory || MemoryTool::from_name(&task.name).is_none())
+                        && (include_memory
+                            || (MemoryTool::from_name(&task.name).is_none()
+                                && task.name != QUESTION_TOOL))
                         && included.contains(output.wire_id().as_str())
                 })
                 .map(|output| output.origin.task)
@@ -752,6 +754,8 @@ impl SessionManager {
         tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
         let mut instructions = TaskInstructions::new(suggestions);
         let gate_final = tools.gates_final_answer();
+        let questions = stop.child_token();
+        let _cancel_questions = questions.clone().drop_guard();
         let mut visible_outputs = session.tool_outputs().len();
         let destination = TurnDestination {
             conversation: Arc::clone(&conversation),
@@ -1011,7 +1015,6 @@ impl SessionManager {
                 turn,
                 response,
             });
-            let mut output = ReplyOutput::default();
             let session_id = id.to_string();
             let selected = &session.selection;
             let image_input = client.supports_image_input(&selected.model);
@@ -1039,7 +1042,14 @@ impl SessionManager {
                         task.status.is_terminal() && included_delegations.contains(&task.id)
                     })
             };
-            let may_stream_final = !gate_final || delegations_ready(&session);
+            let awaiting_answer = session.tool_tasks().values().any(|task| {
+                task.origin.turn == turn
+                    && task.name == QUESTION_TOOL
+                    && task.delivery != RequestDelivery::Succeeded
+                    && !included_outputs.contains(&task.origin.task)
+            });
+            let mut output = ReplyOutput::awaiting_input(awaiting_answer);
+            let may_stream_final = !gate_final || (!awaiting_answer && delegations_ready(&session));
             // A turn that inspected the screen may still need to validate a pointing cue.
             let may_speak_early = may_stream_final
                 && declarations
@@ -1119,7 +1129,7 @@ impl SessionManager {
                             return;
                         }
                         let show_final = !gate_final || final_answer_started
-                            || (may_stream_final && !output.function_calls().any(T::is_delegation_call));
+                            || (may_stream_final && !output.function_calls().any(|item| T::is_delegation_call(item) || item["name"] == QUESTION_TOOL));
                         let visible = |message: &AssistantMessage| show_final || message.phase == Some(AssistantPhase::Commentary);
                         let same_visibility = previous_visibility.replace(show_final) == Some(show_final);
                         let update = if let Some(delta) = progress.appended
@@ -1270,12 +1280,15 @@ impl SessionManager {
                 || reply.messages().iter().any(|message| {
                     !message.text.is_empty() && message.phase != Some(AssistantPhase::Commentary)
                 });
-            let defer_final = gate_final
-                && !final_answer_started
-                && status == ReplyStatus::Completed
-                && proposes_final
-                && (!delegations_ready(&conversation.snapshot())
-                    || reply.context_items().iter().any(T::is_delegation_call));
+            let asking = calls.iter().any(|call| call.task.name == QUESTION_TOOL);
+            let needs_answer = (awaiting_answer || asking) && status == ReplyStatus::Completed;
+            let defer_final = needs_answer
+                || gate_final
+                    && !final_answer_started
+                    && status == ReplyStatus::Completed
+                    && proposes_final
+                    && (!delegations_ready(&conversation.snapshot())
+                        || reply.context_items().iter().any(T::is_delegation_call));
             if defer_final && closing_speech.is_some() {
                 reply.withhold_final_speech();
                 calls.clear();
@@ -1366,6 +1379,10 @@ impl SessionManager {
                     ReplyStatus::Failed(format!("工具结果交付失败：{reason}")),
                 );
             }
+            let wait_for_input = needs_answer
+                && (calls.is_empty()
+                    || (!model_continues
+                        && calls.iter().all(|call| call.task.name == QUESTION_TOOL)));
             let mut synchronous = Vec::new();
             if using_tools {
                 self.set_phase(id, ContextPhase::UsingTools);
@@ -1373,7 +1390,9 @@ impl SessionManager {
             let request_tools = Arc::new(declarations);
             for call in calls {
                 let asynchronous = call.task.asynchronous;
-                let cancel = if asynchronous {
+                let cancel = if call.task.name == QUESTION_TOOL {
+                    questions.child_token()
+                } else if asynchronous {
                     shutdown.child_token()
                 } else {
                     stop.child_token()
@@ -1408,8 +1427,8 @@ impl SessionManager {
             if using_tools {
                 self.set_phase(id, ContextPhase::Preparing);
             }
-            if defer_final && status == ReplyStatus::Completed && !using_tools {
-                match wait_for_delegations(&destination, turn, &stop, tools).await {
+            if defer_final && status == ReplyStatus::Completed && (!using_tools || wait_for_input) {
+                match wait_for_results(&destination, turn, &stop, tools, wait_for_input).await {
                     Ok(()) => {}
                     Err(reason) => status = ReplyStatus::Failed(reason),
                 }
@@ -1446,11 +1465,12 @@ impl SessionManager {
     }
 }
 
-async fn wait_for_delegations(
+async fn wait_for_results(
     destination: &TurnDestination,
     turn: TurnId,
     stop: &CancellationToken,
     tools: &impl ToolDispatcher,
+    wait_for_input: bool,
 ) -> Result<(), String> {
     let mut changes = destination.subscribe();
     loop {
@@ -1461,11 +1481,19 @@ async fn wait_for_delegations(
             return Err(reason);
         }
         let session = destination.snapshot();
-        if session
-            .delegations()
-            .iter()
-            .filter(|task| task.parent_turn == turn)
-            .all(|task| task.status.is_terminal())
+        if let Some(reason) = session.tool_delivery_error() {
+            return Err(reason.to_owned());
+        }
+        let pending = session.tool_tasks().values().any(|task| {
+            task.origin.turn == turn && task.name == QUESTION_TOOL && task.result.is_none()
+        });
+        if (wait_for_input && !pending)
+            || (!wait_for_input
+                && session
+                    .delegations()
+                    .iter()
+                    .filter(|task| task.parent_turn == turn)
+                    .all(|task| task.status.is_terminal()))
             || session
                 .pending_collaboration(Collaborator::Main)
                 .next()

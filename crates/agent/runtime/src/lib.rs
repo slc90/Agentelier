@@ -38,8 +38,8 @@ pub use agentelier_agent_skills::{
     is_skill_name_character,
 };
 pub use agentelier_agent_turns::SelectedSkill;
-pub use tools::speech_receipts;
 #[cfg(feature = "brp")]
 pub use tools::voice_reading;
+pub use tools::{PendingQuestion, speech_receipts};
 #[cfg(feature = "brp")]
 pub use worker::DoodlePreview;

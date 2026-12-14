@@ -431,7 +431,8 @@ pub(crate) fn admit(
                 || name.to_owned(),
                 |namespace| format!("{namespace}.{name}"),
             );
-            task.asynchronous = asynchronous;
+            task.asynchronous =
+                asynchronous || task.name == agentelier_agent_session_store::QUESTION_TOOL;
             Ok(ToolInvocation {
                 task,
                 arguments: arguments.to_owned(),

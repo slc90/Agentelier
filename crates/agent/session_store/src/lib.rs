@@ -2,6 +2,8 @@
 compile_error!("This application supports Windows x64 only");
 
 mod image_sequence;
+mod questions;
+pub use questions::{Answer, Answers, Choice, QUESTION_TOOL, Question, QuestionSet};
 mod sessions;
 mod slider_script;
 

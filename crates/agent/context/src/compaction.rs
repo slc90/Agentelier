@@ -1,7 +1,8 @@
 use crate::EffectiveContext;
 use crate::estimate::{BYTES_PER_TOKEN, text_tokens};
-use agentelier_agent_session_store::Session;
+use agentelier_agent_session_store::{QUESTION_TOOL, RequestDelivery, Session};
 use serde_json::Value;
+use std::collections::HashSet;
 
 const RETAINED_USER_TOKENS: u64 = 64_000;
 
@@ -12,14 +13,31 @@ pub fn rebuild_history(
 ) -> EffectiveContext {
     let mut budget = RETAINED_USER_TOKENS;
     let mut retained = Vec::new();
-    for item in context
-        .checkpoint_items()
-        .iter()
-        .rev()
-        .filter(|item| item["role"] == "user")
-    {
-        if budget == 0 {
-            break;
+    let questions: HashSet<_> = session
+        .tool_tasks()
+        .values()
+        .filter(|task| task.name == QUESTION_TOOL)
+        .map(|task| task.origin.call_id.as_str())
+        .collect();
+    let mut keep: HashSet<_> = session
+        .tool_tasks()
+        .values()
+        .filter(|task| task.name == QUESTION_TOOL && task.delivery != RequestDelivery::Succeeded)
+        .map(|task| task.origin.call_id.as_str())
+        .collect();
+    for item in context.checkpoint_items().iter().rev() {
+        if let Some(id) = item["call_id"].as_str().filter(|id| questions.contains(id)) {
+            if item["type"] == "function_call_output" && budget > 0 {
+                keep.insert(id);
+            }
+            if keep.contains(id) {
+                budget = budget.saturating_sub(text_tokens(&item.to_string()));
+                retained.push(item.clone());
+            }
+            continue;
+        }
+        if budget == 0 || item["role"] != "user" {
+            continue;
         }
         let mut item = item.clone();
         if let Some(parts) = item["content"].as_array_mut() {

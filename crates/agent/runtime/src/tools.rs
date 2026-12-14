@@ -37,6 +37,8 @@ mod media;
 mod memory;
 mod patch;
 mod process;
+mod questions;
+pub use questions::PendingQuestion;
 mod reply_artifacts;
 mod skills;
 mod sliders;
@@ -113,6 +115,7 @@ enum Permit {
 
 #[derive(Default, PartialEq, Eq)]
 pub struct ToolActivity {
+    pub questions: HashMap<SessionId, Arc<PendingQuestion>>,
     pub busy_sessions: HashSet<SessionId>,
     pub using_tools: HashSet<SessionId>,
 }
@@ -127,7 +130,7 @@ impl ToolActivity {
 #[derive(Clone)]
 struct RunningTool {
     origin: TaskOrigin,
-    speech: bool,
+    quiet: bool,
     cancel: CancellationToken,
     done: CancellationToken,
 }
@@ -157,7 +160,11 @@ impl ActiveTools {
     ) -> RunningToolGuard {
         let task = RunningTool {
             origin: origin.clone(),
-            speech: name == agentelier_agent_context::SPEAK_TOOL,
+            quiet: matches!(
+                name,
+                agentelier_agent_context::SPEAK_TOOL
+                    | agentelier_agent_session_store::QUESTION_TOOL
+            ),
             cancel: cancel.clone(),
             done: CancellationToken::new(),
         };
@@ -207,6 +214,7 @@ impl Admission {
 }
 
 pub(crate) struct ToolRuntime {
+    questions: Arc<questions::Inbox>,
     #[cfg(feature = "brp")]
     pub(crate) space: Arc<crate::space::Space>,
     definitions: Vec<ToolDefinition>,
@@ -242,7 +250,9 @@ impl ToolRuntime {
         let desktop = Arc::new(computer::DesktopAccess::new(voice.is_some()));
         let active = Arc::new(ActiveTools::default());
         let space = Arc::new(crate::space::Space::new(gpt_space));
+        let questions = Arc::new(questions::Inbox::default());
         let mut definitions = vec![
+            questions::definition(&questions),
             catalog::definition(),
             process::exec_definition(&processes),
             process::stdin_definition(&processes),
@@ -283,6 +293,7 @@ impl ToolRuntime {
         Self {
             #[cfg(feature = "brp")]
             space,
+            questions,
             definitions,
             voice,
             memory: Arc::clone(memory),
@@ -360,9 +371,12 @@ impl ToolRuntime {
     }
 
     pub(crate) fn tool_activity(&self) -> ToolActivity {
-        let mut activity = ToolActivity::default();
+        let mut activity = ToolActivity {
+            questions: self.questions.pending(),
+            ..Default::default()
+        };
         for tool in self.active.entries().values() {
-            if tool.speech {
+            if tool.quiet {
                 activity.busy_sessions.insert(tool.origin.session);
             } else {
                 activity.record(tool.origin.session);
@@ -435,6 +449,7 @@ impl ToolRuntime {
             | agentelier_agent_context::SPEAK_TOOL
             | "write_stdin"
             | "clock.curr_time"
+            | agentelier_agent_session_store::QUESTION_TOOL
             | "clock.sleep"
             | artifacts::LOCAL
             | artifacts::WEB
@@ -535,6 +550,12 @@ impl ToolRuntime {
             .definitions
             .iter()
             .filter_map(|definition| {
+                if !is_gpt_6
+                    && definition.declaration["name"]
+                        == agentelier_agent_session_store::QUESTION_TOOL
+                {
+                    return None;
+                }
                 if definition.declaration["name"] == "open_video"
                     && (model != GPT_6_3_ASTRA || channel != ChatChannel::Api)
                 {
