@@ -5,5 +5,5 @@ mod player;
 
 pub use player::{
     AnimationNodes, Playback, SpriteAnimation, SpriteAnimationFinished, SpriteAnimationPlugin,
-    SpriteClip, animation_visible,
+    SpriteClip, animation_visible, crossfade_layer,
 };

@@ -3,12 +3,20 @@ use std::{sync::Arc, time::Duration};
 
 #[cfg(feature = "brp")]
 mod brp;
+mod crossfade;
+
+pub use crossfade::crossfade_layer;
 
 pub struct SpriteAnimationPlugin;
 
 impl Plugin for SpriteAnimationPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(PostUpdate, advance.before(UiSystems::Content));
+        app.add_systems(
+            PostUpdate,
+            (crossfade::update, advance)
+                .chain()
+                .before(UiSystems::Content),
+        );
         #[cfg(feature = "brp")]
         brp::install(app);
     }
@@ -115,6 +123,7 @@ impl SpriteAnimation {
         self.elapsed = 0.0;
         self.transport = Transport::Stopped;
         self.frame = None;
+        self.was_visible = false;
     }
 
     pub fn set_speed(&mut self, speed: f32) {
@@ -127,6 +136,14 @@ impl SpriteAnimation {
 
     pub fn frame(&self) -> Option<usize> {
         self.frame
+    }
+
+    fn elapsed_at_update(&self, time: &Time<Real>) -> f64 {
+        if self.transport == Transport::Playing && self.frame.is_some() && self.was_visible {
+            self.elapsed + time.delta_secs_f64() * f64::from(self.speed)
+        } else {
+            self.elapsed
+        }
     }
 }
 
@@ -165,16 +182,17 @@ fn advance(
 ) {
     let mut needs_redraw = false;
     for (entity, mut player, mut display) in &mut players {
-        if !animation_visible(entity, &nodes) {
-            if player.was_visible {
-                player.was_visible = false;
+        if player.transport == Transport::Stopped {
+            if display.texture_atlas.is_some() {
+                display.texture_atlas = None;
+                display.image = ImageNode::default().image;
+                needs_redraw = true;
             }
             continue;
         }
-        if player.frame.is_none() && player.transport == Transport::Stopped {
-            if display.texture_atlas.take().is_some() {
-                display.image = ImageNode::default().image;
-                needs_redraw = true;
+        if !animation_visible(entity, &nodes) {
+            if player.was_visible {
+                player.was_visible = false;
             }
             continue;
         }
@@ -185,9 +203,7 @@ fn advance(
         }
         let player = &mut *player;
         let Some(clip) = &player.clip else { continue };
-        if player.transport == Transport::Playing && player.frame.is_some() && player.was_visible {
-            player.elapsed += time.delta_secs_f64() * f64::from(player.speed);
-        }
+        player.elapsed = player.elapsed_at_update(&time);
         player.was_visible = true;
 
         if player.elapsed >= clip.duration && player.transport == Transport::Playing {
