@@ -1,10 +1,13 @@
 use agentelier_ui_assistant_animation::{AssistantAction as Motion, AssistantAssets};
 use agentelier_ui_chat_activity::ChatActivity;
 use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, Stage};
-use agentelier_ui_sprite_animation::{SpriteAnimation, SpriteAnimationFinished};
+use agentelier_ui_sprite_animation::{SpriteAnimation, SpriteAnimationFinished, crossfade_layer};
 use bevy::{prelude::*, ui::widget::NodeImageMode, window::RequestRedraw};
+use std::time::Duration;
 
-const ANIMATION_SIZE: f32 = 64.0;
+const MOTION_CROSSFADE: Duration = Duration::from_millis(100);
+const ANIMATION_SIZE: f32 = 112.0;
+
 #[derive(Component)]
 pub(super) struct ReplyMotion {
     pub(super) stage: Stage,
@@ -34,9 +37,19 @@ fn motion(stage: Stage, target: MotionTarget) -> impl Scene {
     }
 }
 
+fn layered_motion(stage: Stage, target: MotionTarget, effect_name: &'static str) -> impl Scene {
+    bsn! {
+        @motion(stage, target)
+        Children [
+            @effect(effect_name)--
+            @crossfade_layer(MOTION_CROSSFADE)
+        ]
+    }
+}
+
 fn effect(name: &'static str) -> impl Scene {
     bsn! {
-        Name(name) Pickable::IGNORE
+        Name(name) Pickable::IGNORE ZIndex(1)
         template(|_| Ok(MotionEffect))
         template(|_| Ok(SpriteAnimation::default()))
         Node {
@@ -47,17 +60,15 @@ fn effect(name: &'static str) -> impl Scene {
 }
 
 pub(super) fn reply_motion(stage: Stage, target: MotionTarget) -> impl Scene {
-    bsn! {
-        @motion(stage, target)
-        Children [ @effect("ChatReconnectSignal") ]
-    }
+    layered_motion(stage, target, "ChatReconnectSignal")
 }
 
 pub(super) fn compaction_motion(stage: Stage, target: CompactionTarget) -> impl Scene {
-    bsn! {
-        @motion(stage, MotionTarget::Compaction(target))
-        Children [ @effect("ChatCompactionScatter") ]
-    }
+    layered_motion(
+        stage,
+        MotionTarget::Compaction(target),
+        "ChatCompactionScatter",
+    )
 }
 
 pub(super) fn install(app: &mut App) {
@@ -65,13 +76,51 @@ pub(super) fn install(app: &mut App) {
         .add_observer(complete);
 }
 
+type Replies<'w, 's> = Query<
+    'w,
+    's,
+    (
+        &'static mut ReplyMotion,
+        &'static mut SpriteAnimation,
+        &'static mut Node,
+        Option<&'static Children>,
+    ),
+    Without<MotionEffect>,
+>;
+type Effects<'w, 's> =
+    Query<'w, 's, (&'static mut SpriteAnimation, &'static mut Node), With<MotionEffect>>;
+
+fn sync_effect(
+    effects: &mut Effects,
+    children: Option<&Children>,
+    stage: Stage,
+    assets: &AssistantAssets,
+) {
+    if stage == Stage::UsingTools {
+        return;
+    }
+    let children = children.unwrap_or_else(|| panic!("Missing assistant animation layers"));
+    let (mut effect, mut node) = effects
+        .get_mut(children[0])
+        .unwrap_or_else(|reason| panic!("Missing assistant animation effect player: {reason}"));
+    let action = match stage {
+        Stage::Reconnecting => Some(Motion::ReconnectSignal),
+        Stage::CompactionFailure => Some(Motion::CompactionScatter),
+        _ => None,
+    };
+    if let Some(action) = action {
+        effect.play(assets.clip(action));
+        node.display = Display::Flex;
+    } else if node.display != Display::None {
+        effect.stop();
+        node.display = Display::None;
+    }
+}
+
 fn sync(
     assets: Res<AssistantAssets>,
-    mut replies: Query<
-        (&mut ReplyMotion, &mut SpriteAnimation, &mut Node, &Children),
-        Without<MotionEffect>,
-    >,
-    mut effects: Query<(&mut SpriteAnimation, &mut Node), With<MotionEffect>>,
+    mut replies: Replies,
+    mut effects: Effects,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
     if !assets.ready() {
@@ -102,21 +151,7 @@ fn sync(
             (Stage::Compacting, _) => Some(Motion::Compacting),
             (Stage::CompactionSuccess, _) => Some(Motion::CompactionSuccess),
         };
-        let (mut effect, mut effect_node) = effects
-            .get_mut(children[0])
-            .unwrap_or_else(|reason| panic!("Missing assistant animation effect player: {reason}"));
-        let effect_action = match reply.stage {
-            Stage::Reconnecting => Some(Motion::ReconnectSignal),
-            Stage::CompactionFailure => Some(Motion::CompactionScatter),
-            _ => None,
-        };
-        if let Some(action) = effect_action {
-            effect.play(assets.clip(action));
-            effect_node.display = Display::Flex;
-        } else if effect_node.display != Display::None {
-            effect.stop();
-            effect_node.display = Display::None;
-        }
+        sync_effect(&mut effects, children, reply.stage, &assets);
         if let Some(action) = next {
             player.play(assets.clip(action));
             node.display = Display::Flex;
@@ -133,10 +168,11 @@ fn complete(
     event: On<SpriteAnimationFinished>,
     assets: Res<AssistantAssets>,
     mut requests: ResMut<ChatActivity>,
-    mut replies: Query<(&mut ReplyMotion, &mut SpriteAnimation, &mut Node)>,
+    mut replies: Replies,
+    mut effects: Effects,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    let Ok((mut reply, mut player, mut node)) = replies.get_mut(event.entity) else {
+    let Ok((mut reply, mut player, mut node, children)) = replies.get_mut(event.entity) else {
         return;
     };
     let next = match (reply.stage, reply.playing) {
@@ -151,6 +187,7 @@ fn complete(
             node.display = Display::None;
             reply.stage = Stage::Hidden;
             reply.playing = None;
+            sync_effect(&mut effects, children, Stage::Hidden, &assets);
             requests.finish_motion(reply.target);
             redraw.write(RequestRedraw);
             return;

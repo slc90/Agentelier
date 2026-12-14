@@ -55,7 +55,7 @@ impl EntryKey {
     }
 }
 
-const MESSAGE_AVATAR_SIZE: u32 = 48;
+const MESSAGE_AVATAR_SIZE: u32 = 64;
 const SPEAKER_CHANGE_MARGIN: f32 = 8.0;
 const USER_BUBBLE: Color = Color::srgb_u8(0xCB, 0xE5, 0xFA);
 const MESSAGE_TEXT: Color = Color::srgb_u8(0x24, 0x24, 0x24);

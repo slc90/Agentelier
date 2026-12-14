@@ -3,9 +3,9 @@ use crate::manifest::{
 };
 use agentelier_ui_sprite_animation::{Playback, SpriteClip};
 use bevy::{
-    asset::{AssetEventSystems, AssetPath, LoadState},
+    asset::{AssetEventSystems, AssetPath, LoadState, RenderAssetUsages},
     color::ColorToPacked,
-    image::ImageSampler,
+    image::{ImageLoaderSettings, ImageSampler},
     prelude::*,
     render::render_resource::TextureFormat,
 };
@@ -125,7 +125,12 @@ impl Plugin for AssistantAnimationPlugin {
                     assets.avatar = server.load(avatar.clone());
                     let [reply, failure, compaction, tools, reconnect] = &atlases;
                     let source = |(atlas, manifest): &AtlasPaths, motions| AtlasSource {
-                        atlas: server.load(atlas.clone()),
+                        atlas: server
+                            .load_builder()
+                            .with_settings(|settings: &mut ImageLoaderSettings| {
+                                settings.asset_usage = RenderAssetUsages::RENDER_WORLD;
+                            })
+                            .load(atlas.clone()),
                         manifest: server.load(manifest.clone()),
                         motions,
                     };
@@ -212,6 +217,7 @@ fn add_avatar_mipmaps(image: &mut Image) {
         image.texture_descriptor.mip_level_count += 1;
     }
     image.sampler = ImageSampler::linear();
+    image.asset_usage = RenderAssetUsages::RENDER_WORLD;
 }
 
 fn prepare(
