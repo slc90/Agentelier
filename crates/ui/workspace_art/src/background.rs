@@ -1,4 +1,4 @@
-use crate::PortraitPose;
+use crate::{PortraitPose, PortraitTarget};
 use agentelier_ui_theme as theme;
 use bevy::{
     prelude::*,
@@ -62,13 +62,14 @@ impl WindowBackground {
     }
 }
 
-pub fn surface(art: WorkspaceArt, portrait: Handle<Image>) -> impl Scene {
+pub fn surface(art: WorkspaceArt) -> impl Scene {
     bsn! {
         template(move |context| {
             let material = context.entity.world_scope(|world| {
+                let portrait = world.resource::<PortraitTarget>().image.clone();
                 let light = world.resource::<PortraitPose>().light;
                 world.resource_mut::<Assets<WindowBackground>>()
-                    .add(WindowBackground::new(art.clone(), portrait.clone(), light))
+                    .add(WindowBackground::new(art.clone(), portrait, light))
             });
             Ok(MaterialNode(material))
         })

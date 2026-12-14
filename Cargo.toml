@@ -64,6 +64,7 @@ hound = "3.5"
 sherpa-onnx = { version = "=2.0.4", default-features = false }
 earshot = "2.0"
 wasapi = "0.28"
+mocari = { version = "0.4.1", default-features = false }
 notify = "8.2.2"
 rusqlite = { version = "0.43", default-features = false, features = [
   "bundled",

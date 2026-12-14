@@ -9,7 +9,8 @@ crate-type = ["rlib", "dylib"]
 
 [dependencies]
 agentelier_ui_theme = { path = "../theme" }
-bevy.workspace = true
+bevy = { workspace = true, features = ["bevy_sprite_render"] }
+mocari.workspace = true
 
 [lints]
 workspace = true
