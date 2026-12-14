@@ -465,6 +465,7 @@ dependencies = [
  "agentelier_ui_avatar",
  "agentelier_ui_chat_activity",
  "agentelier_ui_chat_composer",
+ "agentelier_ui_chat_microphone",
  "agentelier_ui_chat_session",
  "agentelier_ui_chat_transcript",
  "agentelier_ui_circle_button",
@@ -533,6 +534,17 @@ dependencies = [
  "serde",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "agentelier_ui_chat_microphone"
+version = "0.1.0"
+dependencies = [
+ "agentelier_bridge_connection",
+ "agentelier_ui_agent_host",
+ "agentelier_ui_chat_session",
+ "agentelier_ui_config",
+ "bevy",
 ]
 
 [[package]]

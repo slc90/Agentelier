@@ -65,6 +65,7 @@ agentelier_ui_agent_host = { path = "../agent_host" }
 agentelier_ui_assets = { path = "../assets" }
 agentelier_ui_chat_activity = { path = "../chat/activity" }
 agentelier_ui_chat_composer = { path = "../chat/composer" }
+agentelier_ui_chat_microphone = { path = "../chat/microphone" }
 agentelier_ui_chat_session = { path = "../chat/session" }
 agentelier_ui_chat_transcript = { path = "../chat/transcript" }
 agentelier_ui_navigation_projects = { path = "../navigation/projects" }

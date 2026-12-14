@@ -206,6 +206,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             agentelier_ui_chat_activity::ChatActivityPlugin,
             sessions,
             agentelier_ui_chat_composer::ComposerPlugin,
+            agentelier_ui_chat_microphone::MicrophonePlugin,
             agentelier_ui_portrait::PortraitPlugin,
             agentelier_ui_chat_transcript::TranscriptPlugin,
             agentelier_ui_navigation_sidebar::SidebarPlugin,

@@ -1,0 +1,18 @@
+[package]
+name = "agentelier_ui_chat_microphone"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[dependencies]
+agentelier_bridge_connection = { path = "../../../bridge/connection" }
+agentelier_ui_agent_host = { path = "../../agent_host" }
+agentelier_ui_chat_session = { path = "../session" }
+agentelier_ui_config = { path = "../../config" }
+bevy.workspace = true
+
+[lints]
+workspace = true
