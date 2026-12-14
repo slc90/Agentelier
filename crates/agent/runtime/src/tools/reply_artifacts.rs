@@ -75,7 +75,7 @@ pub(super) fn catalog_entry() -> Value {
             "view": "The definition sets the first and reset views. The user can orbit, pan and zoom each viewport independently. These adjustments are saved with this artifact version. Drawing batches retain the user's view.",
             "items": "Use a unique id within each batch, optional theme or #RRGGBB color and geometry. Point radius and line or arrow shaft radius use task units. An arrow can specify head_length and head_radius.",
             "geometries": ["point", "line", "path", "arrow", "mesh", "label"],
-            "mesh": "Use vertices [[x,y,z], ...] and triangles [[a,b,c], ...]. Each triangle uses three zero-based vertex indices and must enclose a nonzero area. The mesh uses the item's color on both sides.",
+            "mesh": "Use vertices [[x,y,z], ...] and triangles [[a,b,c], ...]. Each triangle uses three zero-based vertex indices and must enclose a nonzero area. Themed mesh faces use soft two-sided shading. Exact #RRGGBB colors stay flat.",
             "label": "Use at [x,y,z], content and optional size in logical pixels (default 14). Text follows the anchor through this canvas camera and is clipped to the viewport.",
             "example": {
                 "root": {

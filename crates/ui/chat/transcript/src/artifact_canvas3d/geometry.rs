@@ -31,6 +31,16 @@ impl RenderedGeometry {
     }
 }
 
+impl MaterialKey {
+    fn shaded(self) -> bool {
+        self.surface
+            && !matches!(
+                self.color,
+                agentelier_bridge_connection::ArtifactColor::Exact(_)
+            )
+    }
+}
+
 impl GeometryLayer {
     pub(super) fn new(world: &mut World, scene: Entity, layer: usize) -> Self {
         let root = world
@@ -103,6 +113,9 @@ impl GeometryLayer {
                     })
             })
             .clone();
+        let shading_changed = rendered
+            .material
+            .is_some_and(|old| old.shaded() != key.shaded());
         if rendered.material != Some(key) {
             for &entity in &rendered.parts {
                 world
@@ -111,7 +124,7 @@ impl GeometryLayer {
             }
             rendered.material = Some(key);
         }
-        if geometry_changed {
+        if geometry_changed || shading_changed {
             update_geometry(world, rendered, self.layer, &material, geometry);
         }
     }
@@ -210,12 +223,31 @@ fn update_geometry(
             2
         }
         ProjectedSpatialGeometry::Mesh { vertices, indices } => {
-            let mesh = Mesh::new(
+            let mut mesh = Mesh::new(
                 PrimitiveTopology::TriangleList,
                 RenderAssetUsages::RENDER_WORLD,
             )
             .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, vertices)
             .with_inserted_indices(Indices::U32(indices));
+            if rendered.material.is_some_and(MaterialKey::shaded) {
+                // Two-sided surfaces use the same soft wash regardless of winding.
+                mesh.duplicate_vertices();
+                mesh.compute_flat_normals();
+                let direction = Vec3::new(-0.45, 0.8, 0.35).normalize();
+                let ambient = 0.64;
+                let colors = mesh
+                    .attribute(Mesh::ATTRIBUTE_NORMAL)
+                    .and_then(|attribute| attribute.as_float3())
+                    .unwrap_or_else(|| panic!("Flat spatial mesh normals must be Float32x3"))
+                    .iter()
+                    .map(|normal| {
+                        let light = Vec3::from_array(*normal).dot(direction).abs();
+                        let shade = ambient + (1.0 - ambient) * light;
+                        [shade, shade, shade, 1.0]
+                    })
+                    .collect::<Vec<_>>();
+                mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
+            }
             let mesh = world.resource_mut::<Assets<Mesh>>().add(mesh);
             update_part(
                 world,
