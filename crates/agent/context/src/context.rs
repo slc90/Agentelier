@@ -21,6 +21,10 @@ pub const CHAT_DEVELOPER_MESSAGE: &str = "1. 你的名字是 GPT。\n\
 const STOPPED_TURN_CONTEXT: &str =
     "<turn_aborted>\nThe user interrupted the previous turn on purpose.\n</turn_aborted>";
 
+pub const COMPUTER_TOOL: &str = "computer_execute";
+const SCREEN_RECEIPT: &str = "[Screenshot already seen. Capture again for current pixels.]";
+const SCREEN_WINDOW: usize = 4;
+
 #[derive(Default)]
 pub struct EffectiveContext {
     items: Vec<Value>,
@@ -36,6 +40,7 @@ pub struct EffectiveContext {
     memory_overrides: BTreeMap<usize, Value>,
     memory_tokens: u64,
     redacted_legacy_items: bool,
+    recent_screens: Vec<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -235,6 +240,9 @@ impl EffectiveContext {
             for (index, _) in &mut self.memory_outputs {
                 *index += 1;
             }
+            for index in &mut self.recent_screens {
+                *index += 1;
+            }
             self.item_tokens += estimate::text_tokens(text);
             self.first_item_is_project_instruction = true;
         }
@@ -250,7 +258,22 @@ impl EffectiveContext {
         let mut context = Self::default();
         // Older delegated checkpoints can contain raw memory results.
         let mut memory_calls = HashSet::new();
-        for item in &mut items {
+        // A delegated task may inherit the frame that prompted its assignment.
+        let mut screen_calls = HashSet::new();
+        for (index, item) in items.iter_mut().enumerate() {
+            if item["type"] == "function_call"
+                && item["name"] == COMPUTER_TOOL
+                && let Some(id) = item["call_id"].as_str()
+            {
+                screen_calls.insert(id.to_owned());
+            } else if item["type"] == "function_call_output"
+                && item["output"].is_array()
+                && item["call_id"]
+                    .as_str()
+                    .is_some_and(|id| screen_calls.contains(id))
+            {
+                context.recent_screens.push(index);
+            }
             if let Some(tool) = MemoryTool::from_call(item) {
                 if let Some(call_id) = item["call_id"].as_str() {
                     memory_calls.insert(call_id.to_owned());
@@ -287,6 +310,26 @@ impl EffectiveContext {
     }
 
     pub fn record_reply(&mut self, reply: &Reply) {
+        // Retire old frames together so consecutive observations can share a
+        // stable model prefix. Preserve the latest frame for follow-up questions.
+        let consumed_screen = matches!(reply.result, ResponseResult::Completed(_))
+            && self.recent_screens.len() >= SCREEN_WINDOW;
+        if consumed_screen {
+            let older = self.recent_screens.len() - 1;
+            for index in self.recent_screens.drain(..older) {
+                let item = &mut self.items[index];
+                if let Some(parts) = item["output"].as_array() {
+                    let receipt = screen_receipt(
+                        parts[0]["text"]
+                            .as_str()
+                            .unwrap_or_else(|| panic!("Desktop tool output has no receipt text")),
+                    );
+                    self.item_tokens -= estimate::item_tokens(item);
+                    item["output"] = receipt;
+                    self.item_tokens += estimate::item_tokens(item);
+                }
+            }
+        }
         let mut items = reply.context_items().to_vec();
         let mut redacted_tokens = 0;
         for item in &mut items {
@@ -299,7 +342,10 @@ impl EffectiveContext {
         }
         self.count_items(&items);
         self.items.extend(items);
-        if matches!(reply.result, ResponseResult::Completed(_))
+        if consumed_screen {
+            // The server measured the full frame. Resume measured usage after the next reply.
+            self.baseline = None;
+        } else if matches!(reply.result, ResponseResult::Completed(_))
             && let Some(usage) = reply.usage()
         {
             let memory_tokens = reply
@@ -348,6 +394,11 @@ impl EffectiveContext {
     }
 
     fn record_tool_output(&mut self, store: &SessionStore, session: &Session, output: &ToolOutput) {
+        let task = &session.tool_tasks()[&output.origin.task];
+        let screen = task.name == COMPUTER_TOOL && !output.result.attachments.is_empty();
+        if screen {
+            self.recent_screens.push(self.items.len());
+        }
         let body = if let Some(memory) = memory_output(session, output) {
             assert!(
                 output.result.attachments.is_empty(),
@@ -356,6 +407,21 @@ impl EffectiveContext {
             self.memory_outputs.push((self.items.len(), memory));
             self.redacted_legacy_items = true;
             json!("")
+        } else if screen
+            && task.delivery == RequestDelivery::Succeeded
+            && !session
+                .tool_outputs()
+                .iter()
+                .rev()
+                .filter(|item| {
+                    !item.result.attachments.is_empty()
+                        && session.tool_tasks()[&item.origin.task].name == COMPUTER_TOOL
+                })
+                .take(SCREEN_WINDOW)
+                .any(|item| item.id == output.id)
+        {
+            // Replay the same retirement boundaries without loading older images.
+            screen_receipt(&output.result.text)
         } else if output.result.attachments.is_empty() {
             json!(output.result.text)
         } else {
@@ -531,6 +597,10 @@ impl EffectiveContext {
             + (self.item_tokens - baseline.covered_tokens)
             + unreported_reasoning
     }
+}
+
+fn screen_receipt(text: &str) -> Value {
+    Value::String(format!("{text}\n{SCREEN_RECEIPT}"))
 }
 
 fn memory_output(session: &Session, output: &ToolOutput) -> Option<MemoryToolOutput> {
