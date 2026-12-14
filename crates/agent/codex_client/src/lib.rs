@@ -8,6 +8,7 @@ mod images;
 mod models;
 mod service;
 mod usage;
+mod video;
 
 pub use agentelier_agent_account::AccountBinding;
 pub use api::ApiKey;
