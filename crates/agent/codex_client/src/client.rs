@@ -8,7 +8,7 @@ pub struct CodexClient {
     pub(crate) account: AccountHandle,
     api_directory: Mutex<Option<PathBuf>>,
     pub(crate) model_catalog: Mutex<Vec<Model>>,
-    pub(crate) reply_http: OnceCell<Client>,
+    reply_http: OnceCell<Client>,
     decisions_http: OnceCell<Client>,
 }
 
@@ -21,6 +21,12 @@ impl CodexClient {
             reply_http: OnceCell::new(),
             decisions_http: OnceCell::new(),
         }
+    }
+
+    pub(crate) async fn reply_client(&self) -> Result<&Client, String> {
+        self.reply_http
+            .get_or_try_init(|| async { crate::service::reply_client() })
+            .await
     }
 
     pub(crate) async fn decisions_client(&self) -> Result<&Client, String> {

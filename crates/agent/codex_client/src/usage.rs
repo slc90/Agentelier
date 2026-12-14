@@ -45,7 +45,11 @@ impl CodexClient {
             .access_credential()
             .await
             .map_err(|error| error.to_string())?;
-        let request = service::client()?.get(USAGE_URL).timeout(REQUEST_TIMEOUT);
+        let request = self
+            .reply_client()
+            .await?
+            .get(USAGE_URL)
+            .timeout(REQUEST_TIMEOUT);
         let response: UsageResponse = service::send(service::authorize(request, &credential))
             .await
             .map_err(|error| error.cause.message().to_owned())?

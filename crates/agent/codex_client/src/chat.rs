@@ -5,12 +5,14 @@ use crate::{
 use agentelier_agent_account::{AccountBinding, ModelRequestError, OutputBoundary};
 use agentelier_agent_models::{AssistantMessage, ChatChannel, ModelSelection, ResponseUsage};
 use reqwest::Response;
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, time::Duration};
+use std::{borrow::Cow, collections::BTreeMap, time::Duration};
 
 mod compaction;
 
+// Keep recent speech within the request budget, including earlier turns.
+const MAX_AUDIO_URL_BYTES: usize = 32 * 1024 * 1024;
 const FIRST_CONNECTION_RETRY: Duration = Duration::from_secs(5);
 const MAX_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(60);
 const FIRST_STREAM_RETRY: Duration = Duration::from_secs(1);
@@ -236,39 +238,82 @@ pub struct RequestInput<'a> {
     pub tool_output_overrides: Option<&'a std::collections::BTreeMap<usize, Value>>,
 }
 
-fn request_payload(
+#[derive(Serialize)]
+struct RequestPayload<'a> {
+    model: &'a str,
+    reasoning: Value,
+    service_tier: &'static str,
+    tools: &'a [Value],
+    input: Vec<Cow<'a, Value>>,
+    stream: bool,
+    store: bool,
+    include: [&'static str; 1],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt_cache_key: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    parallel_tool_calls: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_choice: Option<&'static str>,
+}
+
+fn request_payload<'a>(
     client: &CodexClient,
-    selected: &ModelSelection,
-    input: RequestInput<'_>,
-) -> Value {
-    let developer = json!({
-        "type": "message",
-        "role": "developer",
-        "content": [{"type": "input_text", "text": input.developer_message}],
-    });
-    let memory = input.memory_summary.map(|text| {
-        json!({
+    selected: &'a ModelSelection,
+    input: RequestInput<'a>,
+) -> RequestPayload<'a> {
+    let developer = |text: &str| {
+        Cow::Owned(json!({
             "type": "message",
             "role": "developer",
             "content": [{"type": "input_text", "text": text}],
-        })
-    });
-    let history = input.items.iter().enumerate().map(|(index, item)| {
-        input
-            .tool_output_overrides
-            .and_then(|overrides| overrides.get(&index))
-            .unwrap_or(item)
-    });
-    let items: Vec<_> = std::iter::once(&developer)
-        .chain(memory.as_ref())
-        .chain(history)
-        .collect();
-    json!({
-        "model":selected.model, "reasoning":{"effort":client.inference_effort(selected)},
-        "service_tier": if selected.fast {"priority"} else {"default"},
-        "tools":input.tools, "input":items, "stream":true, "store":false,
-        "include":["reasoning.encrypted_content"],
-    })
+        }))
+    };
+    let mut items = Vec::with_capacity(input.items.len() + 2);
+    items.push(developer(input.developer_message));
+    items.extend(input.memory_summary.map(developer));
+    items.extend(input.items.iter().enumerate().map(|(index, item)| {
+        Cow::Borrowed(
+            input
+                .tool_output_overrides
+                .and_then(|overrides| overrides.get(&index))
+                .unwrap_or(item),
+        )
+    }));
+    let mut remaining = if selected.model == "gpt-6.3-astra" {
+        MAX_AUDIO_URL_BYTES
+    } else {
+        0
+    };
+    for item in items.iter_mut().rev() {
+        if item["role"] != "user" {
+            continue;
+        }
+        let Some(parts) = item["content"].as_array() else {
+            continue;
+        };
+        for index in (0..parts.len()).rev() {
+            if let Some(url) = item["content"][index]["audio_url"].as_str() {
+                if url.len() > remaining {
+                    item.to_mut()["content"][index] = json!({"type":"input_text","text":"[Earlier microphone audio omitted for model or audio budget.]"});
+                } else {
+                    remaining -= url.len();
+                }
+            }
+        }
+    }
+    RequestPayload {
+        model: &selected.model,
+        reasoning: json!({"effort":client.inference_effort(selected)}),
+        service_tier: if selected.fast { "priority" } else { "default" },
+        tools: input.tools,
+        input: items,
+        stream: true,
+        store: false,
+        include: ["reasoning.encrypted_content"],
+        prompt_cache_key: None,
+        parallel_tool_calls: None,
+        tool_choice: None,
+    }
 }
 
 impl CodexClient {
@@ -311,7 +356,7 @@ impl CodexClient {
         mut report: impl FnMut(ReplyProgress<'_>) + Send,
     ) -> Result<Completion, String> {
         let mut payload = request_payload(self, selected, input);
-        payload["prompt_cache_key"] = json!(session_id);
+        payload.prompt_cache_key = Some(session_id);
         self.stream_response(
             channel,
             &payload,
@@ -346,10 +391,10 @@ impl CodexClient {
         Ok(name.to_owned())
     }
 
-    async fn stream_response(
+    pub(super) async fn stream_response(
         &self,
         channel: ChatChannel,
-        payload: &Value,
+        payload: &(impl Serialize + Sync),
         session_id: Option<&str>,
         output: &mut ReplyOutput,
         report: Option<&mut (dyn FnMut(ReplyProgress<'_>) + Send)>,
@@ -368,19 +413,13 @@ impl CodexClient {
     async fn stream_request<R: ResponseReader>(
         &self,
         channel: ChatChannel,
-        payload: &Value,
+        payload: &(impl Serialize + Sync),
         session_id: Option<&str>,
         recover: bool,
         mut reader: R,
     ) -> Result<R::Output, String> {
-        let client = if recover {
-            self.reply_http
-                .get_or_try_init(|| async { service::reply_client() })
-                .await?
-                .clone()
-        } else {
-            service::client()?
-        };
+        let client = self.reply_client().await?;
+        let request = service::response_request(client, channel, payload, session_id);
         let api_key = match channel {
             ChatChannel::Codex => None,
             ChatChannel::Api => Some(self.api_key().await?),
@@ -406,23 +445,23 @@ impl CodexClient {
                             std::mem::take(&mut reconnecting),
                         )
                         .await?;
-                    if recover {
-                        // HTTP/1.1 can reuse the connection once the response body reaches EOF.
-                        // The validated completion can be delivered while the transport drains.
-                        tokio::spawn(async move {
-                            let drain = async { while let Ok(Some(_)) = response.chunk().await {} };
-                            if tokio::time::timeout(COMPLETED_REPLY_DRAIN_TIMEOUT, drain)
-                                .await
-                                .is_err()
-                            {
-                                tracing::debug!("回复完成后等待响应体关闭超时");
-                            }
-                        });
-                    }
+                    // HTTP/1.1 can reuse the connection once the response body reaches EOF.
+                    // The validated completion can be delivered while the transport drains.
+                    tokio::spawn(async move {
+                        let drain = async { while let Ok(Some(_)) = response.chunk().await {} };
+                        if tokio::time::timeout(COMPLETED_REPLY_DRAIN_TIMEOUT, drain)
+                            .await
+                            .is_err()
+                        {
+                            tracing::debug!("回复完成后等待响应体关闭超时");
+                        }
+                    });
                     Ok(completion)
                 };
             let result = if let Some(key) = &api_key {
-                let result = match service::send_api_responses(&client, payload, key).await {
+                let result = match service::send_stream(&request, |builder| key.authorize(builder))
+                    .await
+                {
                     Ok(response) => {
                         consume(response, &mut OutputBoundary::default(), RequestSource::Api).await
                     }
@@ -439,12 +478,13 @@ impl CodexClient {
                 self.account
                     .send_bound_model_request(
                         binding,
-                        payload,
-                        async |body, credential, boundary| {
+                        &request,
+                        async |request, credential, boundary| {
                             binding = Some(credential.binding());
-                            let response =
-                                service::send_responses(&client, body, credential, session_id)
-                                    .await?;
+                            let response = service::send_stream(request, |builder| {
+                                service::authorize(builder, credential)
+                            })
+                            .await?;
                             consume(
                                 response,
                                 boundary,

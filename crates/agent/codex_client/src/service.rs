@@ -1,7 +1,13 @@
 use agentelier_agent_account::{AccessCredential, ModelRequestError, ModelSendError};
+use agentelier_agent_models::ChatChannel;
 use reqwest::{Client, ClientBuilder, RequestBuilder, Response, redirect::Policy};
+use serde::Serialize;
 use serde_json::Value;
-use std::{error::Error, time::Duration};
+use std::{
+    error::Error,
+    sync::atomic::{AtomicU64, Ordering},
+    time::{Duration, Instant},
+};
 
 const RESPONSE_IDLE_TIMEOUT: Duration = Duration::from_mins(5);
 
@@ -21,16 +27,72 @@ impl RequestFailure {
     }
 }
 
-pub(crate) async fn send_api_responses(
+pub(crate) struct StreamRequest {
+    template: RequestBuilder,
+    id: u64,
+}
+
+#[derive(Clone, Copy)]
+struct StreamStart {
+    id: u64,
+    sent: Instant,
+}
+
+pub(crate) fn response_request(
     client: &Client,
-    body: &Value,
-    key: &crate::ApiKey,
-) -> Result<Response, SendError> {
-    let request = client
-        .post("https://api.openai.com/v1/responses")
+    channel: ChatChannel,
+    payload: &impl Serialize,
+    session: Option<&str>,
+) -> StreamRequest {
+    static NEXT_ID: AtomicU64 = AtomicU64::new(1);
+    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+    let start = Instant::now();
+    let bytes = serde_json::to_vec(payload)
+        .unwrap_or_else(|error| panic!("Cannot encode model request: {error}"));
+    tracing::debug!(
+        request = id,
+        ?channel,
+        ?session,
+        body_bytes = bytes.len(),
+        serialize_ms = start.elapsed().as_millis(),
+        "已序列化模型请求"
+    );
+    let endpoint = match channel {
+        ChatChannel::Codex => "https://chatgpt.com/backend-api/codex/responses",
+        ChatChannel::Api => "https://api.openai.com/v1/responses",
+    };
+    let mut template = client
+        .post(endpoint)
         .header(reqwest::header::ACCEPT, "text/event-stream")
-        .json(body);
-    send(key.authorize(request)).await
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(bytes);
+    if channel == ChatChannel::Codex
+        && let Some(session) = session
+    {
+        template = template.header("session-id", session);
+    }
+    StreamRequest { template, id }
+}
+
+pub(crate) async fn send_stream(
+    request: &StreamRequest,
+    authorize: impl FnOnce(RequestBuilder) -> RequestBuilder,
+) -> Result<Response, SendError> {
+    // Credentials may change during recovery. Only the immutable body is shared.
+    let template = request
+        .template
+        .try_clone()
+        .unwrap_or_else(|| panic!("Buffered model request cannot be cloned"));
+    let builder = authorize(template);
+    let start = StreamStart {
+        id: request.id,
+        sent: Instant::now(),
+    };
+    let mut response = send(builder).await?;
+    tracing::debug!(request = start.id, headers_ms = start.sent.elapsed().as_millis(),
+        http = ?response.version(), "已收到模型响应头");
+    response.extensions_mut().insert(start);
+    Ok(response)
 }
 
 pub(crate) fn client() -> Result<Client, String> {
@@ -39,6 +101,8 @@ pub(crate) fn client() -> Result<Client, String> {
 
 pub(crate) fn reply_client() -> Result<Client, String> {
     client_builder()
+        .pool_idle_timeout(Duration::from_mins(3))
+        .tcp_keepalive(Duration::from_secs(30))
         .read_timeout(RESPONSE_IDLE_TIMEOUT)
         .build()
         .map_err(|error| error.to_string())
@@ -99,29 +163,16 @@ pub(crate) async fn send(request: RequestBuilder) -> Result<Response, SendError>
     })
 }
 
-pub(crate) async fn send_responses(
-    client: &Client,
-    body: &Value,
-    credential: &AccessCredential,
-    session_id: Option<&str>,
-) -> Result<Response, SendError> {
-    let request = client
-        .post("https://chatgpt.com/backend-api/codex/responses")
-        .header(reqwest::header::ACCEPT, "text/event-stream")
-        .json(body);
-    // The Codex backend uses this header for session cache affinity.
-    let request = if let Some(session_id) = session_id {
-        request.header("session-id", session_id)
-    } else {
-        request
-    };
-    send(authorize(request, credential)).await
-}
-
 pub(crate) async fn read_events<T>(
     response: &mut Response,
     mut handle: impl FnMut(Value) -> Result<Option<T>, SendError>,
 ) -> Result<T, SendError> {
+    let start = *response
+        .extensions()
+        .get::<StreamStart>()
+        .unwrap_or_else(|| panic!("Model stream is missing request timing"));
+    let mut first_event = None;
+    let mut reported = false;
     let mut buffered = Vec::new();
     let mut data = String::new();
     while let Some(chunk) = response
@@ -138,6 +189,32 @@ pub(crate) async fn read_events<T>(
                 .map_err(|error| protocol_error(error.to_string()))?;
             if line.is_empty() && !data.is_empty() {
                 let event = decode_event(data.trim_end_matches('\n'))?;
+                let first_event_ms =
+                    *first_event.get_or_insert_with(|| start.sent.elapsed().as_millis());
+                if !reported {
+                    let kind = match event["type"].as_str() {
+                        Some("response.output_text.delta" | "response.refusal.delta") => {
+                            Some("text")
+                        }
+                        Some("response.output_item.added")
+                            if event["item"]["type"] == "function_call" =>
+                        {
+                            Some("tool")
+                        }
+                        Some("response.completed") => Some("completion"),
+                        _ => None,
+                    };
+                    if let Some(kind) = kind {
+                        reported = true;
+                        tracing::debug!(
+                            request = start.id,
+                            first_event_ms,
+                            first_output_ms = start.sent.elapsed().as_millis(),
+                            kind,
+                            "已收到模型首段输出"
+                        );
+                    }
+                }
                 if let Some(output) = handle(event)? {
                     return Ok(output);
                 }

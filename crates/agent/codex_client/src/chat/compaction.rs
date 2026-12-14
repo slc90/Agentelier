@@ -11,18 +11,12 @@ impl CodexClient {
         selection: &ModelSelection,
         context: RequestInput<'_>,
     ) -> Result<Value, String> {
-        let mut items = context.items.to_vec();
-        items.push(json!({"type": "compaction_trigger"}));
-        let mut payload = request_payload(
-            self,
-            selection,
-            RequestInput {
-                items: &items,
-                ..context
-            },
-        );
-        payload["parallel_tool_calls"] = json!(true);
-        payload["tool_choice"] = json!("auto");
+        let mut payload = request_payload(self, selection, context);
+        payload.input.push(std::borrow::Cow::Owned(
+            json!({"type": "compaction_trigger"}),
+        ));
+        payload.parallel_tool_calls = Some(true);
+        payload.tool_choice = Some("auto");
         self.stream_request(channel, &payload, None, true, CompactionReader)
             .await
     }

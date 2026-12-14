@@ -87,7 +87,7 @@ impl CodexClient {
     }
 
     pub async fn load_models(&self) -> Result<Vec<Model>, String> {
-        let client = service::client()?;
+        let client = self.reply_client().await?;
         let directory: Directory = self
             .account
             .send_model_request(&(), async |_, credential, _| {
