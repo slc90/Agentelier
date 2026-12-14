@@ -45,6 +45,13 @@ struct StatusLabel {
 }
 
 pub(super) fn install(app: &mut App) {
+    #[cfg(feature = "brp")]
+    agentelier_ui_runtime::brp::register_method(
+        app,
+        "chat_reply_artifacts",
+        "Read the mounted interactive reply artifact roots, definition versions and restore errors.",
+        reply_artifacts,
+    );
     app.add_systems(
         Update,
         (start, finish, artifact_canvas::mount)
@@ -434,10 +441,40 @@ fn column_scene(
 
 #[cfg(feature = "brp")]
 #[derive(Component, Clone)]
-pub(super) struct DebugMount {
-    pub reference: ReplyArtifactVersion,
-    pub error: Option<String>,
-    pub loading: bool,
+struct DebugMount {
+    reference: ReplyArtifactVersion,
+    error: Option<String>,
+    loading: bool,
+}
+
+#[cfg(feature = "brp")]
+#[derive(serde::Serialize, schemars::JsonSchema)]
+struct ReplyArtifactView {
+    entity: u64,
+    session: String,
+    artifact: String,
+    version: u32,
+    error: Option<String>,
+    loading: bool,
+}
+
+#[cfg(feature = "brp")]
+fn reply_artifacts(
+    In(params): agentelier_ui_runtime::brp::Request,
+    roots: Query<(Entity, &DebugMount)>,
+) -> Result<Vec<ReplyArtifactView>, agentelier_ui_runtime::brp::BrpError> {
+    params?;
+    Ok(roots
+        .iter()
+        .map(|(entity, mount)| ReplyArtifactView {
+            entity: entity.to_bits(),
+            session: mount.reference.session.to_string(),
+            artifact: mount.reference.artifact.to_string(),
+            version: mount.reference.version,
+            error: mount.error.clone(),
+            loading: mount.loading,
+        })
+        .collect())
 }
 
 fn debug_mount(_reference: ReplyArtifactVersion) -> impl Scene {

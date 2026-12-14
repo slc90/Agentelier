@@ -6,7 +6,6 @@ use crate::{
     artifact_export::{DIALOG_NAME, copy_media, open_dialog},
     artifact_image::ImageLoad,
     artifact_playback::Playback,
-    artifact_reply::DebugMount,
     artifacts::{MediaBlock, Part},
     attachments::AttachmentLoad,
     body::ReplyBody,
@@ -39,12 +38,6 @@ pub(crate) fn install(app: &mut App) {
         "chat_reply_selection",
         "Read the selected text in the focused assistant reply block.",
         reply_selection,
-    );
-    register_method(
-        app,
-        "chat_reply_artifacts",
-        "Read the mounted interactive reply artifact roots, definition versions and restore errors.",
-        reply_artifacts,
     );
     register_method(
         app,
@@ -87,34 +80,6 @@ pub(crate) fn install(app: &mut App) {
         "Open the save-file dialog for the selected chat media block entity.",
         save_artifact,
     );
-}
-
-#[derive(Serialize, JsonSchema)]
-struct ReplyArtifactView {
-    entity: u64,
-    session: String,
-    artifact: String,
-    version: u32,
-    error: Option<String>,
-    loading: bool,
-}
-
-fn reply_artifacts(
-    In(params): Request,
-    roots: Query<(Entity, &DebugMount)>,
-) -> Result<Vec<ReplyArtifactView>, BrpError> {
-    params?;
-    Ok(roots
-        .iter()
-        .map(|(entity, mount)| ReplyArtifactView {
-            entity: entity.to_bits(),
-            session: mount.reference.session.to_string(),
-            artifact: mount.reference.artifact.to_string(),
-            version: mount.reference.version,
-            error: mount.error.clone(),
-            loading: mount.loading,
-        })
-        .collect())
 }
 
 #[derive(Deserialize, JsonSchema)]
