@@ -277,7 +277,7 @@ pub(super) fn copy_media(world: &mut World, source: Entity) -> bool {
                     return copy_file(path);
                 }
                 let original = BufReader::new(image.open(&store)?);
-                let pixels = crate::artifact_image::decode_static(original, format)
+                let pixels = crate::image_decode::decode_static(original, format)
                     .map_err(io::Error::other)?
                     .into_rgba8();
                 copy_image(pixels)

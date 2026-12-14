@@ -1,6 +1,6 @@
 use crate::{
     artifact_animation::DecodedImage,
-    artifact_image::decode,
+    image_decode::decode,
     image_window::{ImageEntry, preview_click},
     projection::EntryKey,
     transcript,

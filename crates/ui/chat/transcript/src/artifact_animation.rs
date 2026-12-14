@@ -21,7 +21,7 @@ use std::{
 const PREFETCH_FRAMES: usize = 1;
 
 #[derive(Clone)]
-pub(super) struct Source {
+struct Source {
     bytes: Arc<[u8]>,
     format: ImageFormat,
     plays: Option<u32>,
@@ -97,29 +97,28 @@ struct Frame {
 
 type Stream = Arc<Mutex<Receiver<Result<Frame, String>>>>;
 
-pub(super) enum DecodedImage {
-    Static(Image),
-    Animated {
-        first: Image,
-        delay: Duration,
-        source: Source,
-    },
+pub(super) struct DecodedImage {
+    first: Image,
+    playback: Option<(Source, Duration)>,
 }
 
 impl DecodedImage {
+    pub(super) fn still(first: Image) -> Self {
+        Self {
+            first,
+            playback: None,
+        }
+    }
+
     pub fn mount(
         self,
         images: &mut Assets<Image>,
         started: Duration,
     ) -> (ImageNode, Vec2, Option<Animation>) {
-        let (image, playback) = match self {
-            Self::Static(image) => (image, None),
-            Self::Animated {
-                first,
-                delay,
-                source,
-            } => (first, Some((source, delay))),
-        };
+        let Self {
+            first: image,
+            playback,
+        } = self;
         let size = image.size_f32();
         let image = images.add(image);
         let animation =
@@ -135,7 +134,7 @@ impl DecodedImage {
         )
     }
 
-    pub fn animated(
+    pub(super) fn animated(
         mut original: impl std::io::Read,
         format: ImageFormat,
         plays: Option<u32>,
@@ -152,10 +151,9 @@ impl DecodedImage {
         })??;
         let delay = Duration::from(first.delay());
         let first = render_image(first.into_buffer().into());
-        Ok(Self::Animated {
+        Ok(Self {
             first,
-            delay,
-            source,
+            playback: Some((source, delay)),
         })
     }
 }

@@ -22,6 +22,7 @@ mod body;
 #[cfg(feature = "brp")]
 mod brp;
 mod copy;
+mod image_decode;
 mod image_editor;
 mod image_window;
 mod projection;
