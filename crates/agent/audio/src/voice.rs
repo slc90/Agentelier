@@ -135,7 +135,7 @@ impl Voice {
         self.current().cancel();
     }
 
-    pub fn playing(&self) -> bool {
+    pub(crate) fn playing(&self) -> bool {
         self.status.has_changed().is_ok() && matches!(*self.status.borrow(), Status::Playing(_))
     }
 

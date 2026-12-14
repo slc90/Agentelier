@@ -6,8 +6,13 @@ edition.workspace = true
 
 [features]
 brp = []
+dev = ["sherpa-onnx/shared"]
 
 [dependencies]
+base64.workspace = true
+earshot.workspace = true
+hound.workspace = true
+sherpa-onnx.workspace = true
 agentelier_agent_voice = { path = "../voice" }
 serde.workspace = true
 serde_json.workspace = true
