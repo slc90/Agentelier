@@ -5,7 +5,7 @@ use agentelier_bridge_connection::{
 use agentelier_ui_chat_session::{Chat, Records};
 use agentelier_ui_runtime::window::fixed_window;
 use agentelier_ui_shell::{
-    flat_button::{flat_button_colors, flat_button_scene, label},
+    flat_button::{flat_button, label},
     menu,
 };
 use bevy::{
@@ -27,10 +27,16 @@ use bevy_widgetry::{
     },
     scene::WidgetrySceneCommandsExt,
 };
-use std::sync::Arc;
+use clipboard::{clipboard_path, copy_file, copy_image};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    io::{self, BufReader},
+    sync::Arc,
+};
+
+mod clipboard;
 
 const MENU_LAYER: i32 = 20;
-const SAVE_MENU_HOVER: Color = Color::srgb_u8(0x56, 0x6A, 0x58);
 pub(super) const DIALOG_NAME: &str = "ChatArtifactSaveDialog";
 
 #[derive(Clone, Copy, Component)]
@@ -53,8 +59,15 @@ type SourceFilter = Or<(With<MediaBlock>, With<ImageEntry>)>;
 
 #[derive(Component)]
 struct ExportWork {
-    dialog: SaveDialog,
+    source: Entity,
+    session: SessionId,
+    action: ExportAction,
     task: Task<std::io::Result<()>>,
+}
+
+enum ExportAction {
+    Copy,
+    Save,
 }
 
 #[derive(Component)]
@@ -126,6 +139,7 @@ pub(super) fn context_menu(
             window.width() - menu::WIDTH,
             window.height()
                 - menu::SINGLE_ITEM_HEIGHT
+                - menu::ITEM_HEIGHT
                 - if editable { menu::ITEM_HEIGHT } else { 0.0 },
         )
         .max(Vec2::ZERO),
@@ -134,11 +148,9 @@ pub(super) fn context_menu(
 }
 
 fn menu(source: Entity, camera: Entity, origin: Vec2, editable: bool) -> impl Scene {
-    let mut colors = flat_button_colors();
-    colors.hovered.background = Some(SAVE_MENU_HOVER);
     let edit_item = editable.then_some(bsn! {
         Name("ChatEditArtifact")
-        @flat_button_scene(JustifyContent::Start, bsn_list! { @label("编辑图片") }, colors.clone())
+        @flat_button(JustifyContent::Start, bsn_list! { @label("编辑图片") })
         Node { height: px(menu::ITEM_HEIGHT), min_height: px(menu::ITEM_HEIGHT),
             padding: UiRect::horizontal(px(menu::ITEM_INSET)), border: UiRect::ZERO }
         on(activate_edit)
@@ -154,8 +166,13 @@ fn menu(source: Entity, camera: Entity, origin: Vec2, editable: bool) -> impl Sc
             Name("ChatArtifactSaveMenu")
             @menu::panel(bsn_list! {
                 @{edit_item}--
+                Name("ChatCopyArtifact")
+                @flat_button(JustifyContent::Start, bsn_list! { @label("复制") })
+                Node { height: px(menu::ITEM_HEIGHT), min_height: px(menu::ITEM_HEIGHT),
+                    padding: UiRect::horizontal(px(menu::ITEM_INSET)), border: UiRect::ZERO }
+                on(activate_copy)--
                 Name("ChatSaveArtifact")
-                @flat_button_scene(JustifyContent::Start, bsn_list! { @label("另存为") }, colors)
+                @flat_button(JustifyContent::Start, bsn_list! { @label("另存为") })
                 Node { height: px(menu::ITEM_HEIGHT), min_height: px(menu::ITEM_HEIGHT),
                     padding: UiRect::horizontal(px(menu::ITEM_INSET)), border: UiRect::ZERO }
                 on(activate)
@@ -210,6 +227,19 @@ fn menu_source(
         .unwrap_or_else(|| panic!("Image menu item has no source"))
 }
 
+fn activate_copy(
+    event: On<Activate>,
+    parents: Query<&ChildOf>,
+    menus: Query<&SaveMenu>,
+    mut commands: Commands,
+) {
+    let (layer, source) = menu_source(event.entity, &parents, &menus);
+    commands.entity(layer).despawn();
+    commands.queue(move |world: &mut World| {
+        copy_media(world, source);
+    });
+}
+
 fn activate(
     event: On<Activate>,
     parents: Query<&ChildOf>,
@@ -223,12 +253,73 @@ fn activate(
     });
 }
 
+pub(super) fn copy_media(world: &mut World, source: Entity) -> bool {
+    if world
+        .query::<&ExportWork>()
+        .iter(world)
+        .any(|work| matches!(work.action, ExportAction::Copy))
+    {
+        return false;
+    }
+    let store = Arc::clone(world.resource::<Records>().sessions());
+    let (session, task) = if let Some(entry) = world.get::<ImageEntry>(source) {
+        let image = entry.source.clone();
+        let format = entry.format;
+        let animated = entry.animated;
+        (
+            image.session,
+            IoTaskPool::get().spawn(async move {
+                if animated {
+                    let mut key = DefaultHasher::new();
+                    image.hash(&mut key);
+                    let path = clipboard_path(key.finish(), format.extensions_str()[0]);
+                    image.export(&store, &path)?;
+                    return copy_file(path);
+                }
+                let original = BufReader::new(image.open(&store)?);
+                let pixels = crate::artifact_image::decode_static(original, format)
+                    .map_err(io::Error::other)?
+                    .into_rgba8();
+                copy_image(pixels)
+            }),
+        )
+    } else if let Some(artifact) = world
+        .get::<MediaBlock>(source)
+        .and_then(|block| block.0.as_ref())
+    {
+        let session = artifact.origin.session;
+        let id = artifact.id;
+        let media = artifact.media;
+        (
+            session,
+            IoTaskPool::get().spawn(async move {
+                if matches!(media, ArtifactMedia::Image { .. }) {
+                    return Err(io::Error::other("图片尚未加载成功，请在显示后重试。"));
+                }
+                let path = clipboard_path(id, extension(media));
+                store.export_artifact(session, id, &path)?;
+                copy_file(path)
+            }),
+        )
+    } else {
+        return false;
+    };
+    tracing::info!(%session, "已发起会话媒体复制");
+    world.spawn(ExportWork {
+        source,
+        session,
+        action: ExportAction::Copy,
+        task,
+    });
+    true
+}
+
 pub(super) fn open_dialog(world: &mut World, source: Entity) -> bool {
     if world.query::<&SaveDialog>().iter(world).next().is_some()
         || world
             .query::<&ExportWork>()
             .iter(world)
-            .any(|work| work.dialog.source == source)
+            .any(|work| work.source == source)
     {
         return false;
     }
@@ -361,7 +452,9 @@ fn confirmed(
         }
     });
     commands.spawn(ExportWork {
-        dialog: dialog.clone(),
+        source: dialog.source,
+        session,
+        action: ExportAction::Save,
         task,
     });
     tracing::info!(%session, "已发起会话原件另存");
@@ -379,16 +472,20 @@ fn finish(
         let Some(result) = check_ready(&mut work.task) else {
             continue;
         };
-        let dialog = &work.dialog;
+        let action = match work.action {
+            ExportAction::Save => "另存",
+            ExportAction::Copy => "复制",
+        };
         match result {
             Ok(()) => {
-                tracing::info!(session = %dialog.session, "已另存会话产物原件")
+                set_status(work.source, None, &media, &mut statuses);
+                tracing::info!(session = %work.session, "会话媒体{action}成功")
             }
             Err(error) => {
-                tracing::error!(session = %dialog.session, %error, "会话产物另存失败");
+                tracing::error!(session = %work.session, %error, "会话媒体{action}失败");
                 set_status(
-                    dialog.source,
-                    Some(format!("另存失败：{error}")),
+                    work.source,
+                    Some(format!("{action}失败：{error}")),
                     &media,
                     &mut statuses,
                 );

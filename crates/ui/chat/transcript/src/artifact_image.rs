@@ -192,6 +192,13 @@ fn decode_image(
         image::ImageFormat::Bmp => image::ImageFormat::Bmp,
         _ => return Err("不支持的图片格式。".into()),
     };
+    decode_static(original, format).map(|image| DecodedImage::Static(render_image(image)))
+}
+
+pub(super) fn decode_static(
+    original: impl BufRead + Seek,
+    format: image::ImageFormat,
+) -> Result<image::DynamicImage, String> {
     const MAX_IMAGE_EDGE: u32 = 8192;
     const MAX_DECODE_BYTES: u64 = 128 * 1024 * 1024;
     let mut reader = ImageReader::with_format(original, format);
@@ -204,7 +211,7 @@ fn decode_image(
     let orientation = decoder.orientation().map_err(decode_error)?;
     let mut image = image::DynamicImage::from_decoder(decoder).map_err(decode_error)?;
     image.apply_orientation(orientation);
-    Ok(DecodedImage::Static(render_image(image)))
+    Ok(image)
 }
 
 fn decode_error(error: impl std::fmt::Display) -> String {
