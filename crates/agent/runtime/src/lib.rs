@@ -21,6 +21,9 @@ pub use agentelier_agent_audio::{
     Microphone, MicrophoneEvent, MicrophoneMode,
     voice::{VoiceEmotion, VoiceSample},
 };
+pub use agentelier_agent_desktop::doodle::DoodleCue;
+#[cfg(feature = "brp")]
+pub use agentelier_agent_desktop::doodle::LayerState as DoodleLayer;
 pub use agentelier_agent_turns::SelectedSkill;
 pub use chat_files::{
     ChatFileCandidate, ChatFileQuery, ChatFileScope, ChatFileUpdate, FileReference,
@@ -37,3 +40,5 @@ pub use skills::references::SkillReferenceError;
 pub use skills::{
     Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError, is_skill_name_character,
 };
+#[cfg(feature = "brp")]
+pub use worker::DoodlePreview;

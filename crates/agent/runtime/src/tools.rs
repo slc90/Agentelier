@@ -18,6 +18,8 @@ use tokio::{
 };
 use tokio_util::sync::CancellationToken;
 
+const MAX_SPEECH_PARTS: usize = 12;
+
 mod artifact_catalog;
 mod artifacts;
 mod catalog;
@@ -210,7 +212,7 @@ impl ToolRuntime {
         let completed = Arc::new(Notify::new());
         let processes = Arc::new(process::Processes::new(Arc::clone(&completed)));
         let computer = Arc::new(computer::SessionEnvironments::default());
-        let desktop = Arc::new(computer::DesktopAccess::default());
+        let desktop = Arc::new(computer::DesktopAccess::new(false));
         let active = Arc::new(ActiveTools::default());
         let space = Arc::new(crate::space::Space::new(gpt_space));
         let mut definitions = vec![
@@ -272,12 +274,44 @@ impl ToolRuntime {
             .for_session(self, session, client, shutdown)
     }
 
+    pub(crate) fn doodles(&self) -> &agentelier_agent_desktop::doodle::Doodles {
+        &self.desktop.doodles
+    }
+
+    #[cfg(feature = "brp")]
+    pub(crate) fn show_doodle(
+        &self,
+        session: Option<SessionId>,
+        preview: crate::DoodlePreview,
+    ) -> Result<(), String> {
+        use agentelier_agent_desktop::doodle::{Mark, Source};
+        let _permit = Arc::clone(&self.desktop)
+            .try_acquire()
+            .ok_or("Desktop in use")?;
+        self.doodles()
+            .show(
+                Source {
+                    session: session.unwrap_or_default(),
+                    turn: uuid::Uuid::new_v4(),
+                },
+                Mark {
+                    shape: preview.shape,
+                    color: preview.color,
+                    ms: preview.ms,
+                    window: None,
+                    part: None,
+                },
+            )
+            .map_err(|error| format!("{}: {}", error.code, error.message))
+    }
+
     pub(crate) fn stop_all(&self) {
         self.closing.cancel();
         for tool in self.active.entries().values() {
             tool.cancel.cancel();
         }
         self.processes.stop_all();
+        self.desktop.doodles.clear(None);
         self.servers.stop_all();
     }
 
@@ -285,6 +319,7 @@ impl ToolRuntime {
         self.stopping().remove(&id);
         self.processes.forget_session(id);
         self.computer.forget(id);
+        self.desktop.doodles.clear(Some(id));
         self.collaboration.forget(id);
     }
 
@@ -348,6 +383,7 @@ impl ToolRuntime {
         let stopped_process = self.processes.stop_session(id);
         let stopped = stopped_turn || stopped_tool || stopped_process;
         if stopped {
+            self.desktop.doodles.clear(Some(id));
             stopping.insert(id);
         }
         stopped

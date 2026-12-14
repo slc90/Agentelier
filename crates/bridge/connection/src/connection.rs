@@ -96,6 +96,34 @@ impl Connection {
         self.worker().space_change(change)
     }
 
+    pub fn doodle_cue(&self, session: Option<SessionId>) -> Option<crate::DoodleCue> {
+        self.worker().doodle_cue(session)
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn show_doodle(
+        &self,
+        session: Option<SessionId>,
+        preview: crate::DoodlePreview,
+    ) -> Result<(), String> {
+        self.worker().show_doodle(session, preview)
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn clear_doodles(&self) -> usize {
+        self.worker().clear_doodles()
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn doodle_state(&self) -> Vec<crate::DoodleLayer> {
+        self.worker().doodle_state()
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn doodle_snapshot(&self) -> Result<PathBuf, String> {
+        self.worker().doodle_snapshot()
+    }
+
     pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {
         self.worker().skill_catalog()
     }

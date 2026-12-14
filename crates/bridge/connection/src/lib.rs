@@ -37,6 +37,7 @@ pub use agentelier_agent_models::{
     AssistantMessage, AssistantPhase, ChatChannel, Model, ModelEdit, ModelSelection,
     SubagentSelection,
 };
+pub use agentelier_agent_runtime::DoodleCue;
 pub use agentelier_agent_runtime::MemoryJobState;
 pub use agentelier_agent_runtime::MemoryScheduleStatus;
 pub use agentelier_agent_runtime::worker::{
@@ -53,6 +54,8 @@ pub use agentelier_agent_runtime::{
     SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError, SkillReferenceError,
     is_mcp_name_character, is_mcp_reference_start, is_skill_name_character,
 };
+#[cfg(feature = "brp")]
+pub use agentelier_agent_runtime::{DoodleLayer, DoodlePreview};
 pub use agentelier_agent_runtime::{ExpressionRequest, ExpressionSample, Gesture};
 pub use agentelier_agent_runtime::{
     Microphone, MicrophoneEvent, MicrophoneMode, VoiceEmotion, VoiceSample,

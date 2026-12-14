@@ -51,6 +51,15 @@ pub use agentelier_agent_turns::{
     ChatEvent, ContextPhase, ContextStatus, ReplyUpdate, RequestCompaction, SessionTarget,
 };
 
+#[cfg(feature = "brp")]
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DoodlePreview {
+    pub(crate) shape: agentelier_agent_desktop::doodle::Shape,
+    pub(crate) color: Option<agentelier_agent_desktop::doodle::Ink>,
+    pub(crate) ms: Option<u32>,
+}
+
 pub enum WorkerCommand {
     SubmitChat(SessionTarget),
     WarmExpressionConnection,
@@ -339,6 +348,50 @@ impl Worker {
     #[cfg(feature = "brp")]
     pub fn space_change(&self, change: crate::SpaceChange) -> io::Result<String> {
         crate::tools::space::local_change(&self.shared.tools.space, change)
+    }
+
+    pub fn doodle_cue(&self, session: Option<SessionId>) -> Option<crate::DoodleCue> {
+        self.shared.tools.doodles().cue(session)
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn show_doodle(
+        &self,
+        session: Option<SessionId>,
+        preview: crate::DoodlePreview,
+    ) -> Result<(), String> {
+        self.shared.tools.show_doodle(session, preview)
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn clear_doodles(&self) -> usize {
+        self.shared.tools.doodles().clear(None)
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn doodle_state(&self) -> Vec<crate::DoodleLayer> {
+        self.shared.tools.doodles().state()
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn doodle_snapshot(&self) -> Result<PathBuf, String> {
+        let snapshot = self
+            .shared
+            .tools
+            .doodles()
+            .snapshot()
+            .map_err(|error| error.message)?;
+        let path =
+            std::env::temp_dir().join(format!("agentelier-doodle-{}.png", uuid::Uuid::new_v4()));
+        image::save_buffer(
+            &path,
+            &snapshot.rgba,
+            snapshot.width,
+            snapshot.height,
+            image::ColorType::Rgba8,
+        )
+        .map_err(|error| error.to_string())?;
+        Ok(path)
     }
 
     pub fn skill_catalog(&self) -> io::Result<SkillCatalog> {
