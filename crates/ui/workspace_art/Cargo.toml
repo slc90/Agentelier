@@ -7,7 +7,11 @@ edition.workspace = true
 [lib]
 crate-type = ["rlib", "dylib"]
 
+[features]
+brp = ["dep:agentelier_ui_runtime", "agentelier_ui_runtime/brp"]
+
 [dependencies]
+agentelier_ui_runtime = { path = "../runtime", optional = true }
 agentelier_ui_theme = { path = "../theme" }
 bevy = { workspace = true, features = ["bevy_sprite_render"] }
 mocari.workspace = true

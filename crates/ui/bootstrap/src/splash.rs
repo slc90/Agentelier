@@ -12,6 +12,7 @@ use self::{
 };
 use agentelier_ui_assets as assets;
 use bevy::{
+    asset::UntypedAssetId,
     camera::RenderTarget,
     ecs::system::NonSendMarker,
     input_focus::{
@@ -53,12 +54,14 @@ struct StartupCompleted;
 #[derive(Component)]
 pub(crate) struct MainWorkspace {
     pub(crate) image: AssetId<Image>,
+    pub(crate) portrait: UntypedAssetId,
     pub(crate) shader: AssetId<Shader>,
 }
 
 impl MainWorkspace {
     fn loaded(&self, assets: &AssetServer) -> bool {
         assets.is_loaded_with_dependencies(self.image)
+            && assets.is_loaded_with_dependencies(self.portrait)
             && assets.is_loaded_with_dependencies(self.shader)
     }
 }

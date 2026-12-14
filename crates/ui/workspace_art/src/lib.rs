@@ -18,5 +18,14 @@ impl Plugin for WorkspaceArtPlugin {
         app.add_plugins(UiMaterialPlugin::<background::WindowBackground>::default())
             .init_resource::<PortraitPose>();
         portrait::install(app, self.0.clone());
+        #[cfg(feature = "brp")]
+        agentelier_ui_runtime::brp::track_named_entities(
+            app,
+            "main",
+            &[
+                ("WatercolorAssistant", "window.background"),
+                ("WatercolorCamera", "window.background.camera"),
+            ],
+        );
     }
 }

@@ -99,3 +99,5 @@
 `agentelier/ui_cursors` 返回已绑定的指针、图集尺寸、落点、帧数、帧时长和原生窗口当前帧。把返回的 `intent` 和从 0 开始的 `index` 交给 `agentelier/ui_cursor_frame`，可单独读取一帧的 Base64 PNG。应用内截图不包含系统鼠标，BRP 的独立指针也不会改变用户的原生鼠标位置或模拟原生鼠标持有的拖动状态。
 
 在 `main` 作用域中，`codex.update` 指向标题栏的版本提示。未发现新稳定版、仍在检查或检查失败时，它的 `Display` 为 `None`。
+
+`main` 中的 `window.background` 对应助手网格，`window.background.camera` 对应绘制助手纹理的相机。主窗口收起后相机会暂停。

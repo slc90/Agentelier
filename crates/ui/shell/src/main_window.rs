@@ -1,13 +1,9 @@
-use crate::{
-    background::WindowBackground,
-    workspace::{window_resize_constraints, workspace},
-};
+use crate::workspace::{window_resize_constraints, workspace};
 use agentelier_ui_theme as theme;
 use bevy::{
     input_focus::tab_navigation::TabGroup,
     prelude::*,
     scene::Ready,
-    shader::Shader,
     window::{EnabledButtons, MonitorSelection, WindowPosition, WindowResolution},
 };
 use bevy_widgetry::window::{
@@ -41,13 +37,11 @@ pub fn primary_window() -> Window {
 pub fn main_window(
     target: Entity,
     camera: Entity,
-    background: (Handle<Image>, Handle<Shader>),
     portrait: Handle<Image>,
     title_bar: Box<dyn SceneList>,
     sidebar: Box<dyn SceneList>,
     content: Box<dyn SceneList>,
 ) -> impl Scene {
-    let (image, shader) = background;
     bsn! {
         @widgetry_window_with_controls(
             target,
@@ -57,7 +51,7 @@ pub fn main_window(
             theme::main_window_colors(),
             bsn_list! {
                 {title_bar}--
-                on(apply_title_bar_gradient)
+                on(name_title_bar)
             },
             bsn_list! { @crate::hide_button::scene(portrait) },
             bsn_list! {
@@ -65,25 +59,15 @@ pub fn main_window(
             }
         )
         template(|_| Ok(TabGroup::new(0)))
-        template(move |context| {
-            let material = context.entity.world_scope(|world| {
-                world.resource_mut::<Assets<WindowBackground>>()
-                    .add(WindowBackground::new(image.clone(), shader.clone()))
-            });
-            Ok(MaterialNode(material))
-        })
     }
 }
 
-fn apply_title_bar_gradient(ready: On<Ready>, parents: Query<&ChildOf>, mut commands: Commands) {
-    // The content slot is nested inside the bar, so apply the gradients to the bar itself.
+fn name_title_bar(ready: On<Ready>, parents: Query<&ChildOf>, mut commands: Commands) {
+    // The title bar is two levels above the content inside Widgetry's slot.
     let title_bar = parents
         .get(ready.entity)
         .and_then(|slot| parents.get(slot.parent()))
         .unwrap_or_else(|error| panic!("Main window title bar is missing: {error}"))
         .parent();
-    commands.entity(title_bar).insert((
-        Name::new("MainTitleBar"),
-        theme::main_window_title_bar_gradients(),
-    ));
+    commands.entity(title_bar).insert(Name::new("MainTitleBar"));
 }

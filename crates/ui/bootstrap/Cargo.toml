@@ -32,6 +32,7 @@ brp = [
   "agentelier_ui_skills_window/brp",
   "agentelier_ui_sprite_animation/brp",
   "agentelier_ui_system_tray/brp",
+  "agentelier_ui_workspace_art/brp",
   "dep:bevy_brp_runtime",
   "dep:schemars",
   "dep:serde",
@@ -51,6 +52,7 @@ agentelier_ui_avatar = { path = "../avatar" }
 agentelier_ui_system_tray = { path = "../system_tray" }
 agentelier_ui_circle_button = { path = "../circle_button" }
 agentelier_ui_theme = { path = "../theme" }
+agentelier_ui_workspace_art = { path = "../workspace_art" }
 agentelier_ui_assistant_animation = { path = "../assistant_animation" }
 agentelier_ui_sprite_animation = { path = "../sprite_animation" }
 agentelier_ui_navigation_project_directory = { path = "../navigation/project_directory" }

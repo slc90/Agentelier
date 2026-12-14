@@ -487,6 +487,7 @@ dependencies = [
  "agentelier_ui_sprite_animation",
  "agentelier_ui_system_tray",
  "agentelier_ui_theme",
+ "agentelier_ui_workspace_art",
  "bevy",
  "bevy_brp_runtime",
  "bevy_widgetry",
@@ -865,6 +866,7 @@ dependencies = [
 name = "agentelier_ui_workspace_art"
 version = "0.1.0"
 dependencies = [
+ "agentelier_ui_runtime",
  "agentelier_ui_theme",
  "bevy",
  "mocari",

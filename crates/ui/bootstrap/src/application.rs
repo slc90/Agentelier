@@ -16,6 +16,7 @@ use agentelier_ui_runtime::diagnostics;
 use agentelier_ui_settings::{OpenSettings, SettingsPlugin};
 use agentelier_ui_shell::{ShellPlugin, main_window, primary_window};
 use agentelier_ui_skills_window::{OpenSkills, SkillsWindowPlugin};
+use agentelier_ui_workspace_art::{PortraitTarget, WorkspaceArt, WorkspaceArtPlugin};
 use bevy::log::LogPlugin;
 use bevy::ui_widgets::Activate;
 use bevy::window::{ExitCondition, PrimaryWindow};
@@ -182,6 +183,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
                 grabbing: assets::grabbing_cursor(),
             },
             ShellPlugin,
+            WorkspaceArtPlugin(assets::watercolor_assistant()),
             CircleButtonPlugin,
             agentelier_ui_sprite_animation::SpriteAnimationPlugin,
             WidgetryWindowPlugin,
@@ -223,40 +225,44 @@ fn setup(
     mut commands: Commands,
     primary_window: Query<Entity, With<PrimaryWindow>>,
     asset_server: Res<AssetServer>,
+    portrait: Res<PortraitTarget>,
     #[cfg(feature = "brp")] config: Res<agentelier_ui_config::AppConfig>,
 ) -> Result {
     let target = primary_window.single().map_err(diagnostics::operation)?;
     let camera = commands.spawn(Camera2d).id();
-    let background: (Handle<Image>, Handle<bevy::shader::Shader>) = (
-        asset_server
+    let art = WorkspaceArt {
+        image: asset_server
             .load_builder()
             .with_settings(crate::renderer::background_settings)
             .load(assets::main_window_background()),
-        asset_server.load(assets::window_background_shader()),
-    );
-    let workspace = splash::MainWorkspace {
-        image: background.0.id(),
-        shader: background.1.id(),
+        shader: asset_server.load(assets::window_background_shader()),
     };
-    let scene = main_window(
-        target,
-        camera,
-        background,
-        asset_server.load(assets::hide_portrait()),
-        Box::new(bsn_list! {
-            @login_entry(circle_button(bsn_list! { @title_avatar(assets::user_avatar(), LOGIN_AVATAR_SIZE) }))--
-            @settings_entry()--
-            @skills_entry()--
-            @mcp_entry()--
-            @memory_entry()--
-            @crate::codex_update::scene()
-        }),
-        Box::new(crate::workspace::chat_sidebar(
-            assets::add_icon(),
-            assets::open_folder_icon(),
-        )),
-        Box::new(crate::workspace::chat_area()),
-    );
+    let workspace = splash::MainWorkspace {
+        image: art.image.id(),
+        portrait: portrait.model_id(),
+        shader: art.shader.id(),
+    };
+    let scene = bsn! {
+        @main_window(
+            target,
+            camera,
+            asset_server.load(assets::hide_portrait()),
+            Box::new(bsn_list! {
+                @login_entry(circle_button(bsn_list! { @title_avatar(assets::user_avatar(), LOGIN_AVATAR_SIZE) }))--
+                @settings_entry()--
+                @skills_entry()--
+                @mcp_entry()--
+                @memory_entry()--
+                @crate::codex_update::scene()
+            }),
+            Box::new(crate::workspace::chat_sidebar(
+                assets::add_icon(),
+                assets::open_folder_icon(),
+            )),
+            Box::new(crate::workspace::chat_area())
+        )
+        @agentelier_ui_workspace_art::surface(art)
+    };
     let mut root = commands.spawn_scene_with_error_handler(scene);
     root.insert(workspace);
     #[cfg(feature = "brp")]

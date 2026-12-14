@@ -31,10 +31,6 @@ use bevy_widgetry::{
     },
 };
 
-const TITLE_BAR_LEFT: Color = Color::srgba_u8(0x18, 0x18, 0x18, 0xB3);
-const TITLE_BAR_RIGHT: Color = Color::srgba_u8(0x46, 0x46, 0x46, 0x00);
-const TITLE_BAR_DIVIDER_FADE_START: f32 = 25.0;
-const TITLE_BAR_FADE_END: f32 = 50.0;
 pub const SIDEBAR: Color = Color::srgb_u8(0x29, 0x26, 0x40);
 pub const WORKSPACE: Color = Color::srgb_u8(0x30, 0x2C, 0x4B);
 pub const DIVIDER: Color = Color::srgb_u8(0x56, 0x4E, 0x71);
@@ -106,22 +102,6 @@ pub fn main_window_colors() -> WidgetryWindowColorOverrides {
         },
         ..default()
     }
-}
-
-pub fn main_window_title_bar_gradients() -> (BackgroundGradient, BorderGradient) {
-    let background = BackgroundGradient::from(LinearGradient::to_right(vec![
-        ColorStop::auto(TITLE_BAR_LEFT),
-        ColorStop::percent(TITLE_BAR_RIGHT, TITLE_BAR_FADE_END),
-        ColorStop::auto(TITLE_BAR_RIGHT),
-    ]));
-    let transparent_divider = DIVIDER.with_alpha(0.0);
-    let border = BorderGradient::from(LinearGradient::to_right(vec![
-        ColorStop::auto(DIVIDER),
-        ColorStop::percent(DIVIDER, TITLE_BAR_DIVIDER_FADE_START),
-        ColorStop::percent(transparent_divider, TITLE_BAR_FADE_END),
-        ColorStop::auto(transparent_divider),
-    ]));
-    (background, border)
 }
 
 fn app_theme() -> WidgetryTheme {
