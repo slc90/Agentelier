@@ -1,9 +1,6 @@
-use agentelier_agent_session_store::{SessionImage, SessionStore};
+use agentelier_agent_session_store::{ImageSequence, SessionImage, SessionStore};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use image::{
-    AnimationDecoder, ImageDecoder, ImageFormat, ImageReader,
-    codecs::{gif::GifDecoder, png::PngDecoder, webp::WebPDecoder},
-};
+use image::{ImageDecoder, ImageFormat, ImageReader};
 use std::io::{BufReader, Cursor, Read};
 
 const MAX_IMAGE_BYTES: u64 = 15 * 1024 * 1024;
@@ -36,30 +33,9 @@ impl ReferenceImage {
         }
         let format = image::guess_format(&bytes).map_err(decode_error)?;
         let reader = || BufReader::new(Cursor::new(&bytes));
-        let animated = match format {
-            ImageFormat::Png => PngDecoder::new(reader())
-                .and_then(|decoder| decoder.is_apng())
-                .map_err(decode_error)?,
-            ImageFormat::WebP => WebPDecoder::new(reader())
-                .map_err(decode_error)?
-                .has_animation(),
-            ImageFormat::Gif => {
-                let mut frames = GifDecoder::new(reader())
-                    .map_err(decode_error)?
-                    .into_frames();
-                let first = frames
-                    .next()
-                    .ok_or("GIF 中没有画面。")?
-                    .map_err(decode_error)?;
-                if frames.next().transpose().map_err(decode_error)?.is_some() {
-                    return Err(ANIMATION_EDIT_ERROR.into());
-                }
-                return Self::png(first.into_buffer().into(), false);
-            }
-            ImageFormat::Jpeg | ImageFormat::Bmp => false,
-            _ => return Err("来源图片格式不受支持。".into()),
-        };
-        if animated {
+        let sequence = ImageSequence::inspect(format, reader())
+            .map_err(|error| format!("无法解码来源图片：{error}"))?;
+        if matches!(sequence, ImageSequence::Animated { .. }) {
             return Err(ANIMATION_EDIT_ERROR.into());
         }
         let mut decoder = ImageReader::with_format(reader(), format)
@@ -72,10 +48,11 @@ impl ReferenceImage {
             ImageFormat::Png => "image/png",
             ImageFormat::Jpeg => "image/jpeg",
             ImageFormat::WebP => "image/webp",
-            ImageFormat::Bmp => return Self::png(image, false),
+            ImageFormat::Bmp | ImageFormat::Gif => return Self::png(image, false),
             _ => unreachable!("Unsupported reference image format reached MIME selection"),
         };
-        if normalize {
+        // Strip animation metadata from a lone frame before sending the same still shown in chat.
+        if normalize || matches!(sequence, ImageSequence::SingleFrameAnimation) {
             return Self::png(image, true);
         }
         Ok(Self {
