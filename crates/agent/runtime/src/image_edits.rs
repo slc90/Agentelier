@@ -184,6 +184,7 @@ impl ImageEdits {
         let previous = self.jobs().insert(id, EditState::Pending(request));
         assert!(previous.is_none(), "Duplicate image edit request {id}");
         Ok(UserMessage {
+            microphone_wav: None,
             id,
             text,
             screenshots: Vec::new(),

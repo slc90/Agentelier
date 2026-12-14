@@ -407,6 +407,7 @@ pub fn submit(
         .unwrap_or_else(|| panic!("Missing submitted session"))
         .id;
     let user = UserMessage {
+        microphone_wav: None,
         id: MessageId::new_v4(),
         text: if draft.text.trim().is_empty() {
             String::new()

@@ -170,7 +170,10 @@ impl EffectiveContext {
                             "image_url": format!("data:image/png;base64,{}", image.png_base64),
                         }));
                     }
-                    if !user.text.is_empty() {
+                    if let Some(audio) = &user.microphone_wav {
+                        content.push(json!({"type":"input_audio","audio_url":format!("data:audio/wav;base64,{audio}")}));
+                        content.push(json!({"type":"input_text","text":"这是我通过麦克风发送的语音消息。请直接回应我说的内容，有 speak 工具时优先用语音回答。"}));
+                    } else if !user.text.is_empty() {
                         content.push(json!({"type": "input_text", "text": user.text}));
                     }
                     self.items

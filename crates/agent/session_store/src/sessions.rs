@@ -262,6 +262,8 @@ impl HistoryMessage {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserMessage {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub microphone_wav: Option<Arc<str>>,
     pub id: MessageId,
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

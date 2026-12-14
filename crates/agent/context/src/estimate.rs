@@ -12,9 +12,19 @@ pub(crate) fn text_tokens(text: &str) -> u64 {
     (text.len() as u64).div_ceil(BYTES_PER_TOKEN)
 }
 
+fn audio_tokens(bytes: u64) -> u64 {
+    const WAV_BASE64_BYTES_PER_SECOND: u64 = 16_000 * 2 * 4 / 3;
+    const AUDIO_TOKENS_PER_SECOND: u64 = 16;
+    bytes.div_ceil(WAV_BASE64_BYTES_PER_SECOND) * AUDIO_TOKENS_PER_SECOND
+}
+
 pub(super) fn user_tokens(user: &agentelier_agent_session_store::UserMessage) -> u64 {
     (user.text.len() as u64 + user.screenshots.len() as u64 * RESIZED_IMAGE_BYTES)
         .div_ceil(BYTES_PER_TOKEN)
+        + user
+            .microphone_wav
+            .as_ref()
+            .map_or(0, |wav| audio_tokens(wav.len() as u64))
 }
 
 pub(super) fn tool_tokens(tools: &[Value]) -> u64 {
@@ -74,6 +84,7 @@ fn content_bytes(content: &Value) -> u64 {
             Some("input_text" | "output_text") => text_bytes(&part["text"]),
             Some("refusal") => text_bytes(&part["refusal"]),
             Some("input_image") => image_bytes(part),
+            Some("input_audio") => audio_tokens(text_bytes(&part["audio_url"])) * BYTES_PER_TOKEN,
             Some("encrypted_content") => (text_bytes(&part["encrypted_content"]) * 9).div_ceil(16),
             _ => 0,
         })
