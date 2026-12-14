@@ -12,8 +12,16 @@ pub(crate) mod references;
 
 const INSTRUCTIONS_FILE: &str = "SKILL.md";
 const INVOCATION_POLICY: &str = "agents/openai.yaml";
-const BUILTIN_CREATOR_NAME: &str = "skill-creator";
-const BUILTIN_CREATOR_INSTRUCTIONS: &str = include_str!("skills/skill-creator.md");
+const BUILTINS: &[(&str, &str)] = &[
+    ("skill-creator", include_str!("skills/skill-creator.md")),
+    ("sticker-creator", include_str!("skills/sticker-creator.md")),
+];
+
+fn builtin_instructions(name: &str) -> Option<&'static str> {
+    BUILTINS
+        .iter()
+        .find_map(|&(key, instructions)| (key == name).then_some(instructions))
+}
 
 pub fn is_skill_name_character(ch: char) -> bool {
     ch.is_alphanumeric() || matches!(ch, '-' | '_')
@@ -120,7 +128,7 @@ impl fmt::Display for SkillDiagnostic {
                 write!(f, "无法读取调用策略 {INVOCATION_POLICY}：{reason}")
             }
             Self::DuplicateName => f.write_str("其他本地 Skill 声明了相同名称"),
-            Self::ReservedName => write!(f, "{BUILTIN_CREATOR_NAME} 是应用保留的内置名称"),
+            Self::ReservedName => f.write_str("该名称由应用保留给内置 Skill"),
         }
     }
 }
@@ -140,7 +148,7 @@ pub struct SkillCatalog {
 
 impl SkillCatalog {
     pub fn is_builtin(name: &str) -> bool {
-        name == BUILTIN_CREATOR_NAME
+        builtin_instructions(name).is_some()
     }
 
     pub(crate) fn scan(directory: &Path) -> io::Result<Self> {
@@ -165,7 +173,7 @@ impl SkillCatalog {
         }
         for entry in &mut entries {
             if let Some(name) = &entry.name {
-                if name == BUILTIN_CREATOR_NAME {
+                if Self::is_builtin(name) {
                     entry.diagnostics.push(SkillDiagnostic::ReservedName);
                 }
                 if names[name] > 1 {
@@ -197,8 +205,10 @@ impl SkillCatalog {
             .filter(|skill| skill.name.to_lowercase().contains(&query))
             .map(|skill| skill.name.to_owned())
             .collect();
-        if BUILTIN_CREATOR_NAME.contains(&query) {
-            names.push(BUILTIN_CREATOR_NAME.to_owned());
+        for &(name, _) in BUILTINS {
+            if name.contains(&query) {
+                names.push(name.to_owned());
+            }
         }
         names.sort_unstable();
         names
@@ -212,7 +222,7 @@ impl SkillCatalog {
         else {
             return Err(SkillLookupError::NotFound);
         };
-        if name == BUILTIN_CREATOR_NAME {
+        if Self::is_builtin(name) {
             return Err(SkillLookupError::ReservedName);
         }
         if entry

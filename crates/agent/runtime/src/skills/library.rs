@@ -1,6 +1,4 @@
-use super::{
-    BUILTIN_CREATOR_NAME, INSTRUCTIONS_FILE, SkillCatalog, SkillLookupError, read_entry, references,
-};
+use super::{INSTRUCTIONS_FILE, SkillCatalog, SkillLookupError, read_entry, references};
 use agentelier_agent_session_store::ReplyArtifactSkillScript;
 use serde::Deserialize;
 use serde_json::json;
@@ -231,7 +229,7 @@ impl SkillLibrary {
         cancel: &CancellationToken,
     ) -> Result<(), SkillChangeError> {
         ensure_active(cancel)?;
-        if name == BUILTIN_CREATOR_NAME {
+        if SkillCatalog::is_builtin(name) {
             return Err(SkillChangeError::Rejected(format!(
                 "{name} 是只读的内置 Skill"
             )));
@@ -313,7 +311,7 @@ impl SkillLibrary {
                 package.display()
             );
         };
-        if name == BUILTIN_CREATOR_NAME {
+        if SkillCatalog::is_builtin(&name) {
             return Err(SkillChangeError::Rejected(format!(
                 "Skill 名称 {name} 由应用保留"
             )));

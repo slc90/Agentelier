@@ -1,6 +1,5 @@
 use super::{
-    BUILTIN_CREATOR_INSTRUCTIONS, SkillCatalog, SkillDiagnostic, SkillLookupError,
-    is_skill_name_character,
+    SkillCatalog, SkillDiagnostic, SkillLookupError, builtin_instructions, is_skill_name_character,
 };
 use crate::reference_text::ReferenceText;
 use agentelier_agent_turns::SelectedSkill;
@@ -46,10 +45,10 @@ pub(crate) fn resolve(
     names
         .into_iter()
         .map(|name| {
-            if SkillCatalog::is_builtin(name) {
+            if let Some(instructions) = builtin_instructions(name) {
                 Ok(SelectedSkill {
                     name: name.to_owned(),
-                    instructions: BUILTIN_CREATOR_INSTRUCTIONS.to_owned(),
+                    instructions: instructions.to_owned(),
                     source: None,
                 })
             } else {

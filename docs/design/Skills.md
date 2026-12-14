@@ -11,14 +11,14 @@ flowchart LR
     Turn -->|"执行管理工具"| Native["Rust 原生 Skill 操作"]
     Native -->|"校验与写入"| Files["本地 Skills 文件夹"]
     Catalog -->|"扫描"| Files
-    Catalog -->|"读取"| Builtin["应用内置 skill-creator"]
+    Catalog -->|"读取"| Builtin["应用内置 Skills"]
 ```
 
 ## 应用从哪里读取 Skill
 
 应用启动时根据可执行文件所在目录确定 `data/gpt_space/`。通过聊天导入和创建的 Skill 固定存放在其下的 `skills/`，不同项目和独立聊天共用这个目录。每个 Skill 目录中的 `SKILL.md` 声明名称和用途，说明引用的配套资源随该目录保存。目录尚不存在时，本地列表为空。
 
-Agent 侧的 Skills 逻辑负责扫描和解析。扫描结果包含有效 Skill 的元数据，以及可以关联到具体目录或文件的诊断。窗口通过 Bridge 获取目录条目和诊断。聊天候选使用同一套发现逻辑，取其中可调用的名称，并纳入应用提供的内置 `skill-creator`。
+Agent 侧的 Skills 逻辑负责扫描和解析。扫描结果包含有效 Skill 的元数据，以及可以关联到具体目录或文件的诊断。窗口通过 Bridge 获取目录条目和诊断。聊天候选使用同一套发现逻辑，取其中可调用的名称，并纳入内置 Skill 的名称。显式选择内置 Skill 时，按名称从同一份编译期清单读取说明。
 
 Agent 使用启动时传入的 `gpt_space` 路径，`Connection::skill_catalog` 每次读取 `skills/` 的直接子目录，并返回一份同时支持列表浏览与名称查找的快照。此查询独立于登录状态、项目和会话。目录不存在时返回空目录，无法枚举共享目录时返回查询错误。单个 `SKILL.md` 缺失、无法读取或 YAML 元数据有误时，问题留在对应的目录条目中。开发版可通过 `agentelier/skill_catalog` 读取同一快照并按名称查找来源。
 
