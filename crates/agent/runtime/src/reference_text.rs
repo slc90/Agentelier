@@ -1,15 +1,30 @@
-use crate::FileReference;
+use crate::{ChatFileScope, FileReference, FileReferenceError, chat_files};
+use agentelier_agent_projects::ProjectStore;
 use std::borrow::Cow;
 
 #[derive(Clone, Copy)]
 pub(crate) struct ReferenceText<'a> {
-    pub(crate) text: &'a str,
+    text: &'a str,
     files: &'a [FileReference],
 }
 
 impl<'a> ReferenceText<'a> {
-    pub(crate) fn new(text: &'a str, files: &'a [FileReference]) -> Self {
-        Self { text, files }
+    pub(crate) fn plain(text: &'a str) -> Self {
+        Self { text, files: &[] }
+    }
+
+    pub(crate) fn checked(
+        text: &'a str,
+        files: &'a [FileReference],
+        scope: Option<ChatFileScope>,
+        projects: &ProjectStore,
+    ) -> Result<Self, FileReferenceError> {
+        chat_files::validate(scope, projects, text, files)?;
+        Ok(Self { text, files })
+    }
+
+    pub(crate) fn text(self) -> &'a str {
+        self.text
     }
 
     pub(crate) fn suffix_after(self, offset: usize) -> Option<&'a str> {
@@ -18,9 +33,9 @@ impl<'a> ReferenceText<'a> {
             if file.range.contains(&offset) {
                 return None;
             }
-            return Some(&self.text[offset + 1..file.range.start]);
+            return self.text.get(offset + 1..file.range.start);
         }
-        Some(&self.text[offset + 1..])
+        self.text.get(offset + 1..)
     }
 
     pub(crate) fn math_source(self) -> Cow<'a, str> {

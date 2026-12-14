@@ -24,7 +24,7 @@ pub(crate) fn resolve(
     message: ReferenceText<'_>,
     catalog: impl FnOnce() -> io::Result<SkillCatalog>,
 ) -> Result<Vec<SelectedSkill>, SkillReferenceError> {
-    let text = message.text;
+    let text = message.text();
     let mut math = math_ranges(&message.math_source()).into_iter().peekable();
     let mut seen = HashSet::new();
     let names: Vec<_> = text

@@ -16,7 +16,7 @@ pub fn is_mcp_reference_start(text: &str, offset: usize) -> bool {
 
 impl McpServers {
     pub(crate) fn resolve_references(&self, message: ReferenceText<'_>) -> Vec<SelectedMcpServer> {
-        let text = message.text;
+        let text = message.text();
         if !text.contains('#') {
             return Vec::new();
         }

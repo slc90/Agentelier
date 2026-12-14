@@ -10,7 +10,7 @@ use crate::{
     ChatFileQuery, ChatFileScope, ChatFileUpdate, McpCatalog, MemoryEdit, MemoryJobState,
     MemoryScanRange, MemoryScheduleStatus, MemoryWiki, SelectedSkill, SkillCatalog,
     SkillReferenceError,
-    chat_files::{self, FileCatalogs, FileQueryListener, FileReference, FileReferenceError},
+    chat_files::{FileCatalogs, FileQueryListener, FileReference, FileReferenceError},
     expression::{ExpressionJob, ExpressionRequests},
     mcp::McpServers,
     reference_text::ReferenceText,
@@ -505,7 +505,7 @@ impl Worker {
         &self,
         text: &str,
     ) -> Result<Vec<SelectedSkill>, SkillReferenceError> {
-        references::resolve(ReferenceText::new(text, &[]), || self.skill_catalog())
+        references::resolve(ReferenceText::plain(text), || self.skill_catalog())
     }
 
     pub fn submit(&self, command: WorkerCommand) -> Result<(), SubmitError> {
@@ -616,7 +616,7 @@ impl Worker {
         if !self.shared.tools.allow_new_turn(id, foreground) {
             return Err(SubmitChatError::Worker(SubmitError::SessionStopping));
         }
-        if let Some(first) = files.first() {
+        let references = if let Some(first) = files.first() {
             let (directory, project_id) = match &target {
                 SessionTarget::New(session) => (session.directory.clone(), session.project_id),
                 SessionTarget::Existing(id) => {
@@ -636,14 +636,15 @@ impl Worker {
                 directory,
                 project_id,
             });
-            chat_files::validate(scope, &self.shared.projects, &user.text, files)
-                .map_err(SubmitChatError::FileReference)?;
-        }
+            ReferenceText::checked(&user.text, files, scope, &self.shared.projects)
+                .map_err(SubmitChatError::FileReference)?
+        } else {
+            ReferenceText::plain(&user.text)
+        };
         let (queued, candidate) = if let Some(instructions) = self.shared.edits.instruction(user.id)
         {
             (QueuedUser::with_tool_instructions(user, instructions), None)
         } else {
-            let references = ReferenceText::new(&user.text, files);
             let skills = references::resolve(references, || self.skill_catalog())
                 .map_err(SubmitChatError::SkillReference)?;
             let mcp_references = self.shared.mcp.resolve_references(references);
