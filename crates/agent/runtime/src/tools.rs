@@ -500,16 +500,25 @@ impl ToolRuntime {
             let _notify = JobCompleted(completed);
             let _tracking = tracking;
             let result = async {
-                if !cancel.is_cancelled() && matches!(admission, Admission::Shared(_) | Admission::Exclusive(_)) {
-                    destination.queue(&origin).await.map_err(|error| format!("无法保存工具排队记录：{error}"))?;
-                }
-                let permit = tokio::select! {
-                    biased;
-                    () = cancel.cancelled() => Err(ToolResult {
-                        execution: TaskExecution::Cancelled, resources: TaskResources::None,
-                        text: "工具已在启动前取消。".to_owned(), attachments: Vec::new(),
-                    }),
-                    permit = admission.acquire() => permit,
+                let permit = {
+                    // Poll once before recording the wait. Keep the same future in
+                    // the fair lock queue while the journal write is in progress.
+                    let mut acquire = std::pin::pin!(admission.acquire());
+                    let mut queued = false;
+                    loop {
+                        tokio::select! {
+                            biased;
+                            () = cancel.cancelled() => break Err(ToolResult {
+                                execution: TaskExecution::Cancelled, resources: TaskResources::None,
+                                text: "工具已在启动前取消。".to_owned(), attachments: Vec::new(),
+                            }),
+                            permit = &mut acquire => break permit,
+                            () = std::future::ready(()), if !queued => {
+                                destination.queue(&origin).await.map_err(|error| format!("无法保存工具排队记录：{error}"))?;
+                                queued = true;
+                            }
+                        }
+                    }
                 };
                 let output = match permit {
                     Ok(_permit) => {
