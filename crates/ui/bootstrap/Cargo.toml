@@ -73,6 +73,7 @@ agentelier_ui_login = { path = "../login" }
 agentelier_ui_mcp_window = { path = "../mcp_window" }
 agentelier_ui_memory_window = { path = "../memory_window" }
 agentelier_ui_model_controls = { path = "../model_controls" }
+agentelier_ui_portrait = { path = "../portrait" }
 agentelier_ui_runtime = { path = "../runtime" }
 agentelier_ui_settings = { path = "../settings" }
 agentelier_ui_shell = { path = "../shell" }

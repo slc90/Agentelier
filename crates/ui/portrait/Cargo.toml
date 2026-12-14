@@ -1,0 +1,23 @@
+[package]
+name = "agentelier_ui_portrait"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[features]
+brp = []
+
+[dependencies]
+agentelier_bridge_connection = { path = "../../bridge/connection" }
+agentelier_ui_agent_host = { path = "../agent_host" }
+agentelier_ui_chat_activity = { path = "../chat/activity" }
+agentelier_ui_chat_session = { path = "../chat/session" }
+agentelier_ui_workspace_art = { path = "../workspace_art" }
+bevy.workspace = true
+bevy_widgetry = { workspace = true, features = ["text_field"] }
+
+[lints]
+workspace = true

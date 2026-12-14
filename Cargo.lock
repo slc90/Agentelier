@@ -480,6 +480,7 @@ dependencies = [
  "agentelier_ui_navigation_projects",
  "agentelier_ui_navigation_sessions",
  "agentelier_ui_navigation_sidebar",
+ "agentelier_ui_portrait",
  "agentelier_ui_runtime",
  "agentelier_ui_settings",
  "agentelier_ui_shell",
@@ -771,6 +772,19 @@ dependencies = [
  "bevy",
  "bevy_widgetry",
  "bevy_widgetry_asset",
+]
+
+[[package]]
+name = "agentelier_ui_portrait"
+version = "0.1.0"
+dependencies = [
+ "agentelier_bridge_connection",
+ "agentelier_ui_agent_host",
+ "agentelier_ui_chat_activity",
+ "agentelier_ui_chat_session",
+ "agentelier_ui_workspace_art",
+ "bevy",
+ "bevy_widgetry",
 ]
 
 [[package]]
