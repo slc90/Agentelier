@@ -173,6 +173,7 @@ impl StagedSpatial {
 }
 
 pub(super) fn install(app: &mut App) {
+    geometry::install(app);
     labels::install(app);
     app.add_systems(
         PostUpdate,

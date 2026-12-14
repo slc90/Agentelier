@@ -598,6 +598,7 @@ dependencies = [
  "agentelier_bridge_connection",
  "agentelier_markdown",
  "agentelier_ui_agent_host",
+ "agentelier_ui_assets",
  "agentelier_ui_chat_images",
  "agentelier_ui_chat_session",
  "agentelier_ui_runtime",

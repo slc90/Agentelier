@@ -17,6 +17,7 @@ brp = [
 agentelier_bridge_connection = { path = "../../../bridge/connection" }
 agentelier_markdown = { path = "../../markdown" }
 agentelier_ui_agent_host = { path = "../../agent_host" }
+agentelier_ui_assets = { path = "../../assets" }
 agentelier_ui_chat_images = { path = "../images" }
 agentelier_ui_chat_session = { path = "../session" }
 agentelier_ui_runtime = { path = "../../runtime" }

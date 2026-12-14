@@ -41,6 +41,7 @@ pub fn install(app: &mut App) {
     embedded_asset!(app, "assets/backgrounds/splash-glyphs.wesl");
     embedded_asset!(app, "assets/avatars/user.svg");
     embedded_asset!(app, "assets/chat/copy.svg");
+    embedded_asset!(app, "assets/chat/canvas3d.wesl");
     embedded_asset!(app, "assets/chat/audio-play.svg");
     embedded_asset!(app, "assets/chat/audio-pause.svg");
     embedded_asset!(app, "assets/navigation/add.svg");
@@ -168,6 +169,10 @@ pub fn main_window_background() -> AssetPath<'static> {
 pub fn watercolor_assistant() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/live2d/assistant.model3.json"))
         .with_source("embedded")
+}
+
+pub fn canvas3d_shader() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/chat/canvas3d.wesl")).with_source("embedded")
 }
 
 pub fn watercolor_shader() -> AssetPath<'static> {

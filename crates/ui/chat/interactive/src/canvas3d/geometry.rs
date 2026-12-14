@@ -2,10 +2,60 @@ use agentelier_bridge_connection::ProjectedSpatialGeometry;
 use bevy::{
     asset::RenderAssetUsages,
     camera::visibility::RenderLayers,
-    mesh::{Indices, PrimitiveTopology},
+    mesh::{Indices, MeshVertexBufferLayoutRef, PrimitiveTopology},
+    pbr::{MaterialPipeline, MaterialPipelineKey},
     prelude::*,
+    render::render_resource::{
+        AsBindGroup, RenderPipelineDescriptor, SpecializedMeshPipelineError,
+    },
+    shader::ShaderRef,
 };
 use std::collections::{HashMap, HashSet};
+
+pub(super) fn install(app: &mut App) {
+    app.add_plugins(MaterialPlugin::<CanvasMaterial>::default());
+}
+
+#[derive(Asset, TypePath, AsBindGroup, Clone)]
+#[bind_group_data(bool)]
+struct CanvasMaterial {
+    #[uniform(0)]
+    color: LinearRgba,
+    double_sided: bool,
+}
+
+impl From<&CanvasMaterial> for bool {
+    fn from(material: &CanvasMaterial) -> Self {
+        material.double_sided
+    }
+}
+
+impl Material for CanvasMaterial {
+    fn fragment_shader() -> ShaderRef {
+        agentelier_ui_assets::canvas3d_shader().into()
+    }
+
+    fn enable_prepass() -> bool {
+        false
+    }
+
+    fn enable_shadows() -> bool {
+        false
+    }
+
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        _layout: &MeshVertexBufferLayoutRef,
+        key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        let double_sided = key.bind_group_data;
+        if double_sided {
+            descriptor.primitive.cull_mode = None;
+        }
+        Ok(())
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct MaterialKey {
@@ -16,7 +66,7 @@ struct MaterialKey {
 pub(super) struct GeometryLayer {
     root: Entity,
     layer: usize,
-    materials: HashMap<MaterialKey, Handle<StandardMaterial>>,
+    materials: HashMap<MaterialKey, Handle<CanvasMaterial>>,
 }
 
 pub(super) struct RenderedGeometry {
@@ -100,16 +150,10 @@ impl GeometryLayer {
             .entry(key)
             .or_insert_with(|| {
                 world
-                    .resource_mut::<Assets<StandardMaterial>>()
-                    .add(StandardMaterial {
-                        base_color: crate::mount::artifact_color(key.color),
-                        unlit: true,
-                        cull_mode: if key.surface {
-                            None
-                        } else {
-                            StandardMaterial::default().cull_mode
-                        },
-                        ..default()
+                    .resource_mut::<Assets<CanvasMaterial>>()
+                    .add(CanvasMaterial {
+                        color: crate::mount::artifact_color(key.color).to_linear(),
+                        double_sided: key.surface,
                     })
             })
             .clone();
@@ -160,7 +204,7 @@ fn update_geometry(
     world: &mut World,
     rendered: &mut RenderedGeometry,
     layer: usize,
-    material: &Handle<StandardMaterial>,
+    material: &Handle<CanvasMaterial>,
     geometry: ProjectedSpatialGeometry,
 ) {
     let meshes = world.get_resource_or_init::<SpatialMeshes>().clone();
@@ -271,7 +315,7 @@ fn update_part(
     world: &mut World,
     rendered: &mut RenderedGeometry,
     layer: usize,
-    material: &Handle<StandardMaterial>,
+    material: &Handle<CanvasMaterial>,
     index: usize,
     mesh: &Handle<Mesh>,
     transform: Transform,
