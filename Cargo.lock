@@ -167,6 +167,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_agent_library"
+version = "0.1.0"
+dependencies = [
+ "windows",
+]
+
+[[package]]
 name = "agentelier_agent_models"
 version = "0.1.0"
 dependencies = [

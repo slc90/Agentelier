@@ -1,0 +1,11 @@
+[package]
+name = "agentelier_agent_library"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+windows = { workspace = true, features = ["Win32_Storage_FileSystem"] }
+
+[lints]
+workspace = true
