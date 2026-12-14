@@ -151,7 +151,7 @@ impl Progress {
 }
 
 impl Voice {
-    pub fn connect(gpt_space: &Path) -> (Self, Service) {
+    pub fn connect(lumi_space: &Path) -> (Self, Service) {
         let (sender, requests) = mpsc::unbounded_channel();
         let (status, observer) = watch::channel(Status::Starting);
         (
@@ -161,7 +161,7 @@ impl Voice {
                 active: Mutex::default(),
             },
             Service {
-                root: gpt_space.join("voices"),
+                root: lumi_space.join("voices"),
                 requests,
                 status,
             },

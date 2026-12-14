@@ -146,7 +146,7 @@ const INDEX: &[(Group, &[&str])] = &[
             "资料库",
             "你的相册",
             "你的照片",
-            "gpt_space",
+            "lumi_space",
             "self-portrait",
             "sticker",
             "发送图片",

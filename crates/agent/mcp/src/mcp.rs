@@ -94,8 +94,8 @@ fn snapshot(
 }
 
 impl McpServers {
-    pub fn new(gpt_space: &Path, on_changed: impl Fn() + Send + Sync + 'static) -> Self {
-        let file = gpt_space.join("mcp_servers.json");
+    pub fn new(lumi_space: &Path, on_changed: impl Fn() + Send + Sync + 'static) -> Self {
+        let file = lumi_space.join("mcp_servers.json");
         let configs = match read_record(&file) {
             Ok(configs) => Ok(configs),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),

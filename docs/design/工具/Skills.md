@@ -1,6 +1,6 @@
 # Skill 的说明在什么时候确定
 
-[本地目录](../../../crates/agent/skills/src/skills.rs)以可执行文件旁的 `data/gpt_space/skills/` 为根。每次扫描只取直接子目录。从 `SKILL.md` 的 YAML 头部读取名称和用途，检查说明编码、调用策略和名称冲突。目录还不存在就返回空列表，无法枚举则返回查询错误。
+[本地目录](../../../crates/agent/skills/src/skills.rs)以可执行文件旁的 `data/lumi_space/skills/` 为根。每次扫描只取直接子目录。从 `SKILL.md` 的 YAML 头部读取名称和用途，检查说明编码、调用策略和名称冲突。目录还不存在就返回空列表，无法枚举则返回查询错误。
 
 ## 同一个目录有三种读法
 

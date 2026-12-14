@@ -115,10 +115,10 @@ pub enum MemoryEdit {
 
 impl Memory {
     pub fn open(
-        gpt_space: &Path,
+        lumi_space: &Path,
         on_publish: impl Fn() + Send + Sync + 'static,
     ) -> io::Result<Self> {
-        let root = gpt_space.join("memory");
+        let root = lumi_space.join("memory");
         let (wiki, scan) = markdown::read(&root)?;
         let summary = summary::PublishedSummary::build(&wiki, now());
         Ok(Self {

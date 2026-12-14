@@ -61,9 +61,9 @@ impl fmt::Display for SkillChangeError {
 }
 
 impl SkillLibrary {
-    pub fn new(gpt_space: &Path) -> Self {
+    pub fn new(lumi_space: &Path) -> Self {
         Self {
-            directory: gpt_space.join("skills"),
+            directory: lumi_space.join("skills"),
             changes: Mutex::new(()),
             revision: AtomicU64::new(0),
         }

@@ -37,8 +37,8 @@ pub struct MemorySchedule {
 }
 
 impl MemorySchedule {
-    pub fn open(gpt_space: &Path) -> io::Result<Self> {
-        let file = gpt_space.join("memory").join("last-start.json");
+    pub fn open(lumi_space: &Path) -> io::Result<Self> {
+        let file = lumi_space.join("memory").join("last-start.json");
         let last_started_at = match read_record::<LastStart>(&file) {
             Ok(start) => Some(start.started_at),
             Err(error) if error.kind() == io::ErrorKind::NotFound => None,

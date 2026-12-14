@@ -6,7 +6,7 @@ use std::{
 use windows::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
 pub const COLLECTION: &str = "collection";
-pub const PREFIX: &str = "data/gpt_space/collection/";
+pub const PREFIX: &str = "data/lumi_space/collection/";
 pub(crate) const DATABASE: &str = "index.sqlite3";
 
 pub(crate) fn reserved(name: &str) -> bool {
@@ -43,7 +43,7 @@ fn invalid_component(part: &str) -> bool {
 
 pub(crate) fn key(path: &str) -> io::Result<String> {
     let path = path.replace('\\', "/");
-    if path.starts_with("data/gpt_space/")
+    if path.starts_with("data/lumi_space/")
         || reserved(path.split('/').next().unwrap_or_default())
         || path.split('/').any(invalid_component)
     {
@@ -133,7 +133,7 @@ pub(crate) fn indexed_name(root: &Path, input: &str) -> io::Result<String> {
         .ok_or_else(|| io::Error::other("收藏文件路径不是有效的 Unicode。"))?)
 }
 
-pub fn resolve(gpt_space: &Path, path: &str) -> io::Result<PathBuf> {
-    let root = gpt_space.join(COLLECTION);
+pub fn resolve(lumi_space: &Path, path: &str) -> io::Result<PathBuf> {
+    let root = lumi_space.join(COLLECTION);
     checked_path(&root, &indexed_name(&root, path)?)
 }

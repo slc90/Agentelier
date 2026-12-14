@@ -1,6 +1,6 @@
 # MCP 配置和一条连接的寿命
 
-[服务器注册表](../../../crates/agent/mcp/src/mcp.rs)用 UUID 关联保存的配置和当前连接。`data/gpt_space/mcp_servers.json` 只记录标识、名称与传输参数。启动时连接表为空，读取配置失败会保留错误，避免把读失败当作空目录再覆盖文件。
+[服务器注册表](../../../crates/agent/mcp/src/mcp.rs)用 UUID 关联保存的配置和当前连接。`data/lumi_space/mcp_servers.json` 只记录标识、名称与传输参数。启动时连接表为空，读取配置失败会保留错误，避免把读失败当作空目录再覆盖文件。
 
 [聊天管理工具](../../../crates/agent/runtime/src/tools/mcp.rs)按标识或名称找到服务器。新增、删除先写配置，写入成功再更新注册表。停用只移除本次连接。停用和删除都会撤下能力，等待对应连接结束。[服务器引用](../../../crates/agent/mcp/src/mcp/references.rs)按名称解析并按标识去重，引用本身不触发连接。
 

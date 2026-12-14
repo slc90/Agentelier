@@ -204,7 +204,7 @@ struct Shared {
 
 impl Shared {
     fn new(
-        gpt_space: &Path,
+        lumi_space: &Path,
         store: Arc<SessionStore>,
         projects: Arc<ProjectStore>,
         voice: Option<Voice>,
@@ -212,14 +212,14 @@ impl Shared {
     ) -> io::Result<Self> {
         let account = AccountHandle::default();
         let memory_events = Arc::clone(&deliver);
-        let memory = Arc::new(Memory::open(gpt_space, move || {
+        let memory = Arc::new(Memory::open(lumi_space, move || {
             memory_events(WorkerEvent::MemoryPublished);
         })?);
-        let memory_schedule = MemorySchedule::open(gpt_space)?;
-        let skills = Arc::new(SkillLibrary::new(gpt_space));
+        let memory_schedule = MemorySchedule::open(lumi_space)?;
+        let skills = Arc::new(SkillLibrary::new(lumi_space));
         let world_events = Arc::clone(&deliver);
         let edit_events = Arc::clone(&deliver);
-        let mcp = Arc::new(McpServers::new(gpt_space, move || {
+        let mcp = Arc::new(McpServers::new(lumi_space, move || {
             deliver(WorkerEvent::McpCatalogChanged)
         }));
         let client = Arc::new(CodexClient::new(account.clone()));
@@ -230,7 +230,7 @@ impl Shared {
             &skills,
             &mcp,
             &memory,
-            gpt_space,
+            lumi_space,
             &client,
             &edits,
             voice,
@@ -241,7 +241,7 @@ impl Shared {
             artifact_skills.read_reply_script(entry)
         });
         Ok(Self {
-            voices: gpt_space.join("voices"),
+            voices: lumi_space.join("voices"),
             edits,
             expressions: ExpressionRequests::default(),
             client,
@@ -295,16 +295,16 @@ type Deliver = Arc<dyn Fn(WorkerEvent) + Send + Sync>;
 
 impl Worker {
     pub fn spawn(
-        gpt_space: &Path,
+        lumi_space: &Path,
         store: Arc<SessionStore>,
         projects: Arc<ProjectStore>,
         voice_enabled: bool,
         deliver: impl Fn(WorkerEvent) + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let deliver: Deliver = Arc::new(deliver);
-        let (voice, service) = voice_enabled.then(|| Voice::connect(gpt_space)).unzip();
+        let (voice, service) = voice_enabled.then(|| Voice::connect(lumi_space)).unzip();
         let shared = Arc::new(Shared::new(
-            gpt_space,
+            lumi_space,
             store,
             projects,
             voice,

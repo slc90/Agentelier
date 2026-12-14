@@ -29,7 +29,7 @@ pub struct SpaceQuery {
     )]
     query: Option<String>,
     #[schemars(
-        description = "Optional folder relative to data/gpt_space/collection, including subfolders."
+        description = "Optional folder relative to data/lumi_space/collection, including subfolders."
     )]
     folder: Option<String>,
     #[serde(default)]

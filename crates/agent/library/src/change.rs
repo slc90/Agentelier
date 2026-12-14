@@ -36,7 +36,7 @@ pub enum Source {
 pub struct SpaceChange {
     action: Action,
     #[schemars(
-        description = "File path relative to data/gpt_space/collection, including extension. Folders are created automatically."
+        description = "File path relative to data/lumi_space/collection, including extension. Folders are created automatically."
     )]
     path: String,
     #[schemars(description = "Move or rename on update. Replace contents in a separate call.")]

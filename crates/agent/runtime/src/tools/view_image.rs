@@ -29,7 +29,7 @@ pub(super) fn definition(root: &Path) -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": "view_image", "async": true, "strict": false,
-            "description": "Read a local PNG/JPEG/GIF/WebP (absolute, session-relative or data/gpt_space/collection/...).",
+            "description": "Read a local PNG/JPEG/GIF/WebP (absolute, session-relative or data/lumi_space/collection/...).",
             "parameters": {
                 "type": "object", "required": ["path"], "additionalProperties": false,
                 "properties": {"path": {"type": "string"}}

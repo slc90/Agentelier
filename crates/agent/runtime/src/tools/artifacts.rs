@@ -22,8 +22,8 @@ pub(super) const WEB: &str = "deliver_web_media";
 pub(super) const GENERATE: &str = "generate_image";
 const DOWNLOAD_IDLE: Duration = Duration::from_secs(30);
 
-pub(super) fn local_definition(gpt_space: &Path) -> ToolDefinition {
-    let gpt_space = gpt_space.to_owned();
+pub(super) fn local_definition(lumi_space: &Path) -> ToolDefinition {
+    let lumi_space = lumi_space.to_owned();
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": LOCAL, "strict": false,
@@ -31,16 +31,16 @@ pub(super) fn local_definition(gpt_space: &Path) -> ToolDefinition {
             "parameters": {
                 "type": "object", "required": ["path"], "additionalProperties": false,
                 "properties": {
-                    "path": {"type": "string", "description": "Absolute path, path relative to the session working directory, or data/gpt_space/collection/<file> for your personal materials."},
+                    "path": {"type": "string", "description": "Absolute path, path relative to the session working directory, or data/lumi_space/collection/<file> for your personal materials."},
                     "name": {"type": "string", "description": "Optional display name for the delivered media."}
                 }
             }
         }),
         run: Arc::new(move |invocation, cancel, destination| {
-            let gpt_space = gpt_space.clone();
+            let lumi_space = lumi_space.clone();
             Box::pin(async move {
                 tokio::task::spawn_blocking(move || {
-                    local(invocation, &cancel, &destination, &gpt_space)
+                    local(invocation, &cancel, &destination, &lumi_space)
                 })
                 .await
                 .unwrap_or_else(|error| panic!("Local media worker failed: {error}"))
@@ -221,17 +221,17 @@ fn local(
     invocation: ToolInvocation,
     cancel: &CancellationToken,
     destination: &ToolDestination,
-    gpt_space: &Path,
+    lumi_space: &Path,
 ) -> ToolResult {
     let result = (|| {
         let arguments: LocalArguments =
             serde_json::from_str(&invocation.arguments).map_err(|error| error.to_string())?;
         let path = media_path(
-            gpt_space,
+            lumi_space,
             invocation.task.directory.as_deref(),
             &arguments.path,
         )?;
-        let sticker = path.starts_with(gpt_space.join(crate::space::COLLECTION).join("表情包"));
+        let sticker = path.starts_with(lumi_space.join(crate::space::COLLECTION).join("表情包"));
         let mut file = File::open(&path).map_err(|error| format!("无法打开媒体文件：{error}"))?;
         if !file
             .metadata()

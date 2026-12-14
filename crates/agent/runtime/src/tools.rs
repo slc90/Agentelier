@@ -58,12 +58,12 @@ fn resolve_path(base: Option<&Path>, path: &Path) -> Option<PathBuf> {
 }
 
 fn media_path(root: &Path, base: Option<&Path>, path: &Path) -> Result<PathBuf, String> {
-    if let Ok(relative) = path.strip_prefix("data/gpt_space") {
+    if let Ok(relative) = path.strip_prefix("data/lumi_space") {
         let name = relative
             .strip_prefix(crate::space::COLLECTION)
             .ok()
             .and_then(Path::to_str)
-            .ok_or("只能按收藏路径访问 data/gpt_space/collection/ 内的资料。")?;
+            .ok_or("只能按收藏路径访问 data/lumi_space/collection/ 内的资料。")?;
         return crate::space::resolve(root, name).map_err(|error| error.to_string());
     }
     resolve_path(base, path)
@@ -238,7 +238,7 @@ impl ToolRuntime {
         skills: &Arc<SkillLibrary>,
         servers: &Arc<McpServers>,
         memory: &Arc<Memory>,
-        gpt_space: &Path,
+        lumi_space: &Path,
         client: &Arc<CodexClient>,
         edits: &Arc<crate::image_edits::ImageEdits>,
         voice: Option<crate::voice::Voice>,
@@ -249,7 +249,7 @@ impl ToolRuntime {
         let computer = Arc::new(computer::SessionEnvironments::default());
         let desktop = Arc::new(computer::DesktopAccess::new(voice.is_some()));
         let active = Arc::new(ActiveTools::default());
-        let space = Arc::new(crate::space::Space::new(gpt_space));
+        let space = Arc::new(crate::space::Space::new(lumi_space));
         let questions = Arc::new(questions::Inbox::default());
         let mut definitions = vec![
             questions::definition(&questions),
@@ -257,11 +257,11 @@ impl ToolRuntime {
             process::exec_definition(&processes),
             process::stdin_definition(&processes),
             patch::definition(),
-            view_image::definition(gpt_space),
+            view_image::definition(lumi_space),
             space::search(&space),
             space::change(&space),
             media::upload(client),
-            artifacts::local_definition(gpt_space),
+            artifacts::local_definition(lumi_space),
             artifacts::web_definition(),
             artifacts::generation_definition(client),
             image_edit::definition(edits, client),

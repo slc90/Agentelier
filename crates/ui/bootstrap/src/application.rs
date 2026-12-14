@@ -71,11 +71,11 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
     app.add_plugins(crate::logging::plugin());
     *logging_ready = true;
 
-    let gpt_space = data_root.join("gpt_space");
-    std::fs::create_dir_all(&gpt_space).unwrap_or_else(|error| {
+    let lumi_space = data_root.join("lumi_space");
+    std::fs::create_dir_all(&lumi_space).unwrap_or_else(|error| {
         panic!(
-            "Failed to create GPT workspace at {}: {error}",
-            gpt_space.display()
+            "Failed to create Lumi workspace at {}: {error}",
+            lumi_space.display()
         )
     });
 
@@ -168,7 +168,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
     ));
     let sessions = agentelier_ui_chat_session::SessionDirectoryPlugin::new(&data_root);
     let agent_host = AgentHostPlugin::new(
-        gpt_space,
+        lumi_space,
         sessions.session_store(),
         sessions.project_store(),
     );

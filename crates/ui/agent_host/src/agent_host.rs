@@ -21,15 +21,15 @@ const RESULTS_PER_UPDATE: usize = 32;
 const JOB_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct AgentHostPlugin {
-    gpt_space: PathBuf,
+    lumi_space: PathBuf,
     store: Arc<SessionStore>,
     projects: Arc<ProjectStore>,
 }
 
 impl AgentHostPlugin {
-    pub fn new(gpt_space: PathBuf, store: Arc<SessionStore>, projects: Arc<ProjectStore>) -> Self {
+    pub fn new(lumi_space: PathBuf, store: Arc<SessionStore>, projects: Arc<ProjectStore>) -> Self {
         Self {
-            gpt_space,
+            lumi_space,
             store,
             projects,
         }
@@ -128,7 +128,7 @@ impl Plugin for AgentHostPlugin {
         let proxy = (**app.world().resource::<EventLoopProxyWrapper>()).clone();
         let config = app.world().resource::<AppConfig>();
         let connection = Connection::start(
-            &self.gpt_space,
+            &self.lumi_space,
             Arc::clone(&self.store),
             Arc::clone(&self.projects),
             config.voice_enabled(),

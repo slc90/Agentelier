@@ -29,7 +29,7 @@ pub struct Connection {
 
 impl Connection {
     pub fn start(
-        gpt_space: &Path,
+        lumi_space: &Path,
         store: Arc<SessionStore>,
         projects: Arc<ProjectStore>,
         voice_enabled: bool,
@@ -38,7 +38,7 @@ impl Connection {
         let (results, deliver) = ResultQueue::channel(wake);
         let progress = Arc::new(PendingReplies::default());
         let pending = Arc::clone(&progress);
-        let worker = Worker::spawn(gpt_space, store, projects, voice_enabled, move |event| {
+        let worker = Worker::spawn(lumi_space, store, projects, voice_enabled, move |event| {
             if let Some(queued) = pending.push(event) {
                 deliver(queued);
             }
