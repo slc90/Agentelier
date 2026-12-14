@@ -3,9 +3,9 @@ use crate::{
     world::revisions::ReplyArtifactRevisions,
 };
 use agentelier_bridge_connection::{
-    ChatFileQuery, ChatFileScope, ChatFileUpdate, ConnectionEvent, McpCatalog, MemoryEdit,
-    MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryWiki, ProjectId, SkillCatalog,
-    SkillLookupError,
+    ChatFileQuery, ChatFileScope, ChatFileUpdate, ConnectionEvent, DoodlePreview, McpCatalog,
+    MemoryEdit, MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryWiki, ProjectId,
+    SkillCatalog, SkillLookupError, SpaceChange, SpaceQuery,
 };
 use agentelier_ui_runtime::brp::{BrpError, Request, register_method};
 use bevy::prelude::*;
@@ -45,6 +45,28 @@ pub(crate) fn install(app: &mut App) {
         "mcp_catalog",
         "Read configured MCP servers, connection state and the three capability directories.",
         mcp_catalog,
+    );
+    register_method(
+        app,
+        "space_search",
+        "Browse or search personal files by path, description and tags.",
+        |In(params): Request<SpaceQuery>, host: Res<AgentHost>| {
+            host.running_connection()
+                .map_err(BrpError::internal)?
+                .space_search(params?)
+                .map_err(BrpError::internal)
+        },
+    );
+    register_method(
+        app,
+        "space_change",
+        "Save, update, move or delete a personal file. For content use UTF-8 text or an absolute local path.",
+        |In(params): Request<SpaceChange>, host: Res<AgentHost>| {
+            host.running_connection()
+                .map_err(BrpError::internal)?
+                .space_change(params?)
+                .map_err(BrpError::internal)
+        },
     );
     register_method(
         app,
@@ -120,6 +142,54 @@ pub(crate) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "doodle_show",
+        "Draw one temporary click-through mark in physical screen pixels. Optional session_id links the portrait.",
+        |In(params): Request<DoodleParams>, host: Res<AgentHost>| {
+            let params = params?;
+            host.running_connection()
+                .map_err(BrpError::internal)?
+                .show_doodle(params.session_id, params.mark)
+                .map_err(BrpError::internal)
+        },
+    );
+    register_method(
+        app,
+        "doodle_clear",
+        "Clear all desktop marks and pending cues as with Ctrl+Shift+F9. Return the removed count.",
+        |In(params): Request, host: Res<AgentHost>| {
+            params?;
+            Ok(host
+                .running_connection()
+                .map_err(BrpError::internal)?
+                .clear_doodles())
+        },
+    );
+    register_method(
+        app,
+        "doodle_state",
+        "Inspect queued and visible native doodles, window styles, opacity and physical [x,y,width,height].",
+        |In(params): Request, host: Res<AgentHost>| {
+            params?;
+            Ok(host
+                .running_connection()
+                .map_err(BrpError::internal)?
+                .doodle_state())
+        },
+    );
+    register_method(
+        app,
+        "doodle_snapshot",
+        "Save a transparent PNG of the current native doodle surfaces only and return its temporary path.",
+        |In(params): Request, host: Res<AgentHost>| {
+            params?;
+            host.running_connection()
+                .map_err(BrpError::internal)?
+                .doodle_snapshot()
+                .map_err(BrpError::internal)
+        },
+    );
+    register_method(
+        app,
         "agent_state",
         "Read the background Agent's lifecycle state.",
         agent_state,
@@ -139,6 +209,14 @@ pub(crate) fn install(app: &mut App) {
         "Request normal application shutdown, including background cleanup.",
         close_app,
     );
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct DoodleParams {
+    #[schemars(with = "Option<String>")]
+    session_id: Option<agentelier_bridge_connection::SessionId>,
+    mark: DoodlePreview,
 }
 
 #[derive(Deserialize, JsonSchema)]

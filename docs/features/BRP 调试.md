@@ -83,3 +83,9 @@
 `agentelier/main_window_close` 请求隐藏主窗口，`agentelier/main_window_restore` 请求恢复已隐藏到托盘的主窗口。可以在 `main` 作用域使用 `window.close` 定位关闭按钮，使用 `window.native` 查询同一主窗口的可见性。
 
 `agentelier/startup_state` 返回启动演出的阶段和两扇窗口的可见性、焦点状态。Splash 存在期间可通过 `splash` 作用域的 `window.native`、`window.camera` 和 `window.root` 定位窗口、相机和画面。
+
+## 检查收藏和桌面标记
+
+用 `agentelier/space_search` 传入 `query`、`folder`、`offset` 或 `refresh` 检查[个人资料库](个人资料库.md)。`agentelier/space_change` 共用收藏写入逻辑，调试内容来源限本地绝对路径和文字。改动会保留在当前资料库。
+
+`agentelier/doodle_show` 接受 `{"mark":{"shape":{"circle":[400,300,40]},"ms":5000}}` 这样的参数。`agentelier/doodle_state` 显示位置和窗口样式。`agentelier/doodle_snapshot` 只导出透明标记层，`agentelier/doodle_clear` 清除所有会话的标记和待播提示。
