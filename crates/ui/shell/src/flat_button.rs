@@ -4,11 +4,10 @@ use bevy_widgetry::button::{
 };
 use bevy_widgetry::text::WidgetryText;
 
-const ROW_HOVER: Color = Color::srgb_u8(48, 48, 48);
-const ROW_PRESSED: Color = Color::srgb_u8(60, 60, 60);
+use agentelier_ui_theme::{HOVER, SELECTED, TEXT};
 
 pub fn flat_button_colors() -> WidgetryButtonColorOverrides {
-    flat_colors(Color::NONE, ROW_HOVER, ROW_PRESSED)
+    flat_colors(Color::NONE, HOVER, SELECTED)
 }
 
 pub fn flat_button(alignment: JustifyContent, children: impl SceneList + 'static) -> impl Scene {
@@ -36,7 +35,7 @@ pub fn flat_colors(normal: Color, hovered: Color, pressed: Color) -> WidgetryBut
     let state = |background| WidgetryButtonStateColorOverrides {
         background: Some(background),
         border: Some(Color::NONE),
-        foreground: Some(Color::srgb_u8(230, 230, 230)),
+        foreground: Some(TEXT),
     };
     WidgetryButtonColorOverrides {
         normal: state(normal),

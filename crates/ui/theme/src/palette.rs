@@ -5,20 +5,25 @@ use bevy_widgetry::{
     theme::{
         WIDGETRY_DARK_THEME, WidgetryButtonColors, WidgetryButtonStateColors,
         WidgetryCheckBoxColors, WidgetryCheckBoxInteractionColors, WidgetryCheckBoxStateColors,
-        WidgetryComboBoxColors, WidgetryComboBoxFieldColors, WidgetryComboBoxFieldStateColors,
-        WidgetryComboBoxPopupColors, WidgetryComboBoxPopupStateColors,
-        WidgetryFileDialogBodyColors, WidgetryFileDialogBodyStateColors, WidgetryFileDialogColors,
-        WidgetryFileDialogEntryColors, WidgetryFileDialogEntryStateColors,
-        WidgetryFileDialogStatusColors, WidgetryFileDialogStatusStateColors, WidgetryIconColors,
-        WidgetryIconStateColors, WidgetryListViewColors, WidgetryListViewContainerColors,
+        WidgetryCollapsibleColors, WidgetryComboBoxColors, WidgetryComboBoxFieldColors,
+        WidgetryComboBoxFieldStateColors, WidgetryComboBoxPopupColors,
+        WidgetryComboBoxPopupStateColors, WidgetryFileDialogBodyColors,
+        WidgetryFileDialogBodyStateColors, WidgetryFileDialogColors, WidgetryFileDialogEntryColors,
+        WidgetryFileDialogEntryStateColors, WidgetryFileDialogStatusColors,
+        WidgetryFileDialogStatusStateColors, WidgetryIconColors, WidgetryIconStateColors,
+        WidgetryListViewColors, WidgetryListViewContainerColors,
         WidgetryListViewContainerStateColors, WidgetryListViewItemColors,
         WidgetryListViewItemStateColors, WidgetryMessageBoxBodyColors,
         WidgetryMessageBoxBodyStateColors, WidgetryMessageBoxColors, WidgetryScrollAreaColors,
-        WidgetryScrollThumbColors, WidgetryScrollThumbStateColors, WidgetryTextColors,
-        WidgetryTextFieldColors, WidgetryTextFieldInteractionColors, WidgetryTextFieldStateColors,
-        WidgetryTextStateColors, WidgetryTheme, WidgetryThemePlugin, WidgetryWindowButtonColors,
-        WidgetryWindowButtonStateColors, WidgetryWindowColors, WidgetryWindowStateColors,
-        WidgetryWindowSurfaceColors,
+        WidgetryScrollThumbColors, WidgetryScrollThumbStateColors, WidgetrySegmentedColors,
+        WidgetrySegmentedContainerColors, WidgetrySegmentedContainerStateColors,
+        WidgetrySegmentedOptionColors, WidgetrySegmentedOptionInteractionColors,
+        WidgetrySegmentedOptionStateColors, WidgetrySliderColors, WidgetrySliderStateColors,
+        WidgetryTextColors, WidgetryTextFieldColors, WidgetryTextFieldInteractionColors,
+        WidgetryTextFieldStateColors, WidgetryTextStateColors, WidgetryTheme, WidgetryThemePlugin,
+        WidgetryTooltipColors, WidgetryTooltipPopupColors, WidgetryTooltipStateColors,
+        WidgetryWindowButtonColors, WidgetryWindowButtonStateColors, WidgetryWindowColors,
+        WidgetryWindowStateColors, WidgetryWindowSurfaceColors,
     },
     window::{
         WidgetryWindowColorOverrides, WidgetryWindowStateColorOverrides,
@@ -30,28 +35,28 @@ const TITLE_BAR_LEFT: Color = Color::srgba_u8(0x18, 0x18, 0x18, 0xB3);
 const TITLE_BAR_RIGHT: Color = Color::srgba_u8(0x46, 0x46, 0x46, 0x00);
 const TITLE_BAR_DIVIDER_FADE_START: f32 = 25.0;
 const TITLE_BAR_FADE_END: f32 = 50.0;
-pub const SIDEBAR: Color = gray(0x20);
-pub const WORKSPACE: Color = gray(0x29);
-pub const DIVIDER: Color = gray(0x41);
-const DIALOG: Color = gray(0x26);
-const CONTROL: Color = gray(0x22);
-const CONTROL_BORDER: Color = gray(0x77);
-const TEXT: Color = gray(0xEA);
-const MUTED: Color = gray(0xAD);
-const HOVER: Color = gray(0x30);
-const SELECTED: Color = gray(0x3C);
-pub const FOCUS: Color = gray(0xBD);
-const DISABLED: Color = gray(0x2B);
-const DISABLED_TEXT: Color = gray(0x82);
-const PRIMARY: Color = gray(0xE1);
-const PRIMARY_HOVER: Color = gray(0xEE);
-const PRIMARY_PRESSED: Color = gray(0xC9);
-const PRIMARY_TEXT: Color = gray(0x1B);
-const DANGER: Color = Color::srgb_u8(0x93, 0x42, 0x4A);
-const DANGER_HOVER: Color = Color::srgb_u8(0xA0, 0x47, 0x50);
-const DANGER_PRESSED: Color = Color::srgb_u8(0x77, 0x35, 0x3C);
-const DANGER_TEXT: Color = gray(0xFA);
-const DANGER_ACCENT_TEXT: Color = Color::srgb_u8(0xFF, 0x87, 0x91);
+pub const SIDEBAR: Color = Color::srgb_u8(0x29, 0x26, 0x40);
+pub const WORKSPACE: Color = Color::srgb_u8(0x30, 0x2C, 0x4B);
+pub const DIVIDER: Color = Color::srgb_u8(0x56, 0x4E, 0x71);
+pub const DIALOG: Color = Color::srgb_u8(0x33, 0x2F, 0x4D);
+pub const CONTROL: Color = Color::srgb_u8(0x39, 0x34, 0x53);
+const CONTROL_BORDER: Color = Color::srgb_u8(0x83, 0x74, 0x9D);
+pub const TEXT: Color = Color::srgb_u8(0xFF, 0xF5, 0xEC);
+pub const MUTED: Color = Color::srgb_u8(0xD1, 0xC4, 0xDF);
+pub const HOVER: Color = Color::srgb_u8(0x49, 0x43, 0x63);
+pub const SELECTED: Color = Color::srgb_u8(0x62, 0x54, 0x7D);
+pub const FOCUS: Color = Color::srgb_u8(0xFF, 0xCE, 0x81);
+const DISABLED: Color = Color::srgb_u8(0x37, 0x33, 0x4C);
+const DISABLED_TEXT: Color = Color::srgb_u8(0xA4, 0x9A, 0xB8);
+pub const PRIMARY: Color = Color::srgb_u8(0xFF, 0xC1, 0xAC);
+const PRIMARY_HOVER: Color = Color::srgb_u8(0xFF, 0xDB, 0xBA);
+const PRIMARY_PRESSED: Color = Color::srgb_u8(0xEF, 0x9F, 0x98);
+const PRIMARY_TEXT: Color = Color::srgb_u8(0x43, 0x25, 0x3C);
+const DANGER: Color = Color::srgb_u8(0xA3, 0x3E, 0x59);
+const DANGER_HOVER: Color = Color::srgb_u8(0xB5, 0x43, 0x60);
+const DANGER_PRESSED: Color = Color::srgb_u8(0x86, 0x2E, 0x4B);
+const DANGER_TEXT: Color = Color::srgb_u8(0xFF, 0xF5, 0xF1);
+const DANGER_ACCENT_TEXT: Color = Color::srgb_u8(0xFF, 0x9F, 0xAC);
 
 pub fn danger_text_colors() -> WidgetryTextColorOverrides {
     let state = WidgetryTextStateColorOverrides {
@@ -68,10 +73,6 @@ pub fn destructive_button_colors() -> WidgetryButtonColorOverrides {
         DANGER_ACCENT_TEXT,
         DANGER_ACCENT_TEXT,
     ))
-}
-
-const fn gray(value: u8) -> Color {
-    Color::srgb_u8(value, value, value)
 }
 
 pub struct ThemePlugin;
@@ -131,11 +132,13 @@ fn app_theme() -> WidgetryTheme {
     let combo_box = combo_box_colors(list_view);
     let check_box = check_box_colors();
     let mut scroll_axis = WIDGETRY_DARK_THEME.scroll_area.vertical;
+    scroll_axis.track.normal.background = Color::NONE;
+    scroll_axis.track.disabled.background = Color::NONE;
     let thumb = |background| WidgetryScrollThumbStateColors { background };
     scroll_axis.thumb = WidgetryScrollThumbColors {
-        normal: thumb(DIVIDER),
-        hovered: thumb(CONTROL_BORDER),
-        dragged: thumb(MUTED),
+        normal: thumb(CONTROL_BORDER),
+        hovered: thumb(MUTED),
+        dragged: thumb(FOCUS),
         disabled: thumb(DISABLED),
     };
     let scroll_area = WidgetryScrollAreaColors {
@@ -210,6 +213,24 @@ fn app_theme() -> WidgetryTheme {
             },
         },
         button: primary,
+        segmented: segmented_colors(),
+        slider: slider_colors(),
+        collapsible: WidgetryCollapsibleColors {
+            background: DIALOG,
+            header_background: CONTROL,
+            content_background: DIALOG,
+            border: DIVIDER,
+            separator: DIVIDER,
+        },
+        tooltip: WidgetryTooltipColors {
+            popup: WidgetryTooltipPopupColors {
+                normal: WidgetryTooltipStateColors {
+                    background: PRIMARY_HOVER,
+                    border: PRIMARY,
+                    foreground: PRIMARY_TEXT,
+                },
+            },
+        },
         check_box,
         text_field,
         list_view,
@@ -269,7 +290,7 @@ fn button_state(background: Color, border: Color, foreground: Color) -> Widgetry
 fn secondary_button_colors(foreground: Color, disabled_foreground: Color) -> WidgetryButtonColors {
     WidgetryButtonColors {
         normal: button_state(CONTROL, CONTROL_BORDER, foreground),
-        hovered: button_state(HOVER, CONTROL_BORDER, foreground),
+        hovered: button_state(HOVER, MUTED, foreground),
         pressed: button_state(SELECTED, CONTROL_BORDER, foreground),
         disabled: button_state(DISABLED, DIVIDER, disabled_foreground),
     }
@@ -295,6 +316,7 @@ pub fn secondary_button(children: impl SceneList + 'static) -> impl Scene {
             @colors: {secondary_button_color_overrides()},
             @children: {Some(Box::new(children) as Box<dyn SceneList>)},
         }
+        Node { border_radius: BorderRadius::all(px(10)) }
     }
 }
 
@@ -328,14 +350,14 @@ fn text_field_colors() -> WidgetryTextFieldColors {
     };
     let interaction = WidgetryTextFieldInteractionColors {
         normal: state(CONTROL, CONTROL_BORDER, TEXT),
-        hovered: state(HOVER, CONTROL_BORDER, TEXT),
+        hovered: state(HOVER, MUTED, TEXT),
         focused: state(CONTROL, FOCUS, TEXT),
         disabled: state(DISABLED, DIVIDER, DISABLED_TEXT),
     };
     WidgetryTextFieldColors {
         editable: interaction,
         read_only: interaction,
-        ..WIDGETRY_DARK_THEME.text_field
+        hint_warning: FOCUS,
     }
 }
 
@@ -384,7 +406,7 @@ fn combo_box_colors(list: WidgetryListViewColors) -> WidgetryComboBoxColors {
     WidgetryComboBoxColors {
         field: WidgetryComboBoxFieldColors {
             normal: field(CONTROL, CONTROL_BORDER, TEXT, MUTED),
-            hovered: field(HOVER, CONTROL_BORDER, TEXT, MUTED),
+            hovered: field(HOVER, MUTED, TEXT, MUTED),
             pressed: field(SELECTED, CONTROL_BORDER, TEXT, TEXT),
             open: field(CONTROL, FOCUS, TEXT, TEXT),
             disabled: field(DISABLED, DIVIDER, DISABLED_TEXT, DISABLED_TEXT),
@@ -413,7 +435,7 @@ fn check_box_colors() -> WidgetryCheckBoxColors {
     WidgetryCheckBoxColors {
         unchecked: WidgetryCheckBoxInteractionColors {
             normal: state(CONTROL, CONTROL_BORDER, TEXT, Color::NONE),
-            hovered: state(HOVER, CONTROL_BORDER, TEXT, Color::NONE),
+            hovered: state(HOVER, MUTED, TEXT, Color::NONE),
             pressed: state(SELECTED, CONTROL_BORDER, TEXT, Color::NONE),
             disabled: state(DISABLED, DIVIDER, DISABLED_TEXT, Color::NONE),
         },
@@ -434,5 +456,50 @@ fn file_entries() -> WidgetryFileDialogEntryColors {
         disabled: state(Color::NONE, DISABLED_TEXT),
         active_border: FOCUS,
         disabled_active_border: Color::NONE,
+    }
+}
+
+fn segmented_colors() -> WidgetrySegmentedColors {
+    let frame = |border| WidgetrySegmentedContainerStateColors {
+        background: SIDEBAR,
+        border,
+    };
+    let state = |background, foreground| WidgetrySegmentedOptionStateColors {
+        background,
+        foreground,
+    };
+    WidgetrySegmentedColors {
+        container: WidgetrySegmentedContainerColors {
+            normal: frame(DIVIDER),
+            focused: frame(FOCUS),
+            disabled: frame(DISABLED),
+        },
+        option: WidgetrySegmentedOptionColors {
+            unchecked: WidgetrySegmentedOptionInteractionColors {
+                normal: state(Color::NONE, MUTED),
+                hovered: state(HOVER, TEXT),
+                disabled: state(Color::NONE, DISABLED_TEXT),
+            },
+            checked: WidgetrySegmentedOptionInteractionColors {
+                normal: state(PRIMARY, PRIMARY_TEXT),
+                hovered: state(PRIMARY_HOVER, PRIMARY_TEXT),
+                disabled: state(SELECTED, TEXT),
+            },
+        },
+    }
+}
+
+fn slider_colors() -> WidgetrySliderColors {
+    let state = |fill, thumb| WidgetrySliderStateColors {
+        track: DIVIDER,
+        fill,
+        thumb,
+        focus_ring: FOCUS,
+    };
+    WidgetrySliderColors {
+        normal: state(PRIMARY, PRIMARY_HOVER),
+        hovered: state(PRIMARY_HOVER, TEXT),
+        pressed: state(PRIMARY_PRESSED, FOCUS),
+        disabled: state(DISABLED, DISABLED_TEXT),
     }
 }
