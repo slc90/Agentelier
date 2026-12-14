@@ -31,8 +31,8 @@ pub fn install(app: &mut App) {
     embedded_asset!(app, "assets/cursors/default.png");
     embedded_asset!(app, "assets/cursors/pointer.png");
     embedded_asset!(app, "assets/cursors/text.png");
-    embedded_asset!(app, "assets/cursors/grab.png");
-    embedded_asset!(app, "assets/cursors/grabbing.png");
+    embedded_asset!(app, "assets/cursors/grab.ring.png");
+    embedded_asset!(app, "assets/cursors/grabbing.ring.png");
     install_image_editor_icons(app);
     embedded_asset!(app, "assets/backgrounds/main-window-background.png");
     embedded_asset!(app, "assets/live2d/assistant.model3.json");
@@ -141,11 +141,12 @@ pub fn text_cursor() -> AssetPath<'static> {
 }
 
 pub fn grab_cursor() -> AssetPath<'static> {
-    AssetPath::from_path_buf(embedded_path!("assets/cursors/grab.png")).with_source("embedded")
+    AssetPath::from_path_buf(embedded_path!("assets/cursors/grab.ring.png")).with_source("embedded")
 }
 
 pub fn grabbing_cursor() -> AssetPath<'static> {
-    AssetPath::from_path_buf(embedded_path!("assets/cursors/grabbing.png")).with_source("embedded")
+    AssetPath::from_path_buf(embedded_path!("assets/cursors/grabbing.ring.png"))
+        .with_source("embedded")
 }
 
 pub fn splash_switch_icon() -> AssetPath<'static> {

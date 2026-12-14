@@ -12,10 +12,13 @@ pub struct CursorPlugin {
     pub point: AssetPath<'static>,
     pub clickable: AssetPath<'static>,
     pub text: AssetPath<'static>,
+    pub grab: AssetPath<'static>,
+    pub grabbing: AssetPath<'static>,
 }
 
 impl Plugin for CursorPlugin {
     fn build(&self, app: &mut App) {
+        app.register_asset_loader(animation::drag::RingLoader);
         let paths = self.clone();
         app.add_systems(
             Startup,

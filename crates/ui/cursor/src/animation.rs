@@ -1,3 +1,5 @@
+pub(super) mod drag;
+
 use crate::CursorPlugin;
 use agentelier_ui_runtime::diagnostics;
 use bevy::{prelude::*, window::SystemCursorIcon};
@@ -5,6 +7,7 @@ use bevy_widgetry::cursor::{
     CursorAnimation, CursorAnimationFrame, CursorImageSource, CursorSemantic, CursorStyle,
     WidgetryCursorTheme,
 };
+use drag::Grip;
 
 use std::time::Duration;
 
@@ -23,21 +26,38 @@ pub(super) fn install(
     let styles = [
         (
             SystemCursorIcon::Default,
-            paths.point.clone(),
+            server.load(paths.point.clone()),
             48u32,
             SPELL_CENTER,
         ),
         (
             SystemCursorIcon::Pointer,
-            paths.clickable.clone(),
+            server.load(paths.clickable.clone()),
             38,
             SPELL_CENTER,
         ),
-        (SystemCursorIcon::Text, paths.text.clone(), 52, TEXT_NIB_TIP),
+        (
+            SystemCursorIcon::Text,
+            server.load(paths.text.clone()),
+            52,
+            TEXT_NIB_TIP,
+        ),
+        (
+            SystemCursorIcon::Grab,
+            Grip::Ready.load(server, &paths.grab),
+            drag::FRAMES,
+            SPELL_CENTER,
+        ),
+        (
+            SystemCursorIcon::Grabbing,
+            Grip::Holding.load(server, &paths.grabbing),
+            drag::FRAMES,
+            SPELL_CENTER,
+        ),
     ]
-    .map(|(intent, path, count, hotspot)| {
+    .map(|(intent, source, count, hotspot)| {
         let animation = CursorAnimation {
-            source: CursorImageSource::Handle(server.load(path)),
+            source: CursorImageSource::Handle(source),
             size: UVec2::new(COLUMNS, count.div_ceil(COLUMNS)) * FRAME_SIDE,
             frames: (0..count)
                 .map(|index| {

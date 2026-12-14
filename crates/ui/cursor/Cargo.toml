@@ -8,22 +8,17 @@ edition.workspace = true
 crate-type = ["rlib", "dylib"]
 
 [features]
-brp = [
-  "agentelier_ui_runtime/brp",
-  "dep:base64",
-  "dep:image",
-  "dep:schemars",
-  "dep:serde",
-]
+brp = ["agentelier_ui_runtime/brp", "dep:base64", "dep:schemars"]
 
 [dependencies]
 agentelier_ui_runtime = { path = "../runtime" }
 base64 = { workspace = true, optional = true }
 bevy.workspace = true
 bevy_widgetry.workspace = true
-image = { workspace = true, optional = true }
+image.workspace = true
 schemars = { workspace = true, optional = true }
-serde = { workspace = true, optional = true }
+serde.workspace = true
+tiny-skia.workspace = true
 
 [lints]
 workspace = true

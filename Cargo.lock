@@ -615,6 +615,7 @@ dependencies = [
  "image",
  "schemars",
  "serde",
+ "tiny-skia",
 ]
 
 [[package]]

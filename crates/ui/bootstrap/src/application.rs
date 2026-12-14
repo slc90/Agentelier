@@ -180,6 +180,8 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
                 point: assets::default_cursor(),
                 clickable: assets::pointer_cursor(),
                 text: assets::text_cursor(),
+                grab: assets::grab_cursor(),
+                grabbing: assets::grabbing_cursor(),
             },
             ShellPlugin,
             CircleButtonPlugin,
