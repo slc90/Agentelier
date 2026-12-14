@@ -1,5 +1,6 @@
 [workspace]
 resolver = "3"
+default-members = ["app"]
 members = [
   "app",
   "crates/dev_dependencies",
@@ -39,20 +40,20 @@ members = [
   "crates/ui/workspace_art",
   "crates/bridge/connection",
   "crates/bridge/delivery",
-  "crates/agent/codex_oauth",
   "crates/agent/account",
+  "crates/agent/audio",
   "crates/agent/codex_client",
+  "crates/agent/codex_oauth",
   "crates/agent/context",
   "crates/agent/desktop",
-  "crates/agent/audio",
   "crates/agent/library",
   "crates/agent/models",
   "crates/agent/projects",
   "crates/agent/records",
+  "crates/agent/runtime",
   "crates/agent/session_store",
   "crates/agent/turns",
   "crates/agent/voice",
-  "crates/agent/runtime",
 ]
 
 [workspace.package]
@@ -60,26 +61,6 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
-webp = { version = "0.3", default-features = false }
-num-integer = "0.1"
-hound = "3.5"
-sherpa-onnx = { version = "=2.0.4", default-features = false }
-earshot = "2.0"
-wasapi = "0.28"
-mocari = { version = "0.4.1", default-features = false }
-notify = "8.2.2"
-rusqlite = { version = "0.43", default-features = false, features = [
-  "bundled",
-  "fallible_uint",
-] }
-indexmap = { version = "2", features = ["serde"] }
-semver = "1"
-futures-util = { version = "0.3", features = ["sink"] }
-reqwest-websocket = "0.6"
-tiny-skia = { version = "0.12", default-features = false, features = [
-  "std",
-  "simd",
-] }
 bevy_widgetry = { git = "https://github.com/slc90/bevy_widgetry", default-features = false, features = [
   "window",
   "app_logging",
@@ -101,7 +82,12 @@ bevy_asset = "0.20.1"
 bevy_dylib = "0.20.1"
 bevy_remote = { version = "0.20.1", default-features = false }
 base64 = "0.23"
+earshot = "2.0"
+# Without the dev-only shared feature, sherpa-onnx-sys uses its static Windows libraries.
+sherpa-onnx = { version = "=2.0.4", default-features = false }
+hound = "3.5"
 futures-channel = "0.3"
+futures-util = { version = "0.3", features = ["sink"] }
 http-body-util = "0.1"
 hyper = "1"
 tinyvec = "1"
@@ -115,6 +101,8 @@ image = { version = "0.25", default-features = false, features = [
   "png",
 ] }
 image-webp = "0.2"
+indexmap = { version = "2", features = ["serde"] }
+webp = { version = "0.3", default-features = false }
 png = "0.18"
 pulldown-cmark = { version = "0.13.6", default-features = false }
 parley = { version = "0.11", default-features = false, features = ["std"] }
@@ -126,6 +114,9 @@ process-wrap = { version = "11.0", default-features = false, features = [
 ] }
 latex-rust = "=3.0.3"
 merman = { version = "0.12.1", features = ["png", "system-fonts"] }
+mocari = { version = "0.4.1", default-features = false }
+notify = "8.2.2"
+num-integer = "0.1"
 resvg = { version = "0.48.1", default-features = false }
 rhai = "1.27"
 rmcp = { version = "3.12.1", default-features = false }
@@ -135,7 +126,13 @@ reqwest = { version = "0.13.5", default-features = false, features = [
   "native-tls",
   "system-proxy",
 ] }
+reqwest-websocket = "0.6"
 rodio = { version = "0.22.2", default-features = false }
+rusqlite = { version = "0.43", default-features = false, features = [
+  "bundled",
+  "fallible_uint",
+] }
+semver = "1"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 schemars = "1"
@@ -149,6 +146,10 @@ symphonia = { version = "0.5.5", default-features = false, features = [
 ] }
 tempfile = "3"
 time = "0.3"
+tiny-skia = { version = "0.12", default-features = false, features = [
+  "std",
+  "simd",
+] }
 tokio = { version = "1.54.1", features = [
   "io-util",
   "macros",
@@ -162,10 +163,11 @@ url = "2.5"
 uuid = { version = "1", features = ["serde", "v4"] }
 ron = "0.12.2"
 tracing = "0.1.44"
-wgpu = { version = "30", default-features = false, features = ["dx12"] }
+wasapi = "0.28"
 windows = "0.62.2"
 winsafe = { version = "0.0.29", default-features = false }
 windows-core = "0.62.2"
+wgpu = { version = "30", default-features = false, features = ["dx12"] }
 winit = { version = "0.30", default-features = false }
 win32job = "2.1.0"
 yaml-rust2 = { version = "0.13", default-features = false }
