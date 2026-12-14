@@ -1,6 +1,6 @@
 use crate::{
-    QueuedUser, SkillSuggestion, ToolDestination, ToolDispatcher, TurnDestination,
-    skills::TaskInstructions, tools,
+    QueuedUser, SkillSuggestion, ToolDeclarations, ToolDestination, ToolDispatcher,
+    TurnDestination, skills::TaskInstructions, tools,
 };
 use agentelier_agent_codex_client::{CodexClient, ReplyOutput, RequestInput};
 use agentelier_agent_context::{
@@ -563,27 +563,40 @@ impl SessionManager {
 
     fn prepare(
         &self,
-        id: SessionId,
-        context: &EffectiveContext,
+        session: &Session,
+        context: &mut EffectiveContext,
         instructions: &TaskInstructions,
-    ) -> PreparedRequest {
+        tools: &impl ToolDispatcher,
+    ) -> (PreparedRequest, ToolDeclarations) {
+        let id = session.id;
+        let mut declarations = tools.declarations(session);
         let mut sessions = self.sessions();
         let runtime = sessions
             .get_mut(&id)
             .unwrap_or_else(|| panic!("Active session {id} disappeared"));
         runtime.phase = ContextPhase::Preparing;
         let queue = &runtime.queue;
+        // Match the same queue prefix used for capacity checks and admission.
+        tools.select_tools(
+            session,
+            queue.iter().map(|entry| entry.user.text.as_str()),
+            &mut declarations,
+        );
+        context.set_tools(&declarations.items);
         let usage = context.measure_with_task_instructions(
             queue.iter().map(|entry| &entry.user),
             instructions.active_bytes(),
             instructions.queued_bytes(queue),
         );
         self.update_usage(id, usage.current);
-        PreparedRequest {
-            usage,
-            messages: queue.iter().map(|entry| entry.user.id).collect(),
-            submitted_at: queue.front().map(|entry| entry.submitted_at),
-        }
+        (
+            PreparedRequest {
+                usage,
+                messages: queue.iter().map(|entry| entry.user.id).collect(),
+                submitted_at: queue.front().map(|entry| entry.submitted_at),
+            },
+            declarations,
+        )
     }
 
     fn take_prepared(&self, id: SessionId, prepared: &PreparedRequest) -> Vec<QueuedUser> {
@@ -784,15 +797,14 @@ impl SessionManager {
             if stop.is_cancelled() {
                 break self.stop_and_end(id, &destination, tools).await;
             }
-            let mut declarations = tools.declarations(&session);
-            context.set_tools(&declarations.items);
             let mut included_delegations = if gate_final {
                 context.include_delegation_results(&session, turn)
             } else {
                 HashSet::new()
             };
             tools.refresh_memory(&mut context, turn);
-            let mut prepared = self.prepare(id, &context, &instructions);
+            let (mut prepared, mut declarations) =
+                self.prepare(&session, &mut context, &instructions, tools);
             if stop.is_cancelled() || shutdown.is_cancelled() {
                 break self.stop_and_end(id, &destination, tools).await;
             }
@@ -870,7 +882,6 @@ impl SessionManager {
                     }
                 };
                 let mut replacement = rebuild_history(&context, summary, &session);
-                declarations = tools.declarations(&session);
                 replacement.set_tools(&declarations.items);
                 tools.refresh_memory(&mut replacement, turn);
                 let after = replacement.measure([]).current;
@@ -936,7 +947,8 @@ impl SessionManager {
                     included_delegations = context.include_delegation_results(&session, turn);
                 }
                 tools.refresh_memory(&mut context, turn);
-                prepared = self.prepare(id, &context, &instructions);
+                (prepared, declarations) =
+                    self.prepare(&session, &mut context, &instructions, tools);
             }
             if stop.is_cancelled() || shutdown.is_cancelled() {
                 break self.stop_and_end(id, &destination, tools).await;

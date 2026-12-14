@@ -43,6 +43,7 @@ pub enum McpOperation {
 #[derive(Clone)]
 pub struct ToolDeclarations {
     pub items: Vec<Value>,
+    pub deferred: HashSet<String>,
     pub mcp_targets: HashMap<String, McpToolTarget>,
 }
 
@@ -244,6 +245,13 @@ impl TurnDestination {
 
 pub trait ToolDispatcher {
     fn declarations(&self, session: &Session) -> ToolDeclarations;
+
+    fn select_tools<'a>(
+        &self,
+        session: &Session,
+        queued: impl Iterator<Item = &'a str>,
+        tools: &mut ToolDeclarations,
+    );
 
     fn developer_guidance(&self, _selection: &ModelSelection) -> Cow<'static, str> {
         Cow::Borrowed("")

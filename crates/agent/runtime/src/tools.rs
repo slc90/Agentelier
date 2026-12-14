@@ -20,6 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 mod artifact_catalog;
 mod artifacts;
+mod catalog;
 mod clock;
 mod collaboration;
 pub(crate) use collaboration::SessionTools;
@@ -213,6 +214,7 @@ impl ToolRuntime {
         let active = Arc::new(ActiveTools::default());
         let space = Arc::new(crate::space::Space::new(gpt_space));
         let mut definitions = vec![
+            catalog::definition(),
             process::exec_definition(&processes),
             process::stdin_definition(&processes),
             patch::definition(),
@@ -361,7 +363,9 @@ impl ToolRuntime {
             | artifacts::LOCAL
             | artifacts::WEB
             | artifacts::GENERATE => Admission::Independent,
-            "list_async_tasks" | "wait_for_tasks" | "cancel_async_tasks" => Admission::Control,
+            catalog::NAME | "list_async_tasks" | "wait_for_tasks" | "cancel_async_tasks" => {
+                Admission::Control
+            }
             name if collaboration::is_tool(name) => Admission::Control,
             _ => {
                 let mut permits = self
@@ -490,6 +494,7 @@ impl ToolRuntime {
         let mcp_targets = self.servers.append_tool_declarations(&mut declarations);
         ToolDeclarations {
             items: declarations,
+            deferred: HashSet::new(),
             mcp_targets,
         }
     }

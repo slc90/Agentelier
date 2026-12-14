@@ -26,7 +26,7 @@ const MAX_AGENTS: usize = 32;
 const MAX_ACTIVE_AGENTS: usize = 4;
 const DEFAULT_WAIT_SECONDS: u64 = 20;
 const MAX_WAIT_SECONDS: u64 = 120;
-const NAMESPACE: &str = "agentelier_collaboration";
+pub(super) const NAMESPACE: &str = "agentelier_collaboration";
 
 pub(super) fn is_tool(name: &str) -> bool {
     operation(name).is_some()
@@ -304,6 +304,15 @@ impl ToolDispatcher for SessionTools {
             "tools": operations,
         }));
         tools
+    }
+
+    fn select_tools<'a>(
+        &self,
+        session: &Session,
+        queued: impl Iterator<Item = &'a str>,
+        tools: &mut ToolDeclarations,
+    ) {
+        super::catalog::select(session, queued, self.child.is_some(), tools);
     }
 
     fn developer_guidance(&self, selection: &ModelSelection) -> Cow<'static, str> {
@@ -1133,7 +1142,12 @@ impl ChildPermissions {
 
 fn child_tools(destination: &ToolDestination) -> Arc<ChildPermissions> {
     let parent = destination.request_tools();
-    let mut functions = HashSet::new();
+    let mut functions: HashSet<_> = parent
+        .deferred
+        .iter()
+        .filter(|name| !super::memory::is_tool(name) && name.as_str() != NAMESPACE)
+        .cloned()
+        .collect();
     let mut clock = HashSet::new();
     let mut web_search = false;
     for tool in &parent.items {
