@@ -1,5 +1,5 @@
 use super::{LABEL_WIDTH, row_label, settings_field};
-use agentelier_ui_agent_host::AgentHost;
+use agentelier_ui_agent_host::{AgentHost, MicrophoneStatus};
 use agentelier_ui_config::{AppConfig, ConfigFile};
 use agentelier_ui_theme::{CONTROL, DIVIDER, FOCUS, HOVER, MUTED, SELECTED, Wash, surface};
 use bevy::{
@@ -35,6 +35,8 @@ struct Rail {
 pub(super) enum Setting {
     Splash,
     Voice,
+    Microphone,
+    Speaker,
 }
 
 impl Setting {
@@ -42,6 +44,8 @@ impl Setting {
         match self {
             Self::Splash => "Splash",
             Self::Voice => "助手语音",
+            Self::Microphone => "麦克风",
+            Self::Speaker => "只听本人",
         }
     }
 
@@ -49,6 +53,8 @@ impl Setting {
         match self {
             Self::Splash => !config.skip_startup_splash(),
             Self::Voice => config.voice_enabled(),
+            Self::Microphone => config.microphone_enabled(),
+            Self::Speaker => config.speaker_filter(),
         }
     }
 }
@@ -69,9 +75,28 @@ pub(super) fn install(app: &mut App) {
     );
 }
 
-fn sync_feedback(mut labels: Query<(&SwitchFeedback, &mut Text)>) {
+fn sync_feedback(
+    enrollment: Res<agentelier_ui_agent_host::SpeakerEnrollment>,
+    config: Res<AppConfig>,
+    status: Res<MicrophoneStatus>,
+    mut labels: Query<(&SwitchFeedback, &mut Text)>,
+) {
     for (feedback, mut text) in &mut labels {
-        let label = feedback.error.as_deref().unwrap_or_default();
+        let label = feedback.error.as_deref().unwrap_or_else(|| {
+            if feedback.setting == Setting::Microphone && config.microphone_enabled() {
+                status.label()
+            } else if feedback.setting == Setting::Speaker {
+                if !enrollment.feedback.is_empty() {
+                    &enrollment.feedback
+                } else if config.speaker_profile().is_some() {
+                    "已保存在本机。关闭过滤会保留声纹。"
+                } else {
+                    "请在安静环境下录入三句话，完成后自动开启过滤。"
+                }
+            } else {
+                ""
+            }
+        });
         if text.0 != label {
             text.0 = label.to_owned();
         }
@@ -91,10 +116,13 @@ pub(super) fn row_with_controls(
     let (toggle, feedback) = match setting {
         Setting::Splash => ("SettingsSplashToggle", "SettingsSplashFeedback"),
         Setting::Voice => ("SettingsVoiceToggle", "SettingsVoiceFeedback"),
+        Setting::Microphone => ("SettingsMicrophoneToggle", "SettingsMicrophoneFeedback"),
+        Setting::Speaker => ("SettingsSpeakerToggle", "SettingsSpeakerFeedback"),
     };
     let path = match setting {
         Setting::Splash => agentelier_ui_assets::splash_switch_icon(),
         Setting::Voice => agentelier_ui_assets::voice_switch_icon(),
+        Setting::Microphone | Setting::Speaker => agentelier_ui_assets::microphone_switch_icon(),
     };
     let colors = WidgetryIconColorOverrides {
         normal: WidgetryIconStateColorOverrides {
@@ -174,7 +202,9 @@ fn sync_switch(
         }
         let accent = match setting {
             Setting::Splash => FOCUS,
-            Setting::Voice => Color::srgb_u8(145, 225, 207),
+            Setting::Voice | Setting::Microphone | Setting::Speaker => {
+                Color::srgb_u8(145, 225, 207)
+            }
         };
         track.set_if_neq(BackgroundColor(if pressed {
             DIVIDER
@@ -255,6 +285,8 @@ pub(super) fn save(
     let result = match setting {
         Setting::Splash => config.save_skip_startup_splash(file, !enabled),
         Setting::Voice => config.save_voice_enabled(file, enabled),
+        Setting::Microphone => config.save_microphone_enabled(file, enabled),
+        Setting::Speaker => config.save_speaker_filter(file, enabled),
     };
     let label = setting.label();
     match &result {

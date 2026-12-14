@@ -36,7 +36,13 @@ pub(super) fn install(app: &mut App) {
             ("SettingsSplashToggle", "splash.toggle"),
             ("SettingsSplashFeedback", "splash.feedback"),
             ("SettingsVoiceToggle", "voice.toggle"),
+            ("SettingsSpeakerToggle", "speaker.toggle"),
+            ("SettingsSpeakerFeedback", "speaker.feedback"),
+            ("SettingsSpeakerEnroll", "speaker.enroll"),
+            ("SettingsSpeakerClear", "speaker.clear"),
             ("SettingsVoiceFeedback", "voice.feedback"),
+            ("SettingsMicrophoneToggle", "microphone.toggle"),
+            ("SettingsMicrophoneFeedback", "microphone.feedback"),
         ],
     );
     app.add_systems(Last, (track_window, track_selector, track_scale_options));
@@ -105,6 +111,36 @@ pub(super) fn install(app: &mut App) {
         "settings_set_voice",
         "Save whether to enable assistant voice at the next startup. Returns whether it changed.",
         set_switch(switches::Setting::Voice),
+    );
+    register_method(
+        app,
+        "settings_get_microphone",
+        "Read the global microphone preference.",
+        |In(params): Request, config: Res<AppConfig>| {
+            params?;
+            Ok(config.microphone_enabled())
+        },
+    );
+    register_method(
+        app,
+        "settings_set_microphone",
+        "Save and apply the global microphone preference.",
+        set_switch(switches::Setting::Microphone),
+    );
+    register_method(
+        app,
+        "settings_get_speaker_filter",
+        "Read the local speaker filter preference.",
+        |In(params): Request, config: Res<AppConfig>| {
+            params?;
+            Ok(config.speaker_filter())
+        },
+    );
+    register_method(
+        app,
+        "settings_set_speaker_filter",
+        "Enable or disable filtering using the enrolled voice.",
+        set_switch(switches::Setting::Speaker),
     );
 }
 

@@ -31,7 +31,7 @@
 | `session.rename` | 会话重命名窗口、预填名称的输入框、保存、取消、标题栏关闭按钮和失败原因 |
 | `project.directory` | 工作目录设置窗口、待保存路径、浏览、清除、保存、取消和失败原因 |
 | `project.directory.picker` | 项目文件夹选择窗口、地址栏、目录列表、导航、确认和取消 |
-| `settings` | 设置窗口、归档管理按钮、缩放控件、下拉层、已绑定的选项和状态反馈，Splash 开关 `splash.toggle` 及保存反馈 `splash.feedback` |
+| `settings` | 设置窗口、归档管理按钮、缩放控件、下拉层、已绑定的选项和状态反馈，Splash 开关 `splash.toggle` 及保存反馈 `splash.feedback`，语音、麦克风、声纹开关与反馈，以及 `speaker.enroll` 和 `speaker.clear` |
 | `settings.archive` | 归档管理窗口、名称搜索框、项目筛选器、分组和会话行 |
 | `login.directory` | 登录目录选择器、路径和搜索输入框、目录内容、导航、状态和确认或取消入口 |
 | `login.authorization` | 浏览器授权窗口、状态、链接控件和复制入口 |
@@ -109,3 +109,7 @@
 ## 检查语音设置
 
 `agentelier/settings_get_voice` 读取下次启动的语音开关。`agentelier/settings_set_voice` 接收 `{"enabled":true}` 并返回保存值是否改变。`agentelier/voice_state` 读取本次运行的状态，取值为 `disabled`、`starting`、`ready`、`synthesizing` 或 `playing`。语音故障弹窗使用 `voice.error` 作用域，`agentelier/voice_error_dismiss` 接收 `{"disable_voice":true}`，保存关闭选择并完成退出。
+
+`agentelier/settings_get_speaker_filter` 读取声纹过滤开关，`agentelier/settings_set_speaker_filter` 保存过滤选择。未录入声纹时无法启用。
+
+`agentelier/settings_get_microphone` 读取全局麦克风开关。`agentelier/settings_set_microphone` 接收 `{"enabled":true}`，保存并立即应用，返回保存值是否改变。

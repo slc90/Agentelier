@@ -30,9 +30,10 @@ use tracing::{error, info};
 
 #[cfg(feature = "brp")]
 mod brp;
+mod speaker;
 mod switches;
 
-const WINDOW_SIZE: (u32, u32) = (960, 520);
+const WINDOW_SIZE: (u32, u32) = (960, 635);
 const LABEL_WIDTH: f32 = 165.0;
 const CONTENT_PADDING: f32 = 20.0;
 const FIELD_GAP: f32 = 10.0;
@@ -71,6 +72,7 @@ pub(super) fn install(app: &mut App) {
     app.register_widgetry_combo_box::<f32>()
         .unwrap_or_else(|error| panic!("Could not register the UI scale combo box: {error}"));
     switches::install(app);
+    speaker::install(app);
     let mut model = WidgetryListModel::default();
     for scale in ALLOWED_SCALE_FACTORS {
         model
@@ -126,6 +128,8 @@ fn open_settings(world: &mut World) -> bool {
         settings.scales,
         !config.skip_startup_splash(),
         config.voice_enabled(),
+        config.microphone_enabled(),
+        config.speaker_filter(),
     );
     let root =
         spawn_scene(world, scene).unwrap_or_else(|error| panic!("Cannot open Settings: {error}"));
@@ -153,7 +157,13 @@ fn focus_settings(world: &mut World, root: Entity) -> bool {
     true
 }
 
-fn window(scales: Entity, splash_enabled: bool, voice_enabled: bool) -> impl Scene {
+fn window(
+    scales: Entity,
+    splash_enabled: bool,
+    voice_enabled: bool,
+    microphone_enabled: bool,
+    speaker_filter: bool,
+) -> impl Scene {
     bsn! {
         Name("SettingsWindow")
         template(|_| Ok(SettingsWindow))
@@ -172,12 +182,18 @@ fn window(scales: Entity, splash_enabled: bool, voice_enabled: bool) -> impl Sce
                 Node { margin: UiRect::left(px(CONTENT_PADDING)) }
                 template(|_| Ok(Pickable::IGNORE))
             },
-            bsn_list! { @settings_content(scales, splash_enabled, voice_enabled) }
+            bsn_list! { @settings_content(scales, splash_enabled, voice_enabled, microphone_enabled, speaker_filter) }
         )
     }
 }
 
-fn settings_content(scales: Entity, splash_enabled: bool, voice_enabled: bool) -> impl Scene {
+fn settings_content(
+    scales: Entity,
+    splash_enabled: bool,
+    voice_enabled: bool,
+    microphone_enabled: bool,
+    speaker_filter: bool,
+) -> impl Scene {
     bsn! {
         Node {
             width: percent(100), height: percent(100), padding: UiRect::all(px(CONTENT_PADDING)),
@@ -230,7 +246,9 @@ fn settings_content(scales: Entity, splash_enabled: bool, voice_enabled: bool) -
                 ()
             )--
             @switches::row(switches::Setting::Splash, splash_enabled)--
-            @switches::row(switches::Setting::Voice, voice_enabled)
+            @switches::row(switches::Setting::Voice, voice_enabled)--
+            @switches::row(switches::Setting::Microphone, microphone_enabled)--
+            @switches::row_with_controls(switches::Setting::Speaker, speaker_filter, speaker::controls())
         ]
     }
 }
