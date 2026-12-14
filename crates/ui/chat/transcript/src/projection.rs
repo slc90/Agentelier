@@ -63,6 +63,7 @@ pub(super) struct Entry<'a> {
     pub replaces: [Option<EntryKey>; 2],
     pub turn: Option<TurnId>,
     pub screenshots: &'a [agentelier_bridge_connection::UserScreenshot],
+    pub documents: &'a [agentelier_bridge_connection::UserDocument],
     pub text: Cow<'a, str>,
     pub annotations: Vec<WebCitation<'a>>,
     pub line: Option<ReplyLine>,
@@ -77,6 +78,7 @@ impl<'a> Entry<'a> {
             replaces: [None; 2],
             turn,
             screenshots: &[],
+            documents: &[],
             text: Cow::Borrowed(text),
             annotations: Vec::new(),
             line: None,
@@ -88,6 +90,7 @@ impl<'a> Entry<'a> {
     fn user(id: SessionId, turn: Option<TurnId>, user: &'a UserMessage) -> Self {
         Self {
             screenshots: &user.screenshots,
+            documents: &user.documents,
             ..Self::simple(EntryKey::User(id, user.id), turn, &user.text)
         }
     }
@@ -390,6 +393,7 @@ fn push_response<'a>(
             },
             turn: Some(turn),
             screenshots: &[],
+            documents: &[],
             annotations,
             text: match &messages {
                 Cow::Borrowed(slice) => Cow::Borrowed(&slice[position].text),

@@ -23,6 +23,18 @@ pub struct ChatDraft {
     pub screenshots: Vec<UserScreenshot>,
 }
 
+pub fn document_size(bytes: usize) -> String {
+    const KB: usize = 1_000;
+    const MB: usize = KB * KB;
+    if bytes >= MB {
+        format!("{:.1} MB", bytes as f64 / MB as f64)
+    } else if bytes >= KB {
+        format!("{:.1} KB", bytes as f64 / KB as f64)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
 #[derive(Component, Clone)]
 pub struct ScreenshotThumbnail(pub UserScreenshot);
 

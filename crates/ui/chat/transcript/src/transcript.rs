@@ -62,6 +62,7 @@ const SPEAKER_CHANGE_MARGIN: f32 = 8.0;
 const USER_BUBBLE: Color = Color::srgba_u8(213, 247, 245, 147);
 const MESSAGE_BODY: usize = 1;
 const USER_TEXT: usize = 2;
+const SHORT_DOCUMENT_LABEL: usize = 24;
 const REPLY_MOTION: usize = 2;
 const COMPACTION_MOTION: usize = 1;
 pub(super) const TRANSCRIPT_PADDING: f32 = 14.0;
@@ -357,6 +358,7 @@ pub(super) fn render(
                             .spawn_scene_with_error_handler(user_bubble(
                                 &entry.text,
                                 entry.screenshots,
+                                entry.documents,
                                 session,
                                 message,
                                 &user_avatar,
@@ -379,6 +381,9 @@ pub(super) fn render(
                     {
                         let key = match entry.key {
                             EntryKey::User(session, message) => {
+                                if !entry.documents.is_empty() {
+                                    row.insert(crate::brp::Documents::new(entry.documents));
+                                }
                                 format!("session/{session}/message/{message}")
                             }
                             EntryKey::Assistant(..) | EntryKey::Preparing(..) => {
@@ -508,30 +513,55 @@ fn compaction_bubble(message: &str, stage: Stage, target: CompactionTarget) -> i
 fn user_bubble(
     text: &str,
     screenshots: &[agentelier_bridge_connection::UserScreenshot],
+    documents: &[agentelier_bridge_connection::UserDocument],
     session: SessionId,
     message: MessageId,
     avatar: &DefaultUserAvatar,
     top_margin: Val,
 ) -> impl Scene + use<> {
     let body = message_body(text);
-    let display = if screenshots.is_empty() {
+    let display = if screenshots.is_empty() && documents.is_empty() {
         Display::None
     } else {
         Display::Flex
     };
-    let thumbnails = screenshots
+    let mut attachments: Vec<Box<dyn Scene>> = screenshots
         .iter()
         .cloned()
-        .map(agentelier_ui_chat_session::screenshot_thumbnail)
-        .collect::<Vec<_>>();
+        .map(|image| {
+            Box::new(agentelier_ui_chat_session::screenshot_thumbnail(image)) as Box<dyn Scene>
+        })
+        .collect();
+    for document in documents {
+        let size = agentelier_ui_chat_session::document_size(document.size());
+        let label = format!("{}  ·  {size}", document.filename);
+        let linebreak = if label.chars().count() <= SHORT_DOCUMENT_LABEL {
+            bevy::text::LineBreak::NoWrap
+        } else {
+            bevy::text::LineBreak::WordOrCharacter
+        };
+        let address = format!(
+            "session/{session}/message/{message}/document/{}",
+            document.id
+        );
+        attachments.push(Box::new(bsn! {
+            Name("ChatUserDocument")
+            @agentelier_ui_chat_session::address_scene(address)
+            Text({label.clone()}) @agentelier_markdown::message_ink()
+            TextLayout { linebreak }
+            Node { max_width: percent(100), padding: UiRect::axes(px(13), px(8)),
+                border_radius: BorderRadius::all(px(10)) }
+            BackgroundColor(USER_BUBBLE) @surface(Wash::Mist)
+        }));
+    }
     let avatar = avatar.message_avatar(MESSAGE_AVATAR_SIZE);
     bsn! {
         @message_row(Speaker::User, top_margin)
         Children [
             @avatar @avatar_address(session, message)--
-            Node { display, max_width: percent(100), flex_wrap: FlexWrap::Wrap,
+            Node { display, width: percent(100), flex_wrap: FlexWrap::Wrap,
                 justify_content: JustifyContent::End, align_items: AlignItems::Center, column_gap: px(6), row_gap: px(6) }
-            Children [{thumbnails}]--
+            Children [{attachments}]--
             @body
         ]
     }

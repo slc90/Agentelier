@@ -31,7 +31,7 @@ pub(crate) fn install(app: &mut App) {
     register_method(
         app,
         "chat_transcript",
-        "Read ordered messages, notices, preparation state, reply sources and numbered web citations. Use chat_tool_motion for tool activity.",
+        "Read ordered messages, document metadata, notices, preparation state, reply sources and numbered web citations. Use chat_tool_motion for tool activity.",
         transcript,
     );
     register_method(
@@ -286,6 +286,7 @@ struct TranscriptRow {
     entity: u64,
     kind: &'static str,
     user: Option<String>,
+    documents: Vec<DocumentView>,
     preparing: bool,
     phase: Option<&'static str>,
     sources: Vec<SourceView>,
@@ -302,6 +303,31 @@ struct ReplyPart {
     artifact: Option<String>,
 }
 
+#[derive(Clone, Serialize, JsonSchema)]
+struct DocumentView {
+    id: String,
+    filename: String,
+    bytes: usize,
+}
+
+#[derive(Component)]
+pub(super) struct Documents(Vec<DocumentView>);
+
+impl Documents {
+    pub(super) fn new(files: &[agentelier_bridge_connection::UserDocument]) -> Self {
+        Self(
+            files
+                .iter()
+                .map(|file| DocumentView {
+                    id: file.id.to_string(),
+                    filename: file.filename.clone(),
+                    bytes: file.size(),
+                })
+                .collect(),
+        )
+    }
+}
+
 #[derive(Serialize, JsonSchema)]
 struct SourceView {
     response: String,
@@ -312,6 +338,7 @@ fn transcript(
     In(params): Request,
     roots: Query<&Children, With<Transcript>>,
     rows: Query<(&EntryKey, Option<&Children>, Option<&ReplyLine>)>,
+    documents: Query<&Documents>,
     text: Query<(Option<&ReplyBody>, Option<&Text>)>,
 ) -> Result<Vec<TranscriptRow>, BrpError> {
     params?;
@@ -345,6 +372,10 @@ fn transcript(
                 entity: entity.to_bits(),
                 kind,
                 user,
+                documents: documents
+                    .get(entity)
+                    .map(|files| files.0.clone())
+                    .unwrap_or_default(),
                 preparing: matches!(key, EntryKey::Preparing(..)),
                 phase: reply
                     .and_then(|line| line.phase)
