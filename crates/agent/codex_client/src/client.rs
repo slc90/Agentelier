@@ -9,6 +9,7 @@ pub struct CodexClient {
     api_directory: Mutex<Option<PathBuf>>,
     pub(crate) model_catalog: Mutex<Vec<Model>>,
     pub(crate) reply_http: OnceCell<Client>,
+    decisions_http: OnceCell<Client>,
 }
 
 impl CodexClient {
@@ -18,7 +19,15 @@ impl CodexClient {
             api_directory: Mutex::default(),
             model_catalog: Mutex::default(),
             reply_http: OnceCell::new(),
+            decisions_http: OnceCell::new(),
         }
+    }
+
+    pub(crate) async fn decisions_client(&self) -> Result<&Client, String> {
+        // A concurrent streaming reply can occupy the only warm HTTP/1.1 connection.
+        self.decisions_http
+            .get_or_try_init(|| async { crate::service::client() })
+            .await
     }
 
     pub fn set_api_directory(&self, directory: Option<PathBuf>) {

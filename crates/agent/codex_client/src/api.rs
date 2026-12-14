@@ -1,10 +1,40 @@
 use crate::CodexClient;
+use std::time::Duration;
 
 const KEY_FILE: &str = "OpenAI-API.txt";
+const DECISIONS_URL: &str = "https://api.openai.com/v1/decisions";
+const WARMUP_TIMEOUT: Duration = Duration::from_secs(4);
 
 pub struct ApiKey(String);
 
 impl CodexClient {
+    pub async fn warm_decisions_connection(&self) -> Result<(), String> {
+        // Any HTTP status completes the handshake without supplying credentials or model input.
+        self.decisions_client()
+            .await?
+            .head(DECISIONS_URL)
+            .timeout(WARMUP_TIMEOUT)
+            .send()
+            .await
+            .map(drop)
+            .map_err(|error| {
+                if error.is_timeout() {
+                    "等待预连接响应超时".to_owned()
+                } else {
+                    crate::service::transport_error(error.without_url())
+                        .cause
+                        .message()
+                        .to_owned()
+                }
+            })
+    }
+
+    pub async fn decisions_request(&self) -> Result<reqwest::RequestBuilder, String> {
+        let key = self.api_key().await?;
+        let client = self.decisions_client().await?;
+        Ok(key.authorize(client.post(DECISIONS_URL)))
+    }
+
     pub async fn api_key(&self) -> Result<ApiKey, String> {
         let directory = self
             .api_directory()
