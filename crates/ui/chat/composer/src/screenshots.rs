@@ -6,10 +6,11 @@ use agentelier_bridge_connection::UserScreenshot;
 use agentelier_ui_chat_session::{Chat, screenshot_thumbnail};
 use bevy::{input_focus::AcquireFocus, picking::pointer::PointerButton, prelude::*};
 use bevy_widgetry::{
+    icon::{WidgetryIcon, WidgetryIconColorOverrides, WidgetryIconStateColorOverrides},
     scene::WidgetrySceneCommandsExt,
     scroll_area::{ScrollAxis, WidgetryScrollArea},
-    text::{WidgetryText, WidgetryTextColorOverrides, WidgetryTextStateColorOverrides},
 };
+use bevy_widgetry_asset::BuiltinIcon;
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -85,9 +86,9 @@ fn sync_strip(
             ordered.push(item);
             continue;
         }
-        let colors = WidgetryTextColorOverrides {
-            normal: WidgetryTextStateColorOverrides {
-                foreground: Some(Color::srgb_u8(0x24, 0x2C, 0x36)),
+        let colors = WidgetryIconColorOverrides {
+            normal: WidgetryIconStateColorOverrides {
+                foreground: Some(agentelier_ui_theme::CONTROL),
             },
             ..default()
         };
@@ -105,9 +106,17 @@ fn sync_strip(
                     width: px(22), height: px(22), align_items: AlignItems::Center,
                     justify_content: JustifyContent::Center, border_radius: BorderRadius::all(percent(50)),
                     border: UiRect::all(px(1)) }
-                BackgroundColor(Color::WHITE)
-                template(|_| Ok(BorderColor::all(Color::srgb_u8(0xBB, 0xC6, 0xD4))))
-                Children [ Text("×") @WidgetryText { @colors: colors } Pickable::IGNORE ]
+                BackgroundColor(Color::srgb_u8(255, 205, 185))
+                template(|_| Ok(BorderColor::all(agentelier_ui_theme::DIVIDER)))
+                Children [
+                    @WidgetryIcon {
+                        @path: {BuiltinIcon::WindowClose.path()},
+                        @max_size: {Some(UVec2::splat(16))},
+                        @colors: colors
+                    }
+                    Node { width: px(16), height: px(16), flex_shrink: 0.0 }
+                    Pickable::IGNORE
+                ]
             ]
         }).id();
         ordered.push(item);

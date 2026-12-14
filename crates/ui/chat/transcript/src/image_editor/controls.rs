@@ -4,6 +4,7 @@ use agentelier_bridge_connection::{
 };
 use agentelier_ui_assets::ImageEditorIcon as Icon;
 use agentelier_ui_shell::flat_button::{flat_button_colors, flat_colors};
+use agentelier_ui_theme::{SELECTED, Wash, surface};
 use bevy::{prelude::*, ui_widgets::ValueChange};
 use bevy_widgetry::{
     button::{WidgetryButton, WidgetryButtonColorOverrides},
@@ -14,7 +15,6 @@ use bevy_widgetry::{
 
 const ICON_SIZE: u32 = 18;
 const MENU_OFFSET: f32 = 6.0;
-const SELECTED: Color = Color::srgb_u8(61, 72, 65);
 
 #[derive(Clone, Component)]
 pub(super) struct Swatch;
@@ -27,7 +27,7 @@ pub(super) fn tool_group() -> impl Scene {
         Node { display: Display::None, column_gap: px(3), row_gap: px(3), flex_wrap: FlexWrap::Wrap,
             min_width: px(0), padding: UiRect::all(px(4)), align_items: AlignItems::Center,
             justify_content: JustifyContent::Center, border_radius: BorderRadius::all(px(9)), border: UiRect::all(px(1)) }
-        BackgroundColor({agentelier_ui_theme::SIDEBAR})
+        @surface(Wash::Glaze) BackgroundColor({agentelier_ui_theme::SIDEBAR})
         BorderColor::all(agentelier_ui_theme::DIVIDER)
     }
 }
