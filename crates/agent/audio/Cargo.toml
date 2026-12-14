@@ -1,0 +1,22 @@
+[package]
+name = "agentelier_agent_audio"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[features]
+brp = []
+
+[dependencies]
+agentelier_agent_voice = { path = "../voice" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+wasapi.workspace = true
+winsafe = { workspace = true, features = ["ole"] }
+
+[lints]
+workspace = true

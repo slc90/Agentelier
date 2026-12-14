@@ -40,6 +40,7 @@ members = [
   "crates/agent/codex_client",
   "crates/agent/context",
   "crates/agent/desktop",
+  "crates/agent/audio",
   "crates/agent/library",
   "crates/agent/models",
   "crates/agent/projects",
@@ -55,6 +56,7 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+wasapi = "0.28"
 notify = "8.2.2"
 rusqlite = { version = "0.43", default-features = false, features = [
   "bundled",
