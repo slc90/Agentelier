@@ -9,7 +9,7 @@ use agentelier_bridge_connection::{
 };
 use agentelier_ui_agent_host::{AgentHost, AgentMessage};
 use agentelier_ui_chat_session::Chat;
-use agentelier_ui_theme::{DIVIDER, SIDEBAR, WORKSPACE};
+use agentelier_ui_theme::{DIVIDER, FOCUS, SELECTED, SIDEBAR, WORKSPACE, Wash, surface};
 use bevy::{
     input::{
         ButtonState,
@@ -37,7 +37,6 @@ const SCROLLBAR_GAP: f32 = 4.0;
 const VISIBLE_ROWS: usize = 5;
 const POPUP_PADDING: f32 = 4.0;
 const POPUP_BORDER: f32 = 1.0;
-const HIGHLIGHT: Color = Color::srgb_u8(0x4C, 0x65, 0x57);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CompletionKind {
@@ -554,9 +553,9 @@ pub(super) fn popup() -> impl Scene {
             position_type: PositionType::Absolute, left: px(12), bottom: percent(100),
             width: px(360), max_width: percent(94), display: Display::None,
             padding: UiRect::all(px(POPUP_PADDING)), border: UiRect::all(px(POPUP_BORDER)),
-            border_radius: BorderRadius::all(px(6)),
+            border_radius: BorderRadius::all(px(10)),
         }
-        BackgroundColor(SIDEBAR) template(|_| Ok(BorderColor::all(DIVIDER)))
+        @surface(Wash::Glaze) BackgroundColor(SIDEBAR) template(|_| Ok(BorderColor::all(DIVIDER)))
         Children [
             @WidgetryScrollArea {
                 @scrollbar_visibility: {ScrollbarVisibility {
@@ -735,10 +734,10 @@ fn sync_popup(
                 position_type: PositionType::Absolute, top: px(top),
                 left: px(0), right: px(scrollbar_gap), height: px(ROW_HEIGHT), flex_shrink: 0.0,
                 padding: UiRect::horizontal(px(8)), align_items: AlignItems::Center,
-                border_radius: BorderRadius::all(px(4)),
+                border: UiRect::left(px(3)), border_radius: BorderRadius::all(px(5)),
             }
             TextLayout { linebreak: LineBreak::NoWrap }
-            BackgroundColor(WORKSPACE) on(click)
+            BackgroundColor(WORKSPACE) BorderColor::all(Color::NONE) on(click)
         };
         #[cfg(feature = "brp")]
         let row = {
@@ -753,11 +752,12 @@ fn sync_popup(
 
 fn highlight(
     completion: Res<ComposerCompletion>,
-    mut rows: Query<(&Candidate, &mut BackgroundColor)>,
+    mut rows: Query<(&Candidate, &mut BackgroundColor, &mut BorderColor)>,
 ) {
-    for (candidate, mut color) in &mut rows {
+    for (candidate, mut color, mut edge) in &mut rows {
         let selected = candidate.index == completion.selected;
-        let background = if selected { HIGHLIGHT } else { WORKSPACE };
+        let background = if selected { SELECTED } else { WORKSPACE };
+        edge.set_if_neq(BorderColor::all(if selected { FOCUS } else { Color::NONE }));
         color.set_if_neq(BackgroundColor(background));
     }
 }

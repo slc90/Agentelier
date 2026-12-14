@@ -4,14 +4,17 @@ use agentelier_ui_chat_session::{Chat, SessionSystems, set_subagent_selection};
 use agentelier_ui_model_controls::{
     ChatChannelChanged, ModelControls, ModelSelectionChanged, model_controls,
 };
-use agentelier_ui_theme::danger_text_colors;
+use agentelier_ui_theme::{Wash, danger_text_colors, surface};
 use bevy::{
     prelude::*,
     text::{EditableText, LineBreak},
 };
 use bevy_widgetry::{
     text::{WidgetryText, WidgetryTextColorOverrides},
-    text_field::{AutoSize, WidgetryTextField, WidgetryTextFieldHeadless},
+    text_field::{
+        AutoSize, WidgetryTextField, WidgetryTextFieldColorOverrides, WidgetryTextFieldHeadless,
+        WidgetryTextFieldInteractionColorOverrides, WidgetryTextFieldStateColorOverrides,
+    },
 };
 
 #[derive(Component)]
@@ -34,11 +37,19 @@ pub fn scene() -> impl Scene {
         Text("") WidgetryText TextLayout { linebreak: LineBreak::WordOrCharacter }
         Node { display: Display::None, min_width: px(0) }--
         @crate::screenshots::strip()--
-        Name("ChatComposer") template(|_| Ok(Composer))
-        @WidgetryTextField { @multiline: true, @auto_size: {Some(AutoSize { min_rows: 2, max_rows: 6 })} }
-        template(|_| Ok(AccessibleLabel::new("消息")))
-        on(crate::draft_history::undo_shortcut)
-        Node { width: percent(100), min_width: px(0) }--
+        Node { width: percent(100), min_width: px(0) }
+        Children [
+            Name("ChatComposer") template(|_| Ok(Composer))
+            @WidgetryTextField {
+                @multiline: true,
+                @colors: {writing_colors()},
+                @auto_size: {Some(AutoSize { min_rows: 2, max_rows: 6 })},
+            }
+            template(|_| Ok(AccessibleLabel::new("消息")))
+            on(crate::draft_history::undo_shortcut)
+            Node { width: percent(100), min_width: px(0) }--
+            @washi_tape()
+        ]--
         Node { align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween,
             flex_wrap: FlexWrap::Wrap, column_gap: px(8), row_gap: px(7) }
         Children [
@@ -49,6 +60,39 @@ pub fn scene() -> impl Scene {
             @crate::directory::scene()
         ]
     ]
+    }
+}
+
+fn writing_colors() -> WidgetryTextFieldColorOverrides {
+    let tint = |alpha| WidgetryTextFieldStateColorOverrides {
+        background: Some(agentelier_ui_theme::SIDEBAR.with_alpha(alpha)),
+        ..default()
+    };
+    WidgetryTextFieldColorOverrides {
+        editable: WidgetryTextFieldInteractionColorOverrides {
+            normal: tint(0.40),
+            hovered: tint(0.48),
+            focused: tint(0.63),
+            ..default()
+        },
+        ..default()
+    }
+}
+
+fn washi_tape() -> impl Scene {
+    bsn! {
+        Pickable::IGNORE
+        Node {
+            position_type: PositionType::Absolute, right: px(29), top: px(-6),
+            width: px(72), height: px(10), border_radius: BorderRadius::all(px(1)),
+        }
+        template(|_| Ok(UiTransform::from_rotation(Rot2::degrees(4.0))))
+        template(|_| Ok(BackgroundGradient::from(LinearGradient::to_right(vec![
+            ColorStop::auto(Color::srgba_u8(247, 172, 175, 224)),
+            ColorStop::percent(Color::srgba_u8(255, 211, 154, 236), 48.0),
+            ColorStop::auto(Color::srgba_u8(248, 173, 167, 222)),
+        ]))))
+        @surface(Wash::Glaze)
     }
 }
 
