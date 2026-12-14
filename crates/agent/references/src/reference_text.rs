@@ -3,17 +3,17 @@ use agentelier_agent_projects::ProjectStore;
 use std::borrow::Cow;
 
 #[derive(Clone, Copy)]
-pub(crate) struct ReferenceText<'a> {
+pub struct ReferenceText<'a> {
     text: &'a str,
     files: &'a [FileReference],
 }
 
 impl<'a> ReferenceText<'a> {
-    pub(crate) fn plain(text: &'a str) -> Self {
+    pub fn plain(text: &'a str) -> Self {
         Self { text, files: &[] }
     }
 
-    pub(crate) fn checked(
+    pub fn checked(
         text: &'a str,
         files: &'a [FileReference],
         scope: Option<ChatFileScope>,
@@ -23,11 +23,11 @@ impl<'a> ReferenceText<'a> {
         Ok(Self { text, files })
     }
 
-    pub(crate) fn text(self) -> &'a str {
+    pub fn text(self) -> &'a str {
         self.text
     }
 
-    pub(crate) fn suffix_after(self, offset: usize) -> Option<&'a str> {
+    pub fn suffix_after(self, offset: usize) -> Option<&'a str> {
         let index = self.files.partition_point(|file| file.range.end <= offset);
         if let Some(file) = self.files.get(index) {
             if file.range.contains(&offset) {
@@ -38,7 +38,7 @@ impl<'a> ReferenceText<'a> {
         self.text.get(offset + 1..)
     }
 
-    pub(crate) fn math_source(self) -> Cow<'a, str> {
+    pub fn math_source(self) -> Cow<'a, str> {
         let mut text = Cow::Borrowed(self.text);
         for file in self.files {
             let path = &self.text[file.range.clone()];

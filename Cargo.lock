@@ -255,6 +255,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_agent_references"
+version = "0.1.0"
+dependencies = [
+ "agentelier_agent_projects",
+ "ignore",
+ "tokio-util",
+ "windows",
+]
+
+[[package]]
 name = "agentelier_agent_runtime"
 version = "0.1.0"
 dependencies = [
@@ -268,10 +278,10 @@ dependencies = [
  "agentelier_agent_models",
  "agentelier_agent_projects",
  "agentelier_agent_records",
+ "agentelier_agent_references",
  "agentelier_agent_session_store",
  "agentelier_agent_turns",
  "base64 0.23.1",
- "ignore",
  "image",
  "process-wrap",
  "pulldown-cmark",

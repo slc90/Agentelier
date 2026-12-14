@@ -53,6 +53,7 @@ members = [
   "crates/agent/models",
   "crates/agent/projects",
   "crates/agent/records",
+  "crates/agent/references",
   "crates/agent/runtime",
   "crates/agent/session_store",
   "crates/agent/turns",

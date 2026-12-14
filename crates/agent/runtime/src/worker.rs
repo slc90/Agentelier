@@ -10,10 +10,8 @@ use crate::{
     ChatFileQuery, ChatFileScope, ChatFileUpdate, McpCatalog, MemoryEdit, MemoryJobState,
     MemoryScanRange, MemoryScheduleStatus, MemoryWiki, SelectedSkill, SkillCatalog,
     SkillReferenceError,
-    chat_files::{FileCatalogs, FileQueryListener, FileReference, FileReferenceError},
     expression::{ExpressionJob, ExpressionRequests},
     mcp::McpServers,
-    reference_text::ReferenceText,
     skills::{library::SkillLibrary, references},
     tools::ToolRuntime,
     voice::{Service, Voice},
@@ -24,6 +22,9 @@ use agentelier_agent_account::{
 use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_memory::{CHECK_INTERVAL, Memory, MemoryJobs, MemorySchedule};
 use agentelier_agent_projects::ProjectStore;
+use agentelier_agent_references::{
+    FileCatalogs, FileQueryListener, FileReference, FileReferenceError, ReferenceText,
+};
 use agentelier_agent_session_store::{
     MessageId, SendRestriction, SessionId, SessionStore, UserMessage,
 };

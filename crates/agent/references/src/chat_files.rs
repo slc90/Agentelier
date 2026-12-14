@@ -160,7 +160,7 @@ pub struct ChatFileQuery {
 }
 
 impl ChatFileQuery {
-    pub(crate) fn new(id: u64, cancellation: CancellationToken) -> Self {
+    pub fn new(id: u64, cancellation: CancellationToken) -> Self {
         Self {
             id,
             _cancel: cancellation.drop_guard(),
@@ -172,13 +172,13 @@ impl ChatFileQuery {
     }
 }
 
-pub(crate) struct FileQueryListener {
-    pub(crate) id: u64,
-    pub(crate) cancellation: CancellationToken,
+pub struct FileQueryListener {
+    pub id: u64,
+    pub cancellation: CancellationToken,
 }
 
 #[derive(Default)]
-pub(crate) struct FileCatalogs(Mutex<CatalogState>);
+pub struct FileCatalogs(Mutex<CatalogState>);
 
 #[derive(Default)]
 struct CatalogState {
@@ -193,7 +193,7 @@ struct Scan {
 }
 
 impl FileCatalogs {
-    pub(crate) fn query(
+    pub fn query(
         &self,
         scope: &ChatFileScope,
         projects: &ProjectStore,

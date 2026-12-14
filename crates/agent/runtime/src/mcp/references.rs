@@ -1,5 +1,5 @@
 use super::McpServers;
-use crate::reference_text::ReferenceText;
+use agentelier_agent_references::ReferenceText;
 use agentelier_agent_turns::SelectedMcpServer;
 use std::collections::HashSet;
 

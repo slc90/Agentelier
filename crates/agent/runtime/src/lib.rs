@@ -2,14 +2,12 @@
 compile_error!("This application supports Windows x64 only");
 
 use agentelier_agent_audio::voice;
-mod chat_files;
 mod expression;
 pub use expression::{ExpressionRequest, ExpressionSample, Gesture};
 mod image_edits;
 mod mcp;
 mod openai_api;
 mod reference_image;
-mod reference_text;
 mod skills;
 use agentelier_agent_library as space;
 #[cfg(feature = "brp")]
@@ -29,11 +27,11 @@ pub use agentelier_agent_memory::{
     MemoryEdit, MemoryEntry, MemoryJobState, MemoryScanRange, MemoryScheduleStatus, MemoryTopic,
     MemoryWiki,
 };
-pub use agentelier_agent_turns::SelectedSkill;
-pub use chat_files::{
+pub use agentelier_agent_references::{
     ChatFileCandidate, ChatFileQuery, ChatFileScope, ChatFileUpdate, FileReference,
     FileReferenceError,
 };
+pub use agentelier_agent_turns::SelectedSkill;
 pub use mcp::{
     McpCatalog, McpConnection, McpDirectory, McpEntry, McpServer, McpTransport,
     is_mcp_name_character, is_mcp_reference_start,

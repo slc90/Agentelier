@@ -1,7 +1,7 @@
 use super::{
     SkillCatalog, SkillDiagnostic, SkillLookupError, builtin_instructions, is_skill_name_character,
 };
-use crate::reference_text::ReferenceText;
+use agentelier_agent_references::ReferenceText;
 use agentelier_agent_turns::SelectedSkill;
 use pulldown_cmark::{Event, Options, Parser, TagEnd};
 use std::{collections::HashSet, fmt, io, ops::Range};
