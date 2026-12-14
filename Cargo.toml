@@ -55,6 +55,12 @@ version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
+notify = "8.2.2"
+rusqlite = { version = "0.43", default-features = false, features = [
+  "bundled",
+  "fallible_uint",
+] }
+indexmap = { version = "2", features = ["serde"] }
 semver = "1"
 futures-util = { version = "0.3", features = ["sink"] }
 reqwest-websocket = "0.6"
