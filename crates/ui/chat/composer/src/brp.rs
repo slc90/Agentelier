@@ -30,6 +30,7 @@ pub(crate) fn install(app: &mut App) {
         ],
     );
     app.add_systems(Update, register_screenshot_buttons);
+    app.add_systems(Update, register_question_cords);
     register_method(
         app,
         "chat_question_action",
@@ -583,4 +584,27 @@ fn questions(
                 .collect(),
         })
         .collect())
+}
+
+fn register_question_cords(
+    cords: Query<Entity, Added<agentelier_ui_question_card::PullCord>>,
+    parents: Query<&ChildOf>,
+    cards: Query<&crate::questions::RequestCard>,
+    mut commands: Commands,
+) {
+    for entity in &cords {
+        for ancestor in parents.iter_ancestors(entity) {
+            let Ok(card) = cards.get(ancestor) else {
+                continue;
+            };
+            let key = format!(
+                "session/{}/question/{}/cord",
+                card.session, card.pending.task
+            );
+            commands
+                .entity(entity)
+                .insert(agentelier_ui_runtime::brp::BrpEntity::new("chat", key));
+            break;
+        }
+    }
 }

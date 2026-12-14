@@ -11,7 +11,7 @@ use bevy_widgetry::{
     button::{WidgetryButton, WidgetryButtonHeadless},
     scene::spawn_scene,
     scroll_area::WidgetryScrollArea,
-    text::WidgetryText,
+    text::{WidgetryText, WidgetryTextColorOverrides, WidgetryTextStateColorOverrides},
     text_field::{AutoSize, WidgetryTextField, WidgetryTextFieldHeadless},
 };
 
@@ -104,9 +104,14 @@ impl QuestionCard {
         let content = self.content();
         bsn! {
             Name("QuestionCard") template(move |_| Ok(self.clone()))
-            Node { width: percent(100), min_width: px(0), flex_shrink: 0.0, flex_direction: FlexDirection::Column,
-                padding: UiRect::axes(px(12), px(7)), border: UiRect::left(px(3)), border_radius: BorderRadius::all(px(9))}
-            BackgroundColor(theme::CONTROL) BorderColor::all(theme::PRIMARY) @surface(Wash::Glaze)
+            Node {
+                width: px(440), min_width: percent(58), max_width: percent(100),
+                align_self: AlignSelf::Start, flex_shrink: 0., flex_direction: FlexDirection::Column,
+                padding: UiRect::axes(px(15), px(11)), border: UiRect::all(px(1)),
+                border_radius: BorderRadius::new(px(14), px(5), px(14), px(5)),
+            }
+            BackgroundColor({theme::DIALOG.with_alpha(0.88)})
+            BorderColor::all({theme::PRIMARY.with_alpha(0.55)}) @surface(Wash::Glaze)
             Children [@{content}]
         }
     }
@@ -117,13 +122,19 @@ impl QuestionCard {
             let index = self.page;
             let count = self.set.questions.len();
             let q = &self.set.questions[index];
-            let title = format!(
-                "想问问你    {} / {}    {}",
-                index + 1,
-                count,
-                if self.expanded { "收起" } else { "展开" }
-            );
-            rows.push(Box::new(button(&title, Action::Toggle)));
+            let title = if count > 1 {
+                format!("想问问你    {} / {}", index + 1, count)
+            } else {
+                "想问问你".to_owned()
+            };
+            rows.push(Box::new(bsn! {
+                Node { align_items: AlignItems::Center, column_gap: px(10), min_height: px(27) }
+                Children [
+                    @spark(theme::PRIMARY)--
+                    @caption(title, theme::PRIMARY, LineBreak::NoWrap)--
+                    @rule()
+                ]
+            }));
             if self.expanded {
                 let answer = self.answers.answers[index].clone().unwrap_or_default();
                 let mut options: Vec<Box<dyn Scene>> = Vec::new();
@@ -138,8 +149,8 @@ impl QuestionCard {
                     let text = option_label(option, selected, q.multiple);
                     options.push(Box::new(choice(i, text, selected)));
                 }
-                let prompt_height = 43.;
-                let choice_height = 45.;
+                let prompt_height = 32.;
+                let choice_height = 43.;
                 let height = px(prompt_height + choice_height * q.options.len() as f32);
                 rows.push(Box::new(bsn! {
                     @WidgetryScrollArea { @children: bsn_list! {
@@ -151,7 +162,7 @@ impl QuestionCard {
                 let note = answer.note;
                 rows.push(Box::new(bsn! {
                     Name("QuestionNote") Note
-                    @WidgetryTextField{ @value: {note.clone()}, @hint_text: {Some("补充说明或直接回答…".into())}, @multiline: true, @auto_size: {Some(AutoSize{min_rows: 1, max_rows: 3})} }
+                    @WidgetryTextField{ @value: {note.clone()}, @multiline: true, @auto_size: {Some(AutoSize{min_rows: 1, max_rows: 3})} }
                     template(|_| Ok(AccessibleLabel::new("补充说明或直接回答")))
                     Node { width: percent(100)}
                 }));
@@ -169,27 +180,52 @@ impl QuestionCard {
                     template(|_| Ok(Action::Next)) on(activate)
                 }));
                 rows.push(Box::new(bsn! {
-                    Node { column_gap: px(8), align_items: AlignItems::Center, justify_content: JustifyContent::End}
+                    Node { flex_wrap: FlexWrap::Wrap, column_gap: px(8), align_items: AlignItems::Center, justify_content: JustifyContent::End}
                     Children [{buttons}]
                 }));
             }
         } else {
-            for (q, answer) in self.set.questions.iter().zip(&self.answers.answers) {
+            for (index, (q, answer)) in self
+                .set
+                .questions
+                .iter()
+                .zip(&self.answers.answers)
+                .enumerate()
+            {
+                if index > 0 {
+                    rows.push(Box::new(rule()));
+                }
                 rows.push(Box::new(line(q.prompt.clone())));
-                let summary = match answer {
-                    Some(a) => [a.selected.join("、"), a.note.clone()]
-                        .into_iter()
-                        .filter(|s| !s.is_empty())
-                        .collect::<Vec<_>>()
-                        .join("  ·  "),
-                    None if self.mode == Mode::Interrupted => "已中断".into(),
-                    None => "已跳过".into(),
+                let (summary, ink) = match answer {
+                    Some(a) => (
+                        [a.selected.join("、"), a.note.clone()]
+                            .into_iter()
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                            .join("  ·  "),
+                        theme::FOCUS,
+                    ),
+                    None if self.mode == Mode::Interrupted => ("已中断".into(), theme::PRIMARY),
+                    None => ("已跳过".into(), theme::MUTED),
                 };
-                rows.push(Box::new(bsn! {
-                    Node { flex_direction: FlexDirection::Column, padding: UiRect::axes(px(10), px(5)), border_radius: BorderRadius::all(px(5))}
-                    BackgroundColor(theme::SELECTED)
-                    Children [@line(summary)]
-                }));
+                if answer.is_some() {
+                    rows.push(Box::new(bsn! {
+                        Node { width: percent(100), flex_direction: FlexDirection::Column,
+                            padding: UiRect::new(px(22), px(4), px(2), px(2)) }
+                        Children [
+                            @spark(ink) Node { position_type: PositionType::Absolute, top: px(9), left: px(4) }--
+                            @caption(summary, ink, LineBreak::WordOrCharacter)
+                            Node { width: percent(100), min_width: px(0), overflow: Overflow::clip() }
+                        ]
+                    }));
+                } else {
+                    rows.push(Box::new(bsn! {
+                        Node { align_self: AlignSelf::Start, align_items: AlignItems::Center,
+                            column_gap: px(8), padding: UiRect::axes(px(10), px(4)), border_radius: BorderRadius::all(px(8)) }
+                        BackgroundColor({ink.with_alpha(0.10)})
+                        Children [@spark(ink)-- @caption(summary, ink, LineBreak::NoWrap)]
+                    }));
+                }
                 if self.expanded {
                     for o in &q.options {
                         rows.push(Box::new(line(option_label(
@@ -202,21 +238,56 @@ impl QuestionCard {
                     }
                 }
             }
-            if self.set.questions.iter().any(|q| !q.options.is_empty()) {
-                rows.push(Box::new(button(
-                    if self.expanded {
-                        "收起选项"
-                    } else {
-                        "查看全部选项"
-                    },
-                    Action::Toggle,
-                )));
-            }
         }
+        let show_switch =
+            self.mode == Mode::Editing || self.set.questions.iter().any(|q| !q.options.is_empty());
+        let hint = match (self.mode, self.expanded) {
+            (Mode::Editing, true) => "收起提问",
+            (Mode::Editing, false) => "展开提问",
+            (_, true) => "收起选项",
+            (_, false) => "查看全部选项",
+        };
+        let expanded = self.expanded;
+        let inset = if show_switch { px(40) } else { px(0) };
         bsn! {
-            Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column, row_gap: px(5)}
-            Children [{rows}]
+            Node { width: percent(100), min_width: px(0), flex_direction: FlexDirection::Column,
+                padding: UiRect::right(inset), row_gap: px(7) }
+            Children [
+                {rows}--
+                @{show_switch.then(||bsn! {
+                    @crate::cord::scene(expanded,hint) template(|_|Ok(Action::Toggle)) on(activate)
+                })}
+            ]
         }
+    }
+}
+
+fn rule() -> impl Scene {
+    bsn! {
+        Pickable::IGNORE Node { height: px(1), flex_grow: 1. }
+        BackgroundColor({theme::PRIMARY.with_alpha(0.32)})
+    }
+}
+
+fn spark(ink: Color) -> impl Scene {
+    bsn! {
+        Pickable::IGNORE Node { width: px(8), height: px(8), flex_shrink: 0., border_radius: BorderRadius::all(px(2)) }
+        UiTransform { rotation: Rot2::degrees(45.) }
+        BackgroundColor(ink)
+    }
+}
+
+fn caption(text: String, ink: Color, linebreak: LineBreak) -> impl Scene {
+    let colors = WidgetryTextColorOverrides {
+        normal: WidgetryTextStateColorOverrides {
+            foreground: Some(ink),
+        },
+        ..default()
+    };
+    bsn! {
+        Pickable::IGNORE Text({text.clone()}) @WidgetryText { @colors: colors }
+        TextFont { font_size: FontSize::Px(18.) }
+        TextLayout { linebreak }
     }
 }
 

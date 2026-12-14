@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) fn install(app: &mut App) {
     presentation::install(app);
     app.add_systems(Update, register_link_preview);
+    app.add_systems(Update, register_question_cords);
     track_named_entities(app, "chat", &[("ChatTranscript", "transcript")]);
     register_method(
         app,
@@ -584,3 +585,23 @@ use crate::{
     projection::{EntryKey, ReplyLine},
     transcript::Transcript,
 };
+
+fn register_question_cords(
+    cords: Query<Entity, Added<agentelier_ui_question_card::PullCord>>,
+    parents: Query<&ChildOf>,
+    cards: Query<&EntryKey>,
+    mut commands: Commands,
+) {
+    for entity in &cords {
+        for ancestor in parents.iter_ancestors(entity) {
+            let Ok(EntryKey::Question(session, id)) = cards.get(ancestor) else {
+                continue;
+            };
+            let key = format!("session/{session}/answer/{id}/cord");
+            commands
+                .entity(entity)
+                .insert(agentelier_ui_runtime::brp::BrpEntity::new("chat", key));
+            break;
+        }
+    }
+}
