@@ -11,9 +11,7 @@ use agentelier_ui_mcp_window::{McpWindowPlugin, OpenMcp};
 use agentelier_ui_memory_window::{MemoryWindowPlugin, OpenMemory};
 use agentelier_ui_model_controls::ModelControlsPlugin;
 #[cfg(feature = "brp")]
-use agentelier_ui_runtime::brp::{
-    BrpEntity, BrpRegistrationPlugin, register_close_button, track_named_entities,
-};
+use agentelier_ui_runtime::brp::{BrpEntity, BrpRegistrationPlugin, track_named_entities};
 use agentelier_ui_runtime::diagnostics;
 use agentelier_ui_settings::{OpenSettings, SettingsPlugin};
 use agentelier_ui_shell::{ShellPlugin, main_window, primary_window};
@@ -238,6 +236,7 @@ fn setup(
         target,
         camera,
         background,
+        asset_server.load(assets::hide_portrait()),
         Box::new(bsn_list! {
             @login_entry(circle_button(bsn_list! { @title_avatar(assets::user_avatar(), LOGIN_AVATAR_SIZE) }))--
             @settings_entry()--
@@ -255,10 +254,7 @@ fn setup(
     root.insert(splash::MainWorkspace);
     #[cfg(feature = "brp")]
     if config.brp_ports().is_some() {
-        let root = root.insert(BrpEntity::new("main", "window.root")).id();
-        commands.queue(move |world: &mut World| {
-            register_close_button(world, root, "main");
-        });
+        root.insert(BrpEntity::new("main", "window.root"));
         commands
             .entity(target)
             .insert(BrpEntity::new("main", "window.native"));

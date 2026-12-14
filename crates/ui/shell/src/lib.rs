@@ -3,6 +3,7 @@ compile_error!("This application supports Windows x64 only");
 
 mod background;
 pub mod flat_button;
+mod hide_button;
 mod main_window;
 pub mod menu;
 mod workspace;
@@ -17,6 +18,7 @@ pub struct ShellPlugin;
 impl Plugin for ShellPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(UiMaterialPlugin::<WindowBackground>::default());
+        app.add_systems(Update, hide_button::fade);
         #[cfg(feature = "brp")]
         app.register_type::<workspace::SidebarToggle>();
         #[cfg(feature = "brp")]
@@ -24,6 +26,7 @@ impl Plugin for ShellPlugin {
             app,
             "main",
             &[
+                ("MainHideButton", "window.close"),
                 ("MainTitleBar", "window.title_bar"),
                 ("Workspace", "workspace.root"),
                 ("WorkspaceSidebar", "workspace.sidebar"),

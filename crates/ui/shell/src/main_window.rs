@@ -11,15 +11,13 @@ use bevy::{
     window::{EnabledButtons, MonitorSelection, WindowPosition, WindowResolution},
 };
 use bevy_widgetry::window::{
-    WidgetryWindowBackground, WidgetryWindowControlsConfig, prepare_native_window, widgetry_window,
+    WidgetryWindowBackground, WidgetryWindowBehavior, prepare_native_window,
+    widgetry_window_with_controls,
 };
 
-const CONTROLS: WidgetryWindowControlsConfig = WidgetryWindowControlsConfig {
+const CONTROLS: WidgetryWindowBehavior = WidgetryWindowBehavior {
     resizable: true,
     double_click_maximize: false,
-    minimize_visible: false,
-    maximize_visible: false,
-    close_visible: true,
 };
 
 pub fn primary_window() -> Window {
@@ -44,13 +42,14 @@ pub fn main_window(
     target: Entity,
     camera: Entity,
     background: (Handle<Image>, Handle<Shader>),
+    portrait: Handle<Image>,
     title_bar: Box<dyn SceneList>,
     sidebar: Box<dyn SceneList>,
     content: Box<dyn SceneList>,
 ) -> impl Scene {
     let (image, shader) = background;
     bsn! {
-        @widgetry_window(
+        @widgetry_window_with_controls(
             target,
             camera,
             CONTROLS,
@@ -60,6 +59,7 @@ pub fn main_window(
                 {title_bar}--
                 on(apply_title_bar_gradient)
             },
+            bsn_list! { @crate::hide_button::scene(portrait) },
             bsn_list! {
                 @workspace(sidebar, content)
             }
