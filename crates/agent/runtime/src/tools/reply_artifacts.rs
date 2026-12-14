@@ -23,6 +23,14 @@ pub(super) fn catalog_entry() -> Value {
             "parameters": artifact_catalog::parameters::<ReplyArtifactUpdate>(),
             "state": "Valid effective values carry over. Supply replacement_values or set excluded parameters in the revise event. During revise, state contains the previous values and params starts with the new defaults, compatible values and explicit replacements. Excluded old values are absent from params until explicitly replaced."
         },
+        "layout": {
+            "containers": "Use row or column with children, an array of nodes. A column may have preferred_width inside a row. For other node fields see artifact_catalog(\"nodes\").",
+            "canvas": "canvas2d takes id and optional initial. canvas3d also requires view. Size is managed by the layout. Do not set width or height on canvas nodes.",
+            "example": {"root":{"kind":"column","children":[
+                {"kind":"markdown","markdown":"**Trend**"},
+                {"kind":"canvas2d","id":"trend"}
+            ]},"script":"let c = canvas2d([0,4],[0,2]); c.line([0,0],[4,2]); drawings.trend = c; params"}
+        },
         "nodes": [
             {"kind": "markdown", "composition": "Display formatted text. This node has no children."},
             {"kind": "row", "composition": "Render children in order and wrap to additional lines in a narrow chat."},
@@ -46,9 +54,10 @@ pub(super) fn catalog_entry() -> Value {
         "theme": {
             "policy": "Match Agentelier watercolor by default. Use native controls, the default translucent dark canvas surface, restrained accents, fine lines, readable labels and ample spacing. Preserve mathematical precision. Reserve #RRGGBB for meaningful colors (spectra, heatmaps, swatches, etc.) or requested styles.",
             "colors": "Use role names directly in JSON or theme.primary etc. in canvas scripts: primary, secondary, accent, surface, text, muted, grid, lavender, pink, mint, gold. theme.series(i) cycles lavender/pink/mint/gold from zero. Omitted colors use text for labels, surface for nodes, lavender otherwise.",
-            "helpers": "In canvas scripts use let c = canvas2d([xmin,xmax],[ymin,ymax]); c.grid(); c.axes(); c.curve(points,theme.series(0)); drawings.plot = c; params. Optional c.grid(columns,rows). For flows use c.node(label,x,y) or c.node(label,x,y,[w,h]) and c.arrow([x1,y1],[x2,y2]) between edges, or c.arrow(start,control,end) for a quadratic bend. Each node and arrow emits two items. Use ease(t) for smooth visual transitions over t=0..1, never distort measured data."
+            "helpers": "In canvas scripts use let c = canvas2d([xmin,xmax],[ymin,ymax]); c.grid(); c.axes(); c.curve(points,theme.series(0)); drawings.plot = c; params. Optional c.grid(columns,rows). For flows use c.node(label,x,y) or c.node(label,x,y,[w,h]) and c.arrow([x1,y1],[x2,y2]) between edges, or c.arrow(start,control,end) for a quadratic bend. Each node and arrow emits two items. Use c.text(label,x,y) for standalone labels. Use ease(t) for smooth visual transitions over t=0..1, never distort measured data."
         },
         "script": {
+            "syntax": "Use double-quoted strings. Avoid reserved words such as thread for names. Each event has a 100,000-operation budget. Reduce sampling density for large meshes or curves.",
             "style": "See artifact_catalog(\"theme\") for native Rhai drawing helpers and roles.",
             "input": "event is a map with kind and, for native events, source. Change events also have interaction, parameter and value. Submit events include parameter and value. Key events include key. state contains the last successful values. params includes the new input when present. A restore event receives the saved state and optional elapsed_ms; playback always restores paused.",
             "output": "Return a map of valid parameter updates. Returning params keeps the native proposed values.",
@@ -57,46 +66,8 @@ pub(super) fn catalog_entry() -> Value {
             "drawing_positions": "To move items in an existing batch, assign drawing_positions[canvas_id] = [[item, coordinates], ...]. Use a stable item ID or its zero-based index in the latest accepted batch. Coordinates are [x,y] for canvas2d or [x,y,z] for canvas3d. This moves the anchor or center of points, circles, ellipses, rectangles, nodes, 2D text and 3D labels. Use a complete batch for other geometry or appearance changes. Supply at most one update per item, and use one output form per canvas per event. Prefer a static initial batch and numeric indices when moving many items. Rebuild positions from params and event.elapsed_ms on mount and restore.",
             "playback": "Set playback.period_ms for periodic tick events while playing. With playback configured, elapsed_ms is also available on mount and ordinary input events. Tick events also have delta_ms. Reset starts with the values from mount and elapsed_ms zero. Set playback.play_after_reset to resume automatically after a successful reset."
         },
-        "canvas2d": {
-            "axes": "X points right and Y points up. Supply finite increasing x and y bounds. The view clips geometry at its edges.",
-            "items": "An item has a unique non-empty id, an optional theme color (see theme), and a geometry object. A node is a rounded outlined rectangle with center and size. Rectangle size and ellipse radii use task coordinates. Point radius, line width and text size are drawing style sizes.",
-            "geometries": ["point", "line", "path", "circle", "ellipse", "rectangle", "node", "text"],
-            "example": {
-                "root": {
-                    "kind": "canvas2d",
-                    "id": "plan",
-                    "initial": {
-                        "x": [0, 100], "y": [0, 50],
-                        "items": [
-                            {"id": "booth", "color": "surface", "geometry": {"kind": "rectangle", "center": [35, 25], "size": [27, 13]}},
-                            {"id": "route", "color": "pink", "geometry": {"kind": "path", "points": [[-10, 9], [22, 9], [70, 31], [110, 31]]}},
-                            {"id": "label", "color": "text", "geometry": {"kind": "text", "at": [52, 42], "content": "Tour route"}}
-                        ]
-                    }
-                }
-            }
-        },
-        "canvas3d": {
-            "axes": "Use [x, y, z] task coordinates with Y up. The view orbits target at the given distance, yaw zero views from positive Z and positive pitch raises the viewpoint.",
-            "view": "The definition sets the first and reset views. The user can orbit, pan and zoom each viewport independently. These adjustments are saved with this artifact version. Drawing batches retain the user's view.",
-            "items": "Use a unique id within each batch, optional theme color (see theme) and geometry. Point radius and line or arrow shaft radius use task units. An arrow can specify head_length and head_radius.",
-            "geometries": ["point", "line", "path", "arrow", "mesh", "label"],
-            "mesh": "Use vertices [[x,y,z], ...] and triangles [[a,b,c], ...]. Each triangle uses three zero-based vertex indices and must enclose a nonzero area. Themed mesh faces use soft two-sided shading. Exact #RRGGBB colors stay flat.",
-            "label": "Use at [x,y,z], content and optional size in logical pixels (default 14). Text follows the anchor through this canvas camera and is clipped to the viewport.",
-            "example": {
-                "root": {
-                    "kind": "canvas3d", "id": "route",
-                    "view": {"target": [0, 0.5, 0], "yaw_degrees": 35, "pitch_degrees": 24, "distance": 8},
-                    "initial": {"items": [
-                        {"id": "start", "color": "lavender", "geometry": {"kind": "point", "at": [-2, 0, 0]}},
-                        {"id": "entrance", "color": "text", "geometry": {"kind": "label", "at": [-2, 0, 0], "content": "Entrance"}},
-                        {"id": "route", "color": "pink", "geometry": {"kind": "path", "points": [[-2, 0, 0], [-1, 0, 1], [0, 1, 1]]}},
-                        {"id": "next", "color": "gold", "geometry": {"kind": "arrow", "from": [0, 1, 1], "to": [2, 1.5, 0]}},
-                        {"id": "platform", "color": "mint", "geometry": {"kind": "mesh", "vertices": [[0,0,-2],[2,0,-2],[2,1,0],[0,1,0]], "triangles": [[0,1,2],[0,2,3]]}}
-                    ]}
-                }
-            }
-        },
+        "canvas2d": canvas2d_help(),
+        "canvas3d": canvas3d_help(),
         "numeric_binding_example": {
             "parameters": {"size": {"kind": "number", "input": {"label": "Size", "min": 12, "max": 24, "step": 2, "initial": 16}}},
             "root": {"kind": "column", "children": [
@@ -165,6 +136,61 @@ pub(super) fn catalog_entry() -> Value {
     })
 }
 
+fn canvas2d_help() -> Value {
+    json!({
+        "helpers": concat!(
+            "For canvas id plot: let c = canvas2d([0,100],[0,50]); c.point([10,20],theme.pink); drawings.plot = c; params. ",
+            "Use [x,y] pairs. Optional final color on point(at), line(a,b), path(points), curve(points), circle(center,radius), ellipse(center,[rx,ry]), rectangle(center,[w,h]), text(label,x,y), arrow(a,b), arrow(a,control,b), arrow_path(points). ",
+            "Also point(x,y), circle(x,y,radius), node(label,x,y) or node(label,x,y,[w,h]), grid(), grid(columns,rows), axes()."
+        ),
+        "axes": "X points right and Y points up. Supply finite increasing x and y bounds. Use a 2:1 span ratio for equal units and round circles. The view clips geometry at its edges.",
+        "items": "An item has a unique non-empty id, an optional theme color (see theme), and a geometry object. A node is a rounded outlined rectangle with center and size. Rectangle size and ellipse radii use task coordinates. Point radius, line width and text size are drawing style sizes.",
+        "geometries": ["point", "line", "path", "circle", "ellipse", "rectangle", "node", "text"],
+        "example": {
+            "root": {
+                "kind": "canvas2d",
+                "id": "plan",
+                "initial": {
+                    "x": [0, 100], "y": [0, 50],
+                    "items": [
+                        {"id": "booth", "color": "surface", "geometry": {"kind": "rectangle", "center": [35, 25], "size": [27, 13]}},
+                        {"id": "route", "color": "pink", "geometry": {"kind": "path", "points": [[-10, 9], [22, 9], [70, 31], [110, 31]]}},
+                        {"id": "label", "color": "text", "geometry": {"kind": "text", "at": [52, 42], "content": "Tour route"}}
+                    ]
+                }
+            }
+        }
+    })
+}
+
+fn canvas3d_help() -> Value {
+    json!({
+        "helpers": concat!(
+            "Keep view on the canvas node. For canvas id scene: let c = canvas3d(); c.arrow([0,0,0],[0,1,0],theme.gold); drawings.scene = c; params. ",
+            "Use [x,y,z] triples. Optional final color on point(at), line(a,b), path(points), arrow(a,b), mesh(vertices,triangles), label(content,at). For custom sizes or stable named IDs supply raw items."
+        ),
+        "axes": "Use [x, y, z] task coordinates with Y up. The view orbits target at the given distance, yaw zero views from positive Z and positive pitch raises the viewpoint.",
+        "view": "The definition sets the first and reset views. The user can orbit, pan and zoom each viewport independently. These adjustments are saved with this artifact version. Drawing batches retain the user's view.",
+        "items": "Use a unique id within each batch, optional theme color (see theme) and geometry. Point radius and line or arrow shaft radius use task units. An arrow can specify head_length and head_radius.",
+        "geometries": ["point", "line", "path", "arrow", "mesh", "label"],
+        "mesh": "Use vertices [[x,y,z], ...] and triangles [[a,b,c], ...]. Each triangle uses three zero-based vertex indices and must enclose a nonzero area. Themed mesh faces use soft two-sided shading. Exact #RRGGBB colors stay flat.",
+        "label": "Use at [x,y,z], content and optional size in logical pixels (default 14). Text follows the anchor through this canvas camera and is clipped to the viewport.",
+        "example": {
+            "root": {
+                "kind": "canvas3d", "id": "route",
+                "view": {"target": [0, 0.5, 0], "yaw_degrees": 35, "pitch_degrees": 24, "distance": 8},
+                "initial": {"items": [
+                    {"id": "start", "color": "lavender", "geometry": {"kind": "point", "at": [-2, 0, 0]}},
+                    {"id": "entrance", "color": "text", "geometry": {"kind": "label", "at": [-2, 0, 0], "content": "Entrance"}},
+                    {"id": "route", "color": "pink", "geometry": {"kind": "path", "points": [[-2, 0, 0], [-1, 0, 1], [0, 1, 1]]}},
+                    {"id": "next", "color": "gold", "geometry": {"kind": "arrow", "from": [0, 1, 1], "to": [2, 1.5, 0]}},
+                    {"id": "platform", "color": "mint", "geometry": {"kind": "mesh", "vertices": [[0,0,-2],[2,0,-2],[2,1,0],[0,1,0]], "triangles": [[0,1,2],[0,2,3]]}}
+                ]}
+            }
+        }
+    })
+}
+
 pub(super) fn definition(skills: &Arc<SkillLibrary>) -> ToolDefinition {
     let skills = Arc::clone(skills);
     // Recursive layout and drawing schemas are available through artifact_catalog().
@@ -179,7 +205,7 @@ pub(super) fn definition(skills: &Arc<SkillLibrary>) -> ToolDefinition {
         "description": concat!(
             "Each node has kind plus the named fields. row/column: children (array of nodes). markdown: markdown. image: source. list: items,template. preview: background,foreground,content. ",
             "slider/number_input/choice/toggle/text_input/bound_text: parameter. when: parameter,equals,content. preview_text: text,font_size (number parameter key). button: label,id. ",
-            "canvas2d: id,initial. canvas3d: id,view,initial. For advanced fields use world_execute with artifact_catalog().controls[1].canvas2d, .canvas3d, .script or .parameters."
+            "canvas2d: id,initial. canvas3d: id,view,initial. No width/height. Omit initial when script fills drawings[id]. For Rhai helpers query artifact_catalog(\"canvas2d\") or artifact_catalog(\"canvas3d\") in world_execute. Other topics include layout, script, theme and parameters."
         )
     });
     parameters
@@ -189,7 +215,11 @@ pub(super) fn definition(skills: &Arc<SkillLibrary>) -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": PUBLISH, "strict": false,
-            "description": "Publish native controls, layouts and 2D/3D canvases. Match Agentelier watercolor by default. Use world_execute artifact_catalog(\"theme\") for Rhai helpers and semantic colors. Reserve exact hex for task-specific colors or requested styles. For simple controls publish directly using the root fields below. Insert the returned marker in its own Markdown paragraph or explain the failure.",
+            "description": concat!(
+                "Preferred for inline diagrams, charts, 3D views and interactive demos. Publish native controls, layouts and canvases. ",
+                "Flowchart example: root={kind:'canvas2d',id:'flow'}, script='let c=canvas2d([0,100],[0,50]); c.node(\"Ready?\",20,25); c.node(\"Start\",80,25); c.arrow([31,25],[69,25]); c.text(\"Yes\",50,30); drawings.flow=c; params'. ",
+                "Match Agentelier watercolor by default. Use world_execute artifact_catalog(\"theme\") for Rhai helpers and semantic colors. Reserve exact hex for task-specific colors or requested styles. Insert the returned marker in its own Markdown paragraph or explain the failure."
+            ),
             "parameters": parameters
         }),
         run: Arc::new(move |invocation, cancel, destination| {
