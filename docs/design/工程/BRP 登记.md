@@ -1,73 +1,47 @@
-# BRP 调试登记机制
+# BRP 怎样定位界面和调用业务操作
 
-假设 Agent 要在窗口 `main` 中定位聊天输入框。它可以用 `chat.composer` 这个稳定的键查询当前的 UI `Entity`，再用返回的 ID 读取 `Component` 或截取控件区域。如果它想停止某个会话的生成，则调用 BRP 方法，传入会话 ID。
+开发时常有两类问题。要查「这次点击为什么没发出去」，需要定位输入框、检查焦点和观察交互。要查「这条消息有没有被接纳」，需要看会话和轮次的状态。两者分别由实体登记和业务方法支持。
 
-```mermaid
-flowchart LR
-    Agent["Agent"]
-    Lookup["BRP Entity 查询"]
-    Registry["Entity 登记表"]
-    Method["BRP 业务方法"]
-    Operation["功能模块的业务操作"]
-    Lifecycle["功能模块的 UI Entity 生命周期"]
+## 哪些构建提供入口
 
-    Agent -->|窗口作用域和 Entity 键| Lookup
-    Lookup -->|读取当前 Entity| Registry
-    Agent -->|方法名和业务参数| Method
-    Method -->|发起操作| Operation
-    Lifecycle -->|写入或移除映射| Registry
-```
+[开发构建](开发构建.md)通过 `dev` 启用 `brp`。[启动装配](../../../crates/ui/bootstrap/src/application.rs)在配置开启服务时安装 `BrpRuntimePlugin` 和 `BrpRegistrationPlugin`。后者建立登记表、提供焦点查询并接入后台滑块交互。
 
-## 一个输入框在重建前后使用同一个键
+普通应用默认关闭 `brp`。调试插件、登记代码、处理方法和相关可选依赖由 Cargo feature 隔离。普通构建读取配置时可以跳过 BRP 字段，再次保存只写通用设置。
 
-应用在 ECS `World` 中维护 Entity 登记表，以作用域和语义键为索引，保存当前实例的 `Entity`。功能模块决定键指向哪个 `Entity`，并在 `spawn`、替换或 `despawn` 时更新登记。
+## 从语义键找到当前实例
 
-一个 Widget 可能由多个 UI Entity 组成。假设聊天输入框由外层布局容器、文本和光标组成，`chat.composer` 指向输入框的 root Entity，也就是挂载布局 `Node` Component 的外层容器。文本和光标属于这个 Widget 的 Entity hierarchy。
+[登记表](../../../crates/ui/runtime/src/brp/entities.rs)按 `scope` 和 `key` 查找实体。`list_entities` 可以按作用域列举，`resolve_entity` 返回当前的 `entity`，没有绑定时返回 `null`。
 
-假设窗口 `main` 的聊天视图先创建输入框 `E41`，随后重建为 `E97`。两次查找使用相同的作用域和键，返回值随当前实例变化。若独立聊天窗口 `popout` 也有输入框，它可以用同一个键登记在自己的作用域下。
-
-| 界面变化 | 作用域 | 键 | 查询结果 |
-| --- | --- | --- | --- |
-| 主窗口创建输入框 | `main` | `chat.composer` | `E41` |
-| 主窗口重建输入框 | `main` | `chat.composer` | `E97` |
-| 独立窗口创建输入框 | `popout` | `chat.composer` | `E63` |
-
-在一个作用域内，每个键最多指向一个当前实例的 `Entity`。旧输入框 `despawn` 时，模块只撤销仍指向 `E41` 的登记，因此会保留 `E97` 的映射。Agent 已知作用域和键时可直接查询，也可以按作用域列出已登记的 UI Entity。
-
-## 列表行随绑定的业务对象更新登记
-
-输入框的键来自它在界面里的角色。会话列表还需要区分同一角色下的各个条目，所以列表行的 Entity 键包含会话 ID。示例采用 `chat.session_list/<session_id>`。会话改名或排序时，其 ID 和登记键保持原值。
-
-假设虚拟列表先用 row Entity `E52` 显示会话 A，滚动后复用 `E52` 显示会话 B。登记随**数据绑定**更新。`E52` 继续存在，它对应的 Entity 键从 A 换成 B。
-
-| 行的变化 | `chat.session_list/A` | `chat.session_list/B` |
+| 目标 | 登记时机 | 怎样重新定位 |
 | --- | --- | --- |
-| `E52` 绑定会话 A | `E52` | 空 |
-| `E52` 改为绑定会话 B | 空 | `E52` |
-| `E52` 解绑或 `despawn` | 空 | 空 |
-| `E81` 已 `spawn`，等待绑定会话 A | 空 | 空 |
-| `E81` 绑定会话 A 并完成登记 | `E81` | 空 |
+| [聊天输入框](../../../crates/ui/chat/composer/src/brp.rs) | `track_named_entities` 观察 `ChatComposer` 的 `Name` 插入与移除 | 在 `chat` 下查 `composer` |
+| [缩放选项](../../../crates/ui/settings/src/window/brp.rs) | 选项行绑定数据后插入 `BrpEntity` | 展开下拉框后在 `settings` 下查 `scale.option/125` |
+| [项目行](../../../crates/ui/navigation/projects/src/brp.rs) | 用所绑定的项目标识区分各条目 | 在 `chat` 下查 `project/<项目标识>` |
 
-会话 A 的旧行解绑后，到新行完成绑定和登记前，BRP 查询 `chat.session_list/A` 会返回空结果。这段时间仍可用 A 的会话 ID 查询业务数据。新行完成登记后，同一个键才会返回当前的 `Entity`，示例中是 `E81`。
+`BrpEntity` 的插入和移除钩子负责更新映射。新实例可先占用原键，旧实例移除时只有登记表仍指向自身才删除该键。虚拟列表可能将同一个实体改绑到另一项，一次成功查询得到的实体编号不适合跨窗口重建或跨滚动复用。
 
-## 一个业务操作可以从界面或 BRP 发起
+## 从方法名到业务入口
 
-假设聊天面板里有个「停止生成」按钮。Agent 可以定位已登记的按钮 `Entity`，也可以通过 BRP 方法请求停止会话 A 的生成。处理按钮点击的 UI 逻辑和 BRP handler system 都调用聊天模块的停止入口，由该入口检查会话和生成状态并执行操作。
-
-应用在装配 BRP 时，通过 `RemoteMethods` 将方法名绑定到对应的 Bevy system，再用 `register_agent_tool` 发布方法说明以及参数和返回值的 schema。以停止生成为例，方法名可以是 `agentelier/stop_chat_generation`，参数是会话 ID。Agent 可以用 `brp_list_agent_tools` 了解方法和参数，再用 `brp_execute` 调用。Entity 查询由通用 BRP 方法提供，row Entity 重绑时只更新登记表。
+[register_method](../../../crates/ui/runtime/src/brp.rs)用同一对参数和结果类型建立调用与发现入口。没有 `RemoteMethods` 时跳过注册。注册时要求方法名唯一，自动加上 `agentelier/` 前缀，使用 `register_agent_tool` 发布名字、说明和两份 JSON Schema。
 
 ```mermaid
 flowchart LR
-    Button["停止按钮的点击逻辑"]
-    Handler["BRP handler system"]
-    Stop["聊天模块的停止操作"]
-
-    Button -->|会话 A| Stop
-    Handler -->|会话 A| Stop
+    A[BRP 调用] --> B[反序列化参数]
+    B --> C[功能模块的系统]
+    C --> D[业务操作或状态查询]
+    E[界面输入] --> D
+    C --> F[返回结果或 BRP 错误]
+    D --> G[后续帧和后台任务]
 ```
 
-## 公共模块用相同机制提供定位入口
+例如 `chat_submit` 走输入框的现有提交路径。返回受理结果后，后台还有接纳、发请求和增量输出等步骤。要确认用户看到了回复，需继续观察正文和[呈现帧](../../../crates/ui/chat/transcript/src/brp/presentation.rs)。
 
-假设聊天菜单没有显示。Agent 可以按菜单的作用域定位对应的窗口和用于挂载 popup 的父 Entity，再向输入模块查询当前哪个 UI Entity 持有 keyboard focus。窗口模块维护 popup 父 Entity 的登记，输入模块提供 focus 查询。这些入口可供聊天、设置和其他功能共用。
+## 为什么调试时能保留前台焦点
 
-共享后台状态也可以通过 BRP 方法查询。例如任务队列模块可以提供按任务 ID 查询进度的只读入口。BRP handler system 通过应用已有的模块接口读取状态，任务本身及其状态由后台模块管理。
+[调试窗口管理](../../../crates/ui/bootstrap/src/window_startup.rs)在新辅助窗口取得系统句柄前先隐藏它。句柄就绪后，[原生显示逻辑](../../../crates/ui/bootstrap/src/splash/native.rs)用 `NOACTIVATE` 将其放到后台，同步 Winit 可见性后再次确认层级并恢复输入。启动演出自行等待完整画面。重复打开已有窗口时，[公共窗口逻辑](../../../crates/ui/runtime/src/window.rs)跳过主动聚焦。
+
+[托盘恢复](../../../crates/ui/system_tray/src/visibility.rs)区分远程请求和用户点击。前者加入待后台显示的队列，后者按主窗口和模态窗口关系恢复。`window_placement` 枚举实际窗口顺序，便于核对系统前台窗口与应用内焦点。
+
+Widgetry 滑块在原生窗口失焦时忽略常规输入。[后台适配](../../../crates/ui/runtime/src/brp/slider.rs)只处理可见、启用且没有原生焦点的滑块。自定义指针的主键点击或拖动按轨道、滑钮和缩放换算落点。方向键要求滑块已获应用内焦点且有步长。两者都通过控件的设值接口提交，保留禁用检查。窗口回到前台后交还控件处理。
+
+[调试步骤](../../features/开发/BRP%20调试.md) · [登记规则](../../../rules/brp-registration.md) · [界面验证规则](../../../rules/gui-debugging.md)
