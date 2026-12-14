@@ -91,9 +91,12 @@ fn read(path: &str, expected: usize, mime: &str) -> std::io::Result<Arc<str>> {
     if bytes.len() != expected {
         return Err(std::io::Error::other("文件大小已改变"));
     }
-    // .key can also be a private key.
+    // .key can be a private key, and .ts can be an MPEG transport stream.
     if mime == "application/vnd.apple.keynote" && !bytes.starts_with(b"PK\x03\x04") {
         return Err(std::io::Error::other("未识别为 Keynote 文档"));
+    }
+    if mime == "text/x-typescript" && std::str::from_utf8(&bytes).is_err() {
+        return Err(std::io::Error::other("未识别为 TypeScript 文本"));
     }
     let mut url = format!("data:{mime};base64,");
     STANDARD.encode_string(bytes, &mut url);
@@ -101,6 +104,12 @@ fn read(path: &str, expected: usize, mime: &str) -> std::io::Result<Arc<str>> {
 }
 
 fn media_type(path: &Path) -> Option<&'static str> {
+    match path.file_name()?.to_str()?.to_ascii_lowercase().as_str() {
+        "makefile" | "gnumakefile" => return Some("text/x-makefile"),
+        "dockerfile" => return Some("text/x-dockerfile"),
+        "cmakelists.txt" => return Some("text/x-cmake"),
+        _ => {}
+    }
     Some(
         match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
             "pdf" => "application/pdf",
@@ -117,11 +126,68 @@ fn media_type(path: &Path) -> Option<&'static str> {
             "csv" => "text/csv",
             "tsv" => "text/tsv",
             "iif" => "text/x-iif",
-            "txt" | "text" => "text/plain",
+            "txt" | "text" | "log" | "conf" | "def" | "dic" | "in" | "list" | "bat" | "cmd" => {
+                "text/plain"
+            }
             "md" | "markdown" => "text/markdown",
-            "html" | "htm" => "text/html",
-            "json" => "application/json",
+            "rst" => "text/x-rst",
+            "htm" | "html" => "text/html",
             "xml" => "text/xml",
+            "json" => "application/json",
+            "json5" => "application/json5",
+            "jsonl" | "ndjson" => "application/x-ndjson",
+            "yaml" | "yml" => "application/yaml",
+            "toml" => "application/toml",
+            "ini" => "text/x-ini",
+            "properties" => "text/x-properties",
+            "eml" | "mht" | "mhtml" | "mime" | "nws" => "message/rfc822",
+            "ics" | "ifb" => "text/calendar",
+            "vcf" => "text/x-vcard",
+            "srt" => "application/x-subrip",
+            "vtt" => "text/vtt",
+            "tex" => "text/x-tex",
+            "diff" => "text/x-diff",
+            "patch" => "text/x-patch",
+            "c" | "h" => "text/x-c",
+            "cc" | "cpp" | "cxx" | "hh" | "hpp" | "hxx" => "text/x-c++",
+            "asm" | "s" => "text/x-asm",
+            "rs" => "text/x-rust",
+            "py" | "pyi" => "text/x-python",
+            "cs" => "text/x-csharp",
+            "go" => "text/x-go",
+            "java" => "text/x-java",
+            "kt" | "kts" => "text/x-kotlin",
+            "swift" => "text/x-swift",
+            "js" | "mjs" | "cjs" => "text/javascript",
+            "ts" | "mts" | "cts" => "text/x-typescript",
+            "jsx" => "text/jsx",
+            "tsx" => "text/tsx",
+            "css" => "text/css",
+            "scss" => "text/x-scss",
+            "sass" => "text/x-sass",
+            "less" => "text/x-less",
+            "sql" => "text/x-sql",
+            "graphql" | "gql" => "application/graphql",
+            "proto" => "text/x-protobuf",
+            "sh" | "ksh" => "text/x-shellscript",
+            "bash" => "text/x-bash",
+            "zsh" => "text/x-zsh",
+            "ps1" | "psm1" => "application/x-powershell",
+            "pl" | "pm" => "text/x-perl",
+            "php" => "text/x-php",
+            "rb" => "text/x-ruby",
+            "lua" => "text/x-lua",
+            "scala" => "text/x-scala",
+            "r" => "text/x-r",
+            "jl" => "text/x-julia",
+            "dart" => "text/x-dart",
+            "hs" => "text/x-haskell",
+            "clj" => "text/x-clojure",
+            "groovy" => "text/x-groovy",
+            "gradle" => "text/x-gradle",
+            "cmake" => "text/x-cmake",
+            "tf" => "text/x-terraform",
+            "hcl" => "text/x-hcl",
             _ => return None,
         },
     )
