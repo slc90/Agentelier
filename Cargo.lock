@@ -155,6 +155,7 @@ version = "0.1.0"
 dependencies = [
  "schemars",
  "serde",
+ "tiny-skia",
  "tracing",
  "uuid",
  "windows",
