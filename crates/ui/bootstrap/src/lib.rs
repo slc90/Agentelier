@@ -2,6 +2,7 @@
 compile_error!("This application supports Windows x64 only");
 
 mod application;
+mod codex_update;
 mod logging;
 mod renderer;
 mod splash;

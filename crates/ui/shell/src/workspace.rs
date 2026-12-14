@@ -25,6 +25,19 @@ const TOGGLE_WIDTH: f32 = 16.0;
 const TOGGLE_HEIGHT: f32 = 44.0;
 const TOGGLE_ICON_SIZE: u32 = 12;
 
+pub fn centered_title_item() -> impl Scene {
+    // The title content slot excludes the right-hand controls. Center on the viewport instead.
+    bsn! {
+        Node {
+            position_type: PositionType::Absolute, left: Val::Vw(50.0), top: percent(50),
+            margin: UiRect::left(px(-WINDOW_BORDER_WIDTH)),
+            align_items: AlignItems::Center, justify_content: JustifyContent::Center,
+        }
+        UiTransform { translation: Val2::percent(-50, -50) }
+        Pickable::IGNORE
+    }
+}
+
 #[derive(Component, FromTemplate)]
 #[cfg_attr(feature = "brp", derive(Reflect), reflect(Component))]
 pub(super) struct SidebarToggle {

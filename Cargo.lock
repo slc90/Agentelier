@@ -457,6 +457,7 @@ dependencies = [
 name = "agentelier_ui_bootstrap"
 version = "0.1.0"
 dependencies = [
+ "agentelier_bridge_connection",
  "agentelier_ui_agent_host",
  "agentelier_ui_archive_window",
  "agentelier_ui_assets",

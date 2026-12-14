@@ -1,7 +1,7 @@
 use crate::splash;
 #[cfg(feature = "brp")]
 use crate::window_startup;
-use agentelier_ui_agent_host::AgentHostPlugin;
+use agentelier_ui_agent_host::{AgentHostPlugin, AgentHostSystems};
 use agentelier_ui_assets as assets;
 use agentelier_ui_avatar::{AvatarPlugin, title_avatar};
 use agentelier_ui_circle_button::{CircleButtonPlugin, circle_button, circle_icon_button};
@@ -151,6 +151,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
                 ("SkillsEntry", "skills.entry"),
                 ("McpEntry", "mcp.entry"),
                 ("MemoryEntry", "memory.entry"),
+                ("CodexUpdateIndicator", "codex.update"),
             ],
         );
         track_named_entities(
@@ -212,7 +213,8 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             skip_splash,
             start_in_background,
         })
-        .add_systems(Startup, setup);
+        .add_systems(Startup, setup)
+        .add_systems(Update, crate::codex_update::animate.after(AgentHostSystems));
     debug!("应用装配完成，进入主循环");
     Ok(app.run())
 }
@@ -242,7 +244,8 @@ fn setup(
             @settings_entry()--
             @skills_entry()--
             @mcp_entry()--
-            @memory_entry()
+            @memory_entry()--
+            @crate::codex_update::scene()
         }),
         Box::new(crate::workspace::chat_sidebar(
             assets::add_icon(),
