@@ -1,6 +1,7 @@
 #[cfg(not(all(target_os = "windows", target_pointer_width = "64")))]
 compile_error!("This application supports Windows x64 only");
 
+mod attachments;
 #[cfg(feature = "brp")]
 mod brp;
 mod completion;
@@ -11,7 +12,6 @@ mod draft_history;
 mod file_paste;
 mod panel;
 mod readout;
-mod screenshots;
 
 use agentelier_ui_chat_session::DraftView;
 use bevy::prelude::*;
@@ -36,7 +36,7 @@ impl Plugin for ComposerPlugin {
         completion::install(app);
         directory::install(app);
         draft_history::install(app);
-        screenshots::install(app);
+        attachments::install(app);
         panel::install(app);
         #[cfg(feature = "brp")]
         brp::install(app);

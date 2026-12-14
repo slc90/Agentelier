@@ -34,7 +34,7 @@ pub(crate) fn install(app: &mut App) {
         "Remove one screenshot by its draft ID.",
         |In(params): Request<ScreenshotId>, world: &mut World| -> Result<bool, BrpError> {
             Ok(uuid::Uuid::parse_str(&params?.id)
-                .is_ok_and(|id| crate::screenshots::remove(world, id)))
+                .is_ok_and(|id| crate::attachments::remove(world, id)))
         },
     );
     register_method(
@@ -111,8 +111,8 @@ struct ScreenshotId {
 
 fn register_screenshot_buttons(
     buttons: Query<
-        (Entity, &crate::screenshots::RemoveScreenshot),
-        Added<crate::screenshots::RemoveScreenshot>,
+        (Entity, &crate::attachments::RemoveScreenshot),
+        Added<crate::attachments::RemoveScreenshot>,
     >,
     mut commands: Commands,
 ) {
@@ -402,8 +402,8 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         },
         draft,
         draft_screenshots: world
-            .resource::<crate::screenshots::DraftScreenshots>()
-            .0
+            .resource::<agentelier_ui_chat_session::DraftAttachments>()
+            .screenshots
             .iter()
             .map(|image| image.id.to_string())
             .collect(),

@@ -36,7 +36,7 @@ pub fn scene() -> impl Scene {
         Name("ChatFeedback") template(|_| Ok(Feedback { draft_error: false }))
         Text("") WidgetryText TextLayout { linebreak: LineBreak::WordOrCharacter }
         Node { display: Display::None, min_width: px(0) }--
-        @crate::screenshots::strip()--
+        @crate::attachments::strip()--
         Node { width: percent(100), min_width: px(0) }
         Children [
             Name("ChatComposer") template(|_| Ok(Composer))

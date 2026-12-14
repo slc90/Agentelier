@@ -1,6 +1,11 @@
-use agentelier_bridge_connection::{FileReference, MessageId, SessionId, UserScreenshot};
+use agentelier_bridge_connection::{
+    DocumentId, FileReference, MessageId, SessionId, UserDocument, UserScreenshot,
+};
 use bevy::prelude::*;
-use std::collections::{HashMap, VecDeque};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Arc, OnceLock},
+};
 
 #[derive(Component)]
 pub struct Composer;
@@ -20,7 +25,43 @@ pub struct DraftView {
 pub struct ChatDraft {
     pub text: String,
     pub files: Vec<FileReference>,
+    pub attachments: DraftAttachments,
+}
+
+#[derive(Clone, Default, Resource)]
+pub struct DraftAttachments {
     pub screenshots: Vec<UserScreenshot>,
+    pub documents: Vec<DraftDocument>,
+}
+
+impl DraftAttachments {
+    pub fn is_empty(&self) -> bool {
+        self.screenshots.is_empty() && self.documents.is_empty()
+    }
+}
+
+#[derive(Clone)]
+pub struct DraftDocument {
+    pub id: DocumentId,
+    pub path: String,
+    pub filename: String,
+    pub bytes: usize,
+    pub data: Arc<OnceLock<Result<Arc<str>, String>>>,
+}
+
+impl DraftDocument {
+    pub fn loading_notice(&self) -> String {
+        format!("正在读取「{}」，请稍后发送。", self.filename)
+    }
+
+    pub fn snapshot(&self) -> Result<UserDocument, String> {
+        let data = self.data.get().ok_or_else(|| self.loading_notice())?;
+        Ok(UserDocument {
+            id: self.id,
+            filename: self.filename.clone(),
+            data_url: data.clone()?,
+        })
+    }
 }
 
 pub fn document_size(bytes: usize) -> String {

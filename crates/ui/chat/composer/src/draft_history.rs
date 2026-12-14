@@ -1,8 +1,7 @@
 use crate::{
     completion::ComposerCompletion, composer::Composer, draft_files::DraftFiles, file_paste,
-    screenshots::DraftScreenshots,
 };
-use agentelier_ui_chat_session::{Chat, ChatDraft, DraftSnapshot, SavedDraft};
+use agentelier_ui_chat_session::{Chat, ChatDraft, DraftAttachments, DraftSnapshot, SavedDraft};
 use bevy::{
     clipboard::Clipboard,
     ecs::system::SystemParam,
@@ -40,7 +39,7 @@ struct EditorContext<'w> {
     fonts: ResMut<'w, FontCx>,
     layout: ResMut<'w, LayoutCx>,
     clipboard: ResMut<'w, Clipboard>,
-    screenshots: ResMut<'w, DraftScreenshots>,
+    attachments: ResMut<'w, DraftAttachments>,
 }
 
 pub(super) fn install(app: &mut App) {
@@ -164,19 +163,25 @@ fn apply_edits(
                 restore_snapshot(
                     &mut editor,
                     &mut files,
-                    &mut context.screenshots,
+                    &mut context.attachments,
                     before,
                     &mut context.fonts,
                     &mut context.layout,
                 );
                 completion.reset();
+                chat.clear_draft_feedback();
             }
         }
-        if let Some(edit) = edits.next()
-            && let Err(reason) =
-                apply_edit(edit, &mut editor, &mut files, &mut history, &mut context)
-        {
-            paste_failure = Some(reason);
+        if let Some(edit) = edits.next() {
+            let paste = matches!(edit, TextEdit::Paste);
+            match apply_edit(edit, &mut editor, &mut files, &mut history, &mut context) {
+                Err(reason) => paste_failure = Some(reason),
+                Ok(()) if paste => {
+                    paste_failure = None;
+                    chat.clear_draft_feedback();
+                }
+                Ok(()) => {}
+            }
         }
     }
     if let Some(reason) = paste_failure {
@@ -198,7 +203,7 @@ fn apply_edit(
     let backward = matches!(edit, TextEdit::Backspace | TextEdit::BackspaceWord);
     let selection = *editor.editor().raw_selection();
     let before = (starts_composition || edit.is_destructive() || matches!(edit, TextEdit::Paste))
-        .then(|| snapshot(editor, files, &context.screenshots));
+        .then(|| snapshot(editor, files, &context.attachments));
     let edit = match edit {
         TextEdit::Paste => match file_paste::resolve()? {
             file_paste::Paste::Text(edit) => edit,
@@ -207,7 +212,7 @@ fn apply_edit(
                     before.unwrap_or_else(|| panic!("Paste is missing its draft snapshot")),
                     None,
                 );
-                context.screenshots.0.push(image);
+                context.attachments.screenshots.push(image);
                 return Ok(());
             }
         },
@@ -258,7 +263,7 @@ fn apply_edit(
 fn snapshot(
     editor: &EditableText,
     files: &DraftFiles,
-    screenshots: &DraftScreenshots,
+    attachments: &DraftAttachments,
 ) -> DraftSnapshot {
     let selection = editor.editor().raw_selection();
     let (anchor, caret) = if editor.is_composing() {
@@ -271,7 +276,7 @@ fn snapshot(
         draft: ChatDraft {
             text: editor.value().to_string(),
             files: files.0.clone(),
-            screenshots: screenshots.0.clone(),
+            attachments: attachments.clone(),
         },
         anchor,
         caret,
@@ -282,7 +287,7 @@ fn snapshot(
 fn restore_snapshot(
     editor: &mut EditableText,
     files: &mut DraftFiles,
-    screenshots: &mut DraftScreenshots,
+    attachments: &mut DraftAttachments,
     snapshot: DraftSnapshot,
     fonts: &mut FontCx,
     layout: &mut LayoutCx,
@@ -293,7 +298,7 @@ fn restore_snapshot(
     driver.select_byte_range(snapshot.anchor, snapshot.caret);
     editor.viewport.offset = snapshot.viewport_offset;
     files.0 = snapshot.draft.files;
-    screenshots.0 = snapshot.draft.screenshots;
+    *attachments = snapshot.draft.attachments;
 }
 
 pub(super) fn capture(world: &World, field: Entity) -> DraftSnapshot {
@@ -302,8 +307,28 @@ pub(super) fn capture(world: &World, field: Entity) -> DraftSnapshot {
     snapshot(
         editor,
         world.resource::<DraftFiles>(),
-        world.resource::<DraftScreenshots>(),
+        world.resource::<DraftAttachments>(),
     )
+}
+
+pub(super) fn set_text_and_caret(world: &mut World, field: Entity, text: &str, caret: usize) {
+    let entity = WidgetryTextFieldHeadless::editor_entity(world, field)
+        .unwrap_or_else(|error| panic!("Missing composer editor: {error}"));
+    WidgetryTextFieldHeadless::set_text_in_world(world, field, text)
+        .unwrap_or_else(|error| panic!("Cannot update composer text: {error}"));
+    world.resource_scope(|world, mut font: Mut<FontCx>| {
+        world.resource_scope(|world, mut layout: Mut<LayoutCx>| {
+            let mut editor = world
+                .get_mut::<EditableText>(entity)
+                .unwrap_or_else(|| panic!("Missing composer editor {entity}"));
+            editor
+                .editor_mut()
+                .driver(&mut font, &mut layout.0)
+                .move_to_byte(caret);
+        });
+    });
+    WidgetryTextFieldHeadless::focus_in_world(world, field)
+        .unwrap_or_else(|error| panic!("Cannot focus composer: {error}"));
 }
 
 pub(super) fn save(world: &mut World, field: Entity) -> SavedDraft {
@@ -349,5 +374,5 @@ pub(super) fn restore(world: &mut World, field: Entity, saved: SavedDraft) {
         });
     });
     world.resource_mut::<DraftFiles>().0 = draft.files;
-    world.resource_mut::<DraftScreenshots>().0 = draft.screenshots;
+    *world.resource_mut::<DraftAttachments>() = draft.attachments;
 }

@@ -1,7 +1,9 @@
 use crate::{completion::ComposerCompletion, directory, draft_files::DraftFiles, draft_history};
 use agentelier_bridge_connection::{FileReference, SessionTarget, SubmitChatError, UserMessage};
 use agentelier_ui_agent_host::{AgentHost, ModelDirectory};
-use agentelier_ui_chat_session::{Chat, ReadingPosition, ReadingView, show_status, submit};
+use agentelier_ui_chat_session::{
+    Chat, DraftAttachments, ReadingPosition, ReadingView, show_status, submit,
+};
 use bevy::{
     input::{
         ButtonState, InputSystems,
@@ -140,13 +142,13 @@ pub(crate) fn send_draft_with(
     };
     let draft = draft_history::capture(world, field).draft;
     match draft.text.trim() {
-        "" if draft.screenshots.is_empty() => return false,
-        STATUS_COMMAND if draft.screenshots.is_empty() => show_status(world),
+        "" if draft.attachments.is_empty() => return false,
+        STATUS_COMMAND if draft.attachments.is_empty() => show_status(world),
         _ => {
             let ModelDirectory::Ready(models) = world.resource::<ModelDirectory>() else {
                 return false;
             };
-            if !draft.screenshots.is_empty()
+            if !draft.attachments.screenshots.is_empty()
                 && !world
                     .resource::<Chat>()
                     .selection()
@@ -174,10 +176,7 @@ pub(crate) fn send_draft_with(
     WidgetryTextFieldHeadless::set_text_in_world(world, field, "")
         .unwrap_or_else(|error| panic!("Cannot clear submitted chat draft: {error}"));
     world.resource_mut::<DraftFiles>().0.clear();
-    world
-        .resource_mut::<crate::screenshots::DraftScreenshots>()
-        .0
-        .clear();
+    *world.resource_mut::<DraftAttachments>() = default();
     *world.resource_mut::<draft_history::DraftHistory>() = default();
     let reading = *world.resource::<ReadingView>();
     (reading.restore)(world, ReadingPosition::Bottom);

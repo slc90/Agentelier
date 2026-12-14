@@ -18,7 +18,7 @@ use bevy::{
     input_focus::{AcquireFocus, InputFocus},
     picking::pointer::PointerButton,
     prelude::*,
-    text::{EditableText, EditableTextSystems, FontCx, LayoutCx, LineBreak},
+    text::{EditableText, EditableTextSystems, LineBreak},
     ui_widgets::ScrollbarThumb,
     window::RequestRedraw,
 };
@@ -844,23 +844,7 @@ fn confirm_pending(world: &mut World) {
         text.insert(name_end, separator);
     }
     let caret = name_end + separator.len_utf8();
-    let entity = WidgetryTextFieldHeadless::editor_entity(world, field)
-        .unwrap_or_else(|error| panic!("Missing composer editor: {error}"));
-    WidgetryTextFieldHeadless::set_text_in_world(world, field, &text)
-        .unwrap_or_else(|error| panic!("Cannot insert completion candidate: {error}"));
-    world.resource_scope(|world, mut font: Mut<FontCx>| {
-        world.resource_scope(|world, mut layout: Mut<LayoutCx>| {
-            let mut editor = world
-                .get_mut::<EditableText>(entity)
-                .unwrap_or_else(|| panic!("Missing composer editor {entity}"));
-            editor
-                .editor_mut()
-                .driver(&mut font, &mut layout.0)
-                .move_to_byte(caret);
-        });
-    });
-    WidgetryTextFieldHeadless::focus_in_world(world, field)
-        .unwrap_or_else(|error| panic!("Cannot focus composer: {error}"));
+    crate::draft_history::set_text_and_caret(world, field, &text, caret);
     let mut files = world.resource_mut::<DraftFiles>();
     files.replace(
         query.range,
