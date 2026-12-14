@@ -8,7 +8,6 @@ mod image_edits;
 mod mcp;
 mod openai_api;
 mod reference_image;
-mod skills;
 use agentelier_agent_library as space;
 #[cfg(feature = "brp")]
 pub use space::{SpaceChange, SpacePage, SpaceQuery};
@@ -31,14 +30,14 @@ pub use agentelier_agent_references::{
     ChatFileCandidate, ChatFileQuery, ChatFileScope, ChatFileUpdate, FileReference,
     FileReferenceError,
 };
+pub use agentelier_agent_skills::{
+    Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError, SkillReferenceError,
+    is_skill_name_character,
+};
 pub use agentelier_agent_turns::SelectedSkill;
 pub use mcp::{
     McpCatalog, McpConnection, McpDirectory, McpEntry, McpServer, McpTransport,
     is_mcp_name_character, is_mcp_reference_start,
-};
-pub use skills::references::SkillReferenceError;
-pub use skills::{
-    Skill, SkillCatalog, SkillDiagnostic, SkillEntry, SkillLookupError, is_skill_name_character,
 };
 pub use tools::speech_receipts;
 #[cfg(feature = "brp")]

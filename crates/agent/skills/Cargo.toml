@@ -1,0 +1,19 @@
+[package]
+name = "agentelier_agent_skills"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+agentelier_agent_references = { path = "../references" }
+agentelier_agent_session_store = { path = "../session_store" }
+agentelier_agent_turns = { path = "../turns" }
+pulldown-cmark.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio-util.workspace = true
+yaml-rust2.workspace = true
+
+[lints]
+workspace = true

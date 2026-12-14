@@ -17,13 +17,13 @@ use tokio_util::sync::CancellationToken;
 
 const REPARSE_POINT: u32 = 0x400;
 
-pub(crate) struct SkillLibrary {
+pub struct SkillLibrary {
     directory: PathBuf,
     changes: Mutex<()>,
     revision: AtomicU64,
 }
 
-pub(crate) struct InstalledSkill {
+pub struct InstalledSkill {
     pub name: String,
     pub description: String,
     pub directory: PathBuf,
@@ -31,7 +31,7 @@ pub(crate) struct InstalledSkill {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct SkillDraft {
+pub struct SkillDraft {
     name: String,
     description: String,
     instructions: String,
@@ -46,7 +46,7 @@ struct SkillResource {
 }
 
 #[derive(Debug)]
-pub(crate) enum SkillChangeError {
+pub enum SkillChangeError {
     Cancelled,
     Rejected(String),
 }
@@ -61,7 +61,7 @@ impl fmt::Display for SkillChangeError {
 }
 
 impl SkillLibrary {
-    pub(crate) fn new(gpt_space: &Path) -> Self {
+    pub fn new(gpt_space: &Path) -> Self {
         Self {
             directory: gpt_space.join("skills"),
             changes: Mutex::new(()),
@@ -69,16 +69,16 @@ impl SkillLibrary {
         }
     }
 
-    pub(crate) fn revision(&self) -> u64 {
+    pub fn revision(&self) -> u64 {
         self.revision.load(Ordering::Acquire)
     }
 
-    pub(crate) fn catalog(&self) -> io::Result<SkillCatalog> {
+    pub fn catalog(&self) -> io::Result<SkillCatalog> {
         let _guard = self.lock();
         self.scan()
     }
 
-    pub(crate) fn read_reply_script(
+    pub fn read_reply_script(
         &self,
         entry: &ReplyArtifactSkillScript,
     ) -> io::Result<Option<String>> {
@@ -162,7 +162,7 @@ impl SkillLibrary {
         })
     }
 
-    pub(crate) fn import(
+    pub fn import(
         &self,
         source: &Path,
         cancel: &CancellationToken,
@@ -186,7 +186,7 @@ impl SkillLibrary {
         self.install(&package, cancel)
     }
 
-    pub(crate) fn create(
+    pub fn create(
         &self,
         draft: SkillDraft,
         cancel: &CancellationToken,
@@ -223,11 +223,7 @@ impl SkillLibrary {
         self.install(&package, cancel)
     }
 
-    pub(crate) fn delete(
-        &self,
-        name: &str,
-        cancel: &CancellationToken,
-    ) -> Result<(), SkillChangeError> {
+    pub fn delete(&self, name: &str, cancel: &CancellationToken) -> Result<(), SkillChangeError> {
         ensure_active(cancel)?;
         if SkillCatalog::is_builtin(name) {
             return Err(SkillChangeError::Rejected(format!(

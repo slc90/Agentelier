@@ -1,6 +1,6 @@
 use super::{ToolDefinition, ToolResult, resolve_path};
-use crate::skills::library::{SkillChangeError, SkillDraft, SkillLibrary};
 use agentelier_agent_session_store::{TaskExecution, TaskResources};
+use agentelier_agent_skills::{SkillChangeError, SkillDraft, SkillLibrary};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc};

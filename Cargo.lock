@@ -280,11 +280,11 @@ dependencies = [
  "agentelier_agent_records",
  "agentelier_agent_references",
  "agentelier_agent_session_store",
+ "agentelier_agent_skills",
  "agentelier_agent_turns",
  "base64 0.23.1",
  "image",
  "process-wrap",
- "pulldown-cmark",
  "reqwest",
  "rhai",
  "rmcp",
@@ -301,7 +301,6 @@ dependencies = [
  "webp",
  "win32job",
  "windows",
- "yaml-rust2",
 ]
 
 [[package]]
@@ -321,6 +320,21 @@ dependencies = [
  "tempfile",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "agentelier_agent_skills"
+version = "0.1.0"
+dependencies = [
+ "agentelier_agent_references",
+ "agentelier_agent_session_store",
+ "agentelier_agent_turns",
+ "pulldown-cmark",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio-util",
+ "yaml-rust2",
 ]
 
 [[package]]

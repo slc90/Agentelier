@@ -20,7 +20,7 @@ impl fmt::Display for SkillReferenceError {
 
 impl std::error::Error for SkillReferenceError {}
 
-pub(crate) fn resolve(
+pub fn resolve(
     message: ReferenceText<'_>,
     catalog: impl FnOnce() -> io::Result<SkillCatalog>,
 ) -> Result<Vec<SelectedSkill>, SkillReferenceError> {

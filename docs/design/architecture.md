@@ -37,6 +37,7 @@
   - `agent/session_store` 保存会话起始状态、追加日志、摘要与检查点，并提供一致的历史恢复入口。
   - `agent/memory` 读取普通会话，提取、整合、发布长期记忆，向聊天提供可用摘要和查改入口。
   - `agent/references` 查找文件、核验选中的相对路径，供正文中的技能和 MCP 名称解析跳过路径。
+  - `agent/skills` 提供内置说明，发现、读取并管理本地 Skill，解析显式引用。
   - `agent/runtime` 管理 Worker 线程、任务、命令分派和关闭。
   - `agent/turns` 管理会话等待队列与取消，准备模型请求并把执行结果写回存储。
   - `agent/codex_client` 读取模型目录并执行回复、命名与压缩请求，向轮次交回服务结果。

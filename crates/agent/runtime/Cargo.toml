@@ -13,6 +13,7 @@ brp = [
 dev = ["agentelier_agent_audio/dev"]
 
 [dependencies]
+agentelier_agent_skills = { path = "../skills" }
 agentelier_agent_references = { path = "../references" }
 agentelier_agent_memory = { path = "../memory" }
 webp.workspace = true
@@ -30,7 +31,6 @@ agentelier_agent_records = { path = "../records" }
 base64.workspace = true
 image = { workspace = true, features = ["gif", "webp"] }
 process-wrap.workspace = true
-pulldown-cmark.workspace = true
 reqwest.workspace = true
 rhai = { workspace = true, features = ["sync", "no_module", "serde"] }
 rmcp = { workspace = true, features = [
@@ -51,7 +51,6 @@ url = { workspace = true, features = ["serde"] }
 uuid.workspace = true
 windows = { workspace = true, features = ["Win32_System_Threading"] }
 win32job.workspace = true
-yaml-rust2.workspace = true
 
 [lints]
 workspace = true

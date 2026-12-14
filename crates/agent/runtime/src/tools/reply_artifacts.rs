@@ -1,8 +1,8 @@
 use super::{ToolDefinition, ToolResult, artifact_catalog};
-use crate::skills::library::SkillLibrary;
 use agentelier_agent_session_store::{
     ReplyArtifactDefinition, ReplyArtifactUpdate, TaskExecution, TaskResources,
 };
+use agentelier_agent_skills::SkillLibrary;
 use serde_json::{Value, json};
 use std::sync::Arc;
 

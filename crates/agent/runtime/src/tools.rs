@@ -1,9 +1,10 @@
-use crate::{mcp::McpServers, skills::library::SkillLibrary};
+use crate::mcp::McpServers;
 use agentelier_agent_codex_client::CodexClient;
 use agentelier_agent_memory::Memory;
 use agentelier_agent_session_store::{
     SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment, ToolCompletion,
 };
+use agentelier_agent_skills::SkillLibrary;
 use agentelier_agent_turns::{ToolDeclarations, ToolDestination, ToolInvocation};
 use serde_json::{Value, json};
 use std::{

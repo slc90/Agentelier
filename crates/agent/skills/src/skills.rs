@@ -7,8 +7,8 @@ use std::{
 };
 use yaml_rust2::{Yaml, YamlLoader};
 
-pub(crate) mod library;
-pub(crate) mod references;
+pub(super) mod library;
+pub(super) mod references;
 
 const INSTRUCTIONS_FILE: &str = "SKILL.md";
 const INVOCATION_POLICY: &str = "agents/openai.yaml";
@@ -83,7 +83,7 @@ impl Skill<'_> {
         self.directory.join(INSTRUCTIONS_FILE)
     }
 
-    pub(crate) fn read_instructions(&self) -> io::Result<String> {
+    fn read_instructions(&self) -> io::Result<String> {
         fs::read_to_string(self.instructions_path())
     }
 }
@@ -151,7 +151,7 @@ impl SkillCatalog {
         builtin_instructions(name).is_some()
     }
 
-    pub(crate) fn scan(directory: &Path) -> io::Result<Self> {
+    fn scan(directory: &Path) -> io::Result<Self> {
         let children = match fs::read_dir(directory) {
             Ok(children) => children,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {

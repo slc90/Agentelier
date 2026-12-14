@@ -12,7 +12,6 @@ use crate::{
     SkillReferenceError,
     expression::{ExpressionJob, ExpressionRequests},
     mcp::McpServers,
-    skills::{library::SkillLibrary, references},
     tools::ToolRuntime,
     voice::{Service, Voice},
 };
@@ -28,6 +27,7 @@ use agentelier_agent_references::{
 use agentelier_agent_session_store::{
     MessageId, SendRestriction, SessionId, SessionStore, UserMessage,
 };
+use agentelier_agent_skills::{SkillLibrary, resolve_references as resolve_skills};
 use agentelier_agent_turns::{EnqueueError, QueuedUser, SessionManager, SkillSuggestion};
 use std::{
     collections::{HashMap, hash_map::Entry},
@@ -506,7 +506,7 @@ impl Worker {
         &self,
         text: &str,
     ) -> Result<Vec<SelectedSkill>, SkillReferenceError> {
-        references::resolve(ReferenceText::plain(text), || self.skill_catalog())
+        resolve_skills(ReferenceText::plain(text), || self.skill_catalog())
     }
 
     pub fn submit(&self, command: WorkerCommand) -> Result<(), SubmitError> {
@@ -646,7 +646,7 @@ impl Worker {
         {
             (QueuedUser::with_tool_instructions(user, instructions), None)
         } else {
-            let skills = references::resolve(references, || self.skill_catalog())
+            let skills = resolve_skills(references, || self.skill_catalog())
                 .map_err(SubmitChatError::SkillReference)?;
             let mcp_references = self.shared.mcp.resolve_references(references);
             let candidate = (files.is_empty()
