@@ -27,9 +27,9 @@ pub(super) fn definition(edits: &Arc<ImageEdits>, client: &Arc<CodexClient>) -> 
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": TOOL, "async": true, "strict": false,
-            "description": "Execute a pending edit submitted for a saved image in the current turn. Use the supplied request ID once and include the resulting artifact marker verbatim in its own ordinary Markdown paragraph.",
+            "description": "Only for a submitted image edit. Use its request_id once. Return the marker in its own paragraph.",
             "parameters": {"type": "object", "required": ["request_id"], "additionalProperties": false,
-                "properties": {"request_id": {"type": "string", "description": "Image edit request ID supplied for this user message."}}}
+                "properties": {"request_id": {"type": "string"}}}
         }),
         run: Arc::new(move |invocation, cancel, destination| {
             let edits = Arc::clone(&edits);

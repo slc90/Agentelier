@@ -22,15 +22,15 @@ pub(super) fn inspect(memory: &Arc<Memory>) -> ToolDefinition {
         declaration: json!({
             "type": "function",
             "name": MemoryTool::Inspect.name(),
-            "description": "Read current long-term memory when you need details for the current task or when the user is managing a preference. Use exactly one of topic or id for a targeted read.",
+            "description": "Read long-term memory by topic slug or entry UUID. Omit both for the index.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "topic": {"type": ["string", "null"], "description": "Topic slug from the summary or index."},
-                    "id": {"type": ["string", "null"], "description": "Entry UUID from the summary or a lookup."},
+                    "topic": {"type": ["string", "null"]},
+                    "id": {"type": ["string", "null"]},
                     "view": {
                         "type": "string", "enum": ["active", "confirmation", "management"], "default": "active",
-                        "description": "Active reads currently applicable entries. Confirmation looks for relevant pending observations or rechecks a targeted active preference. Management is for explicit memory requests and can locate inactive entries. Without a topic or ID, active and management return the topic index, and confirmation lists applicable pending observations."
+                        "description": "Active by default. Confirmation lists pending observations or rechecks a preference. Management includes inactive entries and revision for explicit edits."
                     }
                 },
                 "additionalProperties": false

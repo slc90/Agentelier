@@ -29,8 +29,8 @@ pub(super) fn definition() -> ToolDefinition {
             "parameters": {
                 "type": "object", "required": ["patch"], "additionalProperties": false,
                 "properties": {
-                    "patch": {"type": "string", "description": "Use absolute file paths when no working directory is set."},
-                    "workdir": {"type": "string", "description": "Optional absolute directory, or a path relative to the session directory. Defaults to the session directory when set."}
+                    "patch": {"type": "string", "description": "Use absolute paths without a workdir."},
+                    "workdir": {"type": "string", "description": "Absolute or session-relative."}
                 }
             }
         }),

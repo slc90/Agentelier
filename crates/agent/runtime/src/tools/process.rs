@@ -46,14 +46,14 @@ pub(super) fn exec_definition(processes: &Arc<Processes>) -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": "exec_command", "async": true,
-            "description": "Run a local shell command. Returns output and an exit code, or a session_id while the command keeps running.",
+            "description": "Run PowerShell 7 in the session directory. Poll a returned session_id with write_stdin.",
             "strict": false,
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "cmd": {"type": "string", "description": "Command to execute"},
-                    "workdir": {"type": "string", "description": "Optional absolute working directory, or a path relative to the session directory. If omitted, use the session directory when set; otherwise inherit the process working directory."},
-                    "shell": {"type": "string", "description": "Shell executable. Defaults to PowerShell 7 (pwsh.exe)"},
+                    "cmd": {"type": "string"},
+                    "workdir": {"type": "string", "description": "Absolute or session-relative."},
+                    "shell": {"type": "string"},
                     "yield_time_ms": {"type": "integer", "minimum": 0, "maximum": MAX_YIELD_MS}
                 },
                 "required": ["cmd"], "additionalProperties": false
@@ -80,7 +80,7 @@ pub(super) fn stdin_definition(processes: &Arc<Processes>) -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": "write_stdin", "strict": false,
-            "description": "Interact with an exec_command session. Supply chars to write, close_stdin to signal EOF, or omit both to read available output.",
+            "description": "Poll, send chars or close stdin for exec_command.",
             "parameters": {
                 "type": "object", "required": ["session_id"], "additionalProperties": false,
                 "properties": {
