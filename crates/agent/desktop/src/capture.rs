@@ -1,13 +1,10 @@
-use crate::{Bounds, DesktopError, DesktopResult, window::physical_pixels};
-use std::{ptr, slice};
+use crate::{Bounds, DesktopError, DesktopResult, bitmap::Surface, window::physical_pixels};
 use uuid::Uuid;
 use windows::{
     Win32::{
         Foundation::{LPARAM, RECT},
         Graphics::Gdi::{
-            BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CAPTUREBLT, CreateCompatibleDC,
-            CreateDIBSection, DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors,
-            GdiFlush, GetDC, HBITMAP, HDC, HGDIOBJ, HMONITOR, ReleaseDC, SRCCOPY, SelectObject,
+            BitBlt, CAPTUREBLT, EnumDisplayMonitors, GdiFlush, HDC, HMONITOR, SRCCOPY,
         },
     },
     core::BOOL,
@@ -15,7 +12,6 @@ use windows::{
 
 const COLOR_BYTES: usize = 3;
 const BITMAP_PIXEL_BYTES: usize = 4;
-const BITMAP_BITS_PER_PIXEL: u16 = 32;
 
 pub struct ScreenCapture {
     pub source: CaptureSource,
@@ -36,18 +32,28 @@ pub fn capture_desktop() -> DesktopResult<ScreenCapture> {
     capture_screen(CaptureSource::Desktop)
 }
 
+pub fn capture_region(region: Bounds) -> DesktopResult<ScreenCapture> {
+    capture_bounds(CaptureSource::Desktop, Some(region))
+}
+
 pub fn display_bounds() -> DesktopResult<Vec<Bounds>> {
     physical_pixels(monitor_bounds)
 }
 
 pub(crate) fn capture_screen(source: CaptureSource) -> DesktopResult<ScreenCapture> {
+    capture_bounds(source, None)
+}
+
+fn capture_bounds(source: CaptureSource, region: Option<Bounds>) -> DesktopResult<ScreenCapture> {
     physical_pixels(|| {
         let monitors = monitor_bounds()?;
         let area = monitors
             .iter()
             .copied()
             .filter_map(|monitor| match source {
-                CaptureSource::Desktop => Some(monitor),
+                CaptureSource::Desktop => {
+                    region.map_or(Some(monitor), |rect| intersect(monitor, rect))
+                }
                 CaptureSource::Window { bounds, .. } => intersect(monitor, bounds),
             })
             .reduce(|left, right| Bounds {
@@ -57,6 +63,10 @@ pub(crate) fn capture_screen(source: CaptureSource) -> DesktopResult<ScreenCaptu
                 bottom: left.bottom.max(right.bottom),
             })
             .ok_or_else(|| match source {
+                CaptureSource::Desktop if region.is_some() => DesktopError::new(
+                    "region_offscreen",
+                    "The capture region does not intersect any display.",
+                ),
                 CaptureSource::Desktop => capture_error("No desktop monitor is available."),
                 CaptureSource::Window { .. } => DesktopError::new(
                     "window_offscreen",
@@ -67,7 +77,7 @@ pub(crate) fn capture_screen(source: CaptureSource) -> DesktopResult<ScreenCaptu
     })
 }
 
-fn intersect(left: Bounds, right: Bounds) -> Option<Bounds> {
+pub(crate) fn intersect(left: Bounds, right: Bounds) -> Option<Bounds> {
     let overlap = Bounds {
         left: left.left.max(right.left),
         top: left.top.max(right.top),
@@ -119,49 +129,8 @@ fn capture(
         return Err(capture_error("The capture has invalid dimensions."));
     };
     let pixels = (width as usize) * (height as usize);
-    let byte_count = pixels
-        .checked_mul(BITMAP_PIXEL_BYTES)
-        .filter(|&size| isize::try_from(size).is_ok())
-        .ok_or_else(|| capture_error("The capture is beyond the supported address space."))?;
-    let bitmap_info = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: width,
-            biHeight: -height,
-            biPlanes: 1,
-            biBitCount: BITMAP_BITS_PER_PIXEL,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let mut surface = Surface::open()?;
-    let mut bits = ptr::null_mut();
-    let bitmap = unsafe {
-        CreateDIBSection(
-            Some(surface.memory),
-            &raw const bitmap_info,
-            DIB_RGB_COLORS,
-            &raw mut bits,
-            None,
-            0,
-        )
-    }
-    .map_err(|error| capture_error(error.to_string()))?;
-    surface.bitmap = bitmap;
-    if bits.is_null() {
-        return Err(capture_error("Windows did not return a bitmap buffer."));
-    }
-    let previous = unsafe { SelectObject(surface.memory, HGDIOBJ(bitmap.0)) };
-    if previous.is_invalid() {
-        return Err(capture_error(
-            "Windows could not select the screenshot bitmap.",
-        ));
-    }
-    surface.previous = previous;
+    let mut surface = Surface::open(width, height).map_err(capture_error)?;
     unsafe {
-        // Initialize pixels in any gaps between monitors before copying the visible desktop.
-        ptr::write_bytes(bits.cast::<u8>(), 0, byte_count);
         BitBlt(
             surface.memory,
             0,
@@ -180,8 +149,7 @@ fn capture(
             ));
         }
     }
-    // A 32-bit top-down DIB has a four-byte pixel for each column and needs no row padding.
-    let bgr = unsafe { slice::from_raw_parts(bits.cast::<u8>(), byte_count) };
+    let bgr = surface.bytes();
     let mut rgb = Vec::with_capacity(pixels * COLOR_BYTES);
     for pixel in bgr.as_chunks::<BITMAP_PIXEL_BYTES>().0 {
         rgb.extend_from_slice(&[pixel[2], pixel[1], pixel[0]]);
@@ -194,67 +162,6 @@ fn capture(
         height: height as u32,
         rgb,
     })
-}
-
-#[derive(Default)]
-struct Surface {
-    screen: HDC,
-    memory: HDC,
-    bitmap: HBITMAP,
-    previous: HGDIOBJ,
-}
-
-impl Surface {
-    #[allow(unsafe_code)]
-    fn open() -> DesktopResult<Self> {
-        let mut surface = Self {
-            screen: unsafe { GetDC(None) },
-            ..Default::default()
-        };
-        if surface.screen.is_invalid() {
-            return Err(capture_error("The desktop screen DC is unavailable."));
-        }
-        surface.memory = unsafe { CreateCompatibleDC(Some(surface.screen)) };
-        if surface.memory.is_invalid() {
-            return Err(capture_error(
-                "Windows could not allocate a compatible capture DC.",
-            ));
-        }
-        Ok(surface)
-    }
-}
-
-impl Drop for Surface {
-    #[allow(unsafe_code)]
-    fn drop(&mut self) {
-        unsafe {
-            if !self.previous.is_invalid() {
-                assert!(
-                    !SelectObject(self.memory, self.previous).is_invalid(),
-                    "Could not deselect screenshot bitmap"
-                );
-            }
-            if !self.bitmap.is_invalid() {
-                assert!(
-                    DeleteObject(HGDIOBJ(self.bitmap.0)).as_bool(),
-                    "Could not delete screenshot bitmap"
-                );
-            }
-            if !self.memory.is_invalid() {
-                assert!(
-                    DeleteDC(self.memory).as_bool(),
-                    "Could not delete screenshot DC"
-                );
-            }
-            if !self.screen.is_invalid() {
-                assert_ne!(
-                    ReleaseDC(None, self.screen),
-                    0,
-                    "Could not release desktop DC"
-                );
-            }
-        }
-    }
 }
 
 fn capture_error(message: impl Into<String>) -> DesktopError {
