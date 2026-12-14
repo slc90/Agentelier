@@ -1,3 +1,4 @@
+use super::background::Composition;
 use agentelier_ui_assets as assets;
 use bevy::{
     camera::{
@@ -12,8 +13,7 @@ use bevy::{
     window::WindowRef,
 };
 
-const ROWS: u32 = 3;
-const GLYPHS_PER_ROW: u32 = 16;
+const STAR_COUNT: u32 = 36;
 const GLYPH_LAYER: usize = 31;
 
 pub(super) struct Glyphs {
@@ -22,7 +22,7 @@ pub(super) struct Glyphs {
 }
 
 impl Glyphs {
-    pub(super) fn attach(world: &mut World, window: Entity, size: UVec2) -> Self {
+    pub(super) fn attach(world: &mut World, window: Entity, composition: &Composition) -> Self {
         let layers = RenderLayers::layer(GLYPH_LAYER);
         let camera = world
             .spawn((
@@ -46,15 +46,14 @@ impl Glyphs {
         let material = world
             .resource_mut::<Assets<GlyphMaterial>>()
             .add(GlyphMaterial {
-                viewport: size.as_vec2(),
-                image_size: size.as_vec2(),
+                viewport: composition.viewport,
+                crop: composition.crop,
                 progress: 0.0,
-                columns: GLYPHS_PER_ROW,
             });
         let mesh = world
             .resource_mut::<Assets<Mesh>>()
             .add(Rectangle::new(1.0, 1.0));
-        for index in 0..ROWS * GLYPHS_PER_ROW {
+        for index in 0..STAR_COUNT {
             world.spawn((
                 Mesh2d(mesh.clone()),
                 MeshMaterial2d(material.clone()),
@@ -67,16 +66,10 @@ impl Glyphs {
         Self { camera, material }
     }
 
-    pub(super) fn animate(
-        &self,
-        materials: &mut Assets<GlyphMaterial>,
-        image_size: Vec2,
-        progress: f32,
-    ) {
+    pub(super) fn animate(&self, materials: &mut Assets<GlyphMaterial>, progress: f32) {
         let mut material = materials
             .get_mut(&self.material)
             .unwrap_or_else(|| panic!("Missing startup glyph material"));
-        material.image_size = image_size;
         material.progress = progress;
     }
 }
@@ -84,13 +77,11 @@ impl Glyphs {
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 pub(super) struct GlyphMaterial {
     #[uniform(0)]
+    crop: Vec4,
+    #[uniform(0)]
     viewport: Vec2,
     #[uniform(0)]
-    image_size: Vec2,
-    #[uniform(0)]
     progress: f32,
-    #[uniform(0)]
-    columns: u32,
 }
 
 impl Material2d for GlyphMaterial {

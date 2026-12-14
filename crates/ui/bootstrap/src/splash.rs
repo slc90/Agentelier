@@ -1,3 +1,4 @@
+mod background;
 #[cfg(feature = "brp")]
 mod brp;
 mod direct;
@@ -5,9 +6,11 @@ mod frame;
 mod glyphs;
 pub(super) mod native;
 
-use self::glyphs::{GlyphMaterial, Glyphs};
+use self::{
+    background::{Composition, NIGHT, SplashBackground},
+    glyphs::{GlyphMaterial, Glyphs},
+};
 use agentelier_ui_assets as assets;
-use agentelier_ui_shell::{SPLASH_MINT, WindowBackground};
 use bevy::{
     camera::RenderTarget,
     ecs::system::NonSendMarker,
@@ -34,9 +37,9 @@ use bevy_widgetry::{
 use tracing::{debug, info};
 use winit::dpi::PhysicalPosition;
 
-const PORTRAIT_SECONDS: f64 = 0.55;
-const GLYPH_SECONDS: f64 = 0.80;
-const REVEAL_SECONDS: f64 = 2.15;
+const PORTRAIT_SECONDS: f64 = 0.68;
+const GLYPH_SECONDS: f64 = 1.12;
+const REVEAL_SECONDS: f64 = 1.70;
 
 pub(crate) struct StartupPresentationPlugin {
     pub(crate) skip_splash: bool,
@@ -48,7 +51,17 @@ pub(crate) struct StartupPresentationPlugin {
 struct StartupCompleted;
 
 #[derive(Component)]
-pub(crate) struct MainWorkspace;
+pub(crate) struct MainWorkspace {
+    pub(crate) image: AssetId<Image>,
+    pub(crate) shader: AssetId<Shader>,
+}
+
+impl MainWorkspace {
+    fn loaded(&self, assets: &AssetServer) -> bool {
+        assets.is_loaded_with_dependencies(self.image)
+            && assets.is_loaded_with_dependencies(self.shader)
+    }
+}
 
 #[derive(Resource)]
 struct StartupSplash {
@@ -89,23 +102,27 @@ impl Plugin for StartupPresentationPlugin {
             direct::install(app, start_in_background);
             return;
         }
-        app.add_plugins((SplashPlugin, Material2dPlugin::<GlyphMaterial>::default()))
-            .add_systems(
-                PostUpdate,
-                (move |world: &mut World| start(world, start_in_background))
-                    .after(UiSystems::Layout)
-                    .run_if(run_once),
-            )
-            .add_systems(PostUpdate, prepare.after(UiSystems::Layout))
-            .add_systems(
-                PostUpdate,
-                (align_windows, animate, advance_handoff)
-                    .chain()
-                    .after(SplashSystems::Geometry)
-                    .before(SplashSystems::Presentation),
-            )
-            .add_observer(shown)
-            .add_observer(completed);
+        app.add_plugins((
+            SplashPlugin,
+            UiMaterialPlugin::<SplashBackground>::default(),
+            Material2dPlugin::<GlyphMaterial>::default(),
+        ))
+        .add_systems(
+            PostUpdate,
+            (move |world: &mut World| start(world, start_in_background))
+                .after(UiSystems::Layout)
+                .run_if(run_once),
+        )
+        .add_systems(PostUpdate, prepare.after(UiSystems::Layout))
+        .add_systems(
+            PostUpdate,
+            (align_windows, animate, advance_handoff)
+                .chain()
+                .after(SplashSystems::Geometry)
+                .before(SplashSystems::Presentation),
+        )
+        .add_observer(shown)
+        .add_observer(completed);
     }
 }
 
@@ -119,7 +136,7 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
         world,
         main,
         prepare_native_window(Window {
-            title: "Agentelier Splash".into(),
+            title: String::new(),
             resolution: (size.x, size.y).into(),
             focused: false,
             skip_taskbar: true,
@@ -141,7 +158,7 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
             Camera2d,
             Msaa::Off,
             Camera {
-                clear_color: ClearColorConfig::Custom(SPLASH_MINT),
+                clear_color: ClearColorConfig::Custom(NIGHT),
                 ..default()
             },
             RenderTarget::Window(WindowRef::Entity(window)),
@@ -151,12 +168,13 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
     let image = asset_server
         .load_builder()
         .with_settings(crate::renderer::background_settings)
-        .load(assets::main_window_background());
-    let shader = asset_server.load(assets::window_background_shader());
+        .load(assets::splash_background());
+    let shader = asset_server.load(assets::splash_background_shader());
     let glyph_shader = asset_server.load(assets::splash_glyph_shader());
+    let composition = Composition::new(size.as_vec2());
     let material = world
-        .resource_mut::<Assets<WindowBackground>>()
-        .add(WindowBackground::splash(image.clone(), shader.clone()));
+        .resource_mut::<Assets<SplashBackground>>()
+        .add(SplashBackground::new(image.clone(), &composition));
     let mut root = world.spawn_empty();
     apply_scene(
         &mut root,
@@ -164,7 +182,7 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
             Name("StartupSplash")
             UiTargetCamera(camera)
             Node { width: percent(100), height: percent(100) }
-            MaterialNode::<WindowBackground>(material)
+            MaterialNode::<SplashBackground>(material)
             template(|_| Ok(AccessibleLabel::new("跳过本次启动演出")))
             on(skip_on_click)
         },
@@ -176,7 +194,7 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
         .single(world)
         .unwrap_or_else(|error| panic!("Missing startup workspace scene: {error}"));
     let input_barrier = block_workspace_input(world, main_root)?;
-    let glyphs = Glyphs::attach(world, window, size);
+    let glyphs = Glyphs::attach(world, window, &composition);
     world.insert_resource(StartupSplash {
         main,
         main_root,
@@ -258,7 +276,7 @@ fn prepare(
     mut startup: Option<ResMut<StartupSplash>>,
     assets: Res<AssetServer>,
     nodes: Query<&ComputedNode>,
-    main: Query<&ComputedNode, With<MainWorkspace>>,
+    main: Query<(&ComputedNode, &MainWorkspace)>,
     mut commands: Commands,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
@@ -277,7 +295,11 @@ fn prepare(
         startup.splash_ready = true;
         commands.trigger(SplashReady { splash });
     }
-    if !startup.main_ready && main.single().is_ok_and(|node| !node.is_empty()) {
+    if !startup.main_ready
+        && main
+            .single()
+            .is_ok_and(|(node, workspace)| !node.is_empty() && workspace.loaded(&assets))
+    {
         startup.main_ready = true;
         commands.trigger(MainWindowReady { splash });
     }
@@ -316,10 +338,9 @@ fn skip_on_click(mut event: On<PointerClick>, mut startup: ResMut<StartupSplash>
 fn animate(
     mut startup: Option<ResMut<StartupSplash>>,
     time: Res<Time>,
-    nodes: Query<&MaterialNode<WindowBackground>>,
-    mut materials: ResMut<Assets<WindowBackground>>,
+    nodes: Query<&MaterialNode<SplashBackground>>,
+    mut materials: ResMut<Assets<SplashBackground>>,
     mut glyph_materials: ResMut<Assets<GlyphMaterial>>,
-    images: Res<Assets<Image>>,
     mut cameras: Query<&mut Camera>,
 ) {
     let Some(startup) = startup.as_deref_mut() else {
@@ -336,23 +357,18 @@ fn animate(
     materials
         .get_mut(&node.0)
         .unwrap_or_else(|| panic!("Missing startup background material"))
-        .set_portrait_progress(progress as f32);
-    let image_size = images
-        .get(&startup.image)
-        .unwrap_or_else(|| panic!("Missing startup background image"))
-        .size()
-        .as_vec2();
+        .portrait = progress as f32;
     let glyph_progress = ((elapsed - PORTRAIT_SECONDS) / GLYPH_SECONDS).clamp(0.0, 1.0);
     startup
         .glyphs
-        .animate(&mut glyph_materials, image_size, glyph_progress as f32);
+        .animate(&mut glyph_materials, glyph_progress as f32);
     if glyph_progress >= 1.0 {
         cameras
             .get_mut(startup.glyphs.camera)
             .unwrap_or_else(|error| panic!("Missing glyph camera: {error}"))
             .is_active = false;
         startup.playback = Playback::WaitingForMain;
-        debug!(splash = ?startup.window, "启动字形已收束，等待工作区首帧");
+        debug!(splash = ?startup.window, "启动星光已散去，等待工作区首帧");
     }
 }
 
@@ -409,15 +425,13 @@ fn advance_handoff(world: &mut World) {
                 }
             }
             Playback::Skipping => {
-                if startup.start_in_background {
-                    if !startup.main_ready || !frame::ready(world, main, startup.main_root) {
-                        return;
-                    }
-                    if !workspace_visible(world, main) {
-                        native::show(world, main, native::Placement::BehindSplash(splash));
-                        frame::ready(world, main, startup.main_root);
-                        return;
-                    }
+                if !startup.main_ready || !frame::ready(world, main, startup.main_root) {
+                    return;
+                }
+                if startup.start_in_background && !workspace_visible(world, main) {
+                    native::show(world, main, native::Placement::BehindSplash(splash));
+                    frame::ready(world, main, startup.main_root);
+                    return;
                 }
                 finish(world, &mut startup);
             }
@@ -457,15 +471,15 @@ fn finish(world: &mut World, startup: &mut StartupSplash) {
 
 fn reveal_workspace(world: &mut World, startup: &StartupSplash, progress: f32) {
     let material = world
-        .get::<MaterialNode<WindowBackground>>(startup.root)
+        .get::<MaterialNode<SplashBackground>>(startup.root)
         .unwrap_or_else(|| panic!("Missing Splash material node"))
         .0
         .clone();
     world
-        .resource_mut::<Assets<WindowBackground>>()
+        .resource_mut::<Assets<SplashBackground>>()
         .get_mut(&material)
         .unwrap_or_else(|| panic!("Missing workspace reveal material"))
-        .reveal_workspace(progress);
+        .reveal = progress;
 }
 
 fn completed(event: On<SplashCompleted>, startup: Res<StartupSplash>, mut commands: Commands) {

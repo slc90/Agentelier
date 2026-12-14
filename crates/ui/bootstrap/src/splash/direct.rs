@@ -58,6 +58,12 @@ fn present(world: &mut World) {
     };
     let (main, root, start_in_background) =
         (startup.main, startup.main_root, startup.start_in_background);
+    let workspace = world
+        .get::<MainWorkspace>(root)
+        .unwrap_or_else(|| panic!("Missing direct startup workspace: {root}"));
+    if !workspace.loaded(world.resource::<AssetServer>()) {
+        return;
+    }
     if !frame::ready(world, main, root) {
         return;
     }

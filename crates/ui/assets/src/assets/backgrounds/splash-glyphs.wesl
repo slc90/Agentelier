@@ -1,64 +1,68 @@
 import bevy_sprite_render::mesh2d::{functions::get_tag, vertex_input::{Vertex, decompress_vertex}};
 
 struct Motion {
+    crop: vec4<f32>,
     viewport: vec2<f32>,
-    image_size: vec2<f32>,
     progress: f32,
-    columns: u32,
 }
 
 @group(2) @binding(0) var<uniform> motion: Motion;
 
-const GLYPH_ROWS = array<array<u32, 7>, 10>(
-    array<u32, 7>(14u, 17u, 19u, 21u, 25u, 17u, 14u),
-    array<u32, 7>(4u, 12u, 4u, 4u, 4u, 4u, 14u),
-    array<u32, 7>(17u, 17u, 10u, 4u, 10u, 17u, 17u),
-    array<u32, 7>(2u, 4u, 8u, 16u, 8u, 4u, 2u),
-    array<u32, 7>(8u, 4u, 2u, 1u, 2u, 4u, 8u),
-    array<u32, 7>(1u, 1u, 2u, 4u, 8u, 16u, 16u),
-    array<u32, 7>(0u, 31u, 0u, 0u, 0u, 31u, 0u),
-    array<u32, 7>(0u, 4u, 4u, 31u, 4u, 4u, 0u),
-    array<u32, 7>(6u, 8u, 8u, 16u, 8u, 8u, 6u),
-    array<u32, 7>(12u, 2u, 2u, 1u, 2u, 2u, 12u),
-);
-
 struct GlyphVertex {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
-    @location(1) @interpolate(flat) glyph: u32,
-    @location(2) @interpolate(flat) opacity: f32,
+    @location(1) @interpolate(flat) opacity: f32,
+    @location(2) @interpolate(flat) tilt: f32,
+}
+
+fn curve(a: vec2<f32>, b: vec2<f32>, c: vec2<f32>, t: f32) -> vec2<f32> {
+    return mix(mix(a, b, t), mix(b, c, t), t);
+}
+
+fn drift(age: f32, seed: f32) -> vec2<f32> {
+    let rise = saturate(age * 2.0);
+    let page = vec2(0.532, 0.872);
+    let star = vec2(0.442, 0.492);
+    let arc = vec2(0.364, 0.663);
+    let light = curve(page, arc, star, rise);
+    let source = (light - motion.crop.xy) / motion.crop.zw;
+    // Reflect the control point across the star to join the curves without a kink.
+    let bend = source + (star - arc) / motion.crop.zw;
+    let t = saturate(age * 2.0 - 1.0);
+    let travel = t + t * t * (1.0 - t);
+    let destination = vec2(max(0.18, source.x) * (0.11 + seed * 0.61), 0.12 + 0.44 * fract(seed * 7.3));
+    let spread = sin(age * 3.141593) * (seed - 0.5);
+    return curve(source, bend, destination, travel) + vec2(spread * 0.05, spread * 0.07);
 }
 
 @vertex
 fn vertex(vertex_in: Vertex) -> GlyphVertex {
     let index = get_tag(vertex_in.instance_index);
     let cell = decompress_vertex(vertex_in, vertex_in.instance_index).uv;
-    let column = f32(index % motion.columns);
-    let row = f32(index / motion.columns);
-    let delay = column * 0.012 + row * 0.038;
-    let age = saturate((motion.progress - delay) / 0.72);
-    let travel = 1.0 - pow(1.0 - age, 1.65);
-    let spread = vec2(0.48 + row * 0.035, 0.34 + row * 0.058);
-    // Work in the background image's coordinates to share the same cover crop as the portrait.
-    let palm = vec2(0.582, 0.755);
-    let point = palm + vec2(-spread.x * travel, -spread.y * travel * travel + 0.10 * sin(travel * 3.14159));
-    let cover = motion.viewport / motion.image_size;
-    let uv = vec2(0.5) + (point - vec2(0.5)) * max(cover.x, cover.y) / cover;
-    let height = clamp(motion.viewport.y * 0.009, 8.0, 18.0);
-    let size = vec2(height * (5.0 / 7.0), height) / motion.viewport;
-    let pixel = uv + (cell - vec2(0.5)) * size;
+    let seed = fract(f32(index) * 0.618034);
+    let delay = fract(f32(index) * 0.3473) * 0.31;
+    let age = saturate((motion.progress - delay) / 0.69);
+    let pulse = smoothstep(0.0, 0.19, age) * (1.0 - smoothstep(0.68, 1.0, age));
+    let diameter = clamp(motion.viewport.y * 0.032, 18.0, 64.0);
+    let size = diameter * (0.17 + 0.90 * seed * seed) * (0.62 + 0.38 * pulse);
+    let uv = drift(age, seed) + (cell - vec2(0.5)) * size / motion.viewport;
 
     var out: GlyphVertex;
-    out.position = vec4(pixel * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.5, 1.0);
+    out.position = vec4(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.5, 1.0);
     out.uv = cell;
-    out.glyph = (index * 7u + index / 3u) % 10u;
-    out.opacity = smoothstep(0.0, 0.16, age) * (1.0 - smoothstep(0.52, 1.0, age));
+    out.opacity = pulse * (0.60 + 0.40 * seed);
+    out.tilt = (age - 0.5) * 1.3 + (seed - 0.5);
     return out;
 }
 
 @fragment
 fn fragment(in: GlyphVertex) -> @location(0) vec4<f32> {
-    let cell = vec2<u32>(min(in.uv * vec2(5.0, 7.0), vec2(4.999, 6.999)));
-    let bit = (GLYPH_ROWS[in.glyph][cell.y] >> (4u - cell.x)) & 1u;
-    return vec4(0.09, 0.34, 0.23, f32(bit) * in.opacity * 0.84);
+    let p = 2.0 * in.uv - vec2(1.0);
+    let axis = vec2(cos(in.tilt), sin(in.tilt));
+    let ray = abs(vec2(dot(p, axis), dot(p, vec2(-axis.y, axis.x))));
+    let points = sqrt(ray.x) + sqrt(ray.y);
+    let star = 1.0 - smoothstep(0.84, 1.04, points);
+    let halo = 1.0 - smoothstep(0.0, 1.0, length(p));
+    let color = mix(vec3(1.0, 0.38, 0.06), vec3(1.0, 0.91, 0.59), star);
+    return vec4(color, in.opacity * max(star, 0.46 * halo));
 }

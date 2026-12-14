@@ -227,13 +227,17 @@ fn setup(
 ) -> Result {
     let target = primary_window.single().map_err(diagnostics::operation)?;
     let camera = commands.spawn(Camera2d).id();
-    let background = (
+    let background: (Handle<Image>, Handle<bevy::shader::Shader>) = (
         asset_server
             .load_builder()
             .with_settings(crate::renderer::background_settings)
             .load(assets::main_window_background()),
         asset_server.load(assets::window_background_shader()),
     );
+    let workspace = splash::MainWorkspace {
+        image: background.0.id(),
+        shader: background.1.id(),
+    };
     let scene = main_window(
         target,
         camera,
@@ -254,7 +258,7 @@ fn setup(
         Box::new(crate::workspace::chat_area()),
     );
     let mut root = commands.spawn_scene_with_error_handler(scene);
-    root.insert(splash::MainWorkspace);
+    root.insert(workspace);
     #[cfg(feature = "brp")]
     if config.brp_ports().is_some() {
         root.insert(BrpEntity::new("main", "window.root"));
