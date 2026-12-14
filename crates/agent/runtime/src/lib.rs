@@ -12,6 +12,10 @@ mod skills;
 mod tools;
 pub mod worker;
 
+pub use agentelier_agent_audio::{
+    Microphone, MicrophoneEvent, MicrophoneMode,
+    voice::{VoiceEmotion, VoiceSample},
+};
 pub use agentelier_agent_turns::SelectedSkill;
 pub use chat_files::{
     ChatFileCandidate, ChatFileQuery, ChatFileScope, ChatFileUpdate, FileReference,
