@@ -95,7 +95,7 @@ impl WindowIdentity {
         Ok(hwnd)
     }
 
-    fn bounds(self) -> DesktopResult<Bounds> {
+    pub(crate) fn bounds(self) -> DesktopResult<Bounds> {
         let bounds = window_bounds(self.visible()?).ok_or_else(unavailable)?;
         self.current()?;
         Ok(bounds)
