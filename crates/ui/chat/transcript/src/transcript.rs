@@ -43,6 +43,7 @@ impl EntryKey {
             | Self::Assistant(..)
             | Self::Notice(_, _, NoticeStyle::Assistant) => MESSAGE_BODY,
             Self::Notice(_, _, NoticeStyle::Status) | Self::Compaction(..) => 0,
+            Self::Tool(_) => unreachable!("Tool animations have no message body"),
         }
     }
 
@@ -172,9 +173,19 @@ pub(super) fn render(
         }
         marker.structure = requests.structure();
         let font = asset_server.load(bevy_widgetry_asset::BuiltinFont::Default.path());
+        let mut previous: std::collections::HashMap<_, _> = children
+            .into_iter()
+            .flatten()
+            .map(|child| {
+                let (key, ..) = rows
+                    .get(*child)
+                    .unwrap_or_else(|reason| panic!("Missing transcript row: {reason}"));
+                (*key, *child)
+            })
+            .collect();
         let entries = chat
             .session()
-            .map_or_else(Vec::new, |session| project(session, &requests));
+            .map_or_else(Vec::new, |session| project(session, &requests, &previous));
         if rebuild {
             reading
                 .window
@@ -186,16 +197,6 @@ pub(super) fn render(
             .reborrow()
             .map_unchanged(|node| &mut node.padding)
             .set_if_neq(padding);
-        let mut previous: std::collections::HashMap<_, _> = children
-            .into_iter()
-            .flatten()
-            .map(|child| {
-                let (key, _, _) = rows
-                    .get(*child)
-                    .unwrap_or_else(|reason| panic!("Missing transcript row: {reason}"));
-                (*key, *child)
-            })
-            .collect();
         let mut ordered = Vec::with_capacity(range.len());
         let mut previous_speaker = entries[..range.start]
             .iter()
@@ -217,6 +218,7 @@ pub(super) fn render(
                 .chain(entry.replaces.into_iter().flatten())
                 .find_map(|key| previous.remove(&key));
             let entity = match existing {
+                Some(entity) if matches!(entry.key, EntryKey::Tool(_)) => entity,
                 Some(entity) => {
                     let (old_key, children, mut row) = rows
                         .get_mut(entity)
@@ -331,6 +333,9 @@ pub(super) fn render(
                                 address,
                             ))
                         }
+                        (EntryKey::Tool(session), None) => {
+                            commands.spawn_scene_with_error_handler(assistant::tool_motion(session))
+                        }
                         (
                             EntryKey::Compaction(target),
                             Some((MotionTarget::Compaction(_), stage)),
@@ -371,6 +376,7 @@ pub(super) fn render(
                                 entry.key.reply_address()
                             }
                             EntryKey::Notice(session, turn, _) => notice_address(session, turn),
+                            EntryKey::Tool(session) => format!("session/{session}/tools"),
                             EntryKey::Compaction(target) => {
                                 format!("session/{}/compaction/{}", target.session, target.id)
                             }

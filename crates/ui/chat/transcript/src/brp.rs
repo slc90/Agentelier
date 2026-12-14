@@ -11,10 +11,15 @@ use crate::{
 };
 use agentelier_bridge_connection::ArtifactMedia;
 use agentelier_markdown::ImageReference;
+use agentelier_ui_chat_activity::MotionTarget;
 use agentelier_ui_runtime::brp::{
     BrpError, Request, register_method, track_file_picker, track_named_entities,
 };
-use bevy::prelude::*;
+use agentelier_ui_sprite_animation::{AnimationNodes, animation_visible};
+use bevy::{
+    prelude::*,
+    ui::{CalculatedClip, ComputedUiRenderTargetInfo, UiGlobalTransform},
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
@@ -23,7 +28,7 @@ pub(crate) fn install(app: &mut App) {
     register_method(
         app,
         "chat_transcript",
-        "Read the ordered chat rows, preparation state and source messages in each displayed assistant reply.",
+        "Read ordered messages and notices, preparation state and assistant reply sources. Use chat_tool_motion for tool activity.",
         transcript,
     );
     register_method(
@@ -292,7 +297,7 @@ struct SourceView {
 fn transcript(
     In(params): Request,
     roots: Query<&Children, With<Transcript>>,
-    rows: Query<(&EntryKey, &Children, Option<&ReplyLine>)>,
+    rows: Query<(&EntryKey, Option<&Children>, Option<&ReplyLine>)>,
     text: Query<(Option<&ReplyBody>, Option<&Text>)>,
 ) -> Result<Vec<TranscriptRow>, BrpError> {
     params?;
@@ -301,7 +306,7 @@ fn transcript(
     };
     Ok(children
         .iter()
-        .map(|entity| {
+        .filter_map(|entity| {
             let (key, children, reply) = rows
                 .get(entity)
                 .unwrap_or_else(|error| panic!("Missing transcript row: {error}"));
@@ -310,15 +315,19 @@ fn transcript(
                 EntryKey::Preparing(..) | EntryKey::Assistant(..) => ("assistant", None),
                 EntryKey::Compaction(..) => ("compaction", None),
                 EntryKey::Notice(..) => ("notice", None),
+                EntryKey::Tool(_) => return None,
             };
+            let body_entity = children
+                .and_then(|children| children.get(key.body_index()))
+                .unwrap_or_else(|| panic!("Transcript row {entity} has no body"));
             let (body, text) = text
-                .get(children[key.body_index()])
+                .get(*body_entity)
                 .unwrap_or_else(|error| panic!("Missing transcript body: {error}"));
             let raw = body
                 .map(|body| &body.raw)
                 .or_else(|| text.map(|text| &text.0))
                 .unwrap_or_else(|| panic!("Missing transcript source"));
-            TranscriptRow {
+            Some(TranscriptRow {
                 entity: entity.to_bits(),
                 kind,
                 user,
@@ -366,7 +375,7 @@ fn transcript(
                         },
                     })
                     .collect(),
-            }
+            })
         })
         .collect())
 }
@@ -384,6 +393,12 @@ fn install_reply_motion(app: &mut App) {
         "chat_reply_motion",
         "Read the current assistant reply animation and its atlas frame.",
         reply_motion,
+    );
+    register_method(
+        app,
+        "chat_tool_motion",
+        "Read the visible session's shared tool animation and atlas frame.",
+        tool_motion,
     );
     register_method(
         app,
@@ -413,8 +428,7 @@ fn reply_motion(
         if node.display == Display::None
             || !matches!(
                 reply.target,
-                agentelier_ui_chat_activity::MotionTarget::Preparing
-                    | agentelier_ui_chat_activity::MotionTarget::Reply(_)
+                MotionTarget::Preparing | MotionTarget::Reply(_)
             )
         {
             return None;
@@ -422,6 +436,52 @@ fn reply_motion(
         Some(ReplyMotionView {
             entity: entity.to_bits(),
             action: reply.action()?,
+            frame: animation.frame(),
+        })
+    }))
+}
+
+#[derive(Serialize, JsonSchema)]
+struct ToolMotionView {
+    entity: u64,
+    session: String,
+    action: &'static str,
+    frame: Option<usize>,
+}
+
+fn tool_motion(
+    In(params): Request,
+    motions: MotionQuery,
+    nodes: AnimationNodes,
+    bounds: Query<(
+        &ComputedNode,
+        &UiGlobalTransform,
+        &ComputedUiRenderTargetInfo,
+        Option<&CalculatedClip>,
+    )>,
+) -> Result<Option<ToolMotionView>, BrpError> {
+    params?;
+    Ok(motions.iter().find_map(|(entity, motion, animation, _)| {
+        let MotionTarget::Tool(session) = motion.target else {
+            return None;
+        };
+        let (computed, transform, target_info, clip) = bounds
+            .get(entity)
+            .unwrap_or_else(|reason| panic!("Missing tool animation bounds: {reason}"));
+        if !animation_visible(entity, &nodes)
+            || !crate::viewport::intersects_view(
+                transform,
+                computed.size(),
+                target_info.physical_size(),
+                clip,
+            )
+        {
+            return None;
+        }
+        Some(ToolMotionView {
+            entity: entity.to_bits(),
+            session: session.to_string(),
+            action: motion.action()?,
             frame: animation.frame(),
         })
     }))
@@ -451,8 +511,7 @@ fn compaction_motion(
     Ok(motions
         .iter()
         .filter_map(|(entity, motion, animation, node)| {
-            let agentelier_ui_chat_activity::MotionTarget::Compaction(target) = motion.target
-            else {
+            let MotionTarget::Compaction(target) = motion.target else {
                 return None;
             };
             if node.display == Display::None {

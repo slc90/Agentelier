@@ -1,3 +1,4 @@
+use agentelier_bridge_connection::SessionId;
 use agentelier_ui_assistant_animation::{AssistantAction as Motion, AssistantAssets};
 use agentelier_ui_chat_activity::ChatActivity;
 use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, Stage};
@@ -61,6 +62,10 @@ fn effect(name: &'static str) -> impl Scene {
 
 pub(super) fn reply_motion(stage: Stage, target: MotionTarget) -> impl Scene {
     layered_motion(stage, target, "ChatReconnectSignal")
+}
+
+pub(super) fn tool_motion(session: SessionId) -> impl Scene {
+    motion(Stage::UsingTools, MotionTarget::Tool(session))
 }
 
 pub(super) fn compaction_motion(stage: Stage, target: CompactionTarget) -> impl Scene {

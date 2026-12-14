@@ -31,6 +31,7 @@ impl EntryKey {
         match self {
             Self::User(_, id) | Self::Notice(_, id, _) | Self::Preparing(_, id) => (id, None),
             Self::Assistant(_, source) => (source.response, source.output_index),
+            Self::Tool(session) => (session, None),
             Self::Compaction(target) => (target.id, None),
         }
     }

@@ -58,7 +58,7 @@
 
 在 `chat` 作用域中，`transcript.scroll` 对应聊天滚动区。用 `agentelier/chat_reading_position` 读取布局后的垂直偏移、最大偏移（逻辑像素）及是否跟随底部。
 
-`agentelier/chat_transcript` 中的 `preparing` 表示助手行正在等待会话发出首个回复请求。该行的实体和头像沿用到实际回复首行。
+`agentelier/chat_transcript` 跳过独立的工具动作行。结果中的 `preparing` 表示助手行正在等待会话发出首个回复请求。该行的实体和头像沿用到实际回复首行。
 
 `agentelier/chat_session_context` 接收会话 `id`。它返回固定模型、上下文容量、执行阶段、持久发送限制和本次运行中最近一次计量的 `current_tokens`。查询无需切换到该会话。
 
@@ -66,7 +66,11 @@
 
 `agentelier/chat_compact` 提交当前输入框的草稿。在当前打开的已有会话空闲时，Agent 先压缩已保存的上下文，再接纳草稿并发出普通请求。返回 `true` 表示提交已受理，可以通过 `chat_session_context` 和 `chat_compaction_motion` 查看后续进度。空草稿、新会话和忙碌会话会返回 `false`。
 
-`agentelier/chat_compaction_motion` 返回当前聊天区可见的压缩动作、角色帧及其 Session、Turn 和压缩请求标识。压缩失败时，`scatter_frame` 返回气泡图层的帧。在 `chat` 作用域中可用 `session/<会话标识>/compaction/<请求标识>` 定位提示行。普通回复继续使用 `agentelier/chat_reply_motion`。
+`agentelier/chat_reply_motion` 返回当前回复的单个动作及图集帧。没有回复动作时返回 `null`，此时后台工具仍可能在运行。
+
+`agentelier/chat_tool_motion` 返回当前会话可见的工具动画，包含动画实体 `entity`、会话 `session`、动作 `action` 和图集帧 `frame`。没有可见的工具动画时返回 `null`。
+
+`agentelier/chat_compaction_motion` 返回当前聊天区可见的压缩动作、角色帧及其 Session、Turn 和压缩请求标识。压缩失败时，`scatter_frame` 返回飞散纸张图层的帧。在 `chat` 作用域中可用 `session/<会话标识>/compaction/<请求标识>` 定位提示行。
 
 在设置窗口点击 `archives.manage` 打开归档管理。也可调用 `agentelier/settings_archive_open` 打开，再用 `agentelier/settings_archive_state` 查看当前筛选条件和可见会话。
 

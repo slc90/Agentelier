@@ -6,7 +6,7 @@ use agentelier_ui_chat_activity::{
     ChatActivity, CompactionTarget, MotionTarget, ReplyTarget, Stage,
 };
 use bevy::prelude::*;
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashMap};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct SourceMessage {
@@ -19,8 +19,21 @@ pub(super) enum EntryKey {
     User(SessionId, MessageId),
     Preparing(SessionId, MessageId),
     Assistant(SessionId, SourceMessage),
+    Tool(SessionId),
     Notice(SessionId, TurnId, NoticeStyle),
     Compaction(CompactionTarget),
+}
+
+impl EntryKey {
+    fn placeholder(session: SessionId, response: MessageId) -> Self {
+        Self::Assistant(
+            session,
+            SourceMessage {
+                response,
+                output_index: None,
+            },
+        )
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -76,7 +89,11 @@ impl<'a> Entry<'a> {
     }
 }
 
-pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> Vec<Entry<'a>> {
+pub(super) fn project<'a>(
+    session: &'a Session,
+    requests: &'a ChatActivity,
+    mounted: &HashMap<EntryKey, Entity>,
+) -> Vec<Entry<'a>> {
     let mut entries = Vec::new();
     let pending = requests.pending(session.id);
     let mut later_users = pending.len()
@@ -88,17 +105,25 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
             .count();
     for turn in &session.turns {
         let mut reply_start = entries.len();
-        let mut preparing = turn
+        let streaming = requests.response_messages(session.id, turn.id);
+        let mut placeholder = turn
             .first_user()
             .map(|user| EntryKey::Preparing(session.id, user.id));
         for entry in &turn.messages {
             match entry {
                 HistoryMessage::User(user) => {
+                    if matches!(placeholder, Some(EntryKey::Assistant(..))) {
+                        placeholder = None;
+                    }
                     entries.push(Entry::user(session.id, Some(turn.id), user));
                     reply_start = entries.len();
                     later_users -= 1;
                 }
                 HistoryMessage::Assistant(reply) => {
+                    // A background tool snapshot may precede the response's own handoff.
+                    if streaming.is_some_and(|(response, _)| response == reply.id) {
+                        continue;
+                    }
                     let failed = matches!(reply.result, ResponseResult::Failed(_));
                     let stage = requests.stage(session.id, reply.id, &reply.text);
                     let messages = if failed && later_users != 0 {
@@ -106,6 +131,16 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
                     } else {
                         reply.messages()
                     };
+                    if stage == Stage::Hidden
+                        && messages.iter().all(|message| message.text.is_empty())
+                    {
+                        // Multiple empty requests can finish between two renders.
+                        let key = EntryKey::placeholder(session.id, reply.id);
+                        if mounted.contains_key(&key) {
+                            placeholder = Some(key);
+                        }
+                        continue;
+                    }
                     push_response(
                         &mut entries,
                         turn.id,
@@ -114,7 +149,7 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
                             response: reply.id,
                         },
                         messages,
-                        preparing.take(),
+                        placeholder.take(),
                         stage,
                         false,
                         turn.status != ReplyStatus::Pending,
@@ -123,7 +158,7 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
                 HistoryMessage::Collaboration(_) => {}
             }
         }
-        if let Some((response, messages)) = requests.response_messages(session.id, turn.id) {
+        if let Some((response, messages)) = streaming {
             let stage = requests.stage(
                 session.id,
                 response,
@@ -140,7 +175,7 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
                     response,
                 },
                 Cow::Borrowed(messages),
-                preparing,
+                placeholder,
                 stage,
                 true,
                 false,
@@ -198,20 +233,19 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
         let position = activity
             .after_reply
             .and_then(|reply| {
-                entries
-                    .iter()
-                    .rposition(|entry| {
-                        entry.line.as_ref().is_some_and(|line| {
+                entries.iter().rposition(|entry| {
+                    entry.key == EntryKey::placeholder(session.id, reply)
+                        || entry.line.as_ref().is_some_and(|line| {
                             line.sources.iter().any(|source| source.response == reply)
                         })
-                    })
-                    .map(|index| index + 1)
+                })
             })
             .or_else(|| {
                 entries
                     .iter()
-                    .position(|entry| entry.turn == Some(target.turn))
+                    .rposition(|entry| entry.turn == Some(target.turn))
             })
+            .map(|index| index + 1)
             .unwrap_or(entries.len());
         let mut entry = Entry::simple(
             EntryKey::Compaction(target),
@@ -221,6 +255,10 @@ pub(super) fn project<'a>(session: &'a Session, requests: &'a ChatActivity) -> V
         entry.motion = Some((MotionTarget::Compaction(target), activity.stage));
         entries.insert(position, entry);
     }
+    // Keep ongoing work outside the stream of messages so it cannot split a merged answer.
+    if requests.background().using_tools.contains(&session.id) {
+        entries.push(Entry::simple(EntryKey::Tool(session.id), None, ""));
+    }
     entries
 }
 
@@ -229,29 +267,21 @@ fn push_response<'a>(
     turn: TurnId,
     target: ReplyTarget,
     messages: Cow<'a, [AssistantMessage]>,
-    preparing: Option<EntryKey>,
+    placeholder: Option<EntryKey>,
     stage: Stage,
     active: bool,
     terminal: bool,
 ) {
-    let empty = EntryKey::Assistant(
-        target.session,
-        SourceMessage {
-            response: target.response,
-            output_index: None,
-        },
-    );
+    let empty = EntryKey::placeholder(target.session, target.response);
     let visible = messages
         .iter()
         .enumerate()
         .filter(|(_, message)| !message.text.is_empty());
     if visible.clone().next().is_none() {
-        if stage != Stage::Hidden {
-            let mut entry = Entry::simple(empty, Some(turn), "");
-            entry.replaces[0] = preparing;
-            entry.motion = Some((MotionTarget::Reply(target), stage));
-            entries.push(entry);
-        }
+        let mut entry = Entry::simple(empty, Some(turn), "");
+        entry.replaces[0] = placeholder;
+        entry.motion = Some((MotionTarget::Reply(target), stage));
+        entries.push(entry);
         return;
     }
     for (index, (position, message)) in visible.enumerate() {
@@ -286,7 +316,7 @@ fn push_response<'a>(
         entries.push(Entry {
             key: EntryKey::Assistant(target.session, source),
             replaces: if index == 0 {
-                [Some(empty), preparing]
+                [Some(empty), placeholder]
             } else {
                 [None; 2]
             },
