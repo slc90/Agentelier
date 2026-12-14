@@ -12,6 +12,8 @@ mod selection;
 mod view;
 
 pub use image_reference::{ImageReference, ResolvedImage, resolved_image_scene};
+#[cfg(feature = "brp")]
+pub use link::LinkPreview;
 pub use parse::top_level_paragraphs;
 #[cfg(feature = "brp")]
 pub use selection::selected_text;
@@ -19,6 +21,7 @@ pub(crate) use view::INK;
 pub use view::{SingleParagraph, artifact_scene, message_ink, scene, scene_range};
 
 pub fn install(app: &mut bevy::prelude::App) {
+    link::install(app);
     selection::install(app);
     math::install(app);
     diagram::install(app);

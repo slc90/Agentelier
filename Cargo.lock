@@ -415,6 +415,7 @@ dependencies = [
  "parley",
  "pulldown-cmark",
  "resvg",
+ "url",
 ]
 
 [[package]]

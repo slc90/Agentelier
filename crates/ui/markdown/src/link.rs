@@ -7,7 +7,7 @@ use bevy::{
     },
     prelude::*,
     text::{ComputedTextBlock, TextLayoutInfo, Underline},
-    ui::UiGlobalTransform,
+    ui::{OverrideClip, UiGlobalTransform, UiSystems},
     ui_widgets::Activate,
 };
 use bevy_widgetry::button::{WidgetryOpenUrl, WidgetryOpenUrlState};
@@ -20,6 +20,81 @@ const HOVER: Color = Color::srgb_u8(0x09, 0x37, 0x45);
 pub(super) struct Link {
     pub offset: usize,
     pub target: String,
+    pub preview: Option<String>,
+}
+
+const PREVIEW_GAP: f32 = 18.0;
+const PREVIEW_MARGIN: f32 = 12.0;
+const PREVIEW_WIDTH: f32 = 400.0;
+const PREVIEW_SIZE: f32 = 17.0;
+
+#[derive(Component, Clone, Default)]
+pub struct LinkPreview;
+
+pub(super) fn install(app: &mut App) {
+    app.add_systems(
+        PostUpdate,
+        contain_preview
+            .after(UiSystems::Layout)
+            .before(UiSystems::PostLayout),
+    );
+}
+
+pub(super) fn preview_text(destination: &str, title: &str) -> Option<String> {
+    if title.is_empty() {
+        return None;
+    }
+    let url = url::Url::parse(destination).ok()?;
+    let host = url.host_str()?;
+    Some(if host == title {
+        host.to_owned()
+    } else {
+        format!("{title}\n{host}")
+    })
+}
+
+pub(super) fn preview(font: &Handle<Font>) -> impl Scene + use<> {
+    let font = font.clone();
+    bsn! {
+        Name("MarkdownLinkPreview") LinkPreview
+        GlobalZIndex({bevy_widgetry::style::z_index::TOOLTIP}) OverrideClip Pickable::IGNORE
+        Text("") TextColor(NORMAL)
+        template(move |_| Ok(TextFont { font: font.clone().into(), font_size: PREVIEW_SIZE.into(), ..default() }))
+        TextLayout::linebreak(bevy::text::LineBreak::WordOrCharacter)
+        Node { position_type: PositionType::Absolute, display: Display::None,
+            max_width: px(PREVIEW_WIDTH), padding: UiRect::axes(px(12), px(8)),
+            border_radius: BorderRadius::all(px(9)), border: UiRect::all(px(1)) }
+        BackgroundColor({Color::srgb_u8(0xff, 0xf1, 0xdf)})
+        BorderColor::all({Color::srgb_u8(0xce, 0xa7, 0xb2)})
+        BoxShadow::new({Color::srgba_u8(0x33, 0x1c, 0x42, 0x48)}, px(0), px(4), px(0), px(10))
+    }
+}
+
+fn contain_preview(
+    mut previews: Query<
+        (
+            &ComputedNode,
+            &ComputedUiRenderTargetInfo,
+            &mut UiGlobalTransform,
+        ),
+        With<LinkPreview>,
+    >,
+) {
+    for (node, target, mut transform) in &mut previews {
+        if node.size() == Vec2::ZERO {
+            continue;
+        }
+        let margin = Vec2::splat(PREVIEW_MARGIN * target.scale_factor());
+        let half = node.size() * 0.5;
+        let min = margin + half;
+        let max = (target.physical_size().as_vec2() - min).max(min);
+        let mut affine = transform.affine();
+        if affine.translation.y > max.y {
+            affine.translation.y -= node.size().y + 2.0 * PREVIEW_GAP * target.scale_factor();
+        }
+        affine.translation = affine.translation.clamp(min, max);
+        *transform = affine.into();
+    }
 }
 
 #[derive(Component, Clone)]
@@ -99,6 +174,7 @@ fn over(
     hit: HitTest,
     children: Query<&Children>,
     colors: Query<&mut TextColor>,
+    preview: Preview,
 ) {
     hover(
         event.entity,
@@ -106,6 +182,8 @@ fn over(
         &hit,
         &children,
         colors,
+        preview,
+        Some(&event.pointer),
     );
 }
 
@@ -114,6 +192,7 @@ fn moved(
     hit: HitTest,
     children: Query<&Children>,
     colors: Query<&mut TextColor>,
+    preview: Preview,
 ) {
     hover(
         event.entity,
@@ -121,6 +200,8 @@ fn moved(
         &hit,
         &children,
         colors,
+        preview,
+        Some(&event.pointer),
     );
 }
 
@@ -129,8 +210,15 @@ fn out(
     hit: HitTest,
     children: Query<&Children>,
     colors: Query<&mut TextColor>,
+    preview: Preview,
 ) {
-    hover(event.entity, None, &hit, &children, colors);
+    hover(event.entity, None, &hit, &children, colors, preview, None);
+}
+
+#[derive(SystemParam)]
+struct Preview<'w, 's> {
+    parents: Query<'w, 's, &'static ChildOf>,
+    panels: Query<'w, 's, (&'static mut Text, &'static mut Node), With<LinkPreview>>,
 }
 
 fn hover(
@@ -139,7 +227,30 @@ fn hover(
     hit: &HitTest,
     children: &Query<&Children>,
     mut colors: Query<&mut TextColor>,
+    mut preview: Preview,
+    pointer: Option<&Pointer>,
 ) {
+    if let Ok(parent) = preview.parents.get(entity)
+        && let Ok(siblings) = children.get(parent.parent())
+        && let Some(popup) = siblings.iter().find(|id| preview.panels.contains(*id))
+        && let Ok((mut text, mut panel)) = preview.panels.get_mut(popup)
+    {
+        if let Some(label) = active.and_then(|link| link.preview.as_deref())
+            && let Some(pointer) = pointer
+            && let Ok((node, transform, ..)) = hit.text.get(entity)
+            && let Some(point) = text_point(pointer, node, transform, &hit.windows)
+        {
+            if text.0 != label {
+                text.0 = label.to_owned();
+            }
+            let cursor = point * node.inverse_scale_factor();
+            panel.left = px(cursor.x);
+            panel.top = px(cursor.y + PREVIEW_GAP);
+            panel.display = Display::Flex;
+        } else {
+            panel.display = Display::None;
+        }
+    }
     for child in children
         .get(entity)
         .into_iter()

@@ -300,12 +300,15 @@ fn inlines(
                 inlines(&element.children, source, local, link, runs);
                 continue;
             }
-            Event::Start(Tag::Link { dest_url, .. }) => {
+            Event::Start(Tag::Link {
+                dest_url, title, ..
+            }) => {
                 let target = dest_url.as_ref();
                 let active = crate::link::supported(target).then(|| {
                     Arc::new(crate::link::Link {
                         offset: element.range.start,
                         target: target.to_owned(),
+                        preview: crate::link::preview_text(target, title),
                     })
                 });
                 let mut label = Vec::new();

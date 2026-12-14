@@ -386,6 +386,7 @@ fn text_line(
     let ink = style.ink;
     let root_font = text_font(style.font, size, heading, InlineStyle::default());
     let mut urls = Vec::<String>::new();
+    let mut titled = false;
     let mut pictures = Vec::<Box<dyn Scene>>::new();
     let runs: Vec<_> = runs
         .into_iter()
@@ -425,6 +426,7 @@ fn text_line(
             let color = if run.style.code { INLINE_CODE } else { ink };
             let strike = run.style.strike.then_some(bsn! { Strikethrough });
             let link = run.link.map(|link| {
+                titled |= link.preview.is_some();
                 if !urls.contains(&link.target) {
                     urls.push(link.target.clone());
                 }
@@ -464,9 +466,10 @@ fn text_line(
         .into_iter()
         .map(|url| Box::new(crate::link::opener(url)) as Box<dyn Scene>)
         .collect();
+    let preview = titled.then(|| crate::link::preview(style.font));
     Box::new(bsn! {
         @column()
-        Children [@paragraph--{actions}--{pictures}]
+        Children [@paragraph--{actions}--{pictures}--@preview]
     })
 }
 
