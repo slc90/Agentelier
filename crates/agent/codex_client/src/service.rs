@@ -9,7 +9,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-const RESPONSE_IDLE_TIMEOUT: Duration = Duration::from_mins(5);
+pub(crate) const RESPONSE_IDLE_TIMEOUT: Duration = Duration::from_mins(5);
+
+pub(crate) fn endpoint(channel: ChatChannel) -> &'static str {
+    match channel {
+        ChatChannel::Codex => "https://chatgpt.com/backend-api/codex/responses",
+        ChatChannel::Api => "https://api.openai.com/v1/responses",
+    }
+}
 
 pub(crate) type SendError = ModelSendError<RequestFailure>;
 
@@ -57,12 +64,8 @@ pub(crate) fn response_request(
         serialize_ms = start.elapsed().as_millis(),
         "已序列化模型请求"
     );
-    let endpoint = match channel {
-        ChatChannel::Codex => "https://chatgpt.com/backend-api/codex/responses",
-        ChatChannel::Api => "https://api.openai.com/v1/responses",
-    };
     let mut template = client
-        .post(endpoint)
+        .post(endpoint(channel))
         .header(reqwest::header::ACCEPT, "text/event-stream")
         .header(reqwest::header::CONTENT_TYPE, "application/json")
         .body(bytes);
@@ -238,6 +241,10 @@ fn decode_event(data: &str) -> Result<Value, SendError> {
     }
     let event: Value =
         serde_json::from_str(data).map_err(|error| protocol_error(error.to_string()))?;
+    check_event(event)
+}
+
+pub(crate) fn check_event(event: Value) -> Result<Value, SendError> {
     if matches!(
         event["type"].as_str(),
         Some("response.failed" | "response.incomplete" | "error")

@@ -10,6 +10,9 @@ use serde_json::{Value, json};
 use std::{borrow::Cow, collections::BTreeMap, time::Duration};
 
 mod compaction;
+pub(crate) mod socket;
+
+use socket::Authorization;
 
 // Keep recent speech within the request budget, including earlier turns.
 const MAX_AUDIO_URL_BYTES: usize = 32 * 1024 * 1024;
@@ -240,20 +243,26 @@ pub struct RequestInput<'a> {
 
 #[derive(Serialize)]
 struct RequestPayload<'a> {
-    model: &'a str,
-    reasoning: Value,
-    service_tier: &'static str,
-    tools: &'a [Value],
+    #[serde(flatten)]
+    settings: ReplySettings<'a>,
     input: Vec<Cow<'a, Value>>,
     stream: bool,
-    store: bool,
-    include: [&'static str; 1],
-    #[serde(skip_serializing_if = "Option::is_none")]
-    prompt_cache_key: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parallel_tool_calls: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     tool_choice: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct ReplySettings<'a> {
+    model: &'a str,
+    reasoning: Value,
+    service_tier: &'static str,
+    tools: &'a [Value],
+    store: bool,
+    include: [&'static str; 1],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt_cache_key: Option<&'a str>,
 }
 
 fn request_payload<'a>(
@@ -302,15 +311,17 @@ fn request_payload<'a>(
         }
     }
     RequestPayload {
-        model: &selected.model,
-        reasoning: json!({"effort":client.inference_effort(selected)}),
-        service_tier: if selected.fast { "priority" } else { "default" },
-        tools: input.tools,
+        settings: ReplySettings {
+            model: &selected.model,
+            reasoning: json!({"effort":client.inference_effort(selected)}),
+            service_tier: if selected.fast { "priority" } else { "default" },
+            tools: input.tools,
+            store: false,
+            include: ["reasoning.encrypted_content"],
+            prompt_cache_key: None,
+        },
         input: items,
         stream: true,
-        store: false,
-        include: ["reasoning.encrypted_content"],
-        prompt_cache_key: None,
         parallel_tool_calls: None,
         tool_choice: None,
     }
@@ -356,13 +367,17 @@ impl CodexClient {
         mut report: impl FnMut(ReplyProgress<'_>) + Send,
     ) -> Result<Completion, String> {
         let mut payload = request_payload(self, selected, input);
-        payload.prompt_cache_key = Some(session_id);
-        self.stream_response(
+        payload.settings.prompt_cache_key = Some(session_id);
+        self.stream_request(
             channel,
             &payload,
             Some(session_id),
-            output,
-            Some(&mut report),
+            true,
+            ReplyReader {
+                output,
+                report: Some(&mut report),
+                chat: Some(&payload),
+            },
         )
         .await
     }
@@ -405,7 +420,11 @@ impl CodexClient {
             payload,
             session_id,
             recover,
-            ReplyReader { output, report },
+            ReplyReader {
+                output,
+                report,
+                chat: None,
+            },
         )
         .await
     }
@@ -419,7 +438,8 @@ impl CodexClient {
         mut reader: R,
     ) -> Result<R::Output, String> {
         let client = self.reply_client().await?;
-        let request = service::response_request(client, channel, payload, session_id);
+        // The HTTP fallback is the only path that needs a second encoding of the full history.
+        let request = std::sync::OnceLock::new();
         let api_key = match channel {
             ChatChannel::Codex => None,
             ChatChannel::Api => Some(self.api_key().await?),
@@ -431,43 +451,46 @@ impl CodexClient {
         };
         let mut reconnecting = false;
         loop {
-            let mut consume =
-                async |mut response: Response, boundary: &mut OutputBoundary, source| {
-                    retry.connection_delay = FIRST_CONNECTION_RETRY;
-                    if reconnecting {
-                        tracing::debug!("已重新打开模型响应流");
-                    }
-                    let completion = reader
-                        .read(
-                            &mut response,
-                            boundary,
-                            source,
-                            std::mem::take(&mut reconnecting),
-                        )
-                        .await?;
-                    // HTTP/1.1 can reuse the connection once the response body reaches EOF.
-                    // The validated completion can be delivered while the transport drains.
-                    tokio::spawn(async move {
-                        let drain = async { while let Ok(Some(_)) = response.chunk().await {} };
-                        if tokio::time::timeout(COMPLETED_REPLY_DRAIN_TIMEOUT, drain)
-                            .await
-                            .is_err()
-                        {
-                            tracing::debug!("回复完成后等待响应体关闭超时");
-                        }
-                    });
-                    Ok(completion)
-                };
-            let result = if let Some(key) = &api_key {
-                let result = match service::send_stream(&request, |builder| key.authorize(builder))
-                    .await
+            let mut attempt = async |auth: Authorization<'_>, boundary: &mut OutputBoundary| {
+                if !reconnecting
+                    && let Some(result) = reader.try_socket(self, client, auth, boundary).await?
                 {
-                    Ok(response) => {
-                        consume(response, &mut OutputBoundary::default(), RequestSource::Api).await
+                    return Ok(result);
+                }
+                let request = request.get_or_init(|| {
+                    service::response_request(client, channel, payload, session_id)
+                });
+                let mut response =
+                    service::send_stream(request, |builder| auth.authorize(builder)).await?;
+                let source = auth.source();
+                retry.connection_delay = FIRST_CONNECTION_RETRY;
+                if reconnecting {
+                    tracing::debug!("已重新打开模型响应流");
+                }
+                let completion = reader
+                    .read(
+                        &mut response,
+                        boundary,
+                        source,
+                        std::mem::take(&mut reconnecting),
+                    )
+                    .await?;
+                // HTTP/1.1 can reuse the connection once the response body reaches EOF.
+                // The validated completion can be delivered while the transport drains.
+                tokio::spawn(async move {
+                    let drain = async { while let Ok(Some(_)) = response.chunk().await {} };
+                    if tokio::time::timeout(COMPLETED_REPLY_DRAIN_TIMEOUT, drain)
+                        .await
+                        .is_err()
+                    {
+                        tracing::debug!("回复完成后等待响应体关闭超时");
                     }
-                    Err(error) => Err(error),
-                };
-                result.map_err(|mut error| {
+                });
+                Ok(completion)
+            };
+            let result = if let Some(key) = &api_key {
+                let result = attempt(Authorization::Api(key), &mut OutputBoundary::default()).await;
+                result.map_err(|mut error: SendError| {
                     let (RequestFailure::Connection(message)
                     | RequestFailure::Interrupted(message)
                     | RequestFailure::Other(message)) = &mut error.cause;
@@ -476,23 +499,10 @@ impl CodexClient {
                 })
             } else {
                 self.account
-                    .send_bound_model_request(
-                        binding,
-                        &request,
-                        async |request, credential, boundary| {
-                            binding = Some(credential.binding());
-                            let response = service::send_stream(request, |builder| {
-                                service::authorize(builder, credential)
-                            })
-                            .await?;
-                            consume(
-                                response,
-                                boundary,
-                                RequestSource::Codex(credential.binding()),
-                            )
-                            .await
-                        },
-                    )
+                    .send_bound_model_request(binding, &(), async |_, credential, boundary| {
+                        binding = Some(credential.binding());
+                        attempt(Authorization::Codex(credential), boundary).await
+                    })
                     .await
             };
             let (Err(ModelRequestError::Send(error)), true) = (&result, recover) else {
@@ -517,6 +527,15 @@ impl CodexClient {
 
 trait ResponseReader {
     type Output;
+    async fn try_socket(
+        &mut self,
+        _owner: &CodexClient,
+        _client: &reqwest::Client,
+        _auth: Authorization<'_>,
+        _boundary: &mut OutputBoundary,
+    ) -> Result<Option<Self::Output>, SendError> {
+        Ok(None)
+    }
     fn reconnecting(&mut self) {}
     async fn read(
         &mut self,
@@ -528,12 +547,30 @@ trait ResponseReader {
 }
 
 struct ReplyReader<'a, 'b> {
+    chat: Option<&'a RequestPayload<'a>>,
     output: &'a mut ReplyOutput,
     report: Option<&'b mut (dyn FnMut(ReplyProgress<'_>) + Send)>,
 }
 
 impl ResponseReader for ReplyReader<'_, '_> {
     type Output = Completion;
+
+    async fn try_socket(
+        &mut self,
+        owner: &CodexClient,
+        client: &reqwest::Client,
+        auth: Authorization<'_>,
+        boundary: &mut OutputBoundary,
+    ) -> Result<Option<Completion>, SendError> {
+        let Some(payload) = self.chat else {
+            return Ok(None);
+        };
+        owner
+            .sockets
+            .reply(client, auth, payload, self, boundary)
+            .await
+    }
+
     fn reconnecting(&mut self) {
         if let Some(report) = &mut self.report {
             report(ReplyProgress {
@@ -551,7 +588,31 @@ impl ResponseReader for ReplyReader<'_, '_> {
         reconnected: bool,
     ) -> Result<Completion, SendError> {
         *self.output = ReplyOutput::default();
-        let mut progress = |output: &ReplyOutput, appended: Option<&str>| {
+        if reconnected && let Some(report) = &mut self.report {
+            report(ReplyProgress {
+                output: self.output,
+                reconnecting: false,
+                appended: None,
+            });
+        }
+        let includes_reasoning = response.headers().contains_key("x-reasoning-included");
+        service::read_events(response, |event| {
+            self.accept(event, boundary, source, includes_reasoning)
+        })
+        .await
+    }
+}
+
+impl ReplyReader<'_, '_> {
+    fn accept(
+        &mut self,
+        mut event: Value,
+        boundary: &mut OutputBoundary,
+        source: RequestSource,
+        includes_reasoning: bool,
+    ) -> Result<Option<Completion>, SendError> {
+        let output = &mut *self.output;
+        let report = &mut |output: &ReplyOutput, appended: Option<&str>| {
             if let Some(report) = &mut self.report {
                 report(ReplyProgress {
                     output,
@@ -560,22 +621,6 @@ impl ResponseReader for ReplyReader<'_, '_> {
                 });
             }
         };
-        if reconnected {
-            progress(self.output, None);
-        }
-        read_reply(response, boundary, self.output, &mut progress, source).await
-    }
-}
-
-async fn read_reply(
-    response: &mut Response,
-    boundary: &mut OutputBoundary,
-    output: &mut ReplyOutput,
-    report: &mut impl FnMut(&ReplyOutput, Option<&str>),
-    source: RequestSource,
-) -> Result<Completion, SendError> {
-    let includes_reasoning = response.headers().contains_key("x-reasoning-included");
-    service::read_events(response, |mut event| {
         match event["type"].as_str() {
             Some("response.output_text.delta" | "response.refusal.delta") => {
                 let delta = event["delta"]
@@ -625,8 +670,7 @@ async fn read_reply(
             _ => {}
         }
         Ok(None)
-    })
-    .await
+    }
 }
 
 fn event_index(event: &Value, field: &str) -> Result<usize, SendError> {
