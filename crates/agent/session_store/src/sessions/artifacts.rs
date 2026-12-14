@@ -127,6 +127,8 @@ pub struct Artifact {
     pub origin: TaskOrigin,
     pub media: ArtifactMedia,
     pub name: Option<String>,
+    #[serde(default)]
+    pub sticker: bool,
 }
 
 impl Artifact {
@@ -155,12 +157,14 @@ impl SessionStore {
         origin: TaskOrigin,
         name: Option<String>,
         bytes: Vec<u8>,
+        sticker: bool,
     ) -> io::Result<Artifact> {
         let bytes: Arc<[u8]> = bytes.into();
         let artifact = Artifact {
             id: ArtifactId::new(),
             origin,
             media: inspect(&bytes)?,
+            sticker,
             name: name.filter(|name| !name.trim().is_empty()),
         };
         let _guard = self.lock();

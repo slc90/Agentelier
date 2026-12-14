@@ -195,7 +195,7 @@ async fn run(
                     return Err("图片编辑已取消。".into());
                 }
                 destination
-                    .submit_artifact(origin, None, bytes)
+                    .submit_artifact(origin, None, bytes, false)
                     .map_err(|error| format!("无法保存编辑结果：{error}"))
             })
             .await

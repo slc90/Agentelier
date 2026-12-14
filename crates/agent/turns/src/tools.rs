@@ -124,13 +124,14 @@ impl TurnDestination {
         origin: TaskOrigin,
         name: Option<String>,
         bytes: Vec<u8>,
+        sticker: bool,
     ) -> io::Result<Artifact> {
         assert_eq!(
             origin.session,
             self.snapshot().id,
             "Artifact task belongs to another conversation"
         );
-        let artifact = self.store.submit_artifact(origin, name, bytes)?;
+        let artifact = self.store.submit_artifact(origin, name, bytes, sticker)?;
         self.commit(|_, session| session.record_artifact(artifact.clone()));
         Ok(artifact)
     }

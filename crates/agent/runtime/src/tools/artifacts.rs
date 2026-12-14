@@ -162,9 +162,11 @@ async fn remote(
     let result = match acquired {
         Ok((bytes, name)) => {
             let cancel = cancel.clone();
-            tokio::task::spawn_blocking(move || submit(&destination, origin, name, bytes, &cancel))
-                .await
-                .unwrap_or_else(|error| panic!("Remote media worker failed: {error}"))
+            tokio::task::spawn_blocking(move || {
+                submit(&destination, origin, name, bytes, false, &cancel)
+            })
+            .await
+            .unwrap_or_else(|error| panic!("Remote media worker failed: {error}"))
         }
         Err(error) => Err(error),
     };
@@ -239,6 +241,7 @@ fn local(
             invocation.task.origin,
             arguments.name,
             bytes,
+            false,
             cancel,
         )
     })();
@@ -250,13 +253,14 @@ fn submit(
     origin: TaskOrigin,
     name: Option<String>,
     bytes: Vec<u8>,
+    sticker: bool,
     cancel: &CancellationToken,
 ) -> Result<Artifact, String> {
     if cancel.is_cancelled() {
         return Err("媒体交付已取消。".to_owned());
     }
     destination
-        .submit_artifact(origin, name, bytes)
+        .submit_artifact(origin, name, bytes, sticker)
         .map_err(|error| format!("无法交付媒体：{error}"))
 }
 
