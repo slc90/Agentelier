@@ -34,6 +34,7 @@ members = [
   "crates/ui/sprite_animation",
   "crates/ui/system_tray",
   "crates/ui/theme",
+  "crates/ui/workspace_art",
   "crates/bridge/connection",
   "crates/bridge/delivery",
   "crates/agent/codex_oauth",

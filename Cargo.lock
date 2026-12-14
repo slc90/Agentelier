@@ -861,6 +861,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_ui_workspace_art"
+version = "0.1.0"
+dependencies = [
+ "agentelier_ui_theme",
+ "bevy",
+]
+
+[[package]]
 name = "ahash"
 version = "0.8.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"

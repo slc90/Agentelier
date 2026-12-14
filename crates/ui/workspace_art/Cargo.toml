@@ -1,0 +1,15 @@
+[package]
+name = "agentelier_ui_workspace_art"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[lib]
+crate-type = ["rlib", "dylib"]
+
+[dependencies]
+agentelier_ui_theme = { path = "../theme" }
+bevy.workspace = true
+
+[lints]
+workspace = true
