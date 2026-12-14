@@ -20,10 +20,26 @@ pub const CHAT_DEVELOPER_MESSAGE: &str = "1. 你的名字是 GPT。\n\
 4. 持续推进任务，直到完成或报告失败。";
 const STOPPED_TURN_CONTEXT: &str =
     "<turn_aborted>\nThe user interrupted the previous turn on purpose.\n</turn_aborted>";
-
+pub const SPEAK_TOOL: &str = "speak";
 pub const COMPUTER_TOOL: &str = "computer_execute";
 const SCREEN_RECEIPT: &str = "[Screenshot already seen. Capture again for current pixels.]";
 const SCREEN_WINDOW: usize = 4;
+
+pub fn repeats_speech(reply: &str, spoken: &str) -> bool {
+    // Match complete sentences so a negation preceding the spoken text is never discarded.
+    fn sentences(text: &str) -> Vec<&str> {
+        text.split(['。', '！', '？', '!', '?', '\n'])
+            .flat_map(|line| line.split(". "))
+            .map(|sentence| sentence.trim().trim_end_matches('.').trim_end())
+            .filter(|sentence| !sentence.is_empty())
+            .collect()
+    }
+    let spoken = sentences(spoken);
+    !spoken.is_empty()
+        && sentences(reply)
+            .windows(spoken.len())
+            .any(|part| part == spoken)
+}
 
 #[derive(Default)]
 pub struct EffectiveContext {
@@ -40,6 +56,7 @@ pub struct EffectiveContext {
     memory_overrides: BTreeMap<usize, Value>,
     memory_tokens: u64,
     redacted_legacy_items: bool,
+    recent_speech: Vec<usize>,
     recent_screens: Vec<usize>,
 }
 
@@ -166,6 +183,7 @@ impl EffectiveContext {
         for message in messages {
             match message {
                 HistoryMessage::User(user) => {
+                    self.recent_speech.clear();
                     self.reasoning_before_user = self.reasoning_tokens;
                     self.item_tokens += estimate::user_tokens(user);
                     let mut content = Vec::with_capacity(user.screenshots.len() + 1);
@@ -240,7 +258,11 @@ impl EffectiveContext {
             for (index, _) in &mut self.memory_outputs {
                 *index += 1;
             }
-            for index in &mut self.recent_screens {
+            for index in self
+                .recent_speech
+                .iter_mut()
+                .chain(&mut self.recent_screens)
+            {
                 *index += 1;
             }
             self.item_tokens += estimate::text_tokens(text);
@@ -330,6 +352,28 @@ impl EffectiveContext {
                 }
             }
         }
+        if matches!(reply.result, ResponseResult::Completed(_)) && !reply.text.is_empty() {
+            for &index in &self.recent_speech {
+                let item = &mut self.items[index];
+                let Some(mut receipt) = item["output"]
+                    .as_str()
+                    .and_then(|text| serde_json::from_str::<Value>(text).ok())
+                else {
+                    continue;
+                };
+                if receipt["interrupted"] == false
+                    && receipt["played"]
+                        .as_str()
+                        .is_some_and(|spoken| repeats_speech(&reply.text, spoken))
+                {
+                    self.item_tokens -= estimate::item_tokens(item);
+                    receipt["played"] = Value::Null;
+                    receipt["also_in_reply"] = json!(true);
+                    item["output"] = json!(receipt.to_string());
+                    self.item_tokens += estimate::item_tokens(item);
+                }
+            }
+        }
         let mut items = reply.context_items().to_vec();
         let mut redacted_tokens = 0;
         for item in &mut items {
@@ -398,6 +442,9 @@ impl EffectiveContext {
         let screen = task.name == COMPUTER_TOOL && !output.result.attachments.is_empty();
         if screen {
             self.recent_screens.push(self.items.len());
+        }
+        if task.name == SPEAK_TOOL {
+            self.recent_speech.push(self.items.len());
         }
         let body = if let Some(memory) = memory_output(session, output) {
             assert!(

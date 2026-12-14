@@ -8,5 +8,5 @@ mod estimate;
 pub use compaction::rebuild_history;
 pub use context::{
     CHAT_DEVELOPER_MESSAGE, COMPUTER_TOOL, ContextUsage, EffectiveContext, MemoryTool,
-    MemoryToolOutput,
+    MemoryToolOutput, SPEAK_TOOL, repeats_speech,
 };

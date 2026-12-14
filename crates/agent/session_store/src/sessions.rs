@@ -387,8 +387,34 @@ impl Reply {
     pub fn context_items(&self) -> &[serde_json::Value] {
         match &self.result {
             ResponseResult::Completed(items) => items,
-            ResponseResult::Stopped => &self.completed_before_stop,
-            ResponseResult::Failed(_) => &[],
+            ResponseResult::Stopped | ResponseResult::Failed(_) => &self.completed_before_stop,
+        }
+    }
+
+    pub fn record_interrupted_opening(&mut self, spoken: String) {
+        // The stream ended before a complete tool call could own the playback receipt.
+        let items = match &mut self.result {
+            ResponseResult::Completed(items) => items,
+            ResponseResult::Stopped | ResponseResult::Failed(_) => &mut self.completed_before_stop,
+        };
+        items.push(serde_json::json!({
+            "type":"message", "role":"assistant", "phase":"commentary",
+            "content":[{"type":"output_text", "text":spoken, "annotations":[]}]
+        }));
+        if !self.text.is_empty() {
+            self.text.push('\n');
+        }
+        self.text.push_str(&spoken);
+        self.messages.push(AssistantMessage {
+            output_index: None,
+            phase: Some(AssistantPhase::Commentary),
+            text: spoken,
+        });
+    }
+
+    pub fn withhold_final_speech(&mut self) {
+        if let ResponseResult::Completed(items) = &mut self.result {
+            items.retain(|item| item["type"] != "function_call");
         }
     }
 
