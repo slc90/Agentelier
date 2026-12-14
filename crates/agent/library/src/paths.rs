@@ -43,7 +43,6 @@ fn invalid_component(part: &str) -> bool {
 
 pub(crate) fn key(path: &str) -> io::Result<String> {
     let path = path.replace('\\', "/");
-    let path = path.strip_prefix(PREFIX).unwrap_or(&path);
     if path.starts_with("data/gpt_space/")
         || reserved(path.split('/').next().unwrap_or_default())
         || path.split('/').any(invalid_component)
@@ -78,6 +77,38 @@ pub(crate) fn checked_path(root: &Path, name: &str) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+pub(crate) fn indexed_name(root: &Path, input: &str) -> io::Result<String> {
+    let path = input.replace('\\', "/");
+    let name = key(path.strip_prefix(PREFIX).unwrap_or(&path))?;
+    let candidate = checked_path(root, &name)?;
+    // SQLite keys are case-sensitive. Preserve the on-disk spelling of every existing component.
+    let mut existing = candidate.as_path();
+    while existing != root && !existing.try_exists()? {
+        existing = existing
+            .parent()
+            .unwrap_or_else(|| panic!("Missing collection root"));
+    }
+    if existing == root {
+        return Ok(name);
+    }
+    let resolved = existing.canonicalize()?;
+    let mut relative = resolved
+        .strip_prefix(root.canonicalize()?)
+        .map_err(|_| io::Error::other("路径指向了收藏目录外的文件。"))?
+        .to_owned();
+    if existing != candidate {
+        relative.push(
+            candidate
+                .strip_prefix(existing)
+                .unwrap_or_else(|_| panic!("Missing collection parent")),
+        );
+    }
+    key(relative
+        .to_str()
+        .ok_or_else(|| io::Error::other("收藏文件路径不是有效的 Unicode。"))?)
+}
+
 pub fn resolve(gpt_space: &Path, path: &str) -> io::Result<PathBuf> {
-    checked_path(&gpt_space.join(COLLECTION), &key(path)?)
+    let root = gpt_space.join(COLLECTION);
+    checked_path(&root, &indexed_name(&root, path)?)
 }

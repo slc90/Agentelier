@@ -1,6 +1,6 @@
 use crate::{
     catalog::Catalog,
-    paths::{COLLECTION, DATABASE, check, checked_path, key},
+    paths::{COLLECTION, DATABASE, check, indexed_name},
 };
 use indexmap::IndexMap;
 use schemars::JsonSchema;
@@ -89,15 +89,12 @@ impl Space {
     }
 
     pub fn search(&self, query: SpaceQuery) -> io::Result<SpacePage> {
-        let folder = query
-            .folder
-            .filter(|s| !s.is_empty())
-            .map(|s| key(s.trim_end_matches(['/', '\\'])))
-            .transpose()?;
-        if let Some(name) = &folder {
-            checked_path(&self.root, name)?;
-        }
         self.with_catalog(query.refresh, |catalog| {
+            let folder = query
+                .folder
+                .filter(|s| !s.is_empty())
+                .map(|s| indexed_name(&self.root, s.trim_end_matches(['/', '\\'])))
+                .transpose()?;
             catalog.search(
                 folder.as_deref(),
                 query.query.as_deref().unwrap_or_default(),

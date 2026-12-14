@@ -1,6 +1,6 @@
 use crate::{
     collection::{Details, Space},
-    paths::{PREFIX, checked_path, key},
+    paths::{PREFIX, checked_path, indexed_name},
 };
 use agentelier_agent_records::temporary_write;
 use schemars::JsonSchema;
@@ -67,7 +67,7 @@ impl Space {
                 tags,
                 ..
             } = change;
-            let name = key(&path)?;
+            let name = indexed_name(&self.root, &path)?;
             let path = checked_path(&self.root, &name)?;
             if sticker_png
                 && (content.is_none() || !name.starts_with("表情包/") || !name.ends_with(".png"))
@@ -76,7 +76,10 @@ impl Space {
                     "制作表情包需要图片来源和表情包目录下的 .png 路径。",
                 ));
             }
-            let target = move_to.as_deref().map(key).transpose()?;
+            let target = move_to
+                .as_deref()
+                .map(|name| indexed_name(&self.root, name))
+                .transpose()?;
             if action != Action::Save && !path.metadata()?.is_file() {
                 return Err(io::Error::other("只能修改或删除普通文件。"));
             }
