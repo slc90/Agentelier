@@ -10,7 +10,7 @@ brp = [
   "agentelier_agent_audio/brp",
   "agentelier_agent_turns/brp",
 ]
-dev = ["agentelier_agent_audio/dev", "agentelier_agent_session_store/dev"]
+dev = ["agentelier_agent_audio/dev"]
 
 [dependencies]
 webp.workspace = true

@@ -157,7 +157,6 @@ dependencies = [
 name = "agentelier_agent_codex_oauth"
 version = "0.1.0"
 dependencies = [
- "agentelier_dev_dependencies",
  "base64 0.23.1",
  "getrandom 0.4.3",
  "httparse",
@@ -217,7 +216,6 @@ dependencies = [
 name = "agentelier_agent_models"
 version = "0.1.0"
 dependencies = [
- "agentelier_dev_dependencies",
  "serde",
  "serde_json",
  "tracing",
@@ -236,7 +234,6 @@ dependencies = [
 name = "agentelier_agent_records"
 version = "0.1.0"
 dependencies = [
- "agentelier_dev_dependencies",
  "serde",
  "serde_json",
  "tempfile",
@@ -341,9 +338,6 @@ dependencies = [
 [[package]]
 name = "agentelier_bridge_delivery"
 version = "0.1.0"
-dependencies = [
- "bevy_dylib",
-]
 
 [[package]]
 name = "agentelier_dev_dependencies"

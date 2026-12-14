@@ -4,11 +4,5 @@ publish = false
 version.workspace = true
 edition.workspace = true
 
-[features]
-dev = ["dep:bevy_dylib"]
-
-[dependencies]
-bevy_dylib = { workspace = true, optional = true }
-
 [lints]
 workspace = true

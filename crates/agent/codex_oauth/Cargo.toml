@@ -4,12 +4,8 @@ publish = false
 version.workspace = true
 edition.workspace = true
 
-[features]
-dev = ["dep:agentelier_dev_dependencies"]
-
 [dependencies]
 base64.workspace = true
-agentelier_dev_dependencies = { path = "../../dev_dependencies", optional = true }
 getrandom.workspace = true
 httparse.workspace = true
 reqwest.workspace = true

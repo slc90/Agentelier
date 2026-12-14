@@ -1,9 +1,6 @@
 #[cfg(not(all(target_os = "windows", target_pointer_width = "64")))]
 compile_error!("This application supports Windows x64 only");
 
-#[cfg(feature = "dev")]
-use agentelier_dev_dependencies as _;
-
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Client, ClientBuilder, StatusCode};
 use sha2::{Digest, Sha256};
