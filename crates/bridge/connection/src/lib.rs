@@ -18,7 +18,7 @@ pub use agentelier_agent_runtime::PendingQuestion;
 pub use agentelier_agent_session_store::SliderUpdate;
 pub use agentelier_agent_session_store::{
     Answer, Answers, Choice, DocumentId, QUESTION_TOOL, Question, QuestionSet, TaskExecution,
-    TaskId, ToolTask,
+    TaskId, TaskOrigin, TaskResources, ToolTask,
 };
 pub use agentelier_agent_session_store::{
     Artifact, ArtifactId, ArtifactMedia, AttachmentCopy, AudioFormat, HistoryMessage, ImageFormat,
@@ -47,11 +47,12 @@ pub use agentelier_agent_models::{
 pub use agentelier_agent_runtime::DoodleCue;
 pub use agentelier_agent_runtime::MemoryScheduleStatus;
 pub use agentelier_agent_runtime::worker::{
-    ChatEvent, CodexUsage, CodexUsageWindow, ContextPhase, ContextStatus, DEFAULT_ERASE_WIDTH,
-    ImageComment, ImageEditOperation, ImageEditRequest, ImageEditStatus, ImagePoint, ImageRatio,
-    ImageStroke, MAX_ERASE_WIDTH, MAX_IMAGE_COMMENTS, MIN_ERASE_WIDTH, MarkupColor, ReplyUpdate,
-    SessionTarget, SubmitChatError, SubmitError, ToolActivity, WorkerEvent as ConnectionEvent,
-    WorldOperation, WorldReply, WorldRequest, paint_comments, paint_erase_preview, paint_markup,
+    BackgroundOutcome, BackgroundUpdate, ChatEvent, CodexUsage, CodexUsageWindow, ContextPhase,
+    ContextStatus, DEFAULT_ERASE_WIDTH, ImageComment, ImageEditOperation, ImageEditRequest,
+    ImageEditStatus, ImagePoint, ImageRatio, ImageStroke, MAX_ERASE_WIDTH, MAX_IMAGE_COMMENTS,
+    MIN_ERASE_WIDTH, MarkupColor, ReplyUpdate, SessionTarget, SubmitChatError, SubmitError,
+    ToolActivity, WorkerEvent as ConnectionEvent, WorldOperation, WorldReply, WorldRequest,
+    paint_comments, paint_erase_preview, paint_markup,
 };
 pub use agentelier_agent_runtime::{
     ChatFileCandidate, ChatFileQuery, ChatFileScope, ChatFileUpdate, FileReference,

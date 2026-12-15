@@ -121,6 +121,8 @@ pub struct ToolAttachment {
 pub struct ProcessExit {
     pub process: Uuid,
     pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub stopped: bool,
     pub release_error: Option<String>,
 }
 

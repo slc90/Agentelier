@@ -1,4 +1,7 @@
-use super::{JobCompleted, ToolDefinition, ToolResult, working_directory};
+use super::{
+    BackgroundOutcome, BackgroundSink, BackgroundUpdate, JobCompleted, ToolDefinition, ToolResult,
+    working_directory,
+};
 use agentelier_agent_session_store::{
     ProcessExit, SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources,
 };
@@ -15,7 +18,7 @@ use std::{
         Arc, Mutex, MutexGuard,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
@@ -105,6 +108,7 @@ struct StdinArguments {
 }
 
 pub(super) struct Processes {
+    background: BackgroundSink,
     entries: Mutex<Registry>,
     monitors: Mutex<JoinSet<()>>,
     completed: Arc<Notify>,
@@ -153,9 +157,15 @@ impl Processes {
     pub(super) fn add_activity(&self, activity: &mut super::ToolActivity) {
         for entry in self.registry().entries.values() {
             let state = entry.process.state();
-            if state.publishing_exit || state.release_error.is_some() {
+            if state.exit.is_some() && state.release_error.is_none() {
+                continue;
+            }
+            if state.handed_off || state.publishing_exit || state.release_error.is_some() {
                 activity.busy_sessions.insert(entry.process.origin.session);
-            } else if state.exit.is_none() {
+                if state.handed_off && state.exit.is_none() {
+                    activity.detached.insert(entry.process.origin.task);
+                }
+            } else {
                 activity.record(&entry.process.origin);
             }
         }
@@ -257,8 +267,9 @@ impl Processes {
             .collect()
     }
 
-    pub(super) fn new(completed: Arc<Notify>) -> Self {
+    pub(super) fn new(completed: Arc<Notify>, background: BackgroundSink) -> Self {
         Self {
+            background,
             entries: Mutex::default(),
             monitors: Mutex::default(),
             completed,
@@ -349,6 +360,8 @@ impl Processes {
                 .unwrap_or(DEFAULT_YIELD_MS)
                 .min(MAX_YIELD_MS),
         );
+        let started = Instant::now();
+        let command = (!invocation.task.asynchronous).then(|| arguments.cmd.clone());
         let mut child = match start_command(base, arguments) {
             Ok(process) => process,
             Err(error) => return failure(format!("无法启动命令：{error}")),
@@ -381,9 +394,10 @@ impl Processes {
             task_id = %process.origin.task, process_id = %id, pid = ?child.id(), "已启动本地命令");
         let owner = Arc::clone(&process);
         let completed = Arc::clone(&self.completed);
+        let background = Arc::clone(&self.background);
         self.monitors().spawn(async move {
             let _notify = JobCompleted(completed);
-            owner.monitor(id, child, destination).await;
+            owner.monitor(id, child, destination, background).await;
         });
         self.prune();
         let cancelled = tokio::select! {
@@ -396,7 +410,24 @@ impl Processes {
             process.terminate.cancel();
             process.wait_for_exit().await;
         }
-        let result = process.consume(id, cancelled);
+        let result = {
+            let mut state = process.state();
+            let stopped = state.stopped;
+            let result = state.consume(id, cancelled || stopped);
+            // Publish the handoff under the exit lock so even a very short job starts before it finishes.
+            if result.resources == TaskResources::Held {
+                state.handed_off = true;
+                if let Some(command) = command {
+                    (self.background)(BackgroundUpdate::Started {
+                        origin: process.origin.clone(),
+                        name: invocation.task.name,
+                        command: Some(command),
+                        at: started,
+                    });
+                }
+            }
+            result
+        };
         if result.resources == TaskResources::None {
             self.registry().entries.remove(&id);
         }
@@ -464,8 +495,8 @@ impl Processes {
         tokio::select! {
             biased;
             () = cancel.cancelled() => interaction_cancelled(),
-            () = process.wait_for_output() => process.consume(id, false),
-            () = tokio::time::sleep_until(deadline) => process.consume(id, false),
+            () = process.wait_for_output() => process.state().consume(id, false),
+            () = tokio::time::sleep_until(deadline) => process.state().consume(id, false),
         }
     }
 
@@ -492,6 +523,8 @@ impl Processes {
 
 #[derive(Default)]
 struct ProcessState {
+    handed_off: bool,
+    stopped: bool,
     stdout: OutputBuffer,
     stderr: OutputBuffer,
     exit: Option<Result<ExitStatus, String>>,
@@ -565,6 +598,7 @@ impl Process {
         id: Uuid,
         mut child: Box<dyn ChildWrapper>,
         destination: ToolDestination,
+        background: BackgroundSink,
     ) {
         let stdout = child
             .stdout()
@@ -580,12 +614,12 @@ impl Process {
         let owner = Arc::clone(&self);
         captures.spawn(async move { owner.capture(stderr, |state| &mut state.stderr).await });
         // JobObjectChild waits for both the shell and its descendants.
-        let exit = tokio::select! {
+        let (exit, stopped) = tokio::select! {
             biased;
-            result = child.wait() => result,
-            () = self.terminate.cancelled() => terminate_job(child.as_mut()).await,
-        }
-        .map_err(|error| error.to_string());
+            result = child.wait() => (result, false),
+            () = self.terminate.cancelled() => (terminate_job(child.as_mut()).await, true),
+        };
+        let exit = exit.map_err(|error| error.to_string());
         self.state().publishing_exit = true;
         tracing::debug!(session = %self.origin.session, task_id = %self.origin.task,
             process_id = %id, ?exit, "本地命令进程树等待结束，开始收尾");
@@ -612,6 +646,7 @@ impl Process {
         };
         let fact = ProcessExit {
             process: id,
+            stopped,
             exit_code: exit.as_ref().ok().and_then(ExitStatus::code),
             release_error: release_error.clone(),
         };
@@ -621,7 +656,24 @@ impl Process {
         }
         {
             let mut state = self.state();
+            if state.handed_off {
+                let outcome = if release_error.is_some() {
+                    BackgroundOutcome::Unconfirmed
+                } else if stopped {
+                    BackgroundOutcome::Stopped
+                } else if exit.as_ref().is_ok_and(ExitStatus::success) {
+                    BackgroundOutcome::Completed
+                } else {
+                    BackgroundOutcome::Failed
+                };
+                background(BackgroundUpdate::Finished {
+                    task: self.origin.task,
+                    outcome,
+                    at: Instant::now(),
+                });
+            }
             state.exit = Some(exit);
+            state.stopped = stopped;
             state.capture_error = capture_error;
             state.release_error = release_error;
             state.publishing_exit = false;
@@ -646,28 +698,29 @@ impl Process {
             self.changed.notify_waiters();
         }
     }
+}
 
-    fn consume(&self, id: Uuid, cancelled: bool) -> ToolResult {
-        let mut state = self.state();
-        let stdout = std::mem::take(&mut state.stdout);
-        let stderr = std::mem::take(&mut state.stderr);
+impl ProcessState {
+    fn consume(&mut self, id: Uuid, cancelled: bool) -> ToolResult {
+        let stdout = std::mem::take(&mut self.stdout);
+        let stderr = std::mem::take(&mut self.stderr);
         let mut output = json!({});
-        if let Some(error) = &state.capture_error {
+        if let Some(error) = &self.capture_error {
             output["capture_error"] = json!(error);
         }
-        if state.exit.is_some() {
-            output["output_consumed"] = json!(state.final_output_consumed);
-            state.final_output_consumed = true;
+        if self.exit.is_some() {
+            output["output_consumed"] = json!(self.final_output_consumed);
+            self.final_output_consumed = true;
         }
-        let resources = if let Some(error) = &state.release_error {
+        let resources = if let Some(error) = &self.release_error {
             output["cleanup_error"] = json!(error);
             TaskResources::ReleaseUnconfirmed
-        } else if state.exit.is_some() {
+        } else if self.exit.is_some() {
             TaskResources::None
         } else {
             TaskResources::Held
         };
-        let succeeded = match &state.exit {
+        let succeeded = match &self.exit {
             Some(Ok(exit)) => {
                 output["exit_code"] = json!(exit.code());
                 exit.success()
@@ -688,7 +741,6 @@ impl Process {
         } else {
             TaskExecution::Failed
         };
-        drop(state);
         ToolResult {
             execution,
             resources,

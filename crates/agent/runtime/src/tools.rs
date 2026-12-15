@@ -14,6 +14,7 @@ use std::{
     path::{Path, PathBuf},
     pin::Pin,
     sync::{Arc, Mutex, MutexGuard, Weak},
+    time::Instant,
 };
 use tokio::{
     sync::{Notify, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock, oneshot},
@@ -114,11 +115,36 @@ enum Permit {
     Desktop { _guard: computer::DesktopPermit },
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum BackgroundOutcome {
+    Completed,
+    Failed,
+    Stopped,
+    Unconfirmed,
+}
+
+pub enum BackgroundUpdate {
+    Started {
+        origin: TaskOrigin,
+        name: String,
+        command: Option<String>,
+        at: Instant,
+    },
+    Finished {
+        task: TaskId,
+        outcome: BackgroundOutcome,
+        at: Instant,
+    },
+}
+
+type BackgroundSink = Arc<dyn Fn(BackgroundUpdate) + Send + Sync>;
+
 #[derive(Default, PartialEq, Eq)]
 pub struct ToolActivity {
     pub questions: HashMap<SessionId, Arc<PendingQuestion>>,
     pub busy_sessions: HashSet<SessionId>,
     pub using_tools: HashMap<SessionId, HashSet<TaskId>>,
+    pub detached: HashSet<TaskId>,
 }
 
 impl ToolActivity {
@@ -164,8 +190,7 @@ impl ActiveTools {
     ) -> RunningToolGuard {
         let task = RunningTool {
             origin: origin.clone(),
-            // The process tree owns command activity, even while exec_command
-            // is still collecting output or saving its result.
+            // Only the process monitor knows when a command exits or yields its handle.
             quiet: matches!(
                 name,
                 "exec_command"
@@ -229,6 +254,7 @@ pub(crate) struct ToolRuntime {
     memory: Arc<Memory>,
     servers: Arc<McpServers>,
     processes: Arc<process::Processes>,
+    background: BackgroundSink,
     computer: Arc<computer::SessionEnvironments>,
     desktop: Arc<computer::DesktopAccess>,
     jobs: Mutex<JoinSet<()>>,
@@ -250,9 +276,13 @@ impl ToolRuntime {
         edits: &Arc<crate::image_edits::ImageEdits>,
         voice: Option<crate::voice::Voice>,
         world_requests: world::Dispatch,
+        background: BackgroundSink,
     ) -> Self {
         let completed = Arc::new(Notify::new());
-        let processes = Arc::new(process::Processes::new(Arc::clone(&completed)));
+        let processes = Arc::new(process::Processes::new(
+            Arc::clone(&completed),
+            Arc::clone(&background),
+        ));
         let computer = Arc::new(computer::SessionEnvironments::default());
         let desktop = Arc::new(computer::DesktopAccess::new(voice.is_some()));
         let active = Arc::new(ActiveTools::default());
@@ -307,6 +337,7 @@ impl ToolRuntime {
             memory: Arc::clone(memory),
             servers: Arc::clone(servers),
             processes,
+            background,
             computer,
             desktop,
             jobs: Mutex::default(),
@@ -624,6 +655,22 @@ impl ToolRuntime {
             Arc::clone(&definition.run)
         };
         let origin = invocation.task.origin.clone();
+        let background = (invocation.task.asynchronous
+            && name != agentelier_agent_session_store::QUESTION_TOOL
+            && name != agentelier_agent_context::SPEAK_TOOL)
+            .then(|| {
+                let command = (name == "exec_command")
+                    .then(|| serde_json::from_str::<Value>(&invocation.arguments).ok())
+                    .flatten()
+                    .and_then(|args| args["cmd"].as_str().map(str::to_owned));
+                (self.background)(BackgroundUpdate::Started {
+                    origin: origin.clone(),
+                    name: name.clone(),
+                    command,
+                    at: Instant::now(),
+                });
+                Arc::clone(&self.background)
+            });
         let admission = self.admission(origin.session, name);
         let computer = (name == computer::NAME).then(|| Arc::clone(&self.computer));
         let tracking = {
@@ -638,6 +685,7 @@ impl ToolRuntime {
         self.jobs().spawn_local(async move {
             let _notify = JobCompleted(completed);
             let _tracking = tracking;
+            let mut outcome = Some(BackgroundOutcome::Failed);
             let result = async {
                 let permit = {
                     // Poll once before recording the wait. Keep the same future in
@@ -670,6 +718,16 @@ impl ToolRuntime {
                 };
                 tracing::debug!(session = %origin.session, task_id = %origin.task, ?output.execution, ?execution_us, "工具任务已结束");
                 let computer = computer.filter(|_| !output.attachments.is_empty());
+                outcome = match output.resources {
+                    // Once handed off, only the monitor can report a terminal outcome.
+                    TaskResources::Held => None,
+                    TaskResources::ReleaseUnconfirmed => Some(BackgroundOutcome::Unconfirmed),
+                    _ => Some(match output.execution {
+                        TaskExecution::Succeeded => BackgroundOutcome::Completed,
+                        TaskExecution::Cancelled | TaskExecution::NotExecuted => BackgroundOutcome::Stopped,
+                        _ => BackgroundOutcome::Failed,
+                    }),
+                };
                 let saved = destination.finish(ToolCompletion {
                     origin: origin.clone(), execution: output.execution, resources: output.resources,
                     text: output.text, attachments: output.attachments,
@@ -679,6 +737,13 @@ impl ToolRuntime {
                 }
                 saved.map_err(|error| format!("工具结果交付失败：{error}"))
             }.await;
+            if let (Some(send), Some(outcome)) = (background, outcome) {
+                send(BackgroundUpdate::Finished {
+                    task: origin.task,
+                    outcome: if result.is_err() { BackgroundOutcome::Unconfirmed } else { outcome },
+                    at: Instant::now(),
+                });
+            }
             if let Err(error) = &result {
                 tracing::error!(session = %origin.session, task_id = %origin.task, %error, "会话工具任务提交失败");
             }

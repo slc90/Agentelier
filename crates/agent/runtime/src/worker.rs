@@ -43,8 +43,8 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 use tracing::debug;
 
-pub use crate::tools::ToolActivity;
 pub use crate::tools::world::{WorldOperation, WorldReply, WorldRequest};
+pub use crate::tools::{BackgroundOutcome, BackgroundUpdate, ToolActivity};
 pub use agentelier_agent_codex_client::{CodexUsage, CodexUsageWindow};
 pub use agentelier_agent_turns::{
     ChatEvent, ContextPhase, ContextStatus, ReplyUpdate, RequestCompaction, SessionTarget,
@@ -95,6 +95,7 @@ pub enum WorkerCommand {
 
 pub enum WorkerEvent {
     CodexUpdateAvailable,
+    Background(BackgroundUpdate),
     VoiceFailed(String),
     Chat(ChatEvent),
     ChatFilesUpdated {
@@ -218,6 +219,7 @@ impl Shared {
         let memory_schedule = MemorySchedule::open(lumi_space)?;
         let skills = Arc::new(SkillLibrary::new(lumi_space));
         let world_events = Arc::clone(&deliver);
+        let background = Arc::clone(&deliver);
         let edit_events = Arc::clone(&deliver);
         let mcp = Arc::new(McpServers::new(lumi_space, move || {
             deliver(WorkerEvent::McpCatalogChanged)
@@ -235,6 +237,7 @@ impl Shared {
             &edits,
             voice,
             Arc::new(move |request| world_events(WorkerEvent::WorldRequested(request))),
+            Arc::new(move |update| background(WorkerEvent::Background(update))),
         ));
         let artifact_skills = Arc::clone(&skills);
         store.register_reply_artifact_skill_lookup(move |entry| {
