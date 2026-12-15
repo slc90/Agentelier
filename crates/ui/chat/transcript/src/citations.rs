@@ -11,7 +11,7 @@ pub(super) struct Source {
 }
 
 pub(super) fn format_links(entry: &mut Entry) {
-    if entry.annotations.is_empty() {
+    if entry.annotations.is_empty() && !entry.text.contains('\u{e200}') {
         return;
     }
     let Some(line) = &mut entry.line else {
@@ -31,6 +31,20 @@ pub(super) fn format_links(entry: &mut Entry) {
             _ => {}
         }
     }
+    // Keep offsets in the original text until all annotated links have been emitted.
+    let hidden = citation_markers(raw, &protected, !line.terminal);
+    let append = |output: &mut String, span: Range<usize>| {
+        let mut start = span.start;
+        for marker in hidden.iter().filter(|marker| overlaps(marker, &span)) {
+            if start < marker.start {
+                output.push_str(&raw[start..marker.start]);
+            }
+            start = start.max(marker.end);
+        }
+        if start < span.end {
+            output.push_str(&raw[start..span.end]);
+        }
+    };
     let mut output = String::with_capacity(raw.len());
     let mut consumed = 0;
     let mut emitted = std::collections::HashSet::new();
@@ -95,7 +109,7 @@ pub(super) fn format_links(entry: &mut Entry) {
             continue;
         }
         let title = &line.citations[number - 1].title;
-        output.push_str(&raw[consumed..replace.start]);
+        append(&mut output, consumed..replace.start);
         let destination = url.as_str().replace('&', "&amp;").replace('|', "%7C");
         let title = title
             .replace('&', "&amp;")
@@ -105,12 +119,41 @@ pub(super) fn format_links(entry: &mut Entry) {
         output.push_str(&format!("[〔{number}〕](<{destination}> \"{title}\")"));
         consumed = replace.end;
     }
-    if !line.citations.is_empty() {
-        output.push_str(&raw[consumed..]);
+    if !line.citations.is_empty() || !hidden.is_empty() {
+        append(&mut output, consumed..raw.len());
         entry.text = Cow::Owned(output);
     }
 }
 
 fn overlaps(span: &Range<usize>, citation: &Range<usize>) -> bool {
     span.start < citation.end && citation.start < span.end
+}
+
+fn citation_markers(raw: &str, protected: &[Range<usize>], streaming: bool) -> Vec<Range<usize>> {
+    const PREFIX: &str = "\u{e200}cite\u{e202}";
+    let mut hidden = Vec::new();
+    for (start, _) in raw.match_indices('\u{e200}') {
+        let tail = &raw[start..];
+        let end = if let Some(body) = tail.strip_prefix(PREFIX) {
+            let len = body
+                .find(|c: char| !c.is_ascii_alphanumeric() && c != '\u{e202}')
+                .unwrap_or(body.len());
+            if body[len..].starts_with('\u{e201}') && len > 0 {
+                start + PREFIX.len() + len + '\u{e201}'.len_utf8()
+            } else if streaming && len == body.len() {
+                raw.len()
+            } else {
+                continue;
+            }
+        } else if streaming && PREFIX.starts_with(tail) {
+            raw.len()
+        } else {
+            continue;
+        };
+        let span = start..end;
+        if !protected.iter().any(|item| overlaps(item, &span)) {
+            hidden.push(span);
+        }
+    }
+    hidden
 }
