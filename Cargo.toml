@@ -107,7 +107,10 @@ image-webp = "0.2"
 indexmap = { version = "2", features = ["serde"] }
 webp = { version = "0.3", default-features = false }
 png = "0.18"
-pulldown-cmark = { version = "0.13.6", default-features = false }
+# Switch back to crates.io once ENABLE_CJK_FRIENDLY_EMPHASIS ships.
+pulldown-cmark = { git = "https://github.com/pulldown-cmark/pulldown-cmark", rev = "a9dc6d93641238c5256e6e7a6a6ed072483c6e5e", default-features = false, features = [
+  "std",
+] }
 parley = { version = "0.11", default-features = false, features = ["std"] }
 process-wrap = { version = "11.0", default-features = false, features = [
   "tokio1",

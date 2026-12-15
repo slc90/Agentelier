@@ -6,7 +6,8 @@ use std::sync::Arc;
 const OPTIONS: Options = Options::ENABLE_STRIKETHROUGH
     .union(Options::ENABLE_TASKLISTS)
     .union(Options::ENABLE_TABLES)
-    .union(Options::ENABLE_MATH);
+    .union(Options::ENABLE_MATH)
+    .union(Options::ENABLE_CJK_FRIENDLY_EMPHASIS);
 
 pub(super) enum Block {
     Paragraph(Vec<Inline>),
@@ -499,4 +500,19 @@ fn escaped(bytes: &[u8], start: usize) -> bool {
         .count()
         % 2
         != 0
+}
+
+#[test]
+fn bold_quoted_text_next_to_chinese_characters() {
+    let source = "个**「Lumi 的工作现场」**。";
+    let blocks = document(source, 0..source.len());
+    let [Block::Paragraph(runs)] = blocks.as_slice() else {
+        panic!("expected one paragraph");
+    };
+    assert_eq!(
+        runs.iter()
+            .map(|run| (run.text.as_str(), run.style.bold))
+            .collect::<Vec<_>>(),
+        [("个", false), ("「Lumi 的工作现场」", true), ("。", false)]
+    );
 }
