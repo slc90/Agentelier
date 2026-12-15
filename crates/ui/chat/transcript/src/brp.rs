@@ -2,7 +2,7 @@ use agentelier_ui_chat_images::Animation;
 mod presentation;
 
 use crate::{
-    artifact_audio::{AudioCard, PLAY, TIMELINE, WAVEFORM, Waveform},
+    artifact_audio::{AudioCard, AudioSource, PLAY, TIMELINE, WAVEFORM, Waveform},
     artifact_export::{DIALOG_NAME, copy_media, open_dialog},
     artifact_image::ImageLoad,
     artifact_playback::Playback,
@@ -57,7 +57,7 @@ pub(crate) fn install(app: &mut App) {
     register_method(
         app,
         "chat_artifact_audio",
-        "Read the audio cards, duration and waveform in the current transcript.",
+        "Read audio sources, duration, waveform and playback in the draft and transcript.",
         artifact_audio,
     );
     track_named_entities(
@@ -139,7 +139,9 @@ struct ArtifactAudio {
     entity: u64,
     play_button: u64,
     waveform: u64,
-    artifact: String,
+    artifact: Option<String>,
+    attachment: Option<String>,
+    filename: Option<String>,
     duration_seconds: f64,
     state: &'static str,
     peak_count: usize,
@@ -149,21 +151,22 @@ struct ArtifactAudio {
 
 fn artifact_audio(
     In(params): Request,
-    cards: Query<(Entity, &ChildOf, &Children, &AudioCard)>,
-    media: Query<&MediaBlock>,
+    cards: Query<(Entity, &Children, &AudioCard)>,
     children: Query<&Children>,
 ) -> Result<Vec<ArtifactAudio>, BrpError> {
     params?;
     Ok(cards
         .iter()
-        .map(|(entity, parent, parts, card)| {
-            let artifact = media
-                .get(parent.parent())
-                .ok()
-                .and_then(|block| block.0.as_ref())
-                .unwrap_or_else(|| panic!("Missing audio artifact"));
-            let ArtifactMedia::Audio { duration, .. } = artifact.media else {
-                panic!("Audio card belongs to an image")
+        .map(|(entity, parts, card)| {
+            let (artifact, attachment, filename) = match &card.source {
+                AudioSource::Artifact(record) => {
+                    (Some(record.id.to_string()), None, record.name.clone())
+                }
+                AudioSource::Attachment(audio) => (
+                    None,
+                    Some(audio.id.to_string()),
+                    Some(audio.filename.clone()),
+                ),
             };
             let timeline = children
                 .get(parts[TIMELINE])
@@ -178,8 +181,10 @@ fn artifact_audio(
                 entity: entity.to_bits(),
                 play_button: parts[PLAY].to_bits(),
                 waveform: waveform.to_bits(),
-                artifact: artifact.id.to_string(),
-                duration_seconds: duration.as_secs_f64(),
+                artifact,
+                attachment,
+                filename,
+                duration_seconds: card.duration.as_secs_f64(),
                 peak_count,
                 state,
                 playback: match card.playback {

@@ -101,24 +101,29 @@ fn marker_id(paragraph: &str) -> Option<&str> {
 
 pub(super) fn scene(artifact: Option<Artifact>, address: String) -> impl Scene {
     let block = MediaBlock(artifact);
-    let (kind, width, content): (_, _, Box<dyn Scene>) =
-        match block.0.as_ref().map(|artifact| artifact.media) {
-            Some(ArtifactMedia::Image { .. }) => (
-                "ChatArtifactImage",
-                Val::Auto,
-                Box::new(label("正在加载图片…")),
-            ),
-            Some(ArtifactMedia::Audio { duration, .. }) => (
-                "ChatArtifactAudio",
-                percent(100),
-                Box::new(crate::artifact_audio::scene(duration, &address)),
-            ),
-            None => (
-                "ChatArtifactUnavailable",
-                Val::Auto,
-                Box::new(label(UNAVAILABLE)),
-            ),
-        };
+    let (kind, width, content): (_, _, Box<dyn Scene>) = match block.0.as_ref() {
+        Some(Artifact {
+            media: ArtifactMedia::Image { .. },
+            ..
+        }) => (
+            "ChatArtifactImage",
+            Val::Auto,
+            Box::new(label("正在加载图片…")),
+        ),
+        Some(audio) => (
+            "ChatArtifactAudio",
+            percent(100),
+            Box::new(crate::artifact_audio::scene(
+                crate::artifact_audio::AudioSource::Artifact(audio.clone()),
+                &address,
+            )),
+        ),
+        None => (
+            "ChatArtifactUnavailable",
+            Val::Auto,
+            Box::new(label(UNAVAILABLE)),
+        ),
+    };
     bsn! {
         Name(kind)
         template(move |_| Ok(block.clone()))

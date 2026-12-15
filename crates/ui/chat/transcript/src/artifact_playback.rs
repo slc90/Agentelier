@@ -1,8 +1,7 @@
-use crate::{
-    artifact_audio::{AudioCard, PLAY, STATUS, TIME, TIMELINE, WAVEFORM, Waveform, time_label},
-    artifacts::MediaBlock,
+use crate::artifact_audio::{
+    AudioCard, AudioSource, PLAY, STATUS, TIME, TIMELINE, WAVEFORM, Waveform, time_label,
 };
-use agentelier_bridge_connection::{Artifact, SessionId, SessionStore};
+use agentelier_bridge_connection::{SessionId, SessionStore};
 use agentelier_ui_chat_session::{Chat, Records};
 use bevy::{
     prelude::*,
@@ -47,7 +46,7 @@ pub(super) enum PlaybackIcon {
 
 struct Active {
     card: Entity,
-    session: SessionId,
+    session: Option<SessionId>,
     stage: Stage,
 }
 
@@ -65,8 +64,8 @@ struct Output {
 pub(super) fn toggle(
     event: On<Activate>,
     parents: Query<&ChildOf>,
-    mut cards: Query<(&mut AudioCard, &ChildOf)>,
-    media: Query<&MediaBlock>,
+    mut cards: Query<&mut AudioCard>,
+    chat: Res<Chat>,
     records: Res<Records>,
     mut active: ResMut<ActiveAudio>,
     mut redraw: MessageWriter<RequestRedraw>,
@@ -75,7 +74,7 @@ pub(super) fn toggle(
         .get(event.entity)
         .unwrap_or_else(|error| panic!("Missing play button parent: {error}"))
         .parent();
-    let (mut card, root) = cards
+    let mut card = cards
         .get_mut(entity)
         .unwrap_or_else(|error| panic!("Missing audio card: {error}"));
     if !matches!(card.waveform, Waveform::Ready(_)) {
@@ -90,34 +89,33 @@ pub(super) fn toggle(
             (Stage::Open(output), Playback::Playing(_)) => {
                 output.player.pause();
                 card.playback = Playback::Paused(output.player.get_pos().min(card.duration));
-                tracing::info!(session = %current.session, "已暂停聊天音频");
+                tracing::info!(session = ?current.session, "已暂停聊天音频");
                 return;
             }
             (Stage::Open(output), Playback::Paused(position)) => {
                 output.player.play();
                 card.playback = Playback::Playing(*position);
-                tracing::info!(session = %current.session, "已继续播放聊天音频");
+                tracing::info!(session = ?current.session, "已继续播放聊天音频");
                 return;
             }
             (Stage::Open(_), Playback::Finished) => {}
             _ => panic!("Active audio does not match the playback card"),
         }
     }
-    let artifact = media
-        .get(root.parent())
-        .ok()
-        .and_then(|block| block.0.clone())
-        .unwrap_or_else(|| panic!("Audio card has no artifact record"));
+    let source = card.source.clone();
     card.playback = Playback::Opening;
     if let Some(previous) = active.0.take()
         && previous.card != entity
-        && let Ok((mut old, _)) = cards.get_mut(previous.card)
+        && let Ok(mut old) = cards.get_mut(previous.card)
     {
         old.playback = Playback::Idle;
     }
     let store = Arc::clone(records.sessions());
-    let session = artifact.origin.session;
-    let task = IoTaskPool::get().spawn(async move { open(&store, &artifact) });
+    let session = match &source {
+        AudioSource::Artifact(artifact) => Some(artifact.origin.session),
+        AudioSource::Attachment(_) => chat.session().map(|selected| selected.id),
+    };
+    let task = IoTaskPool::get().spawn(async move { open(&store, source) });
     active.0 = Some(Active {
         card: entity,
         session,
@@ -125,11 +123,24 @@ pub(super) fn toggle(
     });
 }
 
-fn open(store: &SessionStore, artifact: &Artifact) -> Result<Output, String> {
-    let file = store
-        .open_artifact(artifact.origin.session, artifact.id)
-        .map_err(|reason| format!("无法读取音频原件：{reason}"))?;
-    let decoder = Decoder::try_from(file).map_err(|reason| format!("无法解码音频：{reason}"))?;
+fn open(store: &SessionStore, source: AudioSource) -> Result<Output, String> {
+    match source {
+        AudioSource::Artifact(artifact) => {
+            let file = store
+                .open_artifact(artifact.origin.session, artifact.id)
+                .map_err(|reason| format!("无法读取音频原件：{reason}"))?;
+            output(Decoder::try_from(file).map_err(|reason| format!("无法解码音频：{reason}"))?)
+        }
+        AudioSource::Attachment(audio) => {
+            let bytes = audio
+                .original()
+                .map_err(|reason| format!("无法读取音频附件：{reason}"))?;
+            output(Decoder::try_from(bytes).map_err(|reason| format!("无法解码音频：{reason}"))?)
+        }
+    }
+}
+
+fn output(decoder: impl rodio::Source + Send + 'static) -> Result<Output, String> {
     let error = Arc::new(Mutex::new(None));
     let device_error = Arc::clone(&error);
     let mut sink = DeviceSinkBuilder::from_default_device()
@@ -173,7 +184,7 @@ pub(super) fn update(
         active.0 = None;
         return;
     };
-    if chat.session().is_none_or(|selected| selected.id != session) {
+    if chat.session().map(|selected| selected.id) != session {
         card.playback = Playback::Idle;
         active.0 = None;
         return;
@@ -188,7 +199,7 @@ pub(super) fn update(
                 Ok(output) => {
                     output.player.play();
                     current.stage = Stage::Open(output);
-                    tracing::info!(%session, "已开始播放聊天音频");
+                    tracing::info!(?session, "已开始播放聊天音频");
                     Playback::Playing(Duration::ZERO)
                 }
                 Err(reason) => Playback::Failed(reason),
@@ -213,7 +224,7 @@ pub(super) fn update(
         }
     };
     if let Playback::Failed(reason) = &next {
-        tracing::error!(%session, error = %reason, "聊天音频播放失败");
+        tracing::error!(?session, error = %reason, "聊天音频播放失败");
         active.0 = None;
     }
     card.map_unchanged(|card| &mut card.playback)

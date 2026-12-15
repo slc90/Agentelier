@@ -41,9 +41,10 @@ pub use slider_values::SliderValueWrites;
 pub use status::{ContextTokens, StatusReport, show_status};
 pub use titles::NamingRequests;
 pub use view::{
-    ChatDraft, Composer, DraftAttachment, DraftAttachments, DraftFile, DraftFileKind,
+    AudioPreview, ChatDraft, Composer, DraftAttachment, DraftAttachments, DraftFile, DraftFileKind,
     DraftSnapshot, DraftView, FileSnapshot, ReadingPosition, ReadingView, SavedDraft,
-    ScreenshotThumbnail, TranscriptBackdrop, address_scene, document_size, screenshot_thumbnail,
+    ScreenshotThumbnail, TranscriptBackdrop, address_scene, audio_preview, document_size,
+    screenshot_thumbnail,
 };
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]

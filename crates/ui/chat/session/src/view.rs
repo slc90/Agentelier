@@ -1,5 +1,5 @@
 use agentelier_bridge_connection::{
-    DocumentId, FileReference, MessageId, SessionId, UserDocument, UserScreenshot,
+    DocumentId, FileReference, MessageId, SessionId, UserAudio, UserDocument, UserScreenshot,
 };
 use bevy::prelude::*;
 use std::{
@@ -145,6 +145,20 @@ pub fn document_size(bytes: usize) -> String {
         format!("{:.1} KB", bytes as f64 / KB as f64)
     } else {
         format!("{bytes} B")
+    }
+}
+
+#[derive(Component)]
+pub struct AudioPreview {
+    pub audio: UserAudio,
+    pub address: String,
+}
+
+pub fn audio_preview(audio: UserAudio, address: String) -> impl Scene {
+    bsn! {
+        Name("ChatAudioPreview")
+        template(move |_| Ok(AudioPreview { audio: audio.clone(), address: address.clone() }))
+        Node { width: percent(100), min_width: px(0), min_height: px(34) }
     }
 }
 

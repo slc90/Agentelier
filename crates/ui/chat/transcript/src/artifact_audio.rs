@@ -1,10 +1,10 @@
 use crate::{
     artifact_playback::{self, Playback, PlaybackIcon},
-    artifacts::MediaBlock,
     transcript,
 };
-use agentelier_ui_chat_session::Records;
+use agentelier_bridge_connection::{Artifact, ArtifactMedia, UserAudio};
 use agentelier_ui_chat_session::address_scene;
+use agentelier_ui_chat_session::{AudioPreview, Records};
 use agentelier_ui_theme::{CONTROL, MUTED, Wash, surface};
 use bevy::{
     prelude::*,
@@ -15,6 +15,7 @@ use bevy::{
 use bevy_widgetry::{
     button::WidgetryButton,
     icon::{WidgetryIcon, WidgetryIconColorOverrides, WidgetryIconStateColorOverrides},
+    scene::WidgetrySceneCommandsExt,
 };
 use std::{sync::Arc, time::Duration};
 
@@ -29,8 +30,15 @@ pub(super) const WAVEFORM: usize = 0;
 pub(super) const TIME: usize = 1;
 pub(super) const STATUS: usize = 2;
 
+#[derive(Clone)]
+pub(super) enum AudioSource {
+    Artifact(Artifact),
+    Attachment(UserAudio),
+}
+
 #[derive(Component)]
 pub(super) struct AudioCard {
+    pub source: AudioSource,
     pub waveform: Waveform,
     pub playback: Playback,
     pub duration: Duration,
@@ -43,12 +51,19 @@ pub(super) enum Waveform {
     Failed,
 }
 
-pub(super) fn scene(duration: Duration, address: &str) -> impl Scene + use<> {
+pub(super) fn scene(source: AudioSource, address: &str) -> impl Scene + use<> {
+    let duration = match &source {
+        AudioSource::Artifact(artifact) => match artifact.media {
+            ArtifactMedia::Audio { duration, .. } => duration,
+            ArtifactMedia::Image { .. } => panic!("Audio player received an image"),
+        },
+        AudioSource::Attachment(audio) => audio.duration,
+    };
     let play = play_button(format!("{address}/play"));
     let time = time_label(Duration::ZERO, duration);
     bsn! {
         Name("ChatArtifactAudioCard")
-        template(move |_| Ok(AudioCard { waveform: Waveform::Pending, playback: Playback::Idle, duration }))
+        template(move |_| Ok(AudioCard { source: source.clone(), waveform: Waveform::Pending, playback: Playback::Idle, duration }))
         Node { width: percent(100), min_width: px(0), align_items: AlignItems::Center, column_gap: px(8) }
         Children [
             @play--
@@ -124,6 +139,7 @@ pub(super) fn install(app: &mut App) {
     app.add_systems(
         Update,
         (
+            mount,
             start,
             finish,
             artifact_playback::update,
@@ -136,22 +152,30 @@ pub(super) fn install(app: &mut App) {
     app.init_resource::<artifact_playback::ActiveAudio>();
 }
 
-fn start(
-    mut cards: Query<(&ChildOf, &mut AudioCard), Added<AudioCard>>,
-    media: Query<&MediaBlock>,
-    records: Res<Records>,
-) {
-    for (parent, mut card) in &mut cards {
-        let artifact = media
-            .get(parent.parent())
-            .ok()
-            .and_then(|block| block.0.clone())
-            .unwrap_or_else(|| panic!("Audio card has no artifact record"));
+fn mount(previews: Query<(Entity, &AudioPreview), Added<AudioPreview>>, mut commands: Commands) {
+    for (parent, preview) in &previews {
+        let player = commands
+            .spawn_scene_with_error_handler(scene(
+                AudioSource::Attachment(preview.audio.clone()),
+                &preview.address,
+            ))
+            .id();
+        commands.entity(parent).add_child(player);
+    }
+}
+
+fn start(mut cards: Query<&mut AudioCard, Added<AudioCard>>, records: Res<Records>) {
+    for mut card in &mut cards {
+        let source = card.source.clone();
         let store = Arc::clone(records.sessions());
         card.waveform = Waveform::Loading(IoTaskPool::get().spawn(async move {
-            store
-                .artifact_waveform(&artifact, waveform::PEAK_COUNT)
-                .map(waveform::normalize)
+            match source {
+                AudioSource::Artifact(artifact) => {
+                    store.artifact_waveform(&artifact, waveform::PEAK_COUNT)
+                }
+                AudioSource::Attachment(audio) => audio.waveform(waveform::PEAK_COUNT),
+            }
+            .map(waveform::normalize)
         }));
     }
 }

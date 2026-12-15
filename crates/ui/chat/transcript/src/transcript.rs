@@ -375,9 +375,7 @@ pub(super) fn render(
                         )),
                         (EntryKey::User(session, message), None) => commands
                             .spawn_scene_with_error_handler(user_bubble(
-                                &entry.text,
-                                entry.screenshots,
-                                entry.documents,
+                                &entry,
                                 session,
                                 message,
                                 &user_avatar,
@@ -533,28 +531,22 @@ fn compaction_bubble(message: &str, stage: Stage, target: CompactionTarget) -> i
 }
 
 fn user_bubble(
-    text: &str,
-    screenshots: &[agentelier_bridge_connection::UserScreenshot],
-    documents: &[agentelier_bridge_connection::UserDocument],
+    entry: &Entry<'_>,
     session: SessionId,
     message: MessageId,
     avatar: &DefaultUserAvatar,
     top_margin: Val,
 ) -> impl Scene + use<> {
-    let body = message_body(text);
-    let display = if screenshots.is_empty() && documents.is_empty() {
-        Display::None
-    } else {
-        Display::Flex
-    };
-    let mut attachments: Vec<Box<dyn Scene>> = screenshots
+    let body = message_body(&entry.text);
+    let mut attachments: Vec<Box<dyn Scene>> = entry
+        .screenshots
         .iter()
         .cloned()
         .map(|image| {
             Box::new(agentelier_ui_chat_session::screenshot_thumbnail(image)) as Box<dyn Scene>
         })
         .collect();
-    for document in documents {
+    for document in entry.documents {
         let size = agentelier_ui_chat_session::document_size(document.size());
         let label = format!("{}  ·  {size}", document.filename);
         let linebreak = if label.chars().count() <= SHORT_DOCUMENT_LABEL {
@@ -576,6 +568,28 @@ fn user_bubble(
             BackgroundColor(USER_BUBBLE) @surface(Wash::Mist)
         }));
     }
+    for audio in entry.audios {
+        let name = audio.filename.clone();
+        let address = format!("session/{session}/message/{message}/audio/{}", audio.id);
+        let preview = agentelier_ui_chat_session::audio_preview(audio.clone(), address.clone());
+        attachments.push(Box::new(bsn! {
+            Name("ChatUserAudio")
+            @agentelier_ui_chat_session::address_scene(address)
+            Node { width: px(380), max_width: percent(100), flex_direction: FlexDirection::Column,
+                padding: UiRect::axes(px(13), px(8)), row_gap: px(5), border_radius: BorderRadius::all(px(12)) }
+            BackgroundColor(USER_BUBBLE) @surface(Wash::Mist)
+            Children [
+                Text({name.clone()}) @agentelier_markdown::message_ink()
+                TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }--
+                @preview
+            ]
+        }));
+    }
+    let display = if attachments.is_empty() {
+        Display::None
+    } else {
+        Display::Flex
+    };
     let avatar = avatar.message_avatar(MESSAGE_AVATAR_SIZE);
     bsn! {
         @message_row(Speaker::User, top_margin)
