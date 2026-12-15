@@ -29,34 +29,52 @@ pub(super) fn focus(entity: Entity) {
     });
 }
 
-pub(crate) enum Placement {
+#[derive(Clone, Copy)]
+pub(super) enum Placement {
     BehindSplash(Entity),
     Foreground,
     Background,
 }
 
-pub(crate) fn show(world: &mut World, main: Entity, placement: Placement) {
+// Widgetry shows the Splash directly through Winit, bypassing the BRP visibility policy.
+// Keep it out of desktop composition until the native show has finished changing Z order.
+pub(super) fn cloak_splash(event: On<Add<RawHandleWrapper>>, world: &World) {
+    handle(world, event.entity)
+        .DwmSetWindowAttribute(DwmAttr::Cloak(true))
+        .unwrap_or_else(|error| panic!("Could not cloak the startup splash: {error}"));
+}
+
+pub(super) fn reveal_background_splash(world: &World, splash: Entity) {
+    let window = handle(world, splash);
+    place(world, &window, Placement::Background);
+    window
+        .DwmSetWindowAttribute(DwmAttr::Cloak(false))
+        .unwrap_or_else(|error| panic!("Could not reveal the startup splash: {error}"));
+}
+
+fn place(world: &World, window: &HWND, placement: Placement) {
+    let after = match placement {
+        Placement::BehindSplash(splash) => HwndPlace::Hwnd(handle(world, splash)),
+        Placement::Foreground => HwndPlace::Place(co::HWND_PLACE::TOP),
+        Placement::Background => HwndPlace::Place(co::HWND_PLACE::BOTTOM),
+    };
+    window
+        .SetWindowPos(
+            after,
+            POINT::default(),
+            SIZE::default(),
+            co::SWP::NOMOVE | co::SWP::NOSIZE | co::SWP::NOACTIVATE | co::SWP::SHOWWINDOW,
+        )
+        .unwrap_or_else(|error| panic!("Could not position startup window {window:?}: {error}"));
+}
+
+pub(super) fn show(world: &mut World, main: Entity, placement: Placement) {
     let window = handle(world, main);
     window.EnableWindow(false);
     window
         .DwmSetWindowAttribute(DwmAttr::TransitionsForceDisabled(true))
         .unwrap_or_else(|error| panic!("Could not disable main window show transition: {error}"));
-    let place = || {
-        let after = match placement {
-            Placement::BehindSplash(splash) => HwndPlace::Hwnd(handle(world, splash)),
-            Placement::Foreground => HwndPlace::Place(co::HWND_PLACE::TOP),
-            Placement::Background => HwndPlace::Place(co::HWND_PLACE::BOTTOM),
-        };
-        window
-            .SetWindowPos(
-                after,
-                POINT::default(),
-                SIZE::default(),
-                co::SWP::NOMOVE | co::SWP::NOSIZE | co::SWP::NOACTIVATE | co::SWP::SHOWWINDOW,
-            )
-            .unwrap_or_else(|error| panic!("Could not show window {main}: {error}"))
-    };
-    place();
+    place(world, &window, placement);
     // Cache visibility in Winit now, then restore the explicit Z order before extraction.
     WINIT_WINDOWS.with_borrow(|windows| {
         windows
@@ -64,7 +82,7 @@ pub(crate) fn show(world: &mut World, main: Entity, placement: Placement) {
             .unwrap_or_else(|| panic!("Missing window {main}"))
             .set_visible(true);
     });
-    place();
+    place(world, &window, placement);
     // The first Winit visibility update rewrites the native window style.
     window.EnableWindow(false);
     world
@@ -94,7 +112,7 @@ pub(super) fn verify_overlap(world: &World, main: Entity, splash: Entity) -> boo
     panic!("Main window is not positioned behind the Splash");
 }
 
-pub(crate) fn enable_after_show(world: &World, main: Entity) {
+pub(super) fn enable_after_show(world: &World, main: Entity) {
     let window = handle(world, main);
     window.EnableWindow(true);
     window

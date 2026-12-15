@@ -38,9 +38,9 @@ flowchart LR
 
 ## 为什么调试时能保留前台焦点
 
-[调试窗口管理](../../../crates/ui/bootstrap/src/window_startup.rs)在新辅助窗口取得系统句柄前先隐藏它。句柄就绪后，[原生显示逻辑](../../../crates/ui/bootstrap/src/splash/native.rs)用 `NOACTIVATE` 将其放到后台，同步 Winit 可见性后再次确认层级并恢复输入。启动演出自行等待完整画面。重复打开已有窗口时，[公共窗口逻辑](../../../crates/ui/runtime/src/window.rs)跳过主动聚焦。
+`BrpRuntimePlugin` 默认让新建和重新显示的 Bevy 窗口在后台出现，处理后台窗口的最大化、最小化和还原，并在 Winit 同步前拦截程序发出的聚焦和置顶请求。[启动演出](../工作区/启动演出.md)自行等待完整画面，通过[原生显示逻辑](../../../crates/ui/bootstrap/src/splash/native.rs)控制主窗口与演出窗口的前后顺序。后台模式下，重复打开已有窗口时，[公共窗口逻辑](../../../crates/ui/runtime/src/window.rs)跳过原生聚焦调用。
 
-[托盘恢复](../../../crates/ui/system_tray/src/visibility.rs)区分远程请求和用户点击。前者加入待后台显示的队列，后者按主窗口和模态窗口关系恢复。`window_placement` 枚举实际窗口顺序，便于核对系统前台窗口与应用内焦点。
+[托盘恢复](../../../crates/ui/system_tray/src/visibility.rs)区分远程请求和用户点击。前者设置 `Window.visible`，由 Runtime 按当前策略处理。后者按主窗口和模态窗口关系直接恢复原生窗口。[`window_placement`](../../../crates/ui/bootstrap/src/window_placement.rs) 枚举实际窗口顺序，便于核对系统前台窗口与应用内焦点。
 
 Widgetry 滑块在原生窗口失焦时忽略常规输入。[后台适配](../../../crates/ui/runtime/src/brp/slider.rs)只处理可见、启用且没有原生焦点的滑块。自定义指针的主键点击或拖动按轨道、滑钮和缩放换算落点。方向键要求滑块已获应用内焦点且有步长。两者都通过控件的设值接口提交，保留禁用检查。窗口回到前台后交还控件处理。
 

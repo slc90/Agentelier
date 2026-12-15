@@ -1,6 +1,4 @@
 use crate::splash;
-#[cfg(feature = "brp")]
-use crate::window_startup;
 use agentelier_ui_agent_host::{AgentHostPlugin, AgentHostSystems};
 use agentelier_ui_assets as assets;
 use agentelier_ui_avatar::{AvatarPlugin, title_avatar};
@@ -91,7 +89,8 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
     #[cfg(feature = "brp")]
     let brp_ports = loaded.config.brp_ports();
     #[cfg(feature = "brp")]
-    let start_in_background = brp_ports.is_some() && window_startup::install(&mut app);
+    let start_in_background = brp_ports.is_some()
+        && !std::env::var_os("BRP_EXTRAS_WINDOW_FOCUSED").is_some_and(|value| value == "true");
     #[cfg(not(feature = "brp"))]
     let start_in_background = false;
     app.add_plugins(
@@ -144,7 +143,10 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
             BrpRuntimePlugin::with_ports(main_port, render_port),
             BrpRegistrationPlugin,
         ));
-        window_startup::register(&mut app);
+        if start_in_background {
+            app.insert_resource(agentelier_ui_runtime::brp::BackgroundWindows);
+        }
+        crate::window_placement::register(&mut app);
         track_named_entities(
             &mut app,
             "main",

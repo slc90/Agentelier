@@ -4,7 +4,7 @@ mod brp;
 mod direct;
 mod frame;
 mod glyphs;
-pub(super) mod native;
+mod native;
 
 use self::{
     background::{Composition, NIGHT, SplashBackground},
@@ -24,7 +24,7 @@ use bevy::{
     shader::Shader,
     sprite_render::Material2dPlugin,
     ui::UiSystems,
-    window::{PrimaryWindow, RequestRedraw, WindowLevel, WindowPosition, WindowRef},
+    window::{PrimaryWindow, RequestRedraw, WindowPosition, WindowRef},
     winit::WINIT_WINDOWS,
 };
 use bevy_widgetry::{
@@ -143,15 +143,13 @@ fn start(world: &mut World, start_in_background: bool) -> Result {
             resolution: (size.x, size.y).into(),
             focused: false,
             skip_taskbar: true,
-            window_level: if start_in_background {
-                WindowLevel::AlwaysOnBottom
-            } else {
-                WindowLevel::Normal
-            },
             ..default()
         }),
     )
     .map_err(|error| error.into_bevy_error())?;
+    if start_in_background {
+        world.entity_mut(window).observe(native::cloak_splash);
+    }
     world
         .entity_mut(window)
         .insert(Name::new("StartupSplashWindow"));
@@ -312,10 +310,14 @@ fn shown(
     event: On<SplashShown>,
     mut startup: ResMut<StartupSplash>,
     time: Res<Time>,
+    mut commands: Commands,
     _main_thread: NonSendMarker,
 ) {
     assert_eq!(startup.window, event.splash);
-    if !startup.start_in_background {
+    if startup.start_in_background {
+        let splash = event.splash;
+        commands.queue(move |world: &mut World| native::reveal_background_splash(world, splash));
+    } else {
         native::focus(event.splash);
     }
     startup.playback = Playback::Playing {

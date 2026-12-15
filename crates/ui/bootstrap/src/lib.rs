@@ -10,7 +10,7 @@ mod logging;
 mod renderer;
 mod splash;
 #[cfg(feature = "brp")]
-mod window_startup;
+mod window_placement;
 
 pub use application::run;
 mod workspace;

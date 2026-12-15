@@ -24,9 +24,6 @@ pub struct EmptyParams {}
 #[derive(Resource)]
 pub struct BackgroundWindows;
 
-#[derive(Component)]
-pub struct PendingBackgroundShow;
-
 pub struct BrpRegistrationPlugin;
 
 impl Plugin for BrpRegistrationPlugin {

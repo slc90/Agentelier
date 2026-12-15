@@ -48,10 +48,7 @@ struct Stream {
 }
 
 pub(super) fn install(app: &mut App) {
-    if !app
-        .world()
-        .contains_resource::<agentelier_ui_runtime::brp::BackgroundWindows>()
-    {
+    if !app.is_plugin_added::<agentelier_ui_runtime::brp::BrpRegistrationPlugin>() {
         return;
     }
     app.init_resource::<Candidate>().add_systems(Last, observe);

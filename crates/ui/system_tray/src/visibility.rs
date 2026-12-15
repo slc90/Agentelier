@@ -78,9 +78,11 @@ fn restore_on_request(
             commands.queue(|world: &mut World| {
                 if let Some(entity) = world.resource_mut::<HiddenMainWindow>().0.take() {
                     world
-                        .entity_mut(entity)
-                        .insert(agentelier_ui_runtime::brp::PendingBackgroundShow);
-                    info!(window = %entity, "已请求在后台从托盘恢复主窗口");
+                        .get_mut::<Window>(entity)
+                        .unwrap_or_else(|| panic!("Missing hidden main window {entity}"))
+                        .visible = true;
+                    world.write_message(RequestRedraw);
+                    info!(window = %entity, "已通过 BRP 请求从托盘恢复主窗口");
                 }
             });
         }

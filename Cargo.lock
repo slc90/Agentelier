@@ -1551,7 +1551,7 @@ dependencies = [
 [[package]]
 name = "bevy_brp_extras"
 version = "0.4.2"
-source = "git+https://github.com/slc90/bevy_brp#07e062ea1d109a35f086e5614b5e2d56916c9f24"
+source = "git+https://github.com/slc90/bevy_brp#cf982102f06290e939696e4bde4297bcf6b3d40f"
 dependencies = [
  "bevy",
  "bevy_remote",
@@ -1568,7 +1568,7 @@ dependencies = [
 [[package]]
 name = "bevy_brp_runtime"
 version = "0.4.2"
-source = "git+https://github.com/slc90/bevy_brp#07e062ea1d109a35f086e5614b5e2d56916c9f24"
+source = "git+https://github.com/slc90/bevy_brp#cf982102f06290e939696e4bde4297bcf6b3d40f"
 dependencies = [
  "async-channel",
  "async-io",
@@ -1578,8 +1578,10 @@ dependencies = [
  "futures-util",
  "http-body-util",
  "hyper",
+ "raw-window-handle",
  "serde_json",
  "smol-hyper",
+ "winsafe",
 ]
 
 [[package]]
