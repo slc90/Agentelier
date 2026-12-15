@@ -1,3 +1,5 @@
+#[cfg(feature = "brp")]
+mod brp;
 mod model;
 mod rows;
 
@@ -68,6 +70,8 @@ pub(super) fn install(app: &mut App) {
         PostUpdate,
         rows::acknowledge.after(bevy::ui::UiSystems::PostLayout),
     );
+    #[cfg(feature = "brp")]
+    brp::install(app);
 }
 
 fn ink(color: Color, size: f32) -> impl Scene {

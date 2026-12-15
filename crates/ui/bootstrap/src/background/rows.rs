@@ -97,8 +97,18 @@ pub(super) fn rule(reverse: bool) -> impl Scene {
 }
 
 fn button(entry: Entry, height: f32, label: String) -> impl Scene {
+    #[cfg(feature = "brp")]
+    let address = {
+        let key = match entry {
+            Entry::Session(id) => format!("background/session/{id}"),
+            Entry::Task(id) => format!("background/task/{id}"),
+        };
+        bsn! { template(move |_| Ok(agentelier_ui_runtime::brp::BrpEntity::new("main", key.clone()))) }
+    };
+    #[cfg(not(feature = "brp"))]
+    let address = bsn! {};
     bsn! {
-        @WidgetryButtonHeadless
+        @WidgetryButtonHeadless @address
         template(move |_| Ok(entry))
         template(move |_| Ok(AccessibleLabel::new(label.clone())))
         template(|_| Ok(EntityCursor::System(SystemCursorIcon::Pointer)))
