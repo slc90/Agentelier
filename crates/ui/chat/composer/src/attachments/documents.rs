@@ -4,10 +4,10 @@ use crate::{
     draft_files::DraftFiles,
     draft_history::{self, DraftHistory},
 };
-use agentelier_bridge_connection::DocumentId;
+use agentelier_bridge_connection::{DocumentId, UserScreenshot};
 use agentelier_ui_chat_session::{
     Chat, DraftAttachments, DraftFile, DraftFileKind, FileSnapshot, address_scene, audio_preview,
-    document_size,
+    document_size, image_thumbnail,
 };
 use agentelier_ui_theme::{DIALOG, DIVIDER, Wash, surface};
 use bevy::{prelude::*, text::LineBreak};
@@ -34,10 +34,50 @@ fn display_name(name: &str) -> String {
     format!("{}…{}", &name[..end], &name[start..])
 }
 
+const CARD_HEIGHT: f32 = 96.0;
+const HEADER_HEIGHT: f32 = 44.0;
+const CARD_BORDER: f32 = 1.0;
+const CARD_PADDING_Y: f32 = 9.0;
+const CONTENT_HEIGHT: f32 = CARD_HEIGHT - 2.0 * (CARD_BORDER + CARD_PADDING_Y);
+
+fn frame(file: &DraftFile, address: String) -> impl Scene + use<> {
+    let full = file.filename.clone();
+    bsn! {
+        template(move |_| Ok(AccessibleLabel::new(full.clone())))
+        @address_scene(address)
+        Node { height: px(CARD_HEIGHT), flex_shrink: 0.0,
+            border: UiRect::all(px(CARD_BORDER)), padding: UiRect::axes(px(12), px(CARD_PADDING_Y)),
+            border_radius: BorderRadius::all(px(12)) }
+        BackgroundColor(DIALOG) BorderColor::all(DIVIDER) @surface(Wash::Glaze)
+    }
+}
+
+pub(super) fn image_card(file: &DraftFile, image: &UserScreenshot) -> impl Scene + use<> {
+    let address = format!("image/{}", file.id);
+    let remove = super::remove_button(file.id, address.clone(), "移除图片");
+    let path = super::path_button(file.id, address.clone());
+    let thumbnail = image_thumbnail(image.clone(), CONTENT_HEIGHT);
+    let frame = frame(file, address);
+    bsn! {
+        Name("ChatDraftImage")
+        @frame
+        Node { align_items: AlignItems::Center, column_gap: px(12) }
+        Children [
+            @thumbnail--
+            Node { height: percent(100), flex_direction: FlexDirection::Column,
+                align_items: AlignItems::FlexEnd, justify_content: JustifyContent::SpaceBetween }
+            Children [
+                Node { height: px(HEADER_HEIGHT), flex_shrink: 0.0, align_items: AlignItems::Center }
+                Children [ @remove ]--
+                @path
+            ]
+        ]
+    }
+}
+
 pub(super) fn card(document: &DraftFile) -> impl Scene + use<> {
     let id = document.id;
     let name = display_name(&document.filename);
-    let full = document.filename.clone();
     let address = format!("{}/{id}", document.kind.name());
     let remove = super::remove_button(id, address.clone(), "移除文件");
     let path = super::path_button(id, address.clone());
@@ -60,22 +100,18 @@ pub(super) fn card(document: &DraftFile) -> impl Scene + use<> {
             })
         }
     };
+    let frame = frame(document, address);
     bsn! {
         Name(kind)
-        template(move |_| Ok(AccessibleLabel::new(full.clone())))
-        @address_scene(address)
-        Node { width, height: px(96), flex_shrink: 0.0,
-            flex_direction: FlexDirection::Column, justify_content: JustifyContent::SpaceBetween,
-            border: UiRect::all(px(1)), padding: UiRect::axes(px(12), px(9)),
-            border_radius: BorderRadius::all(px(12)) }
-        BackgroundColor(DIALOG) BorderColor::all(DIVIDER) @surface(Wash::Glaze)
+        @frame
+        Node { width, flex_direction: FlexDirection::Column, justify_content: JustifyContent::SpaceBetween }
         Children [
-            Node { width: percent(100), height: px(44), flex_shrink: 0.0,
+            Node { width: percent(100), height: px(HEADER_HEIGHT), flex_shrink: 0.0,
                 align_items: AlignItems::Center, column_gap: px(12) }
             Children [
                 Text({name.clone()}) WidgetryText TextLayout { linebreak: LineBreak::WordOrCharacter }
                 TextFont { font_size: FontSize::Px(17.0) }
-                Node { min_width: px(0), flex_grow: 1.0, max_height: px(44), overflow: Overflow::clip() }
+                Node { min_width: px(0), flex_grow: 1.0, max_height: px(HEADER_HEIGHT), overflow: Overflow::clip() }
                 Pickable::IGNORE--
                 @remove
             ]--

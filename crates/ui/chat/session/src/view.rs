@@ -185,9 +185,13 @@ pub struct ScreenshotThumbnail(pub UserScreenshot);
 
 pub fn screenshot_thumbnail(image: UserScreenshot) -> impl Scene {
     const MAX_HEIGHT: f32 = 92.0;
+    image_thumbnail(image, MAX_HEIGHT)
+}
+
+pub fn image_thumbnail(image: UserScreenshot, max_height: f32) -> impl Scene {
     const MAX_WIDTH: f32 = 178.0;
     let ratio = image.width as f32 / image.height as f32;
-    let width = (MAX_HEIGHT * ratio).min(MAX_WIDTH);
+    let width = (max_height * ratio).min(MAX_WIDTH);
     bsn! {
         Name("ChatScreenshotThumbnail")
         template(move |_| Ok(ScreenshotThumbnail(image.clone())))
