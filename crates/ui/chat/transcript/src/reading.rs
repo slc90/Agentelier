@@ -8,6 +8,7 @@ pub(super) struct ScrollRoot;
 #[derive(Resource, Default)]
 pub(super) struct Reading {
     pub(super) target: ReadingPosition,
+    pub(super) expand: Option<agentelier_bridge_connection::TurnId>,
     pub(super) window: crate::row_window::RowWindow,
     applied: Option<(f32, f32)>,
 }
@@ -15,6 +16,10 @@ pub(super) struct Reading {
 impl Reading {
     pub(super) fn restore(&mut self, target: ReadingPosition) {
         self.target = target;
+        self.expand = match target {
+            ReadingPosition::WorkLog(turn) => Some(turn),
+            _ => None,
+        };
         self.applied = None;
         self.window.dirty = true;
     }

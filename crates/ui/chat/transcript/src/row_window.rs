@@ -94,6 +94,15 @@ impl RowWindow {
     pub fn offset(&self, target: ReadingPosition, maximum: f32) -> f32 {
         match target {
             ReadingPosition::Bottom => maximum,
+            ReadingPosition::WorkLog(turn) => {
+                const BELOW_CURTAIN: f32 = 0.68;
+                self.anchors
+                    .get(&(turn, Some(0)))
+                    .map_or(maximum, |&i| {
+                        self.rows[i].start - self.viewport * BELOW_CURTAIN
+                    })
+                    .clamp(0., maximum)
+            }
             ReadingPosition::Message {
                 message,
                 output_index,

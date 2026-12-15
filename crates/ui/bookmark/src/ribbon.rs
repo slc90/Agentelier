@@ -36,6 +36,10 @@ struct Ribbon {
 }
 
 impl Bookmark {
+    pub fn expand(&mut self) {
+        self.expanded = true;
+    }
+
     pub fn expanded(&self) -> bool {
         self.expanded
     }

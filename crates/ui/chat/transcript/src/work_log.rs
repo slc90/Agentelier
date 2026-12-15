@@ -151,7 +151,8 @@ fn history(log: &Log, session: SessionId, turn: TurnId, owner: Entity) -> impl S
 
 fn refresh(
     panels: Query<(&crate::projection::EntryKey, &Panel, Ref<Log>)>,
-    bookmarks: Query<Ref<Bookmark>>,
+    mut bookmarks: Query<&mut Bookmark>,
+    mut reading: ResMut<crate::reading::Reading>,
     rows: Query<(Entity, &Rows)>,
     mut nodes: Query<(&mut Node, Option<&Children>)>,
     mut texts: Query<&mut Text>,
@@ -161,9 +162,13 @@ fn refresh(
         let crate::projection::EntryKey::Tool(session, turn) = *key else {
             unreachable!("Missing tool row key")
         };
-        let bookmark = bookmarks
-            .get(panel.bookmark)
+        let mut bookmark = bookmarks
+            .get_mut(panel.bookmark)
             .unwrap_or_else(|error| panic!("Missing work bookmark: {error}"));
+        if reading.expand == Some(turn) {
+            bookmark.expand();
+            reading.expand = None;
+        }
         if !bookmark.is_changed() && !log.is_changed() {
             continue;
         }

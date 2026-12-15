@@ -34,8 +34,8 @@ pub use reply_artifact_states::{
     ReplyArtifactStateWrite, ReplyArtifactStateWrites, ReplyArtifactWriteResult,
 };
 pub use selection::{
-    Chat, ChatState, archive as archive_session, open, prepare, rename, set_subagent_selection,
-    submit, submit_microphone,
+    Chat, ChatState, archive as archive_session, open, open_work_log, prepare, rename,
+    set_subagent_selection, submit, submit_microphone,
 };
 pub use slider_values::SliderValueWrites;
 pub use status::{ContextTokens, StatusReport, show_status};

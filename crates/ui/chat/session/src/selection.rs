@@ -6,7 +6,7 @@ use crate::{
 use agentelier_bridge_connection::{
     ArtifactId, ChatChannel, ChatFileScope, FileReference, FileReferenceError, MessageId,
     ProjectId, Session, SessionId, SessionPrepareError, SessionSummary, SessionTarget,
-    SubmitChatError, UserMessage,
+    SubmitChatError, TurnId, UserMessage,
 };
 use agentelier_ui_agent_host::{AgentHost, ModelDefaults, ModelSelection, SubagentSelection};
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
@@ -31,6 +31,7 @@ pub struct Chat {
 
 struct SessionLoad {
     id: SessionId,
+    work_log: Option<TurnId>,
     request: u64,
     started: Instant,
     task: Task<std::io::Result<Arc<Session>>>,
@@ -493,20 +494,42 @@ fn submit_message(
 }
 
 pub fn open(world: &mut World, id: SessionId) -> bool {
+    open_at(world, id, None)
+}
+
+pub fn open_work_log(world: &mut World, id: SessionId, turn: TurnId) -> bool {
+    open_at(world, id, Some(turn))
+}
+
+fn open_at(world: &mut World, id: SessionId, work_log: Option<TurnId>) -> bool {
     let Some(field) = navigation_composer(world) else {
         return false;
     };
     let started = Instant::now();
     let mut chat = world.resource_mut::<Chat>();
-    if chat.loading.as_ref().is_some_and(|load| load.id == id) {
-        return false;
+    if let Some(load) = chat
+        .bypass_change_detection()
+        .loading
+        .as_mut()
+        .filter(|load| load.id == id)
+    {
+        let changed = load.work_log != work_log;
+        load.work_log = work_log;
+        return changed;
     }
     chat.bypass_change_detection().loading = None;
     if chat.session().is_some_and(|session| session.id == id) {
+        if let Some(turn) = work_log {
+            (world.resource::<view::ReadingView>().restore)(
+                world,
+                view::ReadingPosition::WorkLog(turn),
+            );
+            return true;
+        }
         return false;
     }
     if let Some(session) = chat.cache.get(id).cloned() {
-        return show_session(world, field, session, started, true);
+        return show_session(world, field, session, started, true, work_log);
     }
     let store = Arc::clone(world.resource::<Records>().sessions());
     let mut chat = world.resource_mut::<Chat>();
@@ -521,6 +544,7 @@ pub fn open(world: &mut World, id: SessionId) -> bool {
     });
     state.loading = Some(SessionLoad {
         id,
+        work_log,
         request,
         started,
         task,
@@ -541,6 +565,7 @@ pub(super) fn poll_open(world: &mut World) {
     };
     let SessionLoad {
         id,
+        work_log,
         request,
         started,
         latest,
@@ -564,7 +589,7 @@ pub(super) fn poll_open(world: &mut World) {
         }
     };
     assert_eq!(session.id, id, "Session load returned the wrong session");
-    show_session(world, field, session, started, false);
+    show_session(world, field, session, started, false, work_log);
 }
 
 fn show_session(
@@ -573,6 +598,7 @@ fn show_session(
     mut session: Arc<Session>,
     started: Instant,
     cached: bool,
+    work_log: Option<TurnId>,
 ) -> bool {
     let id = session.id;
     if session.archived {
@@ -586,7 +612,10 @@ fn show_session(
         session = Arc::clone(cached);
     }
     restore_results(world, &mut session);
-    let view = world.resource_mut::<SessionViews>().take(id);
+    let mut view = world.resource_mut::<SessionViews>().take(id);
+    if let Some(turn) = work_log {
+        view.position = view::ReadingPosition::WorkLog(turn);
+    }
     let mut chat = world.resource_mut::<Chat>();
     chat.open(session);
     chat.feedback.clear();

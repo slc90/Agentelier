@@ -1,5 +1,6 @@
 use agentelier_bridge_connection::{
-    DocumentId, FileReference, MessageId, SessionId, UserAudio, UserDocument, UserScreenshot,
+    DocumentId, FileReference, MessageId, SessionId, TurnId, UserAudio, UserDocument,
+    UserScreenshot,
 };
 use bevy::prelude::*;
 use std::{
@@ -225,6 +226,7 @@ pub struct ReadingView {
 pub enum ReadingPosition {
     #[default]
     Bottom,
+    WorkLog(TurnId),
     Message {
         message: MessageId,
         output_index: Option<usize>,
