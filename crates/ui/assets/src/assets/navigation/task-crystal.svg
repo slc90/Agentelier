@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36">
+  <defs>
+    <linearGradient id="rim" x1=".3" y1="0" x2=".8" y2="1">
+      <stop stop-color="#fff5bb"/><stop offset=".5" stop-color="#ffca70"/><stop offset="1" stop-color="#eca469"/>
+    </linearGradient>
+    <linearGradient id="amber" x2=".4" y2="1">
+      <stop stop-color="#fff9be"/><stop offset=".5" stop-color="#ffcf56"/><stop offset="1" stop-color="#ef7959"/>
+    </linearGradient>
+  </defs>
+  <path d="M18 0v7M7 4q2 4 11 4t11-4" stroke="url(#rim)" stroke-width="1.1" fill="none"/>
+  <path d="M18 5l11 13-11 14L7 18Z" fill="#633f6a" stroke="url(#rim)" stroke-width="1.4"/>
+  <path d="M18 8l8 10-8 11-8-11Z" fill="url(#amber)"/>
+  <path d="M18 8l-3 10h-5ZM18 29l-3-11h6Z" fill="#fff3a6"/>
+  <path d="M18 8l3 10h5ZM18 29l3-11h5Z" fill="#eb9258"/>
+  <path d="M18 11q.5 6 5 7-4.5.5-5 7-.5-6.5-5-7 4.5-1 5-7Z" fill="#fffef2"/>
+  <path d="M4 12q0 4 3 4-3 0-3 4 0-4-3-4 3 0 3-4Zm27 8q0 4 3 4-3 0-3 4 0-4-3-4 3 0 3-4Z" fill="#ffe8aa"/>
+  <circle cx="18" cy="33" r="1.6" fill="#fff0ae"/>
+</svg>

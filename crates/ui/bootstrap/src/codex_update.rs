@@ -31,7 +31,7 @@ pub(super) struct Indicator {
 pub(super) fn scene() -> impl Scene {
     bsn! {
         Name("CodexUpdateIndicator")
-        @agentelier_ui_shell::centered_title_item()
+        @agentelier_ui_shell::centered_title_item(-crate::TITLE_ORNAMENT_OFFSET)
         Indicator { bulb: #Bulb, elapsed: 0.0 }
         template(|_| Ok(AccessibleLabel::new("Codex CLI 有更新")))
         Node { display: Display::None, width: px(ICON_SIZE as f32), height: px(ICON_SIZE as f32) }

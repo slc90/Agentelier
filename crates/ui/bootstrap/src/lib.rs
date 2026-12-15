@@ -14,3 +14,5 @@ mod window_placement;
 
 pub use application::run;
 mod workspace;
+
+const TITLE_ORNAMENT_OFFSET: f32 = 32.;
