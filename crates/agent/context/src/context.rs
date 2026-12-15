@@ -49,7 +49,7 @@ pub struct EffectiveContext {
     baseline: Option<UsageBaseline>,
     tool_tokens: u64,
     memory_outputs: Vec<(usize, MemoryToolOutput)>,
-    memory_summary: Option<Arc<str>>,
+    memory_summary: Arc<[String]>,
     memory_overrides: BTreeMap<usize, Value>,
     memory_tokens: u64,
     redacted_legacy_items: bool,
@@ -571,14 +571,12 @@ impl EffectiveContext {
 
     pub fn set_memory(
         &mut self,
-        summary: Option<Arc<str>>,
+        summary: Arc<[String]>,
         mut render: impl FnMut(&MemoryToolOutput) -> String,
     ) {
         self.memory_summary = summary;
-        self.memory_tokens = self
-            .memory_summary
-            .as_deref()
-            .map_or(0, estimate::text_tokens);
+        let bytes = self.memory_summary.iter().map(String::len).sum();
+        self.memory_tokens = Self::task_instruction_tokens(bytes);
         self.memory_overrides.clear();
         for (index, output) in &self.memory_outputs {
             let base = &self.items[*index];
@@ -589,8 +587,8 @@ impl EffectiveContext {
         }
     }
 
-    pub fn memory_summary(&self) -> Option<&str> {
-        self.memory_summary.as_deref()
+    pub fn memory_summary(&self) -> Option<&[String]> {
+        (!self.memory_summary.is_empty()).then_some(&self.memory_summary)
     }
 
     pub fn memory_overrides(&self) -> &BTreeMap<usize, Value> {

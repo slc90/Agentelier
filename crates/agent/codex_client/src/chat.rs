@@ -264,7 +264,7 @@ pub struct RequestInput<'a> {
     pub additional_tools: &'a [Value],
     pub task_instructions: &'a [String],
     pub items: &'a [Value],
-    pub memory_summary: Option<&'a str>,
+    pub memory_summary: Option<&'a [String]>,
     pub tool_output_overrides: Option<&'a std::collections::BTreeMap<usize, Value>>,
 }
 
@@ -307,7 +307,6 @@ fn request_payload<'a>(
 ) -> RequestPayload<'a> {
     let mut items = Vec::with_capacity(input.items.len() + 2);
     items.push(Cow::Owned(developer(input.developer_message)));
-    items.extend(input.memory_summary.map(|text| Cow::Owned(developer(text))));
     items.extend(input.items.iter().enumerate().map(|(index, item)| {
         Cow::Borrowed(
             input

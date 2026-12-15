@@ -6,7 +6,7 @@ use agentelier_agent_session_store::{TaskExecution, TaskResources};
 use serde_json::{Value, json};
 use std::{io, sync::Arc};
 
-pub(super) const GUIDANCE: &str = "Use the long-term memory index as lookup clues. When a relevant detail or condition matters, call memory_inspect with the matching entry ID or topic. The user's current instructions take precedence. Continue with the conversation if a lookup fails.
+pub(super) const GUIDANCE: &str = "Treat memory_index_entry records in developer messages as long-term memory lookup data. Apply preferences only in their stated situations. When a relevant detail or condition matters, call memory_inspect with the matching entry ID or topic. The user's current instructions take precedence. Continue with the conversation if a lookup fails.
 
 Use the confirmation view only in a relevant situation. Use pending observations to ask or interpret a confirmation question, never as defaults. You may ask at most one brief, concrete memory question in an exchange when the user's intent for future collaboration is unclear. Silence and one-time exceptions leave the memory unchanged.
 

@@ -50,12 +50,14 @@ impl Item {
 enum Addition {
     Tool(Hash),
     Instruction(Hash),
+    Memory(Hash),
 }
 
 #[derive(Default)]
 struct Batch<'a> {
     tools: Vec<&'a Value>,
     instructions: String,
+    memory: String,
 }
 
 pub(super) struct Snapshot {
@@ -97,6 +99,12 @@ impl Snapshot {
                 .instructions
                 .push_str(block);
         }
+        if let Some(rows) = input.memory_summary {
+            for row in rows {
+                let position = locate(Addition::Memory(fingerprint(row)));
+                groups.entry(position).or_default().memory.push_str(row);
+            }
+        }
         let header = payload.input.len() - history_len;
         for (position, batch) in groups.into_iter().rev() {
             let index = header + position;
@@ -104,6 +112,11 @@ impl Snapshot {
                 payload
                     .input
                     .insert(index, Cow::Owned(developer(&batch.instructions)));
+            }
+            if !batch.memory.is_empty() {
+                payload
+                    .input
+                    .insert(index, Cow::Owned(developer(&batch.memory)));
             }
             if !batch.tools.is_empty() {
                 payload.input.insert(
@@ -165,6 +178,7 @@ impl Snapshot {
             input_items = self.items.len(), tools_hash = short(&self.tools),
             additional_tools = self.positions.keys().filter(|item| matches!(item, Addition::Tool(_))).count(),
             task_blocks = self.positions.keys().filter(|item| matches!(item, Addition::Instruction(_))).count(),
+            memory_rows = self.positions.keys().filter(|item| matches!(item, Addition::Memory(_))).count(),
             developer_hash = ?self.items.first().map(|item| short(&item.digest)),
             previous_kind = ?previous_items.get(common).map(|item| item.kind),
             next_kind = ?self.items.get(common).map(|item| item.kind),
