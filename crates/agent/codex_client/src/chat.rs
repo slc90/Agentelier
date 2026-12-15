@@ -261,6 +261,7 @@ impl Completion {
 pub struct RequestInput<'a> {
     pub developer_message: &'a str,
     pub tools: &'a [Value],
+    pub additional_tools: &'a [Value],
     pub items: &'a [Value],
     pub memory_summary: Option<&'a str>,
     pub tool_output_overrides: Option<&'a std::collections::BTreeMap<usize, Value>>,
@@ -380,6 +381,7 @@ impl CodexClient {
         let request = RequestInput {
             developer_message: instructions,
             tools: &[],
+            additional_tools: &[],
             items: &items,
             memory_summary: None,
             tool_output_overrides: None,
@@ -405,10 +407,18 @@ impl CodexClient {
         output: &mut ReplyOutput,
         mut report: impl FnMut(ReplyProgress<'_>) + Send,
     ) -> Result<Completion, String> {
+        let previous = self.prefixes.previous(session_id);
+        let additional_tools = input.additional_tools;
+        let history_len = input.items.len();
         let mut payload = request_payload(self, selected, input);
         payload.settings.prompt_cache_key = Some(session_id);
-        let mut signature = prefix::Snapshot::new(&payload);
-        signature.report(session_id, self.prefixes.previous(session_id).as_deref());
+        let mut signature = prefix::Snapshot::prepare(
+            &mut payload,
+            history_len,
+            additional_tools,
+            previous.as_deref(),
+        );
+        signature.report(session_id, previous.as_deref());
         let completion = self
             .stream_request(
                 channel,

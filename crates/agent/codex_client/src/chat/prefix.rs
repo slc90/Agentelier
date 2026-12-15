@@ -1,9 +1,10 @@
 use super::RequestPayload;
 use serde::Serialize;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::VecDeque,
+    borrow::Cow,
+    collections::{BTreeMap, HashMap, VecDeque},
     sync::{Arc, Mutex, MutexGuard},
 };
 
@@ -49,11 +50,41 @@ pub(super) struct Snapshot {
     settings: Hash,
     tools: Hash,
     items: Vec<Item>,
+    tool_positions: HashMap<Hash, usize>,
 }
 
 impl Snapshot {
-    pub(super) fn new(payload: &RequestPayload<'_>) -> Self {
+    pub(super) fn prepare(
+        payload: &mut RequestPayload<'_>,
+        history_len: usize,
+        additional_tools: &[Value],
+        previous: Option<&Self>,
+    ) -> Self {
+        // Positions count history items only. Always source the definitions from
+        // this request so a disconnected server cannot leave a callable tool behind.
+        let mut tool_positions = HashMap::new();
+        let mut groups = BTreeMap::<usize, Vec<&Value>>::new();
+        for tool in additional_tools {
+            let digest = fingerprint(tool);
+            let position = previous
+                .and_then(|p| p.tool_positions.get(&digest))
+                .copied()
+                .filter(|&index| index <= history_len)
+                .unwrap_or(history_len);
+            tool_positions.insert(digest, position);
+            groups.entry(position).or_default().push(tool);
+        }
+        let header = payload.input.len() - history_len;
+        for (position, tools) in groups.into_iter().rev() {
+            payload.input.insert(
+                header + position,
+                Cow::Owned(json!({
+                    "type": "additional_tools", "role": "developer", "tools": tools,
+                })),
+            );
+        }
         Self {
+            tool_positions,
             settings: fingerprint(&payload.settings),
             tools: fingerprint(payload.settings.tools),
             items: payload.input.iter().map(|item| Item::new(item)).collect(),
@@ -101,6 +132,7 @@ impl Snapshot {
         tracing::debug!(
             session, change, common_items = common, previous_items = previous_items.len(),
             input_items = self.items.len(), tools_hash = short(&self.tools),
+            additional_tools = self.tool_positions.len(),
             developer_hash = ?self.items.first().map(|item| short(&item.digest)),
             previous_kind = ?previous_items.get(common).map(|item| item.kind),
             next_kind = ?self.items.get(common).map(|item| item.kind),

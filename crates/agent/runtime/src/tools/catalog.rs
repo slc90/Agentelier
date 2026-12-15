@@ -388,7 +388,7 @@ pub(super) fn select<'a>(
     queued: impl Iterator<Item = &'a str>,
     child: bool,
     tools: &mut ToolDeclarations,
-) {
+) -> usize {
     let mut enabled = BTreeSet::new();
     if child || session.selection.effort == "ultra" || !session.delegations().is_empty() {
         enabled.insert(Group::Agents);
@@ -443,4 +443,11 @@ pub(super) fn select<'a>(
         }
         true
     });
+    let additional = |tool: &serde_json::Value| {
+        tool["name"]
+            .as_str()
+            .is_some_and(|name| group(name).is_some() || tools.mcp_targets.contains_key(name))
+    };
+    tools.items.sort_by_key(additional);
+    tools.items.partition_point(|tool| !additional(tool))
 }

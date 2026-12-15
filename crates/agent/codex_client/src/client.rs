@@ -29,6 +29,10 @@ impl CodexClient {
 
     pub fn forget_session(&self, id: &str) {
         self.sockets.forget(id);
+        self.reset_prefix(id);
+    }
+
+    pub fn reset_prefix(&self, id: &str) {
         self.prefixes.forget(id);
     }
 

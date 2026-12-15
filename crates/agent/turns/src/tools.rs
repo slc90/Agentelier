@@ -283,7 +283,7 @@ pub trait ToolDispatcher: Sync {
         session: &Session,
         queued: impl Iterator<Item = &'a str>,
         tools: &mut ToolDeclarations,
-    );
+    ) -> usize;
 
     fn voice_only(&self, invocation: &ToolInvocation) -> bool;
 

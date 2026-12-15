@@ -172,6 +172,7 @@ pub struct ContextStatus {
 
 struct PreparedRequest {
     usage: ContextUsage,
+    base_tool_count: usize,
     messages: Vec<MessageId>,
     submitted_at: Option<Instant>,
 }
@@ -582,7 +583,7 @@ impl SessionManager {
         runtime.phase = ContextPhase::Preparing;
         let queue = &runtime.queue;
         // Match the same queue prefix used for capacity checks and admission.
-        tools.select_tools(
+        let base_tool_count = tools.select_tools(
             session,
             queue.iter().map(|entry| entry.user.text.as_str()),
             &mut declarations,
@@ -597,6 +598,7 @@ impl SessionManager {
         (
             PreparedRequest {
                 usage,
+                base_tool_count,
                 messages: queue.iter().map(|entry| entry.user.id).collect(),
                 submitted_at: queue.front().map(|entry| entry.submitted_at),
             },
@@ -859,6 +861,7 @@ impl SessionManager {
                     result = client.compact(session.channel, &session.selection, RequestInput {
                         developer_message: CHAT_DEVELOPER_MESSAGE,
                         tools: &declarations.items,
+                        additional_tools: &[],
                         items: context.items(),
                         memory_summary: None,
                         tool_output_overrides: None,
@@ -925,6 +928,7 @@ impl SessionManager {
                     EffectiveContext::load(store, &session)
                 };
                 context.set_tools(&declarations.items);
+                client.reset_prefix(&id.to_string());
                 self.update_usage(id, after);
                 tracing::info!(session = %id, %turn, %compaction, channel = ?session.channel, before_tokens = before,
                     after_tokens = after, ?restriction, "会话上下文压缩完成");
@@ -1090,9 +1094,11 @@ impl SessionManager {
                         channel = ?session.channel, model = selected.model, effort = selected.effort, fast = selected.fast, input_items = context.items().len(),
                         ?included_delegations, ?summary_hash, memory_tokens = context.memory_tokens(),
                         "发送会话模型请求");
+                    let (base, additional) = declarations.items.split_at(prepared.base_tool_count);
                     let request = RequestInput {
                         developer_message: &developer_message,
-                        tools: &declarations.items,
+                        tools: base,
+                        additional_tools: additional,
                         items: context.items(),
                         memory_summary: context.memory_summary(),
                         tool_output_overrides: Some(context.memory_overrides()),
