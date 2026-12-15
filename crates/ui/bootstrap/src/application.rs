@@ -17,8 +17,8 @@ use agentelier_ui_skills_window::{OpenSkills, SkillsWindowPlugin};
 use agentelier_ui_workspace_art::{PortraitTarget, WorkspaceArt, WorkspaceArtPlugin};
 use bevy::log::LogPlugin;
 use bevy::ui_widgets::Activate;
-use bevy::window::{ExitCondition, PrimaryWindow};
-use bevy::winit::WinitSettings;
+use bevy::window::{ExitCondition, PrimaryWindow, RawHandleWrapper};
+use bevy::winit::{WINIT_WINDOWS, WinitSettings};
 use bevy::{prelude::*, render::RenderPlugin, tasks::block_on};
 #[cfg(feature = "brp")]
 use bevy_brp_runtime::BrpRuntimePlugin;
@@ -27,6 +27,7 @@ use bevy_widgetry::scene::WidgetrySceneCommandsExt;
 use bevy_widgetry::ui_scale::{WidgetryUiScale, WidgetryUiScalePlugin};
 use bevy_widgetry::window::WidgetryWindowPlugin;
 use tracing::debug;
+use winit::dpi::{LogicalPosition, PhysicalSize};
 
 const LOGIN_AVATAR_SIZE: u32 = 24;
 const SETTINGS_GEAR_SIZE: u32 = 20;
@@ -109,6 +110,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
                 ..default()
             }),
     );
+    app.add_observer(apply_initial_ime);
     assets::install(&mut app);
     crate::renderer::font_atlases::install(&mut app);
     crate::renderer::on_demand::install(&mut app);
@@ -225,6 +227,29 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         .add_systems(Update, crate::codex_update::animate.after(AgentHostSystems));
     debug!("应用装配完成，进入主循环");
     Ok(app.run())
+}
+
+// Widgetry can focus an editor before its native window exists.
+// Bevy 0.20.1 caches the initial IME state without applying it to Winit, then sends only changes.
+fn apply_initial_ime(event: On<Add<RawHandleWrapper>>, windows: Query<&Window>) {
+    let entity = event.entity;
+    let Ok(window) = windows.get(entity) else {
+        return;
+    };
+    if !window.ime_enabled {
+        return;
+    }
+    WINIT_WINDOWS.with_borrow(|native_windows| {
+        let native = native_windows
+            .get_window(entity)
+            .unwrap_or_else(|| panic!("Missing native window {entity} for IME initialization"));
+        let position = window.ime_position;
+        // Match the physical cursor area used by bevy_winit for subsequent updates.
+        const CURSOR_AREA: PhysicalSize<u32> = PhysicalSize::new(10, 10);
+        native.set_ime_allowed(true);
+        native.set_ime_cursor_area(LogicalPosition::new(position.x, position.y), CURSOR_AREA);
+        debug!(?entity, ?position, "已为新窗口同步输入法初始状态");
+    });
 }
 
 fn setup(
