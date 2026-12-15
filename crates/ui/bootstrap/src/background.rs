@@ -33,7 +33,6 @@ const WIDTH: f32 = 420.;
 const HEADING: f32 = 54.;
 const HEM: f32 = 24.;
 const CRYSTAL: u32 = 36;
-const HALF: f32 = CRYSTAL as f32 / 2.;
 const OPEN_SECONDS: f32 = 0.35;
 const CLOSE_SECONDS: f32 = 0.28;
 const FLASH_SECONDS: f32 = 1.2;
@@ -90,12 +89,12 @@ pub(super) fn scene() -> impl Scene {
         @agentelier_ui_shell::centered_title_item(crate::TITLE_ORNAMENT_OFFSET)
         GlobalZIndex(3) OverrideClip
         Curtain { reveal: #Reveal, body: #Body, scroll: #Scroll, handle: #Handle, jewel: #Jewel, badge: #Badge, count: #Count, progress: 0. }
-        Node { width: px(WIDTH), height: px(0) }
+        Node { width: px(WIDTH), max_width: Val::Vw(50.), height: percent(100) }
         Children [
             Node { position_type: PositionType::Absolute, top: px(0), width: percent(100),
                 align_items: AlignItems::Center, flex_direction: FlexDirection::Column } Pickable::IGNORE
             Children [
-                #Reveal Node { display: Display::None, width: percent(100), margin: UiRect::top(px(HALF)),
+                #Reveal Node { display: Display::None, width: percent(100),
                     overflow: Overflow::clip(), flex_shrink: 0. } Pickable::IGNORE
                 Children [
                     #Body Name("BackgroundPanel")
@@ -124,7 +123,7 @@ pub(super) fn scene() -> impl Scene {
                 template(|_| Ok(EntityCursor::System(SystemCursorIcon::Pointer)))
                 template(|_| Ok(AccessibleLabel::new("展开或收起后台任务")))
                 Node { position_type: PositionType::Absolute, top: px(0), width: px(CRYSTAL as f32), height: px(CRYSTAL as f32),
-                    margin: UiRect::top(px(-HALF)), align_items: AlignItems::Center, justify_content: JustifyContent::Center }
+                    align_items: AlignItems::Center, justify_content: JustifyContent::Center }
                 on(toggle)
                 Children [
                     #Jewel Pickable::IGNORE
@@ -265,11 +264,10 @@ fn animate(
             .get_mut(curtain.body)
             .unwrap_or_else(|error| panic!("Missing curtain body: {error}"))
             .translation = Val2::percent(0., 100. * (eased - 1.));
-        let mut handle = nodes
+        nodes
             .get_mut(curtain.handle)
-            .unwrap_or_else(|error| panic!("Missing pendant: {error}"));
-        handle.top = percent(100. * eased);
-        handle.margin.top = px(-HALF + HALF * eased);
+            .unwrap_or_else(|error| panic!("Missing pendant: {error}"))
+            .top = percent(100. * eased);
         redraw.write(RequestRedraw);
     }
     let hover = hovered
