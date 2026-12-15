@@ -25,7 +25,7 @@ pub(super) fn install(app: &mut App) {
     register_method(
         app,
         "background_toggle",
-        "Toggle the task curtain when the pendant is available.",
+        "Toggle the task curtain even when the task list is empty.",
         toggle,
     );
     register_method(
@@ -107,9 +107,6 @@ fn report(
 
 fn toggle(In(params): Request, mut board: ResMut<Board>) -> Result<bool, BrpError> {
     params?;
-    if !board.open && board.groups.is_empty() {
-        return Ok(false);
-    }
     board.toggle();
     Ok(true)
 }

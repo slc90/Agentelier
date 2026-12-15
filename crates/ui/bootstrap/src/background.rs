@@ -90,7 +90,7 @@ pub(super) fn scene() -> impl Scene {
         @agentelier_ui_shell::centered_title_item(crate::TITLE_ORNAMENT_OFFSET)
         GlobalZIndex(3) OverrideClip
         Curtain { reveal: #Reveal, body: #Body, scroll: #Scroll, handle: #Handle, jewel: #Jewel, badge: #Badge, count: #Count, progress: 0. }
-        Node { display: Display::None, width: px(WIDTH), height: px(0) }
+        Node { width: px(WIDTH), height: px(0) }
         Children [
             Node { position_type: PositionType::Absolute, top: px(0), width: percent(100),
                 align_items: AlignItems::Center, flex_direction: FlexDirection::Column } Pickable::IGNORE
@@ -142,7 +142,7 @@ pub(super) fn scene() -> impl Scene {
                         Node { flex_shrink: 0. } Pickable::IGNORE
                     ]--
                     #Badge Pickable::IGNORE
-                    Node { position_type: PositionType::Absolute, left: px(28), top: px(2),
+                    Node { display: Display::None, position_type: PositionType::Absolute, left: px(28), top: px(2),
                         min_width: px(16), height: px(16), border_radius: BorderRadius::MAX,
                         padding: UiRect::horizontal(px(3)), border: UiRect::all(px(1)),
                         align_items: AlignItems::Center, justify_content: JustifyContent::Center }
@@ -232,28 +232,17 @@ fn animate(
     time: Res<Time>,
     board: Res<Board>,
     window: Single<&Window, With<PrimaryWindow>>,
-    mut curtains: Query<(Entity, &mut Curtain)>,
+    mut curtains: Query<&mut Curtain>,
     mut nodes: Query<&mut Node>,
     mut transforms: Query<&mut UiTransform>,
     hovered: Query<&Hovered>,
     mut lights: Query<&mut BoxShadow>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    let Ok((root, mut curtain)) = curtains.single_mut() else {
+    let Ok(mut curtain) = curtains.single_mut() else {
         return;
     };
-    let visible = board.open || curtain.progress > 0. || !board.groups.is_empty();
-    let display = if visible {
-        Display::Flex
-    } else {
-        Display::None
-    };
-    nodes
-        .get_mut(root)
-        .unwrap_or_else(|error| panic!("Missing curtain: {error}"))
-        .map_unchanged(|node| &mut node.display)
-        .set_if_neq(display);
-    if !visible || !window.visible {
+    if !window.visible {
         return;
     }
     let step = if board.open {
@@ -287,14 +276,18 @@ fn animate(
         .get(curtain.handle)
         .unwrap_or_else(|error| panic!("Missing pendant hover: {error}"))
         .0;
-    let mut jewel = transforms
+    transforms
         .get_mut(curtain.jewel)
-        .unwrap_or_else(|error| panic!("Missing crystal: {error}"));
-    jewel.rotation = Rot2::radians(SWING * (t * std::f32::consts::TAU * 1.5).sin());
-    jewel.scale = Vec2::splat(if hover { 1.09 } else { 1. });
+        .unwrap_or_else(|error| panic!("Missing crystal: {error}"))
+        .set_if_neq(UiTransform {
+            rotation: Rot2::radians(SWING * (t * std::f32::consts::TAU * 1.5).sin()),
+            scale: Vec2::splat(if hover { 1.09 } else { 1. }),
+            ..default()
+        });
+    let idle = board.groups.is_empty();
     let light = if board.tasks().any(model::Task::failed) {
         ROSE
-    } else if board.tasks().all(|t| t.finished.is_some()) {
+    } else if !idle && board.tasks().all(|t| t.finished.is_some()) {
         MINT
     } else {
         GOLD
@@ -308,6 +301,8 @@ fn animate(
         .filter(|age| *age < 1.);
     let alpha = if hover {
         0.95
+    } else if idle {
+        0.24
     } else if let Some(age) = flash {
         0.6 + 0.38 * (age * std::f32::consts::TAU * 2.).cos()
     } else {
@@ -316,6 +311,6 @@ fn animate(
     lights
         .get_mut(curtain.jewel)
         .unwrap_or_else(|error| panic!("Missing pendant glow: {error}"))
-        .0[0]
-        .color = light.with_alpha(alpha);
+        .map_unchanged(|shadow| &mut shadow.0[0].color)
+        .set_if_neq(light.with_alpha(alpha));
 }

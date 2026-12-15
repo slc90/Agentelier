@@ -96,7 +96,7 @@
 - `chat_reply_motion` 返回回复动作及当前帧，`chat_tool_motion` 单独返回当前回复旁可见的键盘动作。两个查询可以同时有值。后台进程独立运行时只查帷幕和工作记录。
 - `chat_work_logs` 返回已挂载工作记录的会话、轮次、书签实体、展开状态、摘要、总步数、运行、后台、失败、停止和未确认计数。`running` 包含 `background`。聊天作用域内的 `session/{session}/tools/{turn}` 对应整行，`/bookmark` 子键定位书签，`/history` 子键仅在展开时可用。
 - `background_tasks` 返回全局帷幕的开合目标、动画进度、按显示顺序排列的会话分组和折叠状态。每项含任务、来源轮次、状态和累计秒数。两项记录查询都省略命令及输出。
-- `background_toggle` 切换帷幕。`background_fold` 按 `session` 折叠或展开分组。`background_locate` 按 `task` 从展开的组定位来源工作记录。跨会话加载完成后用 `chat_state` 和 `chat_work_logs` 核对目标。
+- `background_toggle` 打开或收起帷幕，任务列表为空时也可使用。`background_fold` 按 `session` 折叠或展开分组。`background_locate` 按 `task` 从展开的组定位来源工作记录。跨会话加载完成后用 `chat_state` 和 `chat_work_logs` 核对目标。
 - `main` 作用域内的 `background.toggle`、`background.panel`、`background.scroll` 分别定位吊坠、帷幕和滚动区。`background/session/{session}` 定位组标题，`background/task/{task}` 定位已挂载的任务行。实体登记不表示当前可见。
 - `chat_compaction_motion` 返回可见压缩动作、角色帧及对应会话、轮次和压缩请求标识。
 
