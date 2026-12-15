@@ -226,6 +226,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         .add_systems(Startup, setup)
         .add_systems(Update, crate::codex_update::animate.after(AgentHostSystems));
     debug!("应用装配完成，进入主循环");
+    crate::renderer::fonts::install(&mut app);
     Ok(app.run())
 }
 

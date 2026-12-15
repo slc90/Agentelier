@@ -81,6 +81,8 @@ agentelier_ui_shell = { path = "../shell" }
 agentelier_ui_skills_window = { path = "../skills_window" }
 bevy.workspace = true
 bevy_brp_runtime = { workspace = true, optional = true }
+bevy_widgetry_asset.workspace = true
+bevy_widgetry_core.workspace = true
 bevy_widgetry = { workspace = true, features = ["splash"] }
 schemars = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }

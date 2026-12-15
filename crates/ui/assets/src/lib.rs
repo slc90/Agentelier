@@ -18,12 +18,18 @@ pub const SYSTEM_TRAY_ICON: &[u8] = include_bytes!("assets/system-tray/tray-icon
 pub const POWER_OFF_ICON: &[u8] = include_bytes!("assets/system-tray/power-off.png");
 pub const REPLY_MATH_FONT: &[u8] = include_bytes!("assets/fonts/LeteSansMath.otf");
 
+pub fn symbols_font() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/fonts/NotoSansSymbols2-Regular.ttf"))
+        .with_source("embedded")
+}
+
 pub fn main_window_icon() -> Result<impl Plugin, WindowFailure> {
     bevy_widgetry_window::taskbar_icon!("src/assets/system-tray/window-taskbar-icon.png")
 }
 
 pub fn install(app: &mut App) {
     assistant::install(app);
+    embedded_asset!(app, "assets/fonts/NotoSansSymbols2-Regular.ttf");
     embedded_asset!(app, "assets/cursors/default.png");
     embedded_asset!(app, "assets/cursors/pointer.png");
     embedded_asset!(app, "assets/cursors/text.png");

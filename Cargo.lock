@@ -531,6 +531,8 @@ dependencies = [
  "bevy",
  "bevy_brp_runtime",
  "bevy_widgetry",
+ "bevy_widgetry_asset",
+ "bevy_widgetry_core",
  "schemars",
  "serde",
  "tracing",
