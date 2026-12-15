@@ -12,7 +12,7 @@ use std::{
     sync::Arc,
 };
 
-use crate::estimate;
+use crate::estimate::{self, SCREEN_WINDOW};
 
 pub const CHAT_DEVELOPER_MESSAGE: &str = include_str!("assistant.md");
 const STOPPED_TURN_CONTEXT: &str =
@@ -20,7 +20,6 @@ const STOPPED_TURN_CONTEXT: &str =
 pub const SPEAK_TOOL: &str = "speak";
 pub const COMPUTER_TOOL: &str = "computer_execute";
 const SCREEN_RECEIPT: &str = "[Screenshot already seen. Capture again for current pixels.]";
-const SCREEN_WINDOW: usize = 4;
 
 pub fn repeats_speech(reply: &str, spoken: &str) -> bool {
     // Match complete sentences so a negation preceding the spoken text is never discarded.

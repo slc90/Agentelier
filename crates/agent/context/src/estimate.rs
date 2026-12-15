@@ -4,6 +4,9 @@ use std::io::Cursor;
 
 pub(crate) const BYTES_PER_TOKEN: u64 = 4;
 const RESIZED_IMAGE_BYTES: u64 = 7_373;
+const SCREEN_TOKEN_BUDGET: u64 = 16 * 1024;
+pub(super) const SCREEN_WINDOW: usize =
+    (SCREEN_TOKEN_BUDGET / RESIZED_IMAGE_BYTES.div_ceil(BYTES_PER_TOKEN)) as usize;
 const ORIGINAL_IMAGE_PATCH_SIZE: u32 = 32;
 const ORIGINAL_IMAGE_MAX_PATCHES: u64 = 10_000;
 const REASONING_WRAPPER_BYTES: u64 = 650;
