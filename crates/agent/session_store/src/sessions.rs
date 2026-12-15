@@ -281,8 +281,8 @@ impl UserMessage {
             &self.text
         } else if let Some(document) = self.documents.first() {
             &document.filename
-        } else if !self.screenshots.is_empty() {
-            "截图"
+        } else if let Some(image) = self.screenshots.first() {
+            image.filename.as_deref().unwrap_or("截图")
         } else {
             &self.text
         }
@@ -305,6 +305,8 @@ impl UserDocument {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserScreenshot {
     pub id: uuid::Uuid,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
     pub width: u32,
     pub height: u32,
     pub png_base64: Arc<str>,

@@ -1,6 +1,6 @@
 use super::Paste;
-use agentelier_bridge_connection::{DocumentId, file_input::MAX_BYTES};
-use agentelier_ui_chat_session::DraftFile;
+use agentelier_bridge_connection::{DocumentId, UserDocument, file_input::MAX_BYTES};
+use agentelier_ui_chat_session::{DraftFile, DraftFileKind, FileSnapshot};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bevy::tasks::IoTaskPool;
 use std::{fs::File, io::Read, path::Path, sync::Arc};
@@ -10,11 +10,11 @@ pub(super) fn prepare<'a>(
     existing: impl Iterator<Item = &'a DraftFile>,
 ) -> Result<Paste, String> {
     let mut plain = Vec::new();
-    let mut documents = Vec::new();
+    let mut files = Vec::new();
     let mut total = existing.map(|file| file.bytes).sum::<usize>();
     for path in paths {
         let source = Path::new(&path);
-        let Some(mime) = media_type(source) else {
+        let Some(kind) = classify(source) else {
             plain.push(path);
             continue;
         };
@@ -28,7 +28,7 @@ pub(super) fn prepare<'a>(
         let filename = source
             .file_name()
             .and_then(|name| name.to_str())
-            .unwrap_or_else(|| panic!("Document path has no filename"))
+            .unwrap_or_else(|| panic!("Attachment path has no filename"))
             .to_owned();
         let bytes = metadata.len() as usize;
         if bytes == 0 {
@@ -43,30 +43,27 @@ pub(super) fn prepare<'a>(
         if total > MAX_BYTES {
             return Err("草稿附件合计不能超过 50 MB，请分次发送。".to_owned());
         }
-        documents.push((
-            DraftFile {
-                id: DocumentId::new_v4(),
-                path,
-                filename,
-                bytes,
-                data: Arc::default(),
-            },
-            mime,
-        ));
+        files.push(DraftFile {
+            id: DocumentId::new_v4(),
+            path,
+            filename,
+            bytes,
+            kind,
+            data: Arc::default(),
+        });
+    }
+    for file in &files {
+        load(file);
     }
     Ok(Paste::Files {
         paths: plain.join(" "),
-        files: documents
-            .into_iter()
-            .map(|(document, mime)| {
-                load(&document, mime);
-                document
-            })
-            .collect(),
+        files,
     })
 }
 
-fn load(document: &DraftFile, mime: &'static str) {
+fn load(document: &DraftFile) {
+    let id = document.id;
+    let kind = document.kind;
     let pending = Arc::downgrade(&document.data);
     let path = document.path.clone();
     let bytes = document.bytes;
@@ -74,19 +71,34 @@ fn load(document: &DraftFile, mime: &'static str) {
     IoTaskPool::get()
         .spawn(async move {
             if let Some(data) = pending.upgrade() {
-                let result = read(&path, bytes, mime).map_err(|reason| {
-                    format!("无法读取「{name}」({reason})，请重新粘贴或改为仅路径。")
-                });
+                let result = read(&path, bytes)
+                    .and_then(|bytes| match kind {
+                        DraftFileKind::Document(mime) => {
+                            document_url(bytes, mime).map(|data_url| {
+                                FileSnapshot::Document(UserDocument {
+                                    id,
+                                    filename: name.clone(),
+                                    data_url,
+                                })
+                            })
+                        }
+                        DraftFileKind::Image => {
+                            super::images::snapshot(bytes, id, &name).map(FileSnapshot::Image)
+                        }
+                    })
+                    .map_err(|reason| {
+                        format!("无法读取「{name}」({reason})，请重新粘贴或改为仅路径。")
+                    });
                 assert!(
                     data.set(result).is_ok(),
-                    "Document snapshot was already available"
+                    "Attachment snapshot was already available"
                 );
             }
         })
         .detach();
 }
 
-fn read(path: &str, expected: usize, mime: &str) -> std::io::Result<Arc<str>> {
+fn read(path: &str, expected: usize) -> std::io::Result<Vec<u8>> {
     // A file can grow or be replaced after inspecting its clipboard entry.
     let mut input = File::open(path)?.take(expected as u64 + 1);
     let mut bytes = Vec::with_capacity(expected + 1);
@@ -94,6 +106,10 @@ fn read(path: &str, expected: usize, mime: &str) -> std::io::Result<Arc<str>> {
     if bytes.len() != expected {
         return Err(std::io::Error::other("文件大小已改变"));
     }
+    Ok(bytes)
+}
+
+fn document_url(bytes: Vec<u8>, mime: &str) -> std::io::Result<Arc<str>> {
     // .key can be a private key, and .ts can be an MPEG transport stream.
     if mime == "application/vnd.apple.keynote" && !bytes.starts_with(b"PK\x03\x04") {
         return Err(std::io::Error::other("未识别为 Keynote 文档"));
@@ -104,6 +120,19 @@ fn read(path: &str, expected: usize, mime: &str) -> std::io::Result<Arc<str>> {
     let mut url = format!("data:{mime};base64,");
     STANDARD.encode_string(bytes, &mut url);
     Ok(url.into())
+}
+
+fn classify(path: &Path) -> Option<DraftFileKind> {
+    match path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" | "jpg" | "jpeg" | "jfif" | "gif" | "webp" | "bmp" => Some(DraftFileKind::Image),
+        _ => media_type(path).map(DraftFileKind::Document),
+    }
 }
 
 fn media_type(path: &Path) -> Option<&'static str> {

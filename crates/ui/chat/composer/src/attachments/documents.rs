@@ -35,7 +35,7 @@ pub(super) fn card(document: &DraftFile) -> impl Scene + use<> {
     let id = document.id;
     let name = display_name(&document.filename);
     let full = document.filename.clone();
-    let address = format!("document/{id}");
+    let address = format!("{}/{id}", document.kind.name());
     let remove = super::remove_button(id, address.clone(), "移除文件");
     let path = super::path_button(id, address.clone());
     let status = match document.data.get() {

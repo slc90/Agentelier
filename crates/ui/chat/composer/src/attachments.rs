@@ -1,5 +1,6 @@
 use agentelier_ui_chat_session::{
-    Chat, DraftAttachment, DraftAttachments, DraftFile, address_scene, screenshot_thumbnail,
+    Chat, DraftAttachment, DraftAttachments, DraftFile, FileSnapshot, address_scene,
+    screenshot_thumbnail,
 };
 use agentelier_ui_shell::flat_button::{flat_button_scene, flat_colors};
 use agentelier_ui_theme::secondary_button;
@@ -143,9 +144,28 @@ fn sync_strip(
                     ]
                 })
             }
-            DraftAttachment::File(file) => {
-                commands.spawn_scene_with_error_handler(documents::card(file))
-            }
+            DraftAttachment::File(file) => match file.data.get() {
+                Some(Ok(FileSnapshot::Image(image))) => {
+                    let address = format!("image/{id}");
+                    let remove = remove_button(id, address.clone(), "移除图片");
+                    let path = path_button(id, address.clone());
+                    let thumbnail = screenshot_thumbnail(image.clone());
+                    let name = file.filename.clone();
+                    commands.spawn_scene_with_error_handler(bsn! {
+                        Name("ChatDraftImage")
+                        @address_scene(address)
+                        template(move |_| Ok(AccessibleLabel::new(name.clone())))
+                        Node { flex_shrink: 0.0, min_height: px(92), align_items: AlignItems::Center, column_gap: px(6) }
+                        Children [
+                            @thumbnail--
+                            Node { height: px(92), flex_direction: FlexDirection::Column,
+                                align_items: AlignItems::FlexEnd, justify_content: JustifyContent::SpaceBetween }
+                            Children [ @remove-- @path ]
+                        ]
+                    })
+                }
+                _ => commands.spawn_scene_with_error_handler(documents::card(file)),
+            },
         };
         ordered.push(item.insert(DraftItem { id, pending }).id());
     }

@@ -54,7 +54,7 @@ pub(crate) fn install(app: &mut App) {
     register_method(
         app,
         "chat_remove_document",
-        "Remove one document from the draft by ID.",
+        "Remove a file attachment from the draft by ID.",
         |In(params): Request<AttachmentId>, world: &mut World| -> Result<bool, BrpError> {
             Ok(uuid::Uuid::parse_str(&params?.id)
                 .is_ok_and(|id| edit_attachment(world, id, AttachmentAction::Remove)))
@@ -63,7 +63,7 @@ pub(crate) fn install(app: &mut App) {
     register_method(
         app,
         "chat_document_path",
-        "Replace a draft document with its original absolute path as editable text.",
+        "Replace a draft file with its original absolute path as editable text.",
         |In(params): Request<AttachmentId>, world: &mut World| -> Result<bool, BrpError> {
             Ok(uuid::Uuid::parse_str(&params?.id)
                 .is_ok_and(|id| edit_attachment(world, id, AttachmentAction::Path)))
@@ -142,7 +142,8 @@ struct AttachmentId {
 }
 
 #[derive(Serialize, JsonSchema)]
-struct DraftDocumentView {
+struct DraftFileView {
+    kind: &'static str,
     id: String,
     filename: String,
     bytes: usize,
@@ -239,7 +240,7 @@ struct View {
     subagent_selection: Option<SubagentView>,
     draft: String,
     draft_screenshots: Vec<String>,
-    draft_documents: Vec<DraftDocumentView>,
+    draft_documents: Vec<DraftFileView>,
     selection_anchor_byte: Option<usize>,
     caret_byte: Option<usize>,
     can_undo: bool,
@@ -435,7 +436,8 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         draft_documents: world
             .resource::<DraftAttachments>()
             .files()
-            .map(|file| DraftDocumentView {
+            .map(|file| DraftFileView {
+                kind: file.kind.name(),
                 id: file.id.to_string(),
                 filename: file.filename.clone(),
                 bytes: file.bytes,

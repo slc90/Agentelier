@@ -43,9 +43,10 @@ impl DraftAttachments {
     }
 
     pub fn has_images(&self) -> bool {
-        self.items
-            .iter()
-            .any(|item| matches!(item, DraftAttachment::Screenshot(_)))
+        self.items.iter().any(|item| {
+            item.file()
+                .is_none_or(|file| matches!(file.kind, DraftFileKind::Image))
+        })
     }
 
     pub(super) fn into_snapshots(self) -> Result<Snapshots, String> {
@@ -53,7 +54,10 @@ impl DraftAttachments {
         for item in self.items {
             match item {
                 DraftAttachment::Screenshot(image) => snapshots.screenshots.push(image),
-                DraftAttachment::File(file) => snapshots.documents.push(file.snapshot()?),
+                DraftAttachment::File(file) => match file.snapshot()? {
+                    FileSnapshot::Document(document) => snapshots.documents.push(document),
+                    FileSnapshot::Image(image) => snapshots.screenshots.push(image),
+                },
             }
         }
         Ok(snapshots)
@@ -88,13 +92,35 @@ impl DraftAttachment {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum DraftFileKind {
+    Document(&'static str),
+    Image,
+}
+
+impl DraftFileKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Document(_) => "document",
+            Self::Image => "image",
+        }
+    }
+}
+
+#[derive(Clone)]
+pub enum FileSnapshot {
+    Document(UserDocument),
+    Image(UserScreenshot),
+}
+
 #[derive(Clone)]
 pub struct DraftFile {
     pub id: DocumentId,
     pub path: String,
     pub filename: String,
     pub bytes: usize,
-    pub data: Arc<OnceLock<Result<Arc<str>, String>>>,
+    pub kind: DraftFileKind,
+    pub data: Arc<OnceLock<Result<FileSnapshot, String>>>,
 }
 
 impl DraftFile {
@@ -102,13 +128,11 @@ impl DraftFile {
         format!("正在读取「{}」，请稍后发送。", self.filename)
     }
 
-    fn snapshot(&self) -> Result<UserDocument, String> {
-        let data = self.data.get().ok_or_else(|| self.loading_notice())?;
-        Ok(UserDocument {
-            id: self.id,
-            filename: self.filename.clone(),
-            data_url: data.clone()?,
-        })
+    fn snapshot(&self) -> Result<FileSnapshot, String> {
+        self.data
+            .get()
+            .ok_or_else(|| self.loading_notice())?
+            .clone()
     }
 }
 

@@ -10,6 +10,7 @@ use image::{
 use std::path::PathBuf;
 
 mod documents;
+mod images;
 
 pub(super) enum Paste {
     Text(TextEdit),
@@ -43,6 +44,7 @@ pub(super) fn resolve<'a>(existing: impl Iterator<Item = &'a DraftFile>) -> Resu
         .map_err(|error| format!("无法保存剪贴板图片（{error}）"))?;
     Ok(Paste::Screenshot(UserScreenshot {
         id: uuid::Uuid::new_v4(),
+        filename: None,
         width,
         height,
         png_base64: STANDARD.encode(bytes).into(),

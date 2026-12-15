@@ -160,7 +160,7 @@ pub(crate) fn send_draft_with(
             {
                 world.resource_mut::<Chat>().set_draft_feedback(
                     draft.text,
-                    "当前模型不支持图片输入，请移除截图后重试。".to_owned(),
+                    "当前模型不支持图片输入，请移除图片或将文件改为仅路径。".to_owned(),
                 );
                 return false;
             }
