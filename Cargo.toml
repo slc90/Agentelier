@@ -174,7 +174,6 @@ winsafe = { version = "0.0.29", default-features = false }
 windows-core = "0.62.2"
 wgpu = { version = "30", default-features = false, features = ["dx12"] }
 winit = { version = "0.30", default-features = false }
-win32job = "2.1.0"
 yaml-rust2 = { version = "0.13", default-features = false }
 
 [workspace.dependencies.bevy]

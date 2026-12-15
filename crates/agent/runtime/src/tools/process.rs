@@ -3,9 +3,7 @@ use agentelier_agent_session_store::{
     ProcessExit, SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources,
 };
 use agentelier_agent_turns::{ToolDestination, ToolInvocation};
-use process_wrap::tokio::{
-    ChildWrapper, CommandWrap, CommandWrapper, CreationFlags, JobObject, KillOnDrop,
-};
+use process_wrap::tokio::{ChildWrapper, CommandWrap, CreationFlags, JobObject, KillOnDrop};
 use serde::Deserialize;
 use serde_json::json;
 use std::{
@@ -21,13 +19,12 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
-    process::{Child, ChildStdin, Command},
+    process::ChildStdin,
     sync::{Mutex as AsyncMutex, Notify},
     task::JoinSet,
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
-use win32job::{ExtendedLimitInfo, Job};
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 mod output;
@@ -37,7 +34,6 @@ const DEFAULT_YIELD_MS: u64 = 1000;
 const MAX_YIELD_MS: u64 = 10_000;
 const READ_CHUNK: usize = 8192;
 const REAP_DEADLINE: Duration = Duration::from_secs(10);
-const PROCESS_POLL: Duration = Duration::from_millis(40);
 const REGISTRATION_LIMIT: usize = 64;
 const RECENT_REGISTRATIONS: usize = 8;
 
@@ -157,10 +153,10 @@ impl Processes {
     pub(super) fn add_activity(&self, activity: &mut super::ToolActivity) {
         for entry in self.registry().entries.values() {
             let state = entry.process.state();
-            if state.exit.is_none() {
-                activity.record(&entry.process.origin);
-            } else if state.release_error.is_some() {
+            if state.publishing_exit || state.release_error.is_some() {
                 activity.busy_sessions.insert(entry.process.origin.session);
+            } else if state.exit.is_none() {
+                activity.record(&entry.process.origin);
             }
         }
     }
@@ -353,7 +349,7 @@ impl Processes {
                 .unwrap_or(DEFAULT_YIELD_MS)
                 .min(MAX_YIELD_MS),
         );
-        let (mut child, job) = match start_command(base, arguments) {
+        let mut child = match start_command(base, arguments) {
             Ok(process) => process,
             Err(error) => return failure(format!("无法启动命令：{error}")),
         };
@@ -387,7 +383,7 @@ impl Processes {
         let completed = Arc::clone(&self.completed);
         self.monitors().spawn(async move {
             let _notify = JobCompleted(completed);
-            owner.monitor(id, child, job, destination).await;
+            owner.monitor(id, child, destination).await;
         });
         self.prune();
         let cancelled = tokio::select! {
@@ -568,7 +564,6 @@ impl Process {
         self: Arc<Self>,
         id: Uuid,
         mut child: Box<dyn ChildWrapper>,
-        job: Arc<Job>,
         destination: ToolDestination,
     ) {
         let stdout = child
@@ -584,19 +579,17 @@ impl Process {
         captures.spawn(async move { owner.capture(stdout, |state| &mut state.stdout).await });
         let owner = Arc::clone(&self);
         captures.spawn(async move { owner.capture(stderr, |state| &mut state.stderr).await });
-        let empty = tokio::select! {
+        // JobObjectChild waits for both the shell and its descendants.
+        let exit = tokio::select! {
             biased;
-            result = wait_empty(&job) => result,
-            () = self.terminate.cancelled() => terminate_job(child.as_mut(), &job).await,
-        };
-        self.state().publishing_exit = true;
-        let exit = match empty {
-            Ok(()) => child.wait().await,
-            Err(error) => Err(error),
+            result = child.wait() => result,
+            () = self.terminate.cancelled() => terminate_job(child.as_mut()).await,
         }
         .map_err(|error| error.to_string());
+        self.state().publishing_exit = true;
+        tracing::debug!(session = %self.origin.session, task_id = %self.origin.task,
+            process_id = %id, ?exit, "本地命令进程树等待结束，开始收尾");
         drop(child);
-        drop(job);
         self.stdin.lock().await.take();
         let capture = tokio::time::timeout(REAP_DEADLINE, async {
             let mut failure = None;
@@ -634,6 +627,8 @@ impl Process {
             state.publishing_exit = false;
         }
         self.changed.notify_waiters();
+        tracing::debug!(session = %self.origin.session, task_id = %self.origin.task,
+            process_id = %id, "本地命令收尾结束");
     }
 
     async fn capture(
@@ -703,43 +698,9 @@ impl Process {
     }
 }
 
-#[derive(Debug)]
-struct JobMonitor(Arc<Job>);
-
-impl CommandWrapper for JobMonitor {
-    fn post_spawn(
-        &mut self,
-        _: &mut Command,
-        child: &mut Child,
-        _: &CommandWrap,
-    ) -> io::Result<()> {
-        let handle = child
-            .raw_handle()
-            .unwrap_or_else(|| panic!("Suspended process lost its native handle"));
-        self.0
-            .assign_process(handle as isize)
-            .map_err(io::Error::other)
-    }
-}
-
-fn active_processes(job: &Job) -> io::Result<u32> {
-    job.query_basic_and_io_accounting_info()
-        .map(|info| info.active_processes)
-        .map_err(io::Error::other)
-}
-
-async fn wait_empty(job: &Job) -> io::Result<()> {
-    while active_processes(job)? != 0 {
-        tokio::time::sleep(PROCESS_POLL).await;
-    }
-    Ok(())
-}
-
-async fn terminate_job(child: &mut dyn ChildWrapper, job: &Job) -> io::Result<()> {
-    if active_processes(job)? != 0 {
-        child.start_kill()?;
-    }
-    tokio::time::timeout(REAP_DEADLINE, wait_empty(job))
+async fn terminate_job(child: &mut dyn ChildWrapper) -> io::Result<ExitStatus> {
+    child.start_kill()?;
+    tokio::time::timeout(REAP_DEADLINE, child.wait())
         .await
         .map_err(|_| io::Error::other("无法在期限内确认进程树已退出"))?
 }
@@ -747,7 +708,7 @@ async fn terminate_job(child: &mut dyn ChildWrapper, job: &Job) -> io::Result<()
 fn start_command(
     base: Option<&Path>,
     arguments: ExecArguments,
-) -> io::Result<(Box<dyn ChildWrapper>, Arc<Job>)> {
+) -> io::Result<Box<dyn ChildWrapper>> {
     let shell = arguments.shell.unwrap_or_else(|| PathBuf::from("pwsh.exe"));
     let shell_name = shell
         .file_stem()
@@ -784,16 +745,11 @@ fn start_command(
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
     });
-    let mut limits = ExtendedLimitInfo::default();
-    limits.limit_kill_on_job_close();
-    let job = Arc::new(Job::create_with_limit_info(&limits).map_err(io::Error::other)?);
-    // JobObject suspends the shell before assigning it to both jobs.
     command
         .wrap(KillOnDrop)
         .wrap(CreationFlags(CREATE_NO_WINDOW.0))
-        .wrap(JobMonitor(Arc::clone(&job)))
         .wrap(JobObject);
-    command.spawn().map(|child| (child, job))
+    command.spawn()
 }
 
 fn failure(reason: String) -> ToolResult {

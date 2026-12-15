@@ -163,9 +163,12 @@ impl ActiveTools {
     ) -> RunningToolGuard {
         let task = RunningTool {
             origin: origin.clone(),
+            // The process tree owns command activity, even while exec_command
+            // is still collecting output or saving its result.
             quiet: matches!(
                 name,
-                agentelier_agent_context::SPEAK_TOOL
+                "exec_command"
+                    | agentelier_agent_context::SPEAK_TOOL
                     | agentelier_agent_session_store::QUESTION_TOOL
             ),
             cancel: cancel.clone(),
