@@ -164,6 +164,18 @@ pub(crate) fn send_draft_with(
                 );
                 return false;
             }
+            if draft.attachments.has_audio()
+                && !world
+                    .resource::<Chat>()
+                    .selection()
+                    .is_some_and(|model| model.supports_audio_input())
+            {
+                world.resource_mut::<Chat>().set_draft_feedback(
+                    draft.text,
+                    "当前模型不支持音频输入，请移除音频或改为仅路径。".to_owned(),
+                );
+                return false;
+            }
             if !submit(world, draft, |world, target, user, files| {
                 send(world.resource::<AgentHost>(), target, user, files)
             }) {

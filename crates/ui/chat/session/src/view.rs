@@ -49,6 +49,11 @@ impl DraftAttachments {
         })
     }
 
+    pub fn has_audio(&self) -> bool {
+        self.files()
+            .any(|file| matches!(file.kind, DraftFileKind::Audio))
+    }
+
     pub(super) fn into_snapshots(self) -> Result<Snapshots, String> {
         let mut snapshots = Snapshots::default();
         for item in self.items {
@@ -57,8 +62,17 @@ impl DraftAttachments {
                 DraftAttachment::File(file) => match file.snapshot()? {
                     FileSnapshot::Document(document) => snapshots.documents.push(document),
                     FileSnapshot::Image(image) => snapshots.screenshots.push(image),
+                    FileSnapshot::Audio(audio) => snapshots.audios.push(audio),
                 },
             }
+        }
+        let audio_bytes: usize = snapshots
+            .audios
+            .iter()
+            .map(|audio| audio.audio_url.len())
+            .sum();
+        if audio_bytes > agentelier_bridge_connection::file_input::MAX_AUDIO_URL_BYTES {
+            return Err("草稿音频转换后的数据合计超过 32 MiB，请分次发送或改为仅路径。".to_owned());
         }
         Ok(snapshots)
     }
@@ -68,6 +82,7 @@ impl DraftAttachments {
 pub(super) struct Snapshots {
     pub screenshots: Vec<UserScreenshot>,
     pub documents: Vec<UserDocument>,
+    pub audios: Vec<UserAudio>,
 }
 
 #[derive(Clone)]
@@ -96,6 +111,7 @@ impl DraftAttachment {
 pub enum DraftFileKind {
     Document(&'static str),
     Image,
+    Audio,
 }
 
 impl DraftFileKind {
@@ -103,6 +119,7 @@ impl DraftFileKind {
         match self {
             Self::Document(_) => "document",
             Self::Image => "image",
+            Self::Audio => "audio",
         }
     }
 }
@@ -111,6 +128,7 @@ impl DraftFileKind {
 pub enum FileSnapshot {
     Document(UserDocument),
     Image(UserScreenshot),
+    Audio(UserAudio),
 }
 
 #[derive(Clone)]

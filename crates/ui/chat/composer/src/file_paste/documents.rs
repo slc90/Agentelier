@@ -1,5 +1,5 @@
 use super::Paste;
-use agentelier_bridge_connection::{DocumentId, UserDocument, file_input::MAX_BYTES};
+use agentelier_bridge_connection::{DocumentId, UserAudio, UserDocument, file_input::MAX_BYTES};
 use agentelier_ui_chat_session::{DraftFile, DraftFileKind, FileSnapshot};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bevy::tasks::IoTaskPool;
@@ -82,6 +82,9 @@ fn load(document: &DraftFile) {
                                 })
                             })
                         }
+                        DraftFileKind::Audio => {
+                            UserAudio::snapshot(id, name.clone(), bytes).map(FileSnapshot::Audio)
+                        }
                         DraftFileKind::Image => {
                             super::images::snapshot(bytes, id, &name).map(FileSnapshot::Image)
                         }
@@ -131,6 +134,7 @@ fn classify(path: &Path) -> Option<DraftFileKind> {
         .as_str()
     {
         "png" | "jpg" | "jpeg" | "jfif" | "gif" | "webp" | "bmp" => Some(DraftFileKind::Image),
+        "wav" | "mp3" | "flac" => Some(DraftFileKind::Audio),
         _ => media_type(path).map(DraftFileKind::Document),
     }
 }

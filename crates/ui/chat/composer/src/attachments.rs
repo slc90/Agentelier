@@ -36,25 +36,31 @@ struct DraftItem {
     pending: Option<DraftFile>,
 }
 
-#[derive(Component)]
-struct AttachmentButton;
-
 pub(super) fn install(app: &mut App) {
     app.init_resource::<DraftAttachments>()
         .add_systems(Update, sync_strip)
         .add_systems(PostUpdate, keep_editor_selection);
 }
 
-fn keep_editor_selection(buttons: Query<Entity, Added<AttachmentButton>>, mut commands: Commands) {
+fn keep_editor_selection(
+    controls: Query<Entity, Added<TabIndex>>,
+    parents: Query<&ChildOf>,
+    items: Query<(), With<Items>>,
+    mut commands: Commands,
+) {
     // Even a negative TabIndex takes pointer focus on press. The editor
     // would collapse its selection before the button activates on release.
-    for button in &buttons {
-        commands.entity(button).remove::<TabIndex>();
+    for control in &controls {
+        if parents
+            .iter_ancestors(control)
+            .any(|parent| items.contains(parent))
+        {
+            commands
+                .entity(control)
+                .remove::<TabIndex>()
+                .observe(keep_focus);
+        }
     }
-}
-
-fn editor_action() -> impl Scene {
-    bsn! { template(|_| Ok(AttachmentButton)) on(keep_focus) }
 }
 
 pub(super) fn strip() -> impl Scene {
@@ -203,7 +209,6 @@ fn remove_button(id: Uuid, address: String, label: &'static str) -> impl Scene {
             Node { width: px(16), height: px(16), flex_shrink: 0.0 }
             Pickable::IGNORE
         }, button)
-        @editor_action()
         Node { width: px(24), height: px(24), min_height: px(24), padding: UiRect::ZERO,
             border_radius: BorderRadius::all(percent(50)), border: UiRect::ZERO }
     }
@@ -213,7 +218,6 @@ fn path_button(id: Uuid, address: String) -> impl Scene {
     bsn! {
         Name("ChatAttachmentPath")
         @address_scene(format!("{address}/path"))
-        @editor_action()
         @secondary_button(bsn_list! {Text("仅路径") WidgetryText TextFont { font_size: FontSize::Px(15.0) }})
         Node { padding: UiRect::axes(px(9), px(3)), flex_shrink: 0.0 }
         on(move |_: On<Activate>, mut commands: Commands| {

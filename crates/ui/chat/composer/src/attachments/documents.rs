@@ -5,7 +5,10 @@ use crate::{
     draft_history::{self, DraftHistory},
 };
 use agentelier_bridge_connection::DocumentId;
-use agentelier_ui_chat_session::{Chat, DraftAttachments, DraftFile, address_scene, document_size};
+use agentelier_ui_chat_session::{
+    Chat, DraftAttachments, DraftFile, DraftFileKind, FileSnapshot, address_scene, audio_preview,
+    document_size,
+};
 use agentelier_ui_theme::{DIALOG, DIVIDER, Wash, surface};
 use bevy::{prelude::*, text::LineBreak};
 use bevy_widgetry::{text::WidgetryText, text_field::WidgetryTextFieldHeadless};
@@ -38,16 +41,30 @@ pub(super) fn card(document: &DraftFile) -> impl Scene + use<> {
     let address = format!("{}/{id}", document.kind.name());
     let remove = super::remove_button(id, address.clone(), "移除文件");
     let path = super::path_button(id, address.clone());
-    let status = match document.data.get() {
-        None => "读取中…".to_owned(),
-        Some(Err(_)) => "读取失败".to_owned(),
-        Some(Ok(_)) => format!("文件 · {}", document_size(document.bytes)),
+    let (kind, width) = match document.kind {
+        DraftFileKind::Audio => ("ChatDraftAudio", px(420)),
+        _ => ("ChatDraftDocument", px(300)),
+    };
+    let content: Box<dyn Scene> = match document.data.get() {
+        Some(Ok(FileSnapshot::Audio(audio))) => {
+            Box::new(audio_preview(audio.clone(), address.clone()))
+        }
+        status => {
+            let status = match status {
+                None => "读取中…".to_owned(),
+                Some(Err(_)) => "读取失败".to_owned(),
+                Some(Ok(_)) => format!("文件 · {}", document_size(document.bytes)),
+            };
+            Box::new(bsn! {
+                Text(status) WidgetryText TextFont { font_size: FontSize::Px(14.0) } Pickable::IGNORE
+            })
+        }
     };
     bsn! {
-        Name("ChatDraftDocument")
+        Name(kind)
         template(move |_| Ok(AccessibleLabel::new(full.clone())))
         @address_scene(address)
-        Node { width: px(300), height: px(96), flex_shrink: 0.0,
+        Node { width, height: px(96), flex_shrink: 0.0,
             flex_direction: FlexDirection::Column, justify_content: JustifyContent::SpaceBetween,
             border: UiRect::all(px(1)), padding: UiRect::axes(px(12), px(9)),
             border_radius: BorderRadius::all(px(12)) }
@@ -58,14 +75,14 @@ pub(super) fn card(document: &DraftFile) -> impl Scene + use<> {
             Children [
                 Text({name.clone()}) WidgetryText TextLayout { linebreak: LineBreak::WordOrCharacter }
                 TextFont { font_size: FontSize::Px(17.0) }
-                Node { width: px(238), max_height: px(44), overflow: Overflow::clip() }
+                Node { min_width: px(0), flex_grow: 1.0, max_height: px(44), overflow: Overflow::clip() }
                 Pickable::IGNORE--
                 @remove
             ]--
             Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, column_gap: px(14) }
             Children [
-                Text(status) WidgetryText TextFont { font_size: FontSize::Px(14.0) }
-                Pickable::IGNORE--
+                Node { min_width: px(0), flex_grow: 1.0, flex_basis: px(0) }
+                Children [@{content}]--
                 @path
             ]
         ]
