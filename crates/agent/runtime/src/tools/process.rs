@@ -158,7 +158,7 @@ impl Processes {
         for entry in self.registry().entries.values() {
             let state = entry.process.state();
             if state.exit.is_none() {
-                activity.record(entry.process.origin.session);
+                activity.record(&entry.process.origin);
             } else if state.release_error.is_some() {
                 activity.busy_sessions.insert(entry.process.origin.session);
             }

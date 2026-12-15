@@ -18,7 +18,7 @@ pub use agentelier_agent_runtime::PendingQuestion;
 pub use agentelier_agent_session_store::SliderUpdate;
 pub use agentelier_agent_session_store::{
     Answer, Answers, Choice, DocumentId, QUESTION_TOOL, Question, QuestionSet, TaskExecution,
-    TaskId,
+    TaskId, ToolTask,
 };
 pub use agentelier_agent_session_store::{
     Artifact, ArtifactId, ArtifactMedia, AttachmentCopy, AudioFormat, HistoryMessage, ImageFormat,

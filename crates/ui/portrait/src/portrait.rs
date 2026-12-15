@@ -146,7 +146,7 @@ fn conversation(
         if activity
             .compactions(s.id)
             .any(|a| a.stage == Stage::Compacting)
-            || activity.background().using_tools.contains(&s.id)
+            || activity.background().using_tools.contains_key(&s.id)
         {
             return Some(Action::Work);
         }

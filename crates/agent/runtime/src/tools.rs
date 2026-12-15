@@ -117,13 +117,16 @@ enum Permit {
 pub struct ToolActivity {
     pub questions: HashMap<SessionId, Arc<PendingQuestion>>,
     pub busy_sessions: HashSet<SessionId>,
-    pub using_tools: HashSet<SessionId>,
+    pub using_tools: HashMap<SessionId, HashSet<TaskId>>,
 }
 
 impl ToolActivity {
-    fn record(&mut self, session: SessionId) {
-        self.busy_sessions.insert(session);
-        self.using_tools.insert(session);
+    fn record(&mut self, origin: &TaskOrigin) {
+        self.busy_sessions.insert(origin.session);
+        self.using_tools
+            .entry(origin.session)
+            .or_default()
+            .insert(origin.task);
     }
 }
 
@@ -379,7 +382,7 @@ impl ToolRuntime {
             if tool.quiet {
                 activity.busy_sessions.insert(tool.origin.session);
             } else {
-                activity.record(tool.origin.session);
+                activity.record(&tool.origin);
             }
         }
         self.processes.add_activity(&mut activity);

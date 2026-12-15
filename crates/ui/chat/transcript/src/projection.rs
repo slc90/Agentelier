@@ -338,7 +338,7 @@ pub(super) fn project<'a>(
         entries.insert(position, entry);
     }
     // Keep ongoing work outside the stream of messages so it cannot split a merged answer.
-    if requests.background().using_tools.contains(&session.id) {
+    if requests.background().using_tools.contains_key(&session.id) {
         entries.push(Entry::simple(EntryKey::Tool(session.id), None, ""));
     }
     entries
