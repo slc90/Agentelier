@@ -19,10 +19,12 @@ pub(crate) fn install(app: &mut App) {
     let symbols = server.load(agentelier_ui_assets::symbols_font());
     let widgetry = FontSource::list([
         FontSource::Handle(primary.clone()),
-        FontSource::Handle(emoji),
+        FontSource::Handle(emoji.clone()),
     ]);
     let stack = FontSource::list([
-        widgetry.clone(),
+        FontSource::Handle(primary.clone()),
+        FontSource::family("Segoe UI Emoji"),
+        FontSource::Handle(emoji),
         FontSource::Handle(symbols),
         FontSource::family("Segoe UI Symbol"),
         FontSource::family("Microsoft YaHei"),
