@@ -9,7 +9,7 @@ use windows::{
             CoUninitialize,
         },
         UI::Accessibility::{
-            self as uia, CUIAutomation, IUIAutomation, IUIAutomationElement,
+            self as uia, CUIAutomation8, IUIAutomation, IUIAutomationElement,
             IUIAutomationTreeWalker, UIA_E_ELEMENTNOTAVAILABLE,
         },
     },
@@ -180,12 +180,19 @@ impl Worker {
         unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok() }
             .map_err(|error| unavailable(error.to_string()))?;
         let apartment = Apartment;
-        let client = unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }
-            .map_err(|error| unavailable(error.to_string()))?;
+        let client: uia::IUIAutomation2 =
+            unsafe { CoCreateInstance(&CUIAutomation8, None, CLSCTX_INPROC_SERVER) }
+                .map_err(|error| unavailable(error.to_string()))?;
+        // Pattern calls otherwise request keyboard focus even for background controls.
+        unsafe { client.SetAutoSetFocus(false) }.map_err(|error| {
+            unavailable(format!(
+                "Cannot disable automatic UI Automation focus: {error}"
+            ))
+        })?;
         Ok(Self {
             subscriptions: HashMap::new(),
             snapshots: HashMap::new(),
-            client,
+            client: client.into(),
             elements: HashMap::new(),
             cursors: HashMap::new(),
             ranges: HashMap::new(),

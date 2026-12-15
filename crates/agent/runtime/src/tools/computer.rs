@@ -196,7 +196,7 @@ pub(super) fn definition(
         declaration: json!({
             "type": "function", "name": NAME, "strict": true,
             "description": concat!(
-                "Windows Rhai (30s, locals persist). Prefer built-in UI Automation for reading and operating controls. Use built-in screenshots and input when UIA is insufficient or visual inspection is needed. ",
+                "Windows Rhai (30s, locals persist). Prefer built-in UI Automation for reading and operating controls. Avoid activation and explicit focus unless required. Use built-in screenshots and input when UIA is insufficient or visual inspection is needed. ",
                 "windows() gives id,title,bounds,foreground. Capture via capture_window(\"Lumi\"), capture_window(id), capture_region(x,y,w,h) or capture_desktop(). Only last capture attached. ",
                 "Map screenshot pixels via screen_at(x,y) or window_at(id,x,y). Doodle in physical pixels with doodle(#{rect:[x,y,w,h]}). Verify foreground and focus before input. ",
                 "Start with uia_window_root(id).data.ref and uia_find_all(root, #{summary:true}). computer_help(topic) for uia, controls, events, visual, capture, doodle, input or limits."
