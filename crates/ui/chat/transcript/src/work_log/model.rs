@@ -137,7 +137,7 @@ fn activity(name: &str, command: Option<&str>) -> &'static str {
         "view_image" => "查看图片",
         "open_video" => "查看视频",
         "deliver_artifact" | "deliver_slider" => "制作交互小样",
-        "generate_image" | "edit_session_image" => "绘制图片",
+        "draw_image" | "generate_image" | "edit_session_image" => "绘制图片",
         "deliver_media" | "deliver_web_media" => "整理分享的素材",
         "memory_inspect" => "翻阅记忆",
         "memory_change" => "整理记忆",

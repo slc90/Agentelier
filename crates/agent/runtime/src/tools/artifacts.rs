@@ -255,7 +255,7 @@ fn local(
     outcome(result, cancel)
 }
 
-fn submit(
+pub(super) fn submit(
     destination: &ToolDestination,
     origin: TaskOrigin,
     name: Option<String>,

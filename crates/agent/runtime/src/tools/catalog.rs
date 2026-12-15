@@ -1,4 +1,4 @@
-use super::{ToolDefinition, ToolResult, artifacts, collaboration, space};
+use super::{ToolDefinition, ToolResult, artifacts, collaboration, drawing, space};
 use agentelier_agent_context::MemoryTool;
 use agentelier_agent_session_store::{HistoryMessage, Session, TaskExecution, TaskResources};
 use agentelier_agent_turns::ToolDeclarations;
@@ -31,7 +31,7 @@ fn group(name: &str) -> Option<Group> {
         "skill_create" | "skill_import" | "skill_delete" => Some(Group::Skills),
         "deliver_slider" | "update_slider" => Some(Group::Sliders),
         "deliver_artifact" => Some(Group::Widgets),
-        artifacts::GENERATE => Some(Group::Images),
+        drawing::NAME | artifacts::GENERATE => Some(Group::Images),
         artifacts::LOCAL | artifacts::WEB | space::SEARCH | space::CHANGE => Some(Group::Media),
         name if name == MemoryTool::Change.name() => Some(Group::Memory),
         "list_async_tasks" | "wait_for_tasks" | "cancel_async_tasks" => Some(Group::Tasks),
@@ -112,6 +112,24 @@ const INDEX: &[(Group, &[&str])] = &[
         Group::Images,
         &[
             "画图",
+            "绘图",
+            "做张图",
+            "做个图",
+            "配字",
+            "加字",
+            "拼图",
+            "合成图",
+            "图片合成",
+            "截图标注",
+            "贺卡",
+            "卡片",
+            "明信片",
+            "海报",
+            "效果图",
+            "mockup",
+            "postcard",
+            "poster",
+            "collage",
             "画张",
             "画一张",
             "画只",
@@ -250,6 +268,7 @@ fn match_groups(text: &str, enabled: &mut BTreeSet<Group>, search: bool) {
         }
     }
     if mentioned("rhai") && (search || any(&["画", "绘图", "draw", "plot"])) {
+        enabled.insert(Group::Images);
         enabled.insert(Group::Widgets);
     }
     if mentioned("mcp")
@@ -356,7 +375,7 @@ pub(super) fn definition() -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type":"function", "name":NAME, "strict":false,
-            "description": "Find and load missing tools by query or groups for later calls. sliders, widgets (deliver_artifact: native diagrams, charts, 2D/3D canvases, controls and Rhai demos), images (generate), media (deliver, search and manage personal files), mcp (servers/resources/prompts), skills (create/import/delete), memory (change), tasks (async controls), agents (delegation). Loading grants no permissions.",
+            "description": "Find and load missing tools by query or groups for later calls. sliders, widgets (deliver_artifact: native diagrams, charts, 2D/3D canvases, controls and Rhai demos), images (draw_image for local PNG composition, cards, labels and mockups, generate_image for original illustrations), media (deliver, search and manage personal files), mcp (servers/resources/prompts), skills (create/import/delete), memory (change), tasks (async controls), agents (delegation). Loading grants no permissions.",
             "parameters":{"type":"object","additionalProperties":false,
                 "properties":{"query":{"type":"string"},"groups":{"type":"array","minItems":1,"items":{"type":"string","enum":[Group::Mcp,Group::Skills,Group::Sliders,Group::Widgets,Group::Images,Group::Media,Group::Memory,Group::Tasks,Group::Agents]}}}}
         }),

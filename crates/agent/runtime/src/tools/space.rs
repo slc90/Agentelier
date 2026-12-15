@@ -95,7 +95,7 @@ async fn download(url: &str) -> Result<File, String> {
     Ok(file.into_std().await)
 }
 
-fn open(
+pub(super) fn open(
     source: Source,
     base: Option<&Path>,
     chat: Option<&ToolDestination>,

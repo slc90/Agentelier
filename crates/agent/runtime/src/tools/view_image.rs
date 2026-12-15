@@ -67,18 +67,18 @@ fn read(invocation: ToolInvocation, cancel: &CancellationToken, root: &Path) -> 
         if metadata.len() > MAX_IMAGE_BYTES {
             return Err(format!("输入图像超过 {MAX_IMAGE_MIB} MiB。"));
         }
-        let mut bytes = Vec::new();
-        File::open(path)
-            .map_err(|error| error.to_string())?
-            .take(MAX_IMAGE_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|error| error.to_string())?;
-        if bytes.len() as u64 > MAX_IMAGE_BYTES {
-            return Err(format!("输入图像超过 {MAX_IMAGE_MIB} MiB。"));
-        }
-        let (image, encoding) = catch_unwind(|| decode_image(&bytes))
-            .map_err(|_| "解码器拒绝了损坏的图像数据。".to_owned())??;
-        drop(bytes);
+        let file = File::open(path).map_err(|error| error.to_string())?;
+        let (image, source) = read_pixels(file)?;
+        let encoding = match source {
+            ImageFormat::Png | ImageFormat::Gif => AttachmentEncoding::Png,
+            ImageFormat::Jpeg | ImageFormat::WebP => AttachmentEncoding::Jpeg,
+            _ => unreachable!("Unsupported view image format {source:?}"),
+        };
+        let image = if source == ImageFormat::WebP {
+            image.into_rgb8().into()
+        } else {
+            image
+        };
         let image = if image.width().max(image.height()) > MAX_ATTACHMENT_EDGE {
             image.resize(
                 MAX_ATTACHMENT_EDGE,
@@ -148,18 +148,30 @@ impl AttachmentEncoding {
     }
 }
 
-fn decode_image(bytes: &[u8]) -> Result<(DynamicImage, AttachmentEncoding), String> {
+pub(super) fn read_pixels(file: impl Read) -> Result<(DynamicImage, ImageFormat), String> {
+    let mut bytes = Vec::new();
+    file.take(MAX_IMAGE_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| error.to_string())?;
+    if bytes.len() as u64 > MAX_IMAGE_BYTES {
+        return Err(format!("输入图像超过 {MAX_IMAGE_MIB} MiB。"));
+    }
+    catch_unwind(|| decode_image(&bytes)).map_err(|_| "解码器拒绝了损坏的图像数据。".to_owned())?
+}
+
+fn decode_image(bytes: &[u8]) -> Result<(DynamicImage, ImageFormat), String> {
     let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| error.to_string())?;
     let source = reader
         .format()
         .ok_or_else(|| "无法识别图像格式。".to_owned())?;
-    let encoding = match source {
-        ImageFormat::Png | ImageFormat::Gif => AttachmentEncoding::Png,
-        ImageFormat::Jpeg | ImageFormat::WebP => AttachmentEncoding::Jpeg,
-        _ => return Err(format!("不支持的图像格式：{source:?}。")),
-    };
+    if !matches!(
+        source,
+        ImageFormat::Png | ImageFormat::Gif | ImageFormat::Jpeg | ImageFormat::WebP
+    ) {
+        return Err(format!("不支持的图像格式：{source:?}。"));
+    }
     let mut decoder = reader.into_decoder().map_err(|error| error.to_string())?;
     let (width, height) = decoder.dimensions();
     let pixels = u64::from(width) * u64::from(height);
@@ -175,8 +187,5 @@ fn decode_image(bytes: &[u8]) -> Result<(DynamicImage, AttachmentEncoding), Stri
     };
     let mut image = DynamicImage::from_decoder(decoder).map_err(|error| error.to_string())?;
     image.apply_orientation(orientation);
-    if source == ImageFormat::WebP {
-        image = image.into_rgb8().into();
-    }
-    Ok((image, encoding))
+    Ok((image, source))
 }

@@ -31,6 +31,7 @@ mod collaboration;
 pub(crate) use collaboration::SessionTools;
 mod computer;
 mod control;
+mod drawing;
 mod image_edit;
 mod mcp;
 mod media;
@@ -269,6 +270,7 @@ impl ToolRuntime {
             media::upload(client),
             artifacts::local_definition(lumi_space),
             artifacts::web_definition(),
+            drawing::definition(lumi_space),
             artifacts::generation_definition(client),
             image_edit::definition(edits, client),
             computer::definition(&computer, &desktop),
@@ -459,6 +461,7 @@ impl ToolRuntime {
             | "clock.sleep"
             | artifacts::LOCAL
             | artifacts::WEB
+            | drawing::NAME
             | artifacts::GENERATE => Admission::Independent,
             catalog::NAME | "list_async_tasks" | "wait_for_tasks" | "cancel_async_tasks" => {
                 Admission::Control

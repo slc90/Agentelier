@@ -33,6 +33,9 @@ base64.workspace = true
 image = { workspace = true, features = ["gif", "webp"] }
 process-wrap.workspace = true
 reqwest.workspace = true
+resvg = { workspace = true, features = ["text", "raster-images"] }
+svgtypes.workspace = true
+tiny-skia = { workspace = true, features = ["png-format"] }
 rhai = { workspace = true, features = ["sync", "no_module", "serde"] }
 serde_json.workspace = true
 schemars.workspace = true
