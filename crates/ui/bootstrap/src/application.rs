@@ -225,6 +225,7 @@ fn run_app(logging_ready: &mut bool, guard: &mut Option<LoggingGuard>) -> Result
         })
         .add_systems(Startup, setup)
         .add_systems(Update, crate::codex_update::animate.after(AgentHostSystems));
+    crate::background::install(&mut app);
     debug!("应用装配完成，进入主循环");
     crate::renderer::fonts::install(&mut app);
     Ok(app.run())
@@ -285,7 +286,8 @@ fn setup(
                 @skills_entry()--
                 @mcp_entry()--
                 @memory_entry()--
-                @crate::codex_update::scene()
+                @crate::codex_update::scene()--
+                @crate::background::scene()
             }),
             Box::new(crate::workspace::chat_sidebar(
                 assets::add_icon(),

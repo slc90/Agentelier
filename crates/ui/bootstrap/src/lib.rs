@@ -5,6 +5,7 @@ compile_error!("This application supports Windows x64 only");
 use agentelier_ui_dev_host as _;
 
 mod application;
+mod background;
 mod codex_update;
 mod logging;
 mod renderer;
