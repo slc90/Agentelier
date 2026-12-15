@@ -1,7 +1,9 @@
 use crate::{
     completion::ComposerCompletion, composer::Composer, draft_files::DraftFiles, file_paste,
 };
-use agentelier_ui_chat_session::{Chat, ChatDraft, DraftAttachments, DraftSnapshot, SavedDraft};
+use agentelier_ui_chat_session::{
+    Chat, ChatDraft, DraftAttachment, DraftAttachments, DraftSnapshot, SavedDraft,
+};
 use bevy::{
     clipboard::Clipboard,
     ecs::system::SystemParam,
@@ -206,12 +208,15 @@ fn apply_edit(
         .then(|| snapshot(editor, files, &context.attachments));
     let mut attached = false;
     let edit = match edit {
-        TextEdit::Paste => match file_paste::resolve(&context.attachments.documents)? {
+        TextEdit::Paste => match file_paste::resolve(context.attachments.files())? {
             file_paste::Paste::Text(edit) => edit,
-            file_paste::Paste::Files { paths, documents } => {
-                attached = !documents.is_empty();
+            file_paste::Paste::Files { paths, files } => {
+                attached = !files.is_empty();
                 if attached {
-                    context.attachments.documents.extend(documents);
+                    context
+                        .attachments
+                        .items
+                        .extend(files.into_iter().map(DraftAttachment::File));
                 }
                 if paths.is_empty() {
                     history.record(
@@ -228,7 +233,10 @@ fn apply_edit(
                     before.unwrap_or_else(|| panic!("Paste is missing its draft snapshot")),
                     None,
                 );
-                context.attachments.screenshots.push(image);
+                context
+                    .attachments
+                    .items
+                    .push(DraftAttachment::Screenshot(image));
                 return Ok(());
             }
         },

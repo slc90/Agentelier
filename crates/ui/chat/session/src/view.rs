@@ -30,18 +30,66 @@ pub struct ChatDraft {
 
 #[derive(Clone, Default, Resource)]
 pub struct DraftAttachments {
-    pub screenshots: Vec<UserScreenshot>,
-    pub documents: Vec<DraftDocument>,
+    pub items: Vec<DraftAttachment>,
 }
 
 impl DraftAttachments {
     pub fn is_empty(&self) -> bool {
-        self.screenshots.is_empty() && self.documents.is_empty()
+        self.items.is_empty()
+    }
+
+    pub fn files(&self) -> impl Iterator<Item = &DraftFile> {
+        self.items.iter().filter_map(DraftAttachment::file)
+    }
+
+    pub fn has_images(&self) -> bool {
+        self.items
+            .iter()
+            .any(|item| matches!(item, DraftAttachment::Screenshot(_)))
+    }
+
+    pub(super) fn into_snapshots(self) -> Result<Snapshots, String> {
+        let mut snapshots = Snapshots::default();
+        for item in self.items {
+            match item {
+                DraftAttachment::Screenshot(image) => snapshots.screenshots.push(image),
+                DraftAttachment::File(file) => snapshots.documents.push(file.snapshot()?),
+            }
+        }
+        Ok(snapshots)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Snapshots {
+    pub screenshots: Vec<UserScreenshot>,
+    pub documents: Vec<UserDocument>,
+}
+
+#[derive(Clone)]
+pub enum DraftAttachment {
+    Screenshot(UserScreenshot),
+    File(DraftFile),
+}
+
+impl DraftAttachment {
+    pub fn id(&self) -> DocumentId {
+        match self {
+            Self::Screenshot(image) => image.id,
+            Self::File(file) => file.id,
+        }
+    }
+
+    pub fn file(&self) -> Option<&DraftFile> {
+        match self {
+            Self::Screenshot(_) => None,
+            Self::File(file) => Some(file),
+        }
     }
 }
 
 #[derive(Clone)]
-pub struct DraftDocument {
+pub struct DraftFile {
     pub id: DocumentId,
     pub path: String,
     pub filename: String,
@@ -49,12 +97,12 @@ pub struct DraftDocument {
     pub data: Arc<OnceLock<Result<Arc<str>, String>>>,
 }
 
-impl DraftDocument {
+impl DraftFile {
     pub fn loading_notice(&self) -> String {
         format!("正在读取「{}」，请稍后发送。", self.filename)
     }
 
-    pub fn snapshot(&self) -> Result<UserDocument, String> {
+    fn snapshot(&self) -> Result<UserDocument, String> {
         let data = self.data.get().ok_or_else(|| self.loading_notice())?;
         Ok(UserDocument {
             id: self.id,

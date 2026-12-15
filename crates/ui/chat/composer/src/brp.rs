@@ -1,5 +1,5 @@
 use crate::{
-    attachments::{DocumentAction, edit_document},
+    attachments::{AttachmentAction, edit_attachment},
     completion::{CompletionKind, ComposerCompletion},
     composer::{composer_entity, send_draft, send_draft_with, stop as stop_reply},
     draft_history::DraftHistory,
@@ -29,7 +29,6 @@ pub(crate) fn install(app: &mut App) {
             ("ChatFeedback", "feedback"),
         ],
     );
-    app.add_systems(Update, register_screenshot_buttons);
     app.add_systems(Update, register_question_cords);
     register_method(
         app,
@@ -49,7 +48,7 @@ pub(crate) fn install(app: &mut App) {
         "Remove one screenshot by its draft ID.",
         |In(params): Request<AttachmentId>, world: &mut World| -> Result<bool, BrpError> {
             Ok(uuid::Uuid::parse_str(&params?.id)
-                .is_ok_and(|id| crate::attachments::remove(world, id)))
+                .is_ok_and(|id| edit_attachment(world, id, AttachmentAction::Remove)))
         },
     );
     register_method(
@@ -58,7 +57,7 @@ pub(crate) fn install(app: &mut App) {
         "Remove one document from the draft by ID.",
         |In(params): Request<AttachmentId>, world: &mut World| -> Result<bool, BrpError> {
             Ok(uuid::Uuid::parse_str(&params?.id)
-                .is_ok_and(|id| edit_document(world, id, DocumentAction::Remove)))
+                .is_ok_and(|id| edit_attachment(world, id, AttachmentAction::Remove)))
         },
     );
     register_method(
@@ -67,7 +66,7 @@ pub(crate) fn install(app: &mut App) {
         "Replace a draft document with its original absolute path as editable text.",
         |In(params): Request<AttachmentId>, world: &mut World| -> Result<bool, BrpError> {
             Ok(uuid::Uuid::parse_str(&params?.id)
-                .is_ok_and(|id| edit_document(world, id, DocumentAction::Path)))
+                .is_ok_and(|id| edit_attachment(world, id, AttachmentAction::Path)))
         },
     );
     register_method(
@@ -148,23 +147,6 @@ struct DraftDocumentView {
     filename: String,
     bytes: usize,
     state: &'static str,
-}
-
-fn register_screenshot_buttons(
-    buttons: Query<
-        (Entity, &crate::attachments::RemoveScreenshot),
-        Added<crate::attachments::RemoveScreenshot>,
-    >,
-    mut commands: Commands,
-) {
-    for (entity, button) in &buttons {
-        commands
-            .entity(entity)
-            .insert(agentelier_ui_runtime::brp::BrpEntity::new(
-                "chat",
-                format!("screenshot/{}/remove", button.0),
-            ));
-    }
 }
 
 fn send(In(params): Request, world: &mut World) -> Result<bool, BrpError> {
@@ -445,14 +427,14 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
         draft,
         draft_screenshots: world
             .resource::<DraftAttachments>()
-            .screenshots
+            .items
             .iter()
-            .map(|image| image.id.to_string())
+            .filter(|item| item.file().is_none())
+            .map(|item| item.id().to_string())
             .collect(),
         draft_documents: world
             .resource::<DraftAttachments>()
-            .documents
-            .iter()
+            .files()
             .map(|file| DraftDocumentView {
                 id: file.id.to_string(),
                 filename: file.filename.clone(),

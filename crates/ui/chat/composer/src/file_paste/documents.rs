@@ -1,14 +1,17 @@
 use super::Paste;
 use agentelier_bridge_connection::{DocumentId, file_input::MAX_BYTES};
-use agentelier_ui_chat_session::DraftDocument;
+use agentelier_ui_chat_session::DraftFile;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bevy::tasks::IoTaskPool;
 use std::{fs::File, io::Read, path::Path, sync::Arc};
 
-pub(super) fn prepare(paths: Vec<String>, existing: &[DraftDocument]) -> Result<Paste, String> {
+pub(super) fn prepare<'a>(
+    paths: Vec<String>,
+    existing: impl Iterator<Item = &'a DraftFile>,
+) -> Result<Paste, String> {
     let mut plain = Vec::new();
     let mut documents = Vec::new();
-    let mut total = existing.iter().map(|file| file.bytes).sum::<usize>();
+    let mut total = existing.map(|file| file.bytes).sum::<usize>();
     for path in paths {
         let source = Path::new(&path);
         let Some(mime) = media_type(source) else {
@@ -41,7 +44,7 @@ pub(super) fn prepare(paths: Vec<String>, existing: &[DraftDocument]) -> Result<
             return Err("草稿附件合计不能超过 50 MB，请分次发送。".to_owned());
         }
         documents.push((
-            DraftDocument {
+            DraftFile {
                 id: DocumentId::new_v4(),
                 path,
                 filename,
@@ -53,7 +56,7 @@ pub(super) fn prepare(paths: Vec<String>, existing: &[DraftDocument]) -> Result<
     }
     Ok(Paste::Files {
         paths: plain.join(" "),
-        documents: documents
+        files: documents
             .into_iter()
             .map(|(document, mime)| {
                 load(&document, mime);
@@ -63,7 +66,7 @@ pub(super) fn prepare(paths: Vec<String>, existing: &[DraftDocument]) -> Result<
     })
 }
 
-fn load(document: &DraftDocument, mime: &'static str) {
+fn load(document: &DraftFile, mime: &'static str) {
     let pending = Arc::downgrade(&document.data);
     let path = document.path.clone();
     let bytes = document.bytes;

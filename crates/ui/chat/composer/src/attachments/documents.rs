@@ -1,4 +1,3 @@
-use super::DraftItem;
 use crate::{
     completion::ComposerCompletion,
     composer::composer_entity,
@@ -6,18 +5,13 @@ use crate::{
     draft_history::{self, DraftHistory},
 };
 use agentelier_bridge_connection::DocumentId;
-use agentelier_ui_chat_session::{
-    Chat, DraftAttachments, DraftDocument, address_scene, document_size,
-};
-use agentelier_ui_theme::{DIALOG, DIVIDER, Wash, secondary_button, surface};
-use bevy::{prelude::*, text::LineBreak, ui_widgets::Activate};
+use agentelier_ui_chat_session::{Chat, DraftAttachments, DraftFile, address_scene, document_size};
+use agentelier_ui_theme::{DIALOG, DIVIDER, Wash, surface};
+use bevy::{prelude::*, text::LineBreak};
 use bevy_widgetry::{text::WidgetryText, text_field::WidgetryTextFieldHeadless};
 
-#[derive(Component)]
-pub(super) struct Pending(DocumentId);
-
 #[derive(Clone, Copy)]
-pub(crate) enum DocumentAction {
+pub(crate) enum AttachmentAction {
     Remove,
     Path,
 }
@@ -37,17 +31,21 @@ fn display_name(name: &str) -> String {
     format!("{}…{}", &name[..end], &name[start..])
 }
 
-pub(super) fn card(document: &DraftDocument) -> impl Scene + use<> {
+pub(super) fn card(document: &DraftFile) -> impl Scene + use<> {
     let id = document.id;
     let name = display_name(&document.filename);
     let full = document.filename.clone();
     let address = format!("document/{id}");
-    let path = format!("{address}/path");
-    let remove = format!("{address}/remove");
+    let remove = super::remove_button(id, address.clone(), "移除文件");
+    let path = super::path_button(id, address.clone());
+    let status = match document.data.get() {
+        None => "读取中…".to_owned(),
+        Some(Err(_)) => "读取失败".to_owned(),
+        Some(Ok(_)) => format!("文件 · {}", document_size(document.bytes)),
+    };
     bsn! {
         Name("ChatDraftDocument")
         template(move |_| Ok(AccessibleLabel::new(full.clone())))
-        template(move |_| Ok(DraftItem(id)))
         @address_scene(address)
         Node { width: px(300), height: px(96), flex_shrink: 0.0,
             flex_direction: FlexDirection::Column, justify_content: JustifyContent::SpaceBetween,
@@ -62,65 +60,27 @@ pub(super) fn card(document: &DraftDocument) -> impl Scene + use<> {
                 TextFont { font_size: FontSize::Px(17.0) }
                 Node { width: px(238), max_height: px(44), overflow: Overflow::clip() }
                 Pickable::IGNORE--
-                Name("ChatRemoveDocument")
-                template(|_| Ok(AccessibleLabel::new("移除文件")))
-                @address_scene(remove)
-                @super::remove_button()
-                on(move |_: On<Activate>, mut commands: Commands| {
-                    commands.queue(move |world: &mut World| { edit_document(world, id, DocumentAction::Remove); });
-                })
+                @remove
             ]--
             Node { justify_content: JustifyContent::SpaceBetween, align_items: AlignItems::Center, column_gap: px(14) }
             Children [
-                Text("读取中…") WidgetryText TextFont { font_size: FontSize::Px(14.0) }
-                template(move |_| Ok(Pending(id))) Pickable::IGNORE--
-                Name("ChatDocumentPath")
-                @address_scene(path)
-                @super::editor_action()
-                @secondary_button(bsn_list! {Text("仅路径") WidgetryText TextFont { font_size: FontSize::Px(15.0) }})
-                Node { padding: UiRect::axes(px(9), px(3)), flex_shrink: 0.0 }
-                on(move |_: On<Activate>, mut commands: Commands| {
-                    commands.queue(move |world: &mut World| { edit_document(world, id, DocumentAction::Path); });
-                })
+                Text(status) WidgetryText TextFont { font_size: FontSize::Px(14.0) }
+                Pickable::IGNORE--
+                @path
             ]
         ]
     }
 }
 
-pub(super) fn refresh(
-    draft: Res<DraftAttachments>,
-    mut chat: ResMut<Chat>,
-    mut labels: Query<(Entity, &Pending, &mut Text)>,
-    mut commands: Commands,
-) {
-    for (entity, pending, mut label) in &mut labels {
-        let Some(file) = draft.documents.iter().find(|file| file.id == pending.0) else {
-            continue;
-        };
-        let Some(data) = file.data.get() else {
-            continue;
-        };
-        if chat.showing_draft_feedback() && chat.feedback() == file.loading_notice() {
-            chat.clear_draft_feedback();
-        }
-        label.0 = if data.is_ok() {
-            format!("文件 · {}", document_size(file.bytes))
-        } else {
-            "读取失败".to_owned()
-        };
-        commands.entity(entity).remove::<Pending>();
-    }
-}
-
-pub(crate) fn edit_document(world: &mut World, id: DocumentId, action: DocumentAction) -> bool {
+pub(crate) fn edit_attachment(world: &mut World, id: DocumentId, action: AttachmentAction) -> bool {
     let Some(field) = composer_entity(world) else {
         return false;
     };
     let Some(index) = world
         .resource::<DraftAttachments>()
-        .documents
+        .items
         .iter()
-        .position(|file| file.id == id)
+        .position(|file| file.id() == id)
     else {
         return false;
     };
@@ -128,10 +88,13 @@ pub(crate) fn edit_document(world: &mut World, id: DocumentId, action: DocumentA
         return false;
     }
     let before = draft_history::capture(world, field);
-    if matches!(action, DocumentAction::Path) {
+    if matches!(action, AttachmentAction::Path) {
         let range = before.anchor.min(before.caret)..before.anchor.max(before.caret);
         let mut text = before.draft.text.clone();
-        let mut path = before.draft.attachments.documents[index].path.clone();
+        let Some(file) = before.draft.attachments.items[index].file() else {
+            return false;
+        };
+        let mut path = file.path.clone();
         if text[..range.start].ends_with(|c: char| !c.is_whitespace()) {
             path.insert(0, ' ');
         }
@@ -150,10 +113,7 @@ pub(crate) fn edit_document(world: &mut World, id: DocumentId, action: DocumentA
     world
         .resource_mut::<DraftHistory>()
         .record_confirmation(before);
-    world
-        .resource_mut::<DraftAttachments>()
-        .documents
-        .remove(index);
+    world.resource_mut::<DraftAttachments>().items.remove(index);
     world.resource_mut::<Chat>().clear_draft_feedback();
     true
 }

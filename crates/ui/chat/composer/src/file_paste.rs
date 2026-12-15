@@ -1,5 +1,5 @@
 use agentelier_bridge_connection::UserScreenshot;
-use agentelier_ui_chat_session::DraftDocument;
+use agentelier_ui_chat_session::DraftFile;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bevy::text::TextEdit;
 use clipboard_win::{Clipboard, formats::FileList, get, raw::is_format_avail};
@@ -16,11 +16,11 @@ pub(super) enum Paste {
     Screenshot(UserScreenshot),
     Files {
         paths: String,
-        documents: Vec<DraftDocument>,
+        files: Vec<DraftFile>,
     },
 }
 
-pub(super) fn resolve(existing: &[DraftDocument]) -> Result<Paste, String> {
+pub(super) fn resolve<'a>(existing: impl Iterator<Item = &'a DraftFile>) -> Result<Paste, String> {
     if let Some(paths) = read_clipboard()? {
         return documents::prepare(paths, existing);
     }

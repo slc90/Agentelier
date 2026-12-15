@@ -364,14 +364,8 @@ fn submit_message(
     if chat.selection().is_none() || chat.session().and_then(Session::send_restriction).is_some() {
         return false;
     }
-    let documents = match draft
-        .attachments
-        .documents
-        .iter()
-        .map(crate::DraftDocument::snapshot)
-        .collect()
-    {
-        Ok(documents) => documents,
+    let snapshots = match draft.attachments.into_snapshots() {
+        Ok(snapshots) => snapshots,
         Err(reason) => {
             world
                 .resource_mut::<Chat>()
@@ -456,8 +450,8 @@ fn submit_message(
         } else {
             draft.text
         },
-        screenshots: draft.attachments.screenshots,
-        documents,
+        screenshots: snapshots.screenshots,
+        documents: snapshots.documents,
     };
     if let Err(reason) = dispatch(world, target, user.clone(), &draft.files) {
         let mut chat = world.resource_mut::<Chat>();

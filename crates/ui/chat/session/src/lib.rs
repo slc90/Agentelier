@@ -41,7 +41,7 @@ pub use slider_values::SliderValueWrites;
 pub use status::{ContextTokens, StatusReport, show_status};
 pub use titles::NamingRequests;
 pub use view::{
-    ChatDraft, Composer, DraftAttachments, DraftDocument, DraftSnapshot, DraftView,
+    ChatDraft, Composer, DraftAttachment, DraftAttachments, DraftFile, DraftSnapshot, DraftView,
     ReadingPosition, ReadingView, SavedDraft, ScreenshotThumbnail, TranscriptBackdrop,
     address_scene, document_size, screenshot_thumbnail,
 };

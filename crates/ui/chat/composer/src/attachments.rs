@@ -1,14 +1,14 @@
-use crate::{
-    composer::composer_entity,
-    draft_history::{self, DraftHistory},
+use agentelier_ui_chat_session::{
+    Chat, DraftAttachment, DraftAttachments, DraftFile, address_scene, screenshot_thumbnail,
 };
-use agentelier_ui_chat_session::{Chat, DraftAttachments, screenshot_thumbnail};
 use agentelier_ui_shell::flat_button::{flat_button_scene, flat_colors};
+use agentelier_ui_theme::secondary_button;
 use bevy::{
     input_focus::{AcquireFocus, tab_navigation::TabIndex},
     prelude::*,
     ui_widgets::Activate,
 };
+use bevy_widgetry::text::WidgetryText;
 use bevy_widgetry::{
     icon::{WidgetryIcon, WidgetryIconColorOverrides, WidgetryIconStateColorOverrides},
     scene::WidgetrySceneCommandsExt,
@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 mod documents;
 #[cfg(feature = "brp")]
-pub(super) use documents::{DocumentAction, edit_document};
+pub(super) use documents::{AttachmentAction, edit_attachment};
 
 #[derive(Component)]
 struct Strip;
@@ -30,17 +30,17 @@ struct Strip;
 struct Items;
 
 #[derive(Component)]
-struct DraftItem(Uuid);
+struct DraftItem {
+    id: Uuid,
+    pending: Option<DraftFile>,
+}
 
 #[derive(Component)]
 struct AttachmentButton;
 
-#[derive(Component)]
-pub(super) struct RemoveScreenshot(pub Uuid);
-
 pub(super) fn install(app: &mut App) {
     app.init_resource::<DraftAttachments>()
-        .add_systems(Update, (sync_strip, documents::refresh))
+        .add_systems(Update, sync_strip)
         .add_systems(PostUpdate, keep_editor_selection);
 }
 
@@ -78,6 +78,7 @@ fn keep_focus(mut event: On<AcquireFocus>) {
 
 fn sync_strip(
     draft: Res<DraftAttachments>,
+    mut chat: ResMut<Chat>,
     mut strips: Query<&mut Node, With<Strip>>,
     items: Query<(Entity, Ref<Items>)>,
     mounted: Query<(Entity, &DraftItem)>,
@@ -86,7 +87,14 @@ fn sync_strip(
     let Ok((parent, items)) = items.single() else {
         return;
     };
-    if !draft.is_changed() && !items.is_added() {
+    if !draft.is_changed()
+        && !items.is_added()
+        && !mounted.iter().any(|(_, item)| {
+            item.pending
+                .as_ref()
+                .is_some_and(|file| file.data.get().is_some())
+        })
+    {
         return;
     }
     let Ok(mut strip) = strips.single_mut() else {
@@ -99,47 +107,55 @@ fn sync_strip(
     };
     let mut previous: HashMap<_, _> = mounted
         .iter()
-        .map(|(entity, item)| (item.0, entity))
+        .map(|(entity, item)| (item.id, (entity, item.pending.is_some())))
         .collect();
-    let mut ordered = Vec::with_capacity(draft.screenshots.len() + draft.documents.len());
-    for image in &draft.screenshots {
-        let id = image.id;
-        if let Some(item) = previous.remove(&id) {
-            ordered.push(item);
-            continue;
+    let mut ordered = Vec::with_capacity(draft.items.len());
+    for attachment in &draft.items {
+        let id = attachment.id();
+        let pending = attachment
+            .file()
+            .filter(|file| file.data.get().is_none())
+            .cloned();
+        if let Some((item, was_pending)) = previous.remove(&id) {
+            if pending.is_some() == was_pending {
+                ordered.push(item);
+                continue;
+            }
+            commands.entity(item).despawn();
         }
-        let thumbnail = screenshot_thumbnail(image.clone());
-        let item = commands.spawn_scene_with_error_handler(bsn! {
-            template(move |_| Ok(DraftItem(id)))
-            Node { flex_shrink: 0.0, min_width: px(18), min_height: px(18), align_items: AlignItems::Center,
-                justify_content: JustifyContent::Center }
-            Children [
-                @thumbnail--
-                Name("ChatRemoveScreenshot") template(move |_| Ok(RemoveScreenshot(id)))
-                template(|_| Ok(AccessibleLabel::new("移除截图")))
-                @remove_button()
-                Node { position_type: PositionType::Absolute, top: px(-4), right: px(-4) }
-                on(remove_click)
-            ]
-        }).id();
-        ordered.push(item);
+        if pending.is_none()
+            && let Some(file) = attachment.file()
+            && chat.showing_draft_feedback()
+            && chat.feedback() == file.loading_notice()
+        {
+            chat.clear_draft_feedback();
+        }
+        let mut item = match attachment {
+            DraftAttachment::Screenshot(image) => {
+                let thumbnail = screenshot_thumbnail(image.clone());
+                commands.spawn_scene_with_error_handler(bsn! {
+                    Node { flex_shrink: 0.0, min_width: px(18), min_height: px(18), align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center }
+                    Children [
+                        @thumbnail--
+                        @remove_button(id, format!("screenshot/{id}"), "移除截图")
+                        Node { position_type: PositionType::Absolute, top: px(-4), right: px(-4) }
+                    ]
+                })
+            }
+            DraftAttachment::File(file) => {
+                commands.spawn_scene_with_error_handler(documents::card(file))
+            }
+        };
+        ordered.push(item.insert(DraftItem { id, pending }).id());
     }
-    for document in &draft.documents {
-        let id = document.id;
-        let item = previous.remove(&id).unwrap_or_else(|| {
-            commands
-                .spawn_scene_with_error_handler(documents::card(document))
-                .id()
-        });
-        ordered.push(item);
-    }
-    for removed in previous.into_values() {
+    for (removed, _) in previous.into_values() {
         commands.entity(removed).despawn();
     }
     commands.entity(parent).replace_children(&ordered);
 }
 
-fn remove_button() -> impl Scene {
+fn remove_button(id: Uuid, address: String, label: &'static str) -> impl Scene {
     let colors = WidgetryIconColorOverrides {
         normal: WidgetryIconStateColorOverrides {
             foreground: Some(agentelier_ui_theme::CONTROL),
@@ -152,6 +168,12 @@ fn remove_button() -> impl Scene {
         Color::srgb_u8(242, 178, 168),
     );
     bsn! {
+        Name("ChatRemoveAttachment")
+        template(move |_| Ok(AccessibleLabel::new(label)))
+        @address_scene(format!("{address}/remove"))
+        on(move |_: On<Activate>, mut commands: Commands| {
+            commands.queue(move |world: &mut World| { documents::edit_attachment(world, id, documents::AttachmentAction::Remove); });
+        })
         @flat_button_scene(JustifyContent::Center, bsn_list! {
             @WidgetryIcon {
                 @path: {BuiltinIcon::WindowClose.path()},
@@ -167,39 +189,17 @@ fn remove_button() -> impl Scene {
     }
 }
 
-fn remove_click(event: On<Activate>, buttons: Query<&RemoveScreenshot>, mut commands: Commands) {
-    let Ok(button) = buttons.get(event.entity) else {
-        return;
-    };
-    let id = button.0;
-    commands.queue(move |world: &mut World| {
-        remove(world, id);
-    });
-}
-
-pub(super) fn remove(world: &mut World, id: Uuid) -> bool {
-    let Some(field) = composer_entity(world) else {
-        return false;
-    };
-    let Some(index) = world
-        .resource::<DraftAttachments>()
-        .screenshots
-        .iter()
-        .position(|image| image.id == id)
-    else {
-        return false;
-    };
-    let before = draft_history::capture(world, field);
-    world
-        .resource_mut::<DraftHistory>()
-        .record_confirmation(before);
-    world
-        .resource_mut::<DraftAttachments>()
-        .screenshots
-        .remove(index);
-    world.resource_mut::<Chat>().clear_draft_feedback();
-    focus_composer(world, field);
-    true
+fn path_button(id: Uuid, address: String) -> impl Scene {
+    bsn! {
+        Name("ChatAttachmentPath")
+        @address_scene(format!("{address}/path"))
+        @editor_action()
+        @secondary_button(bsn_list! {Text("仅路径") WidgetryText TextFont { font_size: FontSize::Px(15.0) }})
+        Node { padding: UiRect::axes(px(9), px(3)), flex_shrink: 0.0 }
+        on(move |_: On<Activate>, mut commands: Commands| {
+            commands.queue(move |world: &mut World| { documents::edit_attachment(world, id, documents::AttachmentAction::Path); });
+        })
+    }
 }
 
 fn focus_composer(world: &mut World, field: Entity) {

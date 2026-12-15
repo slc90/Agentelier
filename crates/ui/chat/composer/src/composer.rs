@@ -148,7 +148,7 @@ pub(crate) fn send_draft_with(
             let ModelDirectory::Ready(models) = world.resource::<ModelDirectory>() else {
                 return false;
             };
-            if !draft.attachments.screenshots.is_empty()
+            if draft.attachments.has_images()
                 && !world
                     .resource::<Chat>()
                     .selection()
