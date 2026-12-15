@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="26" height="36" viewBox="0 0 26 36">
+  <linearGradient id="mint" x2="0.3" y2="1">
+    <stop stop-color="#d4f6e6"/>
+    <stop offset="1" stop-color="#8bcac9"/>
+  </linearGradient>
+  <path d="M.6 4Q.6.6 4 .6H22Q25.4.6 25.4 4V33Q25.4 36 23 34.5L13 28.5 3 34.5Q.6 36 .6 33Z" fill="url(#mint)" stroke="#f2f9d8"/>
+  <path d="M4 4H22" stroke="#83b9b4" stroke-linecap="round"/>
+</svg>

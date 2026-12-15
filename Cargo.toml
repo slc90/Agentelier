@@ -8,6 +8,7 @@ members = [
   "crates/ui/assets",
   "crates/ui/assistant_animation",
   "crates/ui/avatar",
+  "crates/ui/bookmark",
   "crates/ui/bootstrap",
   "crates/ui/chat/activity",
   "crates/ui/chat/composer",

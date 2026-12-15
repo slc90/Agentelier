@@ -491,6 +491,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_ui_bookmark"
+version = "0.1.0"
+dependencies = [
+ "agentelier_ui_assets",
+ "agentelier_ui_runtime",
+ "bevy",
+ "bevy_widgetry",
+]
+
+[[package]]
 name = "agentelier_ui_bootstrap"
 version = "0.1.0"
 dependencies = [

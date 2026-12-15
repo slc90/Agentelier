@@ -1,0 +1,14 @@
+[package]
+name = "agentelier_ui_bookmark"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+agentelier_ui_runtime = { path = "../runtime" }
+agentelier_ui_assets = { path = "../assets" }
+bevy.workspace = true
+bevy_widgetry = { workspace = true, features = ["button"] }
+
+[lints]
+workspace = true

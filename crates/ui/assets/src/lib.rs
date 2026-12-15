@@ -47,6 +47,7 @@ pub fn install(app: &mut App) {
     embedded_asset!(app, "assets/backgrounds/splash-glyphs.wesl");
     embedded_asset!(app, "assets/avatars/user.svg");
     embedded_asset!(app, "assets/chat/copy.svg");
+    embedded_asset!(app, "assets/chat/bookmark.svg");
     embedded_asset!(app, "assets/chat/canvas3d.wesl");
     embedded_asset!(app, "assets/chat/audio-play.svg");
     embedded_asset!(app, "assets/chat/audio-pause.svg");
@@ -208,6 +209,10 @@ pub fn splash_glyph_shader() -> AssetPath<'static> {
 
 pub fn user_avatar() -> AssetPath<'static> {
     AssetPath::from_path_buf(embedded_path!("assets/avatars/user.svg")).with_source("embedded")
+}
+
+pub fn bookmark() -> AssetPath<'static> {
+    AssetPath::from_path_buf(embedded_path!("assets/chat/bookmark.svg")).with_source("embedded")
 }
 
 pub fn copy_reply_icon() -> AssetPath<'static> {
