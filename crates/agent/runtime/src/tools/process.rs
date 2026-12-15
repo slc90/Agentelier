@@ -46,7 +46,7 @@ pub(super) fn exec_definition(processes: &Arc<Processes>) -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": "exec_command", "async": true,
-            "description": "Run PowerShell 7 in the session directory. Poll a returned session_id with write_stdin.",
+            "description": "Run PowerShell 7 in the session directory. Wait for the command result before polling. Only a running process returns a session_id UUID for write_stdin.",
             "strict": false,
             "parameters": {
                 "type": "object",
@@ -84,7 +84,7 @@ pub(super) fn stdin_definition(processes: &Arc<Processes>) -> ToolDefinition {
             "parameters": {
                 "type": "object", "required": ["session_id"], "additionalProperties": false,
                 "properties": {
-                    "session_id": {"type": "string"},
+                    "session_id": {"type": "string", "description": "Exact session_id UUID from exec_command, not a task ID or sequence number."},
                     "chars": {"type": "string"},
                     "close_stdin": {"type": "boolean"},
                     "yield_time_ms": {"type": "integer", "minimum": 0, "maximum": MAX_YIELD_MS}
@@ -757,7 +757,19 @@ fn start_command(
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
     let mut command = CommandWrap::with_new(&shell, |command| {
         if shell_name.eq_ignore_ascii_case("pwsh") {
-            command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command"]);
+            // A windowless PowerShell can encode redirected output using the system code page.
+            // Parse the original command separately so leading using and param remain legal.
+            // A dot-sourced block would otherwise mask failure of its last pipeline.
+            command.args([
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-CommandWithArgs",
+                concat!(
+                    "[Console]::OutputEncoding = [Text.UTF8Encoding]::new(); ",
+                    r#". ([scriptblock]::Create($args[0] + "`nif (-not `$?) { exit 1 }"))"#,
+                ),
+            ]);
         } else if shell_name.eq_ignore_ascii_case("cmd") {
             command.args(["/D", "/C"]);
         } else {

@@ -161,8 +161,10 @@ pub(super) fn start_opening(
 
 impl Speech {
     fn parse(arguments: &str) -> Result<Self, String> {
-        let speech: Self = serde_json::from_str(arguments)
-            .map_err(|_| "请按 speak 参数格式提供一段连续的口语表达。".to_owned())?;
+        let speech: Self = serde_json::from_str(arguments).map_err(|_| {
+            // Serde errors can quote unplayed speech, which must stay out of the receipt.
+            "请按 speak 的参数定义填写完整对象。parts 至少包含一个带 text 的语段，历史中的空对象不能用于发言。若仍无法发言，请用文字答复。".to_owned()
+        })?;
         if speech
             .opening
             .as_deref()
@@ -185,7 +187,7 @@ impl Speech {
             })
         {
             return Err(format!(
-                "请提供 1 至 {MAX_PARTS} 个非空语段。原文和朗读内容各限 {MAX_CHARACTERS} 字，读法相同时省略 reading。强度范围为 0 到 1。"
+                "请提供 1 至 {MAX_PARTS} 个非空语段。原文和朗读内容各限 {MAX_CHARACTERS} 字，读法相同时将 reading 设为 null。强度范围为 0 到 1。"
             ));
         }
         Ok(speech)
@@ -345,24 +347,26 @@ pub(super) fn definition(
 ) -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
-            "type": "function", "name": SPEAK_TOOL, "strict": false,
-            "description": "Speak once per request. Replaces speech across chats. Reports actual playback.",
+            "type": "function", "name": SPEAK_TOOL, "strict": true,
+            "description": "Speak once per request. Always send parts as a nonempty array of objects with text. Past calls hide their arguments as {}. Replaces speech across chats. Reports actual playback.",
             "parameters": {
-                "type": "object", "additionalProperties": false, "required": ["parts"],
+                "type": "object", "additionalProperties": false,
+                "required": ["opening", "voice_only", "screen_rect", "parts"],
                 "properties": {
-                    "opening": {"type":"string","maxLength": MAX_OPENING,"description":"Send a complete sentence FIRST for immediate verbatim speech. Use only parts if the opening needs a reading or screen pointing."},
+                    "opening": {"type":["string","null"],"maxLength": MAX_OPENING,"description":"First complete sentence for immediate verbatim speech, or null. Use null for screen pointing or a single part."},
                     "voice_only": {"type": "boolean", "description": "End turn without text if complete and no work remains."},
-                    "screen_rect": {"type": "array", "items": {"type": "integer"}, "minItems": 4, "maxItems": 4,
-                        "description": "Point at speech start. [x,y,w,h] in this turn's latest screenshot pixels."},
+                    "screen_rect": {"type": ["array","null"], "items": {"type": "integer"}, "minItems": 4, "maxItems": 4,
+                        "description": "Null unless pointing at speech start. [x,y,w,h] in this turn's latest screenshot pixels."},
                     "parts": {
                         "type": "array", "minItems": 1, "maxItems": MAX_PARTS,
                         "description": format!("Joined in order. Displayed and spoken text each have a {MAX_CHARACTERS}-character limit including opening. Split for pronunciation, delivery or doodle cues."),
-                        "items": {"type": "object", "required": ["text"], "additionalProperties": false,
+                        "items": {"type": "object", "additionalProperties": false,
+                            "required": ["text", "reading", "emotion", "intensity", "pace", "emphasis"],
                             "properties": {
                                 "text": {"type": "string", "description": "Original wording shown in chat. Spoken verbatim unless reading is supplied."},
-                                "reading": {"type": "string", "description": "How to say this entire part in context. Supply natural spoken Mandarin for numbers, versions or ambiguous terms. Preserve meaning and omit when text already reads naturally."},
+                                "reading": {"type": ["string","null"], "description": "How to say this entire part in context. Supply natural spoken Mandarin for numbers, versions or ambiguous terms. Use null when text already reads naturally."},
                                 "emotion": {"type": "string", "enum": ["natural", "calm", "happy", "excited", "surprised", "confused", "sad", "annoyed", "disgusted", "impatient"]},
-                                "intensity": {"type": "number", "minimum": 0, "maximum": 1},
+                                "intensity": {"type": ["number","null"], "minimum": 0, "maximum": 1},
                                 "pace": {"type": "string", "enum": ["slow", "normal", "quick"]},
                                 "emphasis": {"type": "boolean", "description": "Stress this word."}
                             }

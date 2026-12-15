@@ -1,7 +1,7 @@
 use agentelier_bridge_connection::SessionId;
 use agentelier_ui_chat_activity::{ChatActivity, Unread};
 use agentelier_ui_sprite_animation::{AnimationNodes, animation_visible};
-use bevy::{prelude::*, window::RequestRedraw};
+use bevy::prelude::*;
 
 #[derive(Clone, Copy, Component)]
 struct UnreadMarker(SessionId);
@@ -219,9 +219,7 @@ fn animate(
     requests: Res<ChatActivity>,
     mut dots: Query<(&ActivityDot, &ChildOf, &mut BackgroundColor)>,
     nodes: AnimationNodes,
-    mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    let mut animating = false;
     for (dot, parent, mut background) in &mut dots {
         if !requests.is_working(dot.session) || !animation_visible(parent.parent(), &nodes) {
             continue;
@@ -230,9 +228,5 @@ fn animate(
         let degrees = (time.elapsed_secs_wrapped() - offset) / DOT_CYCLE_SECONDS * 360.0;
         let brightness = 0.58 + 0.38 * degrees.to_radians().cos();
         background.set_if_neq(BackgroundColor(Color::srgba(1.0, 0.88, 0.64, brightness)));
-        animating = true;
-    }
-    if animating {
-        redraw.write(RequestRedraw);
     }
 }

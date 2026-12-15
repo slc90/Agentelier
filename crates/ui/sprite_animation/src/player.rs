@@ -1,4 +1,4 @@
-use bevy::{prelude::*, time::Real, ui::UiSystems, window::RequestRedraw};
+use bevy::{prelude::*, time::Real, ui::UiSystems};
 use std::{sync::Arc, time::Duration};
 
 #[cfg(feature = "brp")]
@@ -178,15 +178,12 @@ fn advance(
     nodes: AnimationNodes,
     mut players: Query<(Entity, &mut SpriteAnimation, &mut ImageNode)>,
     mut commands: Commands,
-    mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    let mut needs_redraw = false;
     for (entity, mut player, mut display) in &mut players {
         if player.transport == Transport::Stopped {
             if display.texture_atlas.is_some() {
                 display.texture_atlas = None;
                 display.image = ImageNode::default().image;
-                needs_redraw = true;
             }
             continue;
         }
@@ -226,11 +223,6 @@ fn advance(
                 index: frame,
             });
             player.frame = Some(frame);
-            needs_redraw = true;
         }
-        needs_redraw |= player.transport == Transport::Playing;
-    }
-    if needs_redraw {
-        redraw.write(RequestRedraw);
     }
 }
