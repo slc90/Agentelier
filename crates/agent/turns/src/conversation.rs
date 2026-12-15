@@ -1089,7 +1089,7 @@ impl SessionManager {
                 result = async {
                     tracing::debug!(operation_id, session = %id, %response, turn = session.turns.len(), directory = ?session.directory,
                         channel = ?session.channel, model = selected.model, effort = selected.effort, fast = selected.fast, input_items = context.items().len(),
-                        ?included_delegations, ?summary_hash, memory_tokens = context.memory_tokens(),
+                        awaiting_answer, ?included_delegations, ?summary_hash, memory_tokens = context.memory_tokens(),
                         "发送会话模型请求");
                     let (base, additional) = declarations.items.split_at(prepared.base_tool_count);
                     let request = RequestInput {
@@ -1302,7 +1302,7 @@ impl SessionManager {
                 .any(|call| tools.captures_history(call))
                 .then(|| Arc::from(context.checkpoint_items()));
             let usage = reply.usage();
-            tracing::debug!(session = %id, %turn, %response, ?end_turn, ?usage, "模型请求已结束");
+            tracing::debug!(session = %id, %turn, %response, ?end_turn, ?usage, elapsed_ms = sent_at.elapsed().as_millis(), awaiting_answer, "模型请求已结束");
             tools.record_at_boundary(|closed| {
                 if (closed || stop.is_cancelled() || shutdown.is_cancelled())
                     && status != ReplyStatus::Stopped
@@ -1377,10 +1377,14 @@ impl SessionManager {
                     ReplyStatus::Failed(format!("工具结果交付失败：{reason}")),
                 );
             }
+            // A question is asynchronous, but it does not by itself justify another request.
+            let independent_work = calls
+                .iter()
+                .any(|call| call.task.name != QUESTION_TOOL && call.task.name != SPEAK_TOOL);
+            // A mixed batch still runs in full. Do not infer a follow-up from the
+            // presence of calls alone when the same batch opened a question.
             let wait_for_input = needs_answer
-                && (calls.is_empty()
-                    || (!model_continues
-                        && calls.iter().all(|call| call.task.name == QUESTION_TOOL)));
+                && (!independent_work || !model_continues || (asking && end_turn.is_none()));
             let mut synchronous = Vec::new();
             if using_tools {
                 self.set_phase(id, ContextPhase::UsingTools);
@@ -1426,9 +1430,16 @@ impl SessionManager {
                 self.set_phase(id, ContextPhase::Preparing);
             }
             if defer_final && status == ReplyStatus::Completed && (!using_tools || wait_for_input) {
+                let waiting = Instant::now();
+                tracing::debug!(session = %id, %turn, %response, wait_for_input, "暂停模型请求，等待用户或协作结果");
                 match wait_for_results(&destination, turn, &stop, tools, wait_for_input).await {
-                    Ok(()) => {}
-                    Err(reason) => status = ReplyStatus::Failed(reason),
+                    Ok(wake) => {
+                        tracing::debug!(session = %id, %turn, %response, wake, elapsed_ms = waiting.elapsed().as_millis(), "结束本地等待")
+                    }
+                    Err(reason) => {
+                        tracing::error!(session = %id, %turn, %response, elapsed_ms = waiting.elapsed().as_millis(), "等待协作或工具交付失败");
+                        status = ReplyStatus::Failed(reason);
+                    }
                 }
             }
             // A stale screen rectangle can reject the closing utterance before playback.
@@ -1469,11 +1480,11 @@ async fn wait_for_results(
     stop: &CancellationToken,
     tools: &impl ToolDispatcher,
     wait_for_input: bool,
-) -> Result<(), String> {
+) -> Result<&'static str, String> {
     let mut changes = destination.subscribe();
     loop {
         if stop.is_cancelled() {
-            return Ok(());
+            return Ok("cancelled");
         }
         if let Some(reason) = tools.collaboration_failure() {
             return Err(reason);
@@ -1485,24 +1496,29 @@ async fn wait_for_results(
         let pending = session.tool_tasks().values().any(|task| {
             task.origin.turn == turn && task.name == QUESTION_TOOL && task.result.is_none()
         });
-        if (wait_for_input && !pending)
-            || (!wait_for_input
-                && session
-                    .delegations()
-                    .iter()
-                    .filter(|task| task.parent_turn == turn)
-                    .all(|task| task.status.is_terminal()))
-            || session
-                .pending_collaboration(Collaborator::Main)
-                .next()
-                .is_some()
+        if wait_for_input && !pending {
+            return Ok("answer");
+        }
+        if !wait_for_input
+            && session
+                .delegations()
+                .iter()
+                .filter(|task| task.parent_turn == turn)
+                .all(|task| task.status.is_terminal())
         {
-            return Ok(());
+            return Ok("delegations_finished");
+        }
+        if session
+            .pending_collaboration(Collaborator::Main)
+            .next()
+            .is_some()
+        {
+            return Ok("collaboration");
         }
         tokio::select! {
             biased;
-            () = stop.cancelled() => return Ok(()),
-            () = destination.wait_for_user() => return Ok(()),
+            () = stop.cancelled() => return Ok("cancelled"),
+            () = destination.wait_for_user() => return Ok("user_message"),
             update = changes.changed() => {
                 update.unwrap_or_else(|_| panic!("Collaboration notifications closed while waiting for results"));
             }

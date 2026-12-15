@@ -61,7 +61,8 @@ impl CodexClient {
                     .timeout(IMAGE_REQUEST_TIMEOUT)
                     .header("x-codex-image-turn-id", turn_id)
                     .json(body);
-                let response = service::send(service::authorize(request, credential)).await?;
+                let response =
+                    service::send("image", service::authorize(request, credential)).await?;
                 boundary.mark_started();
                 response.json().await.map_err(service::transport_error)
             })

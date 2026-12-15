@@ -555,17 +555,32 @@ impl CodexClient {
                     })
                     .await
             };
-            let (Err(ModelRequestError::Send(error)), true) =
-                (&result, recover && reader.may_retry())
-            else {
-                return result.map_err(service::request_error);
+            let error = match result {
+                Ok(output) => return Ok(output),
+                Err(ModelRequestError::Send(error)) => error,
+                Err(error) => {
+                    tracing::error!(
+                        ?session_id,
+                        ?channel,
+                        recovery = matches!(error, ModelRequestError::Recovery { .. }),
+                        "模型请求凭据获取或恢复失败"
+                    );
+                    return Err(service::request_error(error));
+                }
             };
-            let Some(delay) = retry.next_delay(&error.cause) else {
-                return result.map_err(service::request_error);
+            let failure = match &error.cause {
+                RequestFailure::Connection(_) => "connection",
+                RequestFailure::Interrupted(_) => "interrupted",
+                RequestFailure::Other(_) => "request",
+            };
+            let can_retry = recover && reader.may_retry();
+            let Some(delay) = can_retry.then(|| retry.next_delay(&error.cause)).flatten() else {
+                tracing::error!(?session_id, ?channel, failure, status = ?error.status, can_retry, stream_retries = retry.stream_retries, "模型请求失败，不再重试");
+                return Err(service::request_error(ModelRequestError::Send(error)));
             };
             if !reconnecting {
                 tracing::warn!(
-                    error = error.cause.message(),
+                    ?session_id, ?channel, failure, status = ?error.status,
                     ?delay,
                     "模型连接中断，等待重试"
                 );

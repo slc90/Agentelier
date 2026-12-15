@@ -98,7 +98,7 @@ impl CodexClient {
                         crate::release::CODEX_CLI_VERSION
                     ))
                     .timeout(Duration::from_secs(60));
-                service::send(service::authorize(request, credential))
+                service::send("models", service::authorize(request, credential))
                     .await?
                     .json()
                     .await

@@ -91,9 +91,9 @@ pub(crate) async fn send_stream(
         id: request.id,
         sent: Instant::now(),
     };
-    let mut response = send(builder).await?;
+    let mut response = send("responses", builder).await?;
     tracing::debug!(request = start.id, headers_ms = start.sent.elapsed().as_millis(),
-        http = ?response.version(), "已收到模型响应头");
+        request_id = response.headers().get("x-request-id").and_then(|v| v.to_str().ok()), http = ?response.version(), "已收到模型响应头");
     response.extensions_mut().insert(start);
     Ok(response)
 }
@@ -129,8 +129,16 @@ pub(crate) fn authorize(request: RequestBuilder, credential: &AccessCredential) 
         )
 }
 
-pub(crate) async fn send(request: RequestBuilder) -> Result<Response, SendError> {
+pub(crate) async fn send(operation: &str, request: RequestBuilder) -> Result<Response, SendError> {
+    let started = Instant::now();
     let response = request.send().await.map_err(|error| {
+        tracing::debug!(
+            operation,
+            elapsed_ms = started.elapsed().as_millis(),
+            timeout = error.is_timeout(),
+            connect = error.is_connect(),
+            "HTTP 请求未收到响应头"
+        );
         let classify = if error.is_connect() {
             RequestFailure::Connection
         } else if error.is_request() || error.is_timeout() {
@@ -144,7 +152,18 @@ pub(crate) async fn send(request: RequestBuilder) -> Result<Response, SendError>
     if status.is_success() {
         return Ok(response);
     }
-    let body = response.text().await.map_err(transport_error)?;
+    let request_id = response
+        .headers()
+        .get("x-request-id")
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    let body = response
+        .text()
+        .await
+        .inspect_err(|_| {
+            tracing::error!(operation, %status, ?request_id, "读取 HTTP 错误响应失败");
+        })
+        .map_err(transport_error)?;
     let json = serde_json::from_str::<Value>(&body).ok();
     let detail = json
         .as_ref()
@@ -159,6 +178,7 @@ pub(crate) async fn send(request: RequestBuilder) -> Result<Response, SendError>
         .as_ref()
         .and_then(|value| value.pointer("/error/code"))
         .and_then(Value::as_str);
+    tracing::warn!(operation, %status, ?request_id, code, elapsed_ms = started.elapsed().as_millis(), json = json.is_some(), "服务拒绝 HTTP 请求");
     let code = code.map_or_else(String::new, |code| format!(" ({code})"));
     Err(ModelSendError {
         status: Some(status),
@@ -176,6 +196,7 @@ pub(crate) async fn read_events<T>(
         .unwrap_or_else(|| panic!("Model stream is missing request timing"));
     let mut first_event = None;
     let mut reported = false;
+    let mut last_event = start.sent;
     let mut buffered = Vec::new();
     let mut data = String::new();
     while let Some(chunk) = response
@@ -191,7 +212,22 @@ pub(crate) async fn read_events<T>(
             let line = std::str::from_utf8(bytes.strip_suffix(b"\r").unwrap_or(bytes))
                 .map_err(|error| protocol_error(error.to_string()))?;
             if line.is_empty() && !data.is_empty() {
-                let event = decode_event(data.trim_end_matches('\n'))?;
+                let event = decode_event(data.trim_end_matches('\n')).inspect_err(|_| {
+                    tracing::error!(
+                        request = start.id,
+                        event_bytes = data.len(),
+                        elapsed_ms = start.sent.elapsed().as_millis(),
+                        "无法解析模型事件流"
+                    );
+                })?;
+                let event = check_event(
+                    event,
+                    "sse",
+                    start.sent.elapsed(),
+                    last_event.elapsed(),
+                    start.id,
+                )?;
+                last_event = Instant::now();
                 let first_event_ms =
                     *first_event.get_or_insert_with(|| start.sent.elapsed().as_millis());
                 if !reported {
@@ -229,6 +265,13 @@ pub(crate) async fn read_events<T>(
         }
         buffered.drain(..consumed);
     }
+    tracing::warn!(
+        request = start.id,
+        elapsed_ms = start.sent.elapsed().as_millis(),
+        reported,
+        buffered_bytes = buffered.len(),
+        "事件流提前结束"
+    );
     Err(ModelSendError {
         status: None,
         cause: RequestFailure::Interrupted("模型连接在返回完成事件前结束".to_owned()),
@@ -239,16 +282,40 @@ fn decode_event(data: &str) -> Result<Value, SendError> {
     if data == "[DONE]" {
         return Err(protocol_error("服务未返回模型完成事件"));
     }
-    let event: Value =
-        serde_json::from_str(data).map_err(|error| protocol_error(error.to_string()))?;
-    check_event(event)
+    serde_json::from_str(data).map_err(|error| protocol_error(error.to_string()))
 }
 
-pub(crate) fn check_event(event: Value) -> Result<Value, SendError> {
+pub(crate) fn check_event(
+    event: Value,
+    transport: &str,
+    elapsed: Duration,
+    event_gap: Duration,
+    correlation: impl std::fmt::Display,
+) -> Result<Value, SendError> {
     if matches!(
         event["type"].as_str(),
         Some("response.failed" | "response.incomplete" | "error")
     ) {
+        // Never log the raw event or error message: either may contain prompt data.
+        let error = event.pointer("/response/error").unwrap_or(&event["error"]);
+        tracing::error!(
+            transport, %correlation, event_gap_ms = event_gap.as_millis(),
+            elapsed_ms = elapsed.as_millis(),
+            event_type = event["type"].as_str(),
+            status = event["status"].as_u64(),
+            error_code = error["code"].as_str(),
+            error_type = error["type"].as_str(),
+            request_id = event["request_id"]
+                .as_str()
+                .or_else(|| error["request_id"].as_str()),
+            response_id = event
+                .pointer("/response/id")
+                .and_then(serde_json::Value::as_str),
+            incomplete_reason = event
+                .pointer("/response/incomplete_details/reason")
+                .and_then(serde_json::Value::as_str),
+            "模型服务返回失败事件"
+        );
         let reason = [
             "/response/error/message",
             "/error/message",
@@ -278,6 +345,7 @@ fn transport_failure(
     error: reqwest::Error,
     classify: impl FnOnce(String) -> RequestFailure,
 ) -> SendError {
+    tracing::debug!(status = ?error.status(), timeout = error.is_timeout(), connect = error.is_connect(), decode = error.is_decode(), body = error.is_body(), host = error.url().and_then(|url| url.host_str()), "HTTP 传输或响应解析失败");
     let mut cause = error.to_string();
     let mut source = error.source();
     while let Some(detail) = source {

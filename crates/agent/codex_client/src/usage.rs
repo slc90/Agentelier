@@ -50,12 +50,13 @@ impl CodexClient {
             .await?
             .get(USAGE_URL)
             .timeout(REQUEST_TIMEOUT);
-        let response: UsageResponse = service::send(service::authorize(request, &credential))
-            .await
-            .map_err(|error| error.cause.message().to_owned())?
-            .json()
-            .await
-            .map_err(|error| error.to_string())?;
+        let response: UsageResponse =
+            service::send("usage", service::authorize(request, &credential))
+                .await
+                .map_err(|error| error.cause.message().to_owned())?
+                .json()
+                .await
+                .map_err(|error| service::transport_error(error).cause.message().to_owned())?;
 
         let mut usage = CodexUsage::default();
         if let Some(limits) = response.rate_limit {

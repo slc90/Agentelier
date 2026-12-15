@@ -353,25 +353,48 @@ impl Pool {
             )
             .await;
             if !matches!(sent, Ok(Ok(()))) {
-                tracing::warn!(session, "WebSocket 发送失败，改用 HTTP 发送完整请求");
+                tracing::warn!(
+                    session,
+                    ?channel,
+                    reused,
+                    timed_out = sent.is_err(),
+                    elapsed_ms = start.elapsed().as_millis(),
+                    "WebSocket 发送失败，改用 HTTP 发送完整请求"
+                );
                 return Ok(None);
             }
             let send_ms = start.elapsed().as_millis();
             let mut first_event = None;
             let mut started = false;
+            let mut last_event = Instant::now();
             loop {
                 let next = timeout(service::RESPONSE_IDLE_TIMEOUT, connection.socket.next()).await;
                 let text = match next {
                     Ok(Some(Ok(Message::Text(text)))) => text,
                     Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => continue,
-                    _ if !started => {
+                    failure => {
+                        let (cause, close_code) = match failure {
+                            Err(_) => ("idle_timeout", None),
+                            Ok(None) => ("eof", None),
+                            Ok(Some(Err(_))) => ("transport", None),
+                            Ok(Some(Ok(Message::Close { code, .. }))) => ("closed", Some(code)),
+                            _ => ("unexpected_frame", None),
+                        };
                         tracing::warn!(
                             session,
-                            "模型输出前 WebSocket 已断开，改用 HTTP 发送完整请求"
+                            ?channel,
+                            reused,
+                            started,
+                            cause,
+                            ?close_code,
+                            elapsed_ms = start.elapsed().as_millis(),
+                            last_event_ms = last_event.elapsed().as_millis(),
+                            http_fallback = !started,
+                            "WebSocket 在完成事件前中断"
                         );
-                        return Ok(None);
-                    }
-                    _ => {
+                        if !started {
+                            return Ok(None);
+                        }
                         return Err(ModelSendError {
                             status: None,
                             cause: RequestFailure::Interrupted(
@@ -381,7 +404,19 @@ impl Pool {
                     }
                 };
                 let event: Value = serde_json::from_str(&text)
+                    .inspect_err(|error| {
+                        tracing::error!(
+                            session,
+                            ?channel,
+                            line = error.line(),
+                            column = error.column(),
+                            frame_bytes = text.len(),
+                            "无法解析 WebSocket 响应帧"
+                        )
+                    })
                     .map_err(|error| service::protocol_error(error.to_string()))?;
+                let event_gap = last_event.elapsed();
+                last_event = Instant::now();
                 let kind = event["type"].as_str().unwrap_or_default();
                 if kind.starts_with("response.") {
                     first_event.get_or_insert_with(|| start.elapsed().as_millis());
@@ -433,10 +468,12 @@ impl Pool {
                     started = true;
                     tracing::debug!(session, send_ms, first_event_ms=?first_event, first_output_ms=start.elapsed().as_millis(), kind, "已收到 WebSocket 模型首段输出");
                 }
-                let event = service::check_event(event).map_err(|mut error| {
-                    error.status = status;
-                    error
-                })?;
+                let event =
+                    service::check_event(event, "websocket", start.elapsed(), event_gap, session)
+                        .map_err(|mut error| {
+                        error.status = status;
+                        error
+                    })?;
                 if let Some(completion) = reader.accept(
                     event,
                     boundary,
