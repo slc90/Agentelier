@@ -67,6 +67,7 @@ const USER_TEXT: usize = 2;
 const SHORT_DOCUMENT_LABEL: usize = 24;
 const REPLY_MOTION: usize = 2;
 const COMPACTION_MOTION: usize = 1;
+const TRANSCRIPT_LEFT_PADDING: f32 = 24.0;
 pub(super) const TRANSCRIPT_PADDING: f32 = 14.0;
 pub(super) const TRANSCRIPT_ROW_GAP: f32 = 10.0;
 
@@ -144,7 +145,8 @@ pub fn scene() -> impl Scene {
             @children: bsn_list! {
                 TranscriptBackdrop
                 Node {
-                    width: percent(100), padding: UiRect::all(px(TRANSCRIPT_PADDING)),
+                    width: percent(100),
+                    padding: {UiRect { left: px(TRANSCRIPT_LEFT_PADDING), ..UiRect::all(px(TRANSCRIPT_PADDING)) }},
                     flex_direction: FlexDirection::Column, row_gap: px(TRANSCRIPT_ROW_GAP),
                 }
                 Children [
