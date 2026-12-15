@@ -862,6 +862,7 @@ impl SessionManager {
                         developer_message: CHAT_DEVELOPER_MESSAGE,
                         tools: &declarations.items,
                         additional_tools: &[],
+                        task_instructions: &[],
                         items: context.items(),
                         memory_summary: None,
                         tool_output_overrides: None,
@@ -1022,18 +1023,14 @@ impl SessionManager {
             let session_id = id.to_string();
             let selected = &session.selection;
             let image_input = client.supports_image_input(&selected.model);
-            let developer_message = instructions.developer_message();
             let guidance = tools.developer_guidance(selected);
             let collaboration_guidance = if gate_final {
                 COLLABORATION_GUIDANCE
             } else {
                 ""
             };
-            let developer_message = if guidance.is_empty() && collaboration_guidance.is_empty() {
-                developer_message
-            } else {
-                format!("{developer_message}\n\n{guidance}{collaboration_guidance}").into()
-            };
+            let developer_message =
+                format!("{CHAT_DEVELOPER_MESSAGE}\n\n{guidance}{collaboration_guidance}");
             let included_outputs = conversation
                 .start_request(store, &context, response, true)
                 .await;
@@ -1099,6 +1096,7 @@ impl SessionManager {
                         developer_message: &developer_message,
                         tools: base,
                         additional_tools: additional,
+                        task_instructions: instructions.blocks(),
                         items: context.items(),
                         memory_summary: context.memory_summary(),
                         tool_output_overrides: Some(context.memory_overrides()),

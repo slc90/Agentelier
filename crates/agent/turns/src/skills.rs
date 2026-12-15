@@ -1,7 +1,6 @@
-use agentelier_agent_context::CHAT_DEVELOPER_MESSAGE;
 use agentelier_agent_session_store::UserMessage;
 use serde_json::json;
-use std::{borrow::Cow, path::PathBuf, time::Instant};
+use std::{path::PathBuf, time::Instant};
 use uuid::Uuid;
 
 const EXPLICIT_HEADER: &str = "\n\n以下是用户为本轮各条消息显式选用的 Skill 和 MCP 服务器，按消息接纳顺序列出。按对应消息使用 Skill 说明及说明所在位置。按 MCP 服务器标识选择该服务器的可用能力。服务器启用需要用户明确提出。沿用本任务的权限。\n";
@@ -72,15 +71,15 @@ impl QueuedUser {
 }
 
 pub(crate) struct TaskInstructions {
-    matching: String,
-    explicit: String,
+    blocks: Vec<String>,
+    has_explicit: bool,
 }
 
 impl TaskInstructions {
-    pub(crate) fn new(suggestions: Vec<SkillSuggestion>) -> Self {
-        let matching = if suggestions.is_empty() {
-            String::new()
-        } else {
+    pub(crate) fn new(mut suggestions: Vec<SkillSuggestion>) -> Self {
+        let mut blocks = Vec::new();
+        if !suggestions.is_empty() {
+            suggestions.sort_by(|left, right| left.name.cmp(&right.name));
             let metadata: Vec<_> = suggestions
                 .into_iter()
                 .map(|skill| {
@@ -90,27 +89,29 @@ impl TaskInstructions {
                     })
                 })
                 .collect();
-            format!("{MATCHING_HEADER}{}", json!(metadata))
-        };
+            blocks.push(format!("{MATCHING_HEADER}{}", json!(metadata)));
+        }
         Self {
-            matching,
-            explicit: String::new(),
+            blocks,
+            has_explicit: false,
         }
     }
 
     pub(crate) fn append(&mut self, queued: QueuedUser) -> UserMessage {
         if let Some(instructions) = queued.instructions {
-            if self.explicit.is_empty() {
-                self.explicit.push_str(EXPLICIT_HEADER);
-            }
-            self.explicit.push_str(&instructions);
-            self.explicit.push('\n');
+            let header = if self.has_explicit {
+                ""
+            } else {
+                EXPLICIT_HEADER
+            };
+            self.blocks.push(format!("{header}{instructions}\n"));
+            self.has_explicit = true;
         }
         queued.user
     }
 
     pub(crate) fn active_bytes(&self) -> usize {
-        self.matching.len() + self.explicit.len()
+        self.blocks.iter().map(String::len).sum()
     }
 
     pub(crate) fn queued_bytes<'a>(
@@ -122,21 +123,14 @@ impl TaskInstructions {
             .filter_map(|entry| entry.instructions.as_ref())
             .map(|instructions| instructions.len() + '\n'.len_utf8())
             .sum::<usize>();
-        if queued != 0 && self.explicit.is_empty() {
+        if queued != 0 && !self.has_explicit {
             queued + EXPLICIT_HEADER.len()
         } else {
             queued
         }
     }
 
-    pub(crate) fn developer_message(&self) -> Cow<'_, str> {
-        if self.active_bytes() == 0 {
-            Cow::Borrowed(CHAT_DEVELOPER_MESSAGE)
-        } else {
-            Cow::Owned(format!(
-                "{CHAT_DEVELOPER_MESSAGE}{}{}",
-                self.matching, self.explicit
-            ))
-        }
+    pub(crate) fn blocks(&self) -> &[String] {
+        &self.blocks
     }
 }

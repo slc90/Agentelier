@@ -11,7 +11,7 @@ impl CodexClient {
         selection: &ModelSelection,
         context: RequestInput<'_>,
     ) -> Result<Value, String> {
-        let mut payload = request_payload(self, selection, context);
+        let mut payload = request_payload(self, selection, &context);
         payload.input.push(std::borrow::Cow::Owned(
             json!({"type": "compaction_trigger"}),
         ));

@@ -1,4 +1,4 @@
-use super::RequestPayload;
+use super::{RequestInput, RequestPayload, developer};
 use serde::Serialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -46,45 +46,76 @@ impl Item {
     }
 }
 
+#[derive(PartialEq, Eq, Hash)]
+enum Addition {
+    Tool(Hash),
+    Instruction(Hash),
+}
+
+#[derive(Default)]
+struct Batch<'a> {
+    tools: Vec<&'a Value>,
+    instructions: String,
+}
+
 pub(super) struct Snapshot {
     settings: Hash,
     tools: Hash,
     items: Vec<Item>,
-    tool_positions: HashMap<Hash, usize>,
+    positions: HashMap<Addition, usize>,
 }
 
 impl Snapshot {
     pub(super) fn prepare(
         payload: &mut RequestPayload<'_>,
-        history_len: usize,
-        additional_tools: &[Value],
+        input: &RequestInput<'_>,
         previous: Option<&Self>,
     ) -> Self {
         // Positions count history items only. Always source the definitions from
         // this request so a disconnected server cannot leave a callable tool behind.
-        let mut tool_positions = HashMap::new();
-        let mut groups = BTreeMap::<usize, Vec<&Value>>::new();
-        for tool in additional_tools {
-            let digest = fingerprint(tool);
+        let history_len = input.items.len();
+        let mut positions = HashMap::new();
+        let mut groups = BTreeMap::<usize, Batch>::new();
+        let mut locate = |key| {
             let position = previous
-                .and_then(|p| p.tool_positions.get(&digest))
+                .and_then(|p| p.positions.get(&key))
                 .copied()
                 .filter(|&index| index <= history_len)
                 .unwrap_or(history_len);
-            tool_positions.insert(digest, position);
-            groups.entry(position).or_default().push(tool);
+            positions.insert(key, position);
+            position
+        };
+        for tool in input.additional_tools {
+            let position = locate(Addition::Tool(fingerprint(tool)));
+            groups.entry(position).or_default().tools.push(tool);
+        }
+        for block in input.task_instructions {
+            let position = locate(Addition::Instruction(fingerprint(block)));
+            groups
+                .entry(position)
+                .or_default()
+                .instructions
+                .push_str(block);
         }
         let header = payload.input.len() - history_len;
-        for (position, tools) in groups.into_iter().rev() {
-            payload.input.insert(
-                header + position,
-                Cow::Owned(json!({
-                    "type": "additional_tools", "role": "developer", "tools": tools,
-                })),
-            );
+        for (position, batch) in groups.into_iter().rev() {
+            let index = header + position;
+            if !batch.instructions.is_empty() {
+                payload
+                    .input
+                    .insert(index, Cow::Owned(developer(&batch.instructions)));
+            }
+            if !batch.tools.is_empty() {
+                payload.input.insert(
+                    index,
+                    Cow::Owned(json!({
+                        "type": "additional_tools", "role": "developer", "tools": batch.tools,
+                    })),
+                );
+            }
         }
         Self {
-            tool_positions,
+            positions,
             settings: fingerprint(&payload.settings),
             tools: fingerprint(payload.settings.tools),
             items: payload.input.iter().map(|item| Item::new(item)).collect(),
@@ -132,7 +163,8 @@ impl Snapshot {
         tracing::debug!(
             session, change, common_items = common, previous_items = previous_items.len(),
             input_items = self.items.len(), tools_hash = short(&self.tools),
-            additional_tools = self.tool_positions.len(),
+            additional_tools = self.positions.keys().filter(|item| matches!(item, Addition::Tool(_))).count(),
+            task_blocks = self.positions.keys().filter(|item| matches!(item, Addition::Instruction(_))).count(),
             developer_hash = ?self.items.first().map(|item| short(&item.digest)),
             previous_kind = ?previous_items.get(common).map(|item| item.kind),
             next_kind = ?self.items.get(common).map(|item| item.kind),
