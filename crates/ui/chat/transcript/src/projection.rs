@@ -20,7 +20,7 @@ pub(super) enum EntryKey {
     Preparing(SessionId, MessageId),
     Assistant(SessionId, SourceMessage),
     Question(SessionId, MessageId),
-    Tool(SessionId),
+    Tool(SessionId, TurnId),
     Notice(SessionId, TurnId, NoticeStyle),
     Compaction(CompactionTarget),
 }
@@ -61,6 +61,7 @@ pub(super) struct LiveReply {
 
 pub(super) struct Entry<'a> {
     pub key: EntryKey,
+    pub calls: Vec<crate::work_log::Call<'a>>,
     pub question: Option<(&'a str, Option<&'a str>)>,
     pub replaces: [Option<EntryKey>; 2],
     pub turn: Option<TurnId>,
@@ -78,6 +79,7 @@ impl<'a> Entry<'a> {
     fn simple(key: EntryKey, turn: Option<TurnId>, text: &'a str) -> Self {
         Self {
             key,
+            calls: Vec::new(),
             question: None,
             replaces: [None; 2],
             turn,
@@ -109,14 +111,11 @@ pub(super) fn project<'a>(
 ) -> Vec<Entry<'a>> {
     let mut entries = Vec::new();
     let receipts = agentelier_bridge_connection::speech_receipts(session);
-    let questions: HashMap<_, _> = session
+    let mut working = None;
+    let active = requests.background().using_tools.get(&session.id);
+    let tasks: HashMap<_, _> = session
         .tool_tasks()
         .values()
-        .filter(|t| {
-            t.name == agentelier_bridge_connection::QUESTION_TOOL
-                && t.result.is_some()
-                && t.execution != agentelier_bridge_connection::TaskExecution::Failed
-        })
         .map(|t| (t.origin.call_id.as_str(), t))
         .collect();
     let pending = requests.pending(session.id);
@@ -128,6 +127,7 @@ pub(super) fn project<'a>(
             .filter(|message| matches!(message, HistoryMessage::User(_)))
             .count();
     for turn in &session.turns {
+        let mut calls = Vec::new();
         let mut reply_start = entries.len();
         let streaming = requests.response_messages(session.id, turn.id);
         let mut placeholder = turn
@@ -144,6 +144,24 @@ pub(super) fn project<'a>(
                     later_users -= 1;
                 }
                 HistoryMessage::Assistant(reply) => {
+                    for item in reply.context_items() {
+                        if item["type"] == "function_call"
+                            && let Some(&task) =
+                                item["call_id"].as_str().and_then(|id| tasks.get(id))
+                            && task.origin.turn == turn.id
+                            && !matches!(
+                                task.name.as_str(),
+                                agentelier_bridge_connection::SPEAK_TOOL
+                                    | agentelier_bridge_connection::QUESTION_TOOL
+                            )
+                        {
+                            calls.push(crate::work_log::Call {
+                                task,
+                                args: item["arguments"].as_str(),
+                                active: active.is_some_and(|ids| ids.contains(&task.origin.task)),
+                            });
+                        }
+                    }
                     // A background tool snapshot may precede the response's own handoff.
                     if streaming.is_some_and(|(response, _)| response == reply.id) {
                         continue;
@@ -203,7 +221,10 @@ pub(super) fn project<'a>(
                         if item["type"] == "function_call"
                             && item["name"] == agentelier_bridge_connection::QUESTION_TOOL
                             && let Some(task) =
-                                item["call_id"].as_str().and_then(|id| questions.get(id))
+                                item["call_id"].as_str().and_then(|id| tasks.get(id))
+                            && task.name == agentelier_bridge_connection::QUESTION_TOOL
+                            && task.result.is_some()
+                            && task.execution != agentelier_bridge_connection::TaskExecution::Failed
                             && let Some(args) = item["arguments"].as_str()
                         {
                             let mut entry = Entry::simple(
@@ -291,7 +312,17 @@ pub(super) fn project<'a>(
                 text,
             ));
         }
+        if !calls.is_empty() {
+            if calls.iter().any(|call| call.active) {
+                working = Some(entries.len());
+            }
+            let mut log = Entry::simple(EntryKey::Tool(session.id, turn.id), Some(turn.id), "");
+            log.calls = calls;
+            entries.push(log);
+        }
     }
+    // Only the latest active turn carries the shared keyboard animation.
+    let working = working.map(|index| entries.remove(index));
     entries.extend(
         pending
             .iter()
@@ -337,9 +368,9 @@ pub(super) fn project<'a>(
         entry.motion = Some((MotionTarget::Compaction(target), activity.stage));
         entries.insert(position, entry);
     }
-    // Keep ongoing work outside the stream of messages so it cannot split a merged answer.
-    if requests.background().using_tools.contains_key(&session.id) {
-        entries.push(Entry::simple(EntryKey::Tool(session.id), None, ""));
+    if let Some(mut entry) = working {
+        entry.motion = Some((MotionTarget::Tool(session.id), Stage::UsingTools));
+        entries.push(entry);
     }
     entries
 }
@@ -427,6 +458,7 @@ fn push_response<'a>(
         }
         entries.push(Entry {
             key: EntryKey::Assistant(target.session, source),
+            calls: Vec::new(),
             question: None,
             replaces: if index == 0 {
                 [Some(empty), placeholder]

@@ -34,7 +34,8 @@ impl EntryKey {
             | Self::Notice(_, id, _)
             | Self::Preparing(_, id) => (id, None),
             Self::Assistant(_, source) => (source.response, source.output_index),
-            Self::Tool(session) => (session, None),
+            // A status notice already uses the turn's unindexed reading anchor.
+            Self::Tool(_, turn) => (turn, Some(0)),
             Self::Compaction(target) => (target.id, None),
         }
     }

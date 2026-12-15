@@ -661,6 +661,7 @@ dependencies = [
  "agentelier_ui_assets",
  "agentelier_ui_assistant_animation",
  "agentelier_ui_avatar",
+ "agentelier_ui_bookmark",
  "agentelier_ui_chat_activity",
  "agentelier_ui_chat_images",
  "agentelier_ui_chat_interactive",

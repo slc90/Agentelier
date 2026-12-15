@@ -44,7 +44,7 @@ impl EntryKey {
             | Self::Assistant(..)
             | Self::Notice(_, _, NoticeStyle::Assistant) => MESSAGE_BODY,
             Self::Notice(_, _, NoticeStyle::Status) | Self::Compaction(..) => 0,
-            Self::Question(..) | Self::Tool(_) => {
+            Self::Question(..) | Self::Tool(..) => {
                 unreachable!("Tool animations have no message body")
             }
         }
@@ -230,7 +230,9 @@ pub(super) fn render(
                 .chain(entry.replaces.into_iter().flatten())
                 .find_map(|key| previous.remove(&key));
             let entity = match existing {
-                Some(entity) if matches!(entry.key, EntryKey::Tool(_) | EntryKey::Question(..)) => {
+                Some(entity)
+                    if matches!(entry.key, EntryKey::Tool(..) | EntryKey::Question(..)) =>
+                {
                     entity
                 }
                 Some(entity) => {
@@ -362,9 +364,8 @@ pub(super) fn render(
                                 agentelier_ui_question_card::QuestionCard::history(set, answers),
                             )
                         }
-                        (EntryKey::Tool(session), None) => {
-                            commands.spawn_scene_with_error_handler(assistant::tool_motion(session))
-                        }
+                        (EntryKey::Tool(session, turn), _) => commands
+                            .spawn_scene_with_error_handler(crate::work_log::scene(session, turn)),
                         (
                             EntryKey::Compaction(target),
                             Some((MotionTarget::Compaction(_), stage)),
@@ -410,7 +411,9 @@ pub(super) fn render(
                             EntryKey::Question(session, id) => {
                                 format!("session/{session}/answer/{id}")
                             }
-                            EntryKey::Tool(session) => format!("session/{session}/tools"),
+                            EntryKey::Tool(session, turn) => {
+                                format!("session/{session}/tools/{turn}")
+                            }
                             EntryKey::Compaction(target) => {
                                 format!("session/{}/compaction/{}", target.session, target.id)
                             }
@@ -420,6 +423,14 @@ pub(super) fn render(
                     row.id()
                 }
             };
+            if let EntryKey::Tool(..) = entry.key {
+                commands
+                    .entity(entity)
+                    .insert_if_neq(crate::work_log::Log::new(
+                        entry.calls,
+                        entry.motion.is_some(),
+                    ));
+            }
             if let Some(line) = entry.line {
                 commands.entity(entity).insert(line);
             }

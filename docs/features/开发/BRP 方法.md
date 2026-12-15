@@ -94,6 +94,7 @@
 - `chat_reading_position` 返回滚动偏移、最大偏移与底部跟随状态。
 - `chat_reply_selection` 返回当前焦点回复块的选中文字，`chat_reply_images` 返回正文图片引用和加载状态。
 - `chat_reply_motion` 返回回复动作及当前帧，`chat_tool_motion` 单独返回工具活动。
+- `chat_work_logs` 返回已挂载工作记录的会话、轮次、书签实体、展开状态、摘要及总步数、运行和失败计数，不返回命令或输出。聊天作用域内的 `session/{session}/tools/{turn}` 对应整行，`/bookmark` 子键定位书签，`/history` 子键仅在展开时可用。
 - `chat_compaction_motion` 返回可见压缩动作、角色帧及对应会话、轮次和压缩请求标识。
 
 # 媒体与交互产物

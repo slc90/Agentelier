@@ -362,7 +362,7 @@ fn transcript(
                 EntryKey::Preparing(..) | EntryKey::Assistant(..) => ("assistant", None),
                 EntryKey::Compaction(..) => ("compaction", None),
                 EntryKey::Notice(..) => ("notice", None),
-                EntryKey::Tool(_) | EntryKey::Question(..) => return None,
+                EntryKey::Tool(..) | EntryKey::Question(..) => return None,
             };
             let body_entity = children
                 .and_then(|children| children.get(key.body_index()))

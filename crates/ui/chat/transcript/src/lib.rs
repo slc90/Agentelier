@@ -19,6 +19,7 @@ mod row_window;
 mod screenshots;
 mod status;
 mod transcript;
+mod work_log;
 
 use agentelier_ui_chat_session::SessionSystems;
 use bevy::prelude::*;
@@ -47,6 +48,7 @@ impl Plugin for TranscriptPlugin {
                 .before(bevy::ui::UiSystems::Layout),
         );
         assistant::install(app);
+        work_log::install(app);
         attachments::install(app);
         app.add_plugins(agentelier_ui_chat_images::ChatImagesPlugin);
         screenshots::install(app);
