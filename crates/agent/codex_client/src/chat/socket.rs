@@ -1,4 +1,6 @@
-use super::{Completion, ReplyReader, ReplySettings, RequestPayload, RequestSource};
+use super::{
+    Completion, ReplyReader, ReplySettings, RequestPayload, RequestSource, prefix::Snapshot,
+};
 use crate::{
     ApiKey,
     service::{self, RequestFailure, SendError},
@@ -285,27 +287,14 @@ impl Pool {
     }
 }
 
-// Hash the actual wire history including developer messages, tool overrides and
-// assistant items. A length or last ID alone cannot detect an earlier rewrite.
-fn extend(digest: &mut Sha256, value: &impl Serialize) {
-    serde_json::to_writer(&mut *digest, value)
-        .unwrap_or_else(|error| panic!("Cannot fingerprint request history: {error}"));
-    digest.update([0]);
-}
-
-fn frame(payload: &RequestPayload<'_>, previous: Option<&Prefix>) -> (String, Sha256, usize) {
-    let mut digest = Sha256::new();
-    extend(&mut digest, &payload.settings);
-    let mut resume = None;
-    for (index, item) in payload.input.iter().enumerate() {
-        if let Some(prefix) = previous
-            && prefix.count == index
-            && <[u8; 32]>::from(digest.clone().finalize()) == prefix.digest
-        {
-            resume = Some(prefix);
-        }
-        extend(&mut digest, item);
-    }
+fn frame(
+    payload: &RequestPayload<'_>,
+    signature: &Snapshot,
+    previous: Option<&Prefix>,
+) -> (String, usize) {
+    let resume = previous.filter(|prefix| {
+        prefix.count < payload.input.len() && signature.digest(prefix.count, &[]) == prefix.digest
+    });
     let start = resume.map_or(0, |prefix| prefix.count);
     let body = serde_json::to_string(&Create {
         event: "response.create",
@@ -314,7 +303,7 @@ fn frame(payload: &RequestPayload<'_>, previous: Option<&Prefix>) -> (String, Sh
         input: &payload.input[start..],
     })
     .unwrap_or_else(|error| panic!("Cannot encode WebSocket model request: {error}"));
-    (body, digest, start)
+    (body, start)
 }
 
 impl Pool {
@@ -322,7 +311,7 @@ impl Pool {
         &self,
         client: &Client,
         auth: Authorization<'_>,
-        payload: &RequestPayload<'_>,
+        (payload, signature): (&RequestPayload<'_>, &Snapshot),
         reader: &mut ReplyReader<'_, '_>,
         boundary: &mut OutputBoundary,
     ) -> Result<Option<Completion>, SendError> {
@@ -346,7 +335,7 @@ impl Pool {
         };
         loop {
             let encoding = Instant::now();
-            let (body, mut digest, skipped) = frame(payload, connection.prefix.as_ref());
+            let (body, skipped) = frame(payload, signature, connection.prefix.as_ref());
             tracing::debug!(
                 session,
                 ?channel,
@@ -455,12 +444,9 @@ impl Pool {
                     connection.includes_reasoning,
                 )? {
                     if let Some(response) = response_id {
-                        for item in &completion.items {
-                            extend(&mut digest, item);
-                        }
                         connection.prefix = Some(Prefix {
                             count: payload.input.len() + completion.items.len(),
-                            digest: digest.finalize().into(),
+                            digest: signature.digest(payload.input.len(), &completion.items),
                             response,
                         });
                     } else {

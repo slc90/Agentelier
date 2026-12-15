@@ -7,6 +7,7 @@ use tokio::sync::OnceCell;
 pub struct CodexClient {
     pub(crate) account: AccountHandle,
     pub(crate) sockets: crate::chat::socket::Pool,
+    pub(crate) prefixes: crate::chat::prefix::History,
     api_directory: Mutex<Option<PathBuf>>,
     pub(crate) model_catalog: Mutex<Vec<Model>>,
     reply_http: OnceCell<Client>,
@@ -18,6 +19,7 @@ impl CodexClient {
         Self {
             account,
             sockets: crate::chat::socket::Pool::default(),
+            prefixes: crate::chat::prefix::History::default(),
             api_directory: Mutex::default(),
             model_catalog: Mutex::default(),
             reply_http: OnceCell::new(),
@@ -27,6 +29,7 @@ impl CodexClient {
 
     pub fn forget_session(&self, id: &str) {
         self.sockets.forget(id);
+        self.prefixes.forget(id);
     }
 
     pub async fn warm_chat_connection(&self) {

@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::{borrow::Cow, collections::BTreeMap, time::Duration};
 
 mod compaction;
+pub(crate) mod prefix;
 pub(crate) mod socket;
 
 use socket::Authorization;
@@ -406,19 +407,25 @@ impl CodexClient {
     ) -> Result<Completion, String> {
         let mut payload = request_payload(self, selected, input);
         payload.settings.prompt_cache_key = Some(session_id);
-        self.stream_request(
-            channel,
-            &payload,
-            Some(session_id),
-            true,
-            ReplyReader {
-                output,
-                report: Some(&mut report),
-                delivered: false,
-                chat: Some(&payload),
-            },
-        )
-        .await
+        let mut signature = prefix::Snapshot::new(&payload);
+        signature.report(session_id, self.prefixes.previous(session_id).as_deref());
+        let completion = self
+            .stream_request(
+                channel,
+                &payload,
+                Some(session_id),
+                true,
+                ReplyReader {
+                    output,
+                    report: Some(&mut report),
+                    delivered: false,
+                    chat: Some((&payload, &signature)),
+                },
+            )
+            .await?;
+        signature.append(&completion.items);
+        self.prefixes.remember(session_id, signature);
+        Ok(completion)
     }
 
     pub async fn name_session(
@@ -593,7 +600,7 @@ trait ResponseReader {
 
 struct ReplyReader<'a, 'b> {
     delivered: bool,
-    chat: Option<&'a RequestPayload<'a>>,
+    chat: Option<(&'a RequestPayload<'a>, &'a prefix::Snapshot)>,
     output: &'a mut ReplyOutput,
     report: Option<&'b mut (dyn FnMut(ReplyProgress<'_>) + Send)>,
 }
@@ -613,12 +620,12 @@ impl ResponseReader for ReplyReader<'_, '_> {
         auth: Authorization<'_>,
         boundary: &mut OutputBoundary,
     ) -> Result<Option<Completion>, SendError> {
-        let Some(payload) = self.chat else {
+        let Some(chat) = self.chat else {
             return Ok(None);
         };
         owner
             .sockets
-            .reply(client, auth, payload, self, boundary)
+            .reply(client, auth, chat, self, boundary)
             .await
     }
 
