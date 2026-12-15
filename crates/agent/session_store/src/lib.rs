@@ -18,7 +18,7 @@ pub use sessions::{
     Reply, ReplyStatus, RequestDelivery, ResponseResult, ResultPersistence, SendRestriction,
     Session, SessionId, SessionImage, SessionImageSource, SessionPrepareError, SessionStore,
     SessionSummary, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment,
-    ToolCompletion, ToolHistoryPosition, ToolOutput, ToolResult, ToolTask, Turn, TurnId,
+    ToolCompletion, ToolHistoryPosition, ToolOutput, ToolResult, ToolTask, Turn, TurnId, UserAudio,
     UserDocument, UserMessage, UserScreenshot, WebCitation, expect_execution,
 };
 pub use sessions::{

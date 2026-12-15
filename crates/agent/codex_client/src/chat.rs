@@ -17,8 +17,6 @@ pub(crate) mod socket;
 
 use socket::Authorization;
 
-// Keep recent speech within the request budget, including earlier turns.
-const MAX_AUDIO_URL_BYTES: usize = 32 * 1024 * 1024;
 const FIRST_CONNECTION_RETRY: Duration = Duration::from_secs(5);
 const MAX_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(60);
 const FIRST_STREAM_RETRY: Duration = Duration::from_secs(1);
@@ -317,7 +315,7 @@ fn request_payload<'a>(
     }));
     let mut document_budget = file_input::MAX_BYTES;
     let mut remaining = if selected.supports_audio_input() {
-        MAX_AUDIO_URL_BYTES
+        file_input::MAX_AUDIO_URL_BYTES
     } else {
         0
     };
@@ -344,7 +342,7 @@ fn request_payload<'a>(
             }
             if let Some(url) = item["content"][index]["audio_url"].as_str() {
                 if url.len() > remaining {
-                    item.to_mut()["content"][index] = json!({"type":"input_text","text":"[Earlier microphone audio omitted for model or audio budget.]"});
+                    item.to_mut()["content"][index] = json!({"type":"input_text","text":"[Earlier audio omitted for model or audio budget.]"});
                 } else {
                     remaining -= url.len();
                 }

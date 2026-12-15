@@ -185,6 +185,7 @@ impl ImageEdits {
         assert!(previous.is_none(), "Duplicate image edit request {id}");
         Ok(UserMessage {
             microphone_wav: None,
+            audios: Vec::new(),
             id,
             text,
             screenshots: Vec::new(),

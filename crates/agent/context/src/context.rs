@@ -182,8 +182,9 @@ impl EffectiveContext {
                     self.recent_speech.clear();
                     self.reasoning_before_user = self.reasoning_tokens;
                     self.item_tokens += estimate::user_tokens(user);
-                    let mut content =
-                        Vec::with_capacity(user.screenshots.len() + user.documents.len() + 1);
+                    let mut content = Vec::with_capacity(
+                        user.screenshots.len() + user.documents.len() + user.audios.len() + 1,
+                    );
                     for image in &user.screenshots {
                         content.push(json!({
                             "type": "input_image",
@@ -196,6 +197,9 @@ impl EffectiveContext {
                             "filename": document.filename,
                             "file_data": document.data_url,
                         }));
+                    }
+                    for audio in &user.audios {
+                        content.push(json!({"type":"input_audio","audio_url":audio.audio_url}));
                     }
                     if let Some(audio) = &user.microphone_wav {
                         content.push(json!({"type":"input_audio","audio_url":format!("data:audio/wav;base64,{audio}")}));

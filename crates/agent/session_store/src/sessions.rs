@@ -18,6 +18,8 @@ pub use uuid::Uuid as SessionId;
 
 mod artifacts;
 mod attachments;
+mod audio;
+pub use audio::UserAudio;
 mod checkpoint;
 mod citations;
 mod collaboration;
@@ -273,6 +275,8 @@ pub struct UserMessage {
     pub screenshots: Vec<UserScreenshot>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub documents: Vec<UserDocument>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audios: Vec<UserAudio>,
 }
 
 impl UserMessage {
@@ -281,6 +285,8 @@ impl UserMessage {
             &self.text
         } else if let Some(document) = self.documents.first() {
             &document.filename
+        } else if let Some(audio) = self.audios.first() {
+            &audio.filename
         } else if let Some(image) = self.screenshots.first() {
             image.filename.as_deref().unwrap_or("截图")
         } else {

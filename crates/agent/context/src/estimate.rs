@@ -16,7 +16,8 @@ pub(crate) fn text_tokens(text: &str) -> u64 {
 }
 
 fn audio_tokens(bytes: u64) -> u64 {
-    const WAV_BASE64_BYTES_PER_SECOND: u64 = 16_000 * 2 * 4 / 3;
+    const WAV_BASE64_BYTES_PER_SECOND: u64 =
+        agentelier_agent_models::file_input::AUDIO_RATE as u64 * 2 * 4 / 3;
     const AUDIO_TOKENS_PER_SECOND: u64 = 16;
     bytes.div_ceil(WAV_BASE64_BYTES_PER_SECOND) * AUDIO_TOKENS_PER_SECOND
 }
@@ -55,6 +56,11 @@ pub(super) fn user_tokens(user: &agentelier_agent_session_store::UserMessage) ->
         .sum();
     (user.text.len() as u64 + user.screenshots.len() as u64 * RESIZED_IMAGE_BYTES + documents)
         .div_ceil(BYTES_PER_TOKEN)
+        + user
+            .audios
+            .iter()
+            .map(|audio| audio_tokens(audio.audio_url.len() as u64))
+            .sum::<u64>()
         + user
             .microphone_wav
             .as_ref()

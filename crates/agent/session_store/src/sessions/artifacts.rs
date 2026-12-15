@@ -221,24 +221,8 @@ impl SessionStore {
                 artifact.id
             );
         };
-        assert!(bars > 0, "Waveform requires at least one bar");
         let input = self.open_artifact(artifact.origin.session, artifact.id)?;
-        let mut peaks = vec![0.0_f32; bars];
-        let bars_per_second = bars as f64 / duration.as_secs_f64();
-        decode_audio(input, |audio, start| {
-            let rate = f64::from(audio.spec().rate);
-            let channels = audio.spec().channels.count();
-            let mut samples = SampleBuffer::<f32>::new(audio.capacity() as u64, *audio.spec());
-            samples.copy_interleaved_ref(audio);
-            for (frame, samples) in samples.samples().chunks_exact(channels).enumerate() {
-                let time = start + frame as f64 / rate;
-                let bar = ((time * bars_per_second) as usize).min(bars - 1);
-                for sample in samples {
-                    peaks[bar] = peaks[bar].max(sample.abs().min(1.0));
-                }
-            }
-        })?;
-        Ok(peaks)
+        waveform(input, duration, bars)
     }
 
     pub(super) fn artifacts(
@@ -288,6 +272,31 @@ fn artifact_directory(store: &SessionStore, session: SessionId) -> PathBuf {
         .join("artifacts")
 }
 
+pub(super) fn waveform(
+    input: impl MediaSource + 'static,
+    duration: Duration,
+    bars: usize,
+) -> io::Result<Vec<f32>> {
+    assert!(bars > 0, "Waveform requires at least one bar");
+    let mut peaks = vec![0.0_f32; bars];
+    let bars_per_second = bars as f64 / duration.as_secs_f64();
+    decode_audio(input, |audio, start| {
+        let rate = f64::from(audio.spec().rate);
+        let channels = audio.spec().channels.count();
+        let mut samples = SampleBuffer::<f32>::new(audio.capacity() as u64, *audio.spec());
+        samples.copy_interleaved_ref(audio);
+        for (frame, samples) in samples.samples().chunks_exact(channels).enumerate() {
+            let time = start + frame as f64 / rate;
+            let bar = ((time * bars_per_second) as usize).min(bars - 1);
+            for sample in samples {
+                peaks[bar] = peaks[bar].max(sample.abs().min(1.0));
+            }
+        }
+        Ok(())
+    })?;
+    Ok(peaks)
+}
+
 fn inspect(bytes: &Arc<[u8]>) -> io::Result<ArtifactMedia> {
     if let Ok(format) = image::guess_format(bytes) {
         let media_format = match format {
@@ -303,12 +312,12 @@ fn inspect(bytes: &Arc<[u8]>) -> io::Result<ArtifactMedia> {
             format: media_format,
         });
     }
-    decode_audio(Cursor::new(Arc::clone(bytes)), |_, _| {})
+    decode_audio(Cursor::new(Arc::clone(bytes)), |_, _| Ok(()))
 }
 
-fn decode_audio(
+pub(super) fn decode_audio(
     mut source: impl MediaSource + 'static,
-    mut samples: impl FnMut(AudioBufferRef<'_>, f64),
+    mut samples: impl FnMut(AudioBufferRef<'_>, f64) -> io::Result<()>,
 ) -> io::Result<ArtifactMedia> {
     let mut header = [0; 12];
     source
@@ -352,8 +361,11 @@ fn decode_audio(
         };
         if packet.track_id() == track_id {
             let decoded = decoder.decode(&packet).map_err(invalid)?;
+            if decoded.spec().rate == 0 || decoded.spec().channels.count() == 0 {
+                return Err(invalid("音频采样率或声道数无效。"));
+            }
             let span = decoded.frames() as f64 / f64::from(decoded.spec().rate);
-            samples(decoded, seconds);
+            samples(decoded, seconds)?;
             seconds += span;
         }
     }

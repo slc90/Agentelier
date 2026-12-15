@@ -1030,6 +1030,7 @@ impl SessionTools {
         let user = QueuedUser::new(
             UserMessage {
                 microphone_wav: None,
+                audios: Vec::new(),
                 id: MessageId::new_v4(),
                 screenshots: Vec::new(),
                 documents: Vec::new(),

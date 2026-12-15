@@ -1,4 +1,6 @@
 pub const MAX_BYTES: usize = 50_000_000;
+pub const MAX_AUDIO_URL_BYTES: usize = 32 * 1024 * 1024;
+pub const AUDIO_RATE: u32 = 16_000;
 
 pub fn decoded_bytes(data_url: &str) -> usize {
     let (_, encoded) = data_url

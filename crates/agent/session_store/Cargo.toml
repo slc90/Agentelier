@@ -9,7 +9,9 @@ agentelier_agent_models = { path = "../models" }
 agentelier_agent_projects = { path = "../projects" }
 agentelier_agent_records = { path = "../records" }
 image = { workspace = true, features = ["bmp", "gif", "webp"] }
+base64.workspace = true
 gif.workspace = true
+hound.workspace = true
 image-webp.workspace = true
 png.workspace = true
 rhai = { workspace = true, features = ["sync", "no_module", "serde"] }
