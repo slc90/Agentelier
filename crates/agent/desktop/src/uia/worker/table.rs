@@ -19,9 +19,18 @@ pub enum TableAction {
 #[derive(Serialize)]
 #[serde(untagged)]
 pub enum TableData {
-    Size { rows: i32, columns: i32 },
-    Cell { row: i32, column: i32, cell: Node },
-    Headers { headers: Vec<Node> },
+    Size {
+        rows: i32,
+        columns: i32,
+    },
+    Cell {
+        row: i32,
+        column: i32,
+        cell: Box<Node>,
+    },
+    Headers {
+        headers: Vec<Node>,
+    },
 }
 
 impl Worker {
@@ -60,7 +69,11 @@ impl Worker {
                         })?;
                     let id = self.register(element.clone(), target.window);
                     let cell = read_node(&element, id, None, 0)?;
-                    Ok(TableData::Cell { row, column, cell })
+                    Ok(TableData::Cell {
+                        row,
+                        column,
+                        cell: Box::new(cell),
+                    })
                 } else {
                     Ok(TableData::Size { rows, columns })
                 }

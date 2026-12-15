@@ -60,6 +60,14 @@ struct SnapshotNode {
     runtime_id: Option<RuntimeId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     value: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    toggle: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    range: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    selected: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expanded: Option<i32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -425,5 +433,99 @@ fn page_size(limit: Option<usize>) -> DesktopResult<usize> {
         ))
     } else {
         Ok(limit)
+    }
+}
+
+#[derive(Serialize)]
+pub struct Difference {
+    added: Vec<Uuid>,
+    removed: Vec<Uuid>,
+    changed: Vec<Uuid>,
+}
+
+impl Snapshot {
+    fn by_runtime(&self) -> DesktopResult<std::collections::BTreeMap<&RuntimeId, &SnapshotNode>> {
+        let mut index = std::collections::BTreeMap::new();
+        let invalid = || {
+            DesktopError::new(
+                "uia_snapshot_identity",
+                "Comparing snapshots requires unique runtime IDs.",
+            )
+        };
+        for n in &self.nodes {
+            if index
+                .insert(n.runtime_id.as_ref().ok_or_else(invalid)?, n)
+                .is_some()
+            {
+                return Err(invalid());
+            }
+        }
+        Ok(index)
+    }
+}
+
+impl Worker {
+    pub(in crate::uia) fn diff(&self, before: Uuid, after: Uuid) -> DesktopResult<Difference> {
+        let get = |id| {
+            self.snapshots
+                .get(&id)
+                .filter(|s| !s.needs_rebuild)
+                .ok_or_else(|| {
+                    DesktopError::new(
+                        "uia_snapshot_unavailable",
+                        "Use two complete snapshots in this session.",
+                    )
+                })
+        };
+        let a = get(before)?;
+        let b = get(after)?;
+        if a.root != b.root || a.view != b.view || a.depth != b.depth {
+            return Err(DesktopError::new(
+                "invalid_uia_query",
+                "Use the same root, view and depth.",
+            ));
+        }
+        let old = a.by_runtime()?;
+        let new = b.by_runtime()?;
+        let mut result = Difference {
+            added: vec![],
+            removed: vec![],
+            changed: vec![],
+        };
+        let parents = |s: &Snapshot| {
+            s.nodes
+                .iter()
+                .map(|n| (n.node.id, n.runtime_id.clone()))
+                .collect::<std::collections::HashMap<_, _>>()
+        };
+        let previous = parents(a);
+        let current = parents(b);
+        for (key, n) in &new {
+            if let Some(prior) = old.get(key) {
+                // References are allocated per traversal. Compare parents by runtime identity instead.
+                let mut comparable = prior.node.clone();
+                comparable.id = n.node.id;
+                comparable.parent = n.node.parent;
+                if comparable != n.node
+                    || prior.node.parent.and_then(|p| previous.get(&p))
+                        != n.node.parent.and_then(|p| current.get(&p))
+                    || prior.value != n.value
+                    || prior.selected != n.selected
+                    || prior.toggle != n.toggle
+                    || prior.range != n.range
+                    || prior.expanded != n.expanded
+                {
+                    result.changed.push(n.node.id);
+                }
+            } else {
+                result.added.push(n.node.id);
+            }
+        }
+        for (key, n) in old {
+            if !new.contains_key(key) {
+                result.removed.push(n.node.id);
+            }
+        }
+        Ok(result)
     }
 }

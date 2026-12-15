@@ -14,7 +14,16 @@ use windows::Win32::UI::Accessibility::{
     UIA_ValueValuePropertyId,
 };
 
-const ATTRIBUTES: [UIA_PROPERTY_ID; 11] = [
+const ATTRIBUTES: [UIA_PROPERTY_ID; 20] = [
+    windows::Win32::UI::Accessibility::UIA_ToggleToggleStatePropertyId,
+    windows::Win32::UI::Accessibility::UIA_RangeValueValuePropertyId,
+    windows::Win32::UI::Accessibility::UIA_SelectionItemIsSelectedPropertyId,
+    windows::Win32::UI::Accessibility::UIA_ExpandCollapseExpandCollapseStatePropertyId,
+    windows::Win32::UI::Accessibility::UIA_IsKeyboardFocusablePropertyId,
+    windows::Win32::UI::Accessibility::UIA_IsPasswordPropertyId,
+    windows::Win32::UI::Accessibility::UIA_HelpTextPropertyId,
+    windows::Win32::UI::Accessibility::UIA_AcceleratorKeyPropertyId,
+    windows::Win32::UI::Accessibility::UIA_AccessKeyPropertyId,
     UIA_NamePropertyId,
     UIA_AutomationIdPropertyId,
     UIA_ClassNamePropertyId,
@@ -64,7 +73,7 @@ pub(super) fn node(
                 bool::try_from(&value).ok()?.then_some(name)
             })
             .collect::<Vec<_>>();
-        let value = if patterns.contains(&"Value") {
+        let value = if !cached.CachedIsPassword()?.as_bool() && patterns.contains(&"Value") {
             cached
                 .GetCachedPatternAs::<IUIAutomationValuePattern>(UIA_ValuePatternId)
                 .ok()
@@ -73,7 +82,26 @@ pub(super) fn node(
         } else {
             None
         };
+        use windows::Win32::UI::Accessibility as a;
+        let property = |pattern, id| {
+            if patterns.contains(&pattern) {
+                cached.GetCachedPropertyValue(id).ok()
+            } else {
+                None
+            }
+        };
         Ok(SnapshotNode {
+            toggle: property("Toggle", a::UIA_ToggleToggleStatePropertyId)
+                .and_then(|v| i32::try_from(&v).ok()),
+            range: property("RangeValue", a::UIA_RangeValueValuePropertyId)
+                .and_then(|v| f64::try_from(&v).ok()),
+            selected: property("SelectionItem", a::UIA_SelectionItemIsSelectedPropertyId)
+                .and_then(|v| bool::try_from(&v).ok()),
+            expanded: property(
+                "ExpandCollapse",
+                a::UIA_ExpandCollapseExpandCollapseStatePropertyId,
+            )
+            .and_then(|v| i32::try_from(&v).ok()),
             node: Node {
                 id,
                 parent,
@@ -88,6 +116,11 @@ pub(super) fn node(
                 enabled: cached.CachedIsEnabled()?.as_bool(),
                 offscreen: cached.CachedIsOffscreen()?.as_bool(),
                 focused: cached.CachedHasKeyboardFocus()?.as_bool(),
+                focusable: cached.CachedIsKeyboardFocusable()?.as_bool(),
+                password: cached.CachedIsPassword()?.as_bool(),
+                help_text: cached.CachedHelpText()?.to_string(),
+                accelerator_key: cached.CachedAcceleratorKey()?.to_string(),
+                access_key: cached.CachedAccessKey()?.to_string(),
                 bounds: Bounds {
                     left: rect.left,
                     top: rect.top,

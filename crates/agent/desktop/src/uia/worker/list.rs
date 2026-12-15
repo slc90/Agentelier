@@ -42,6 +42,10 @@ pub enum ListAction {
         #[serde(default)]
         vertical: Amount,
     },
+    ScrollPercent {
+        horizontal: Option<f64>,
+        vertical: Option<f64>,
+    },
     ScrollState,
     ScrollIntoView,
     FindItem {
@@ -49,6 +53,8 @@ pub enum ListAction {
     },
     Realize,
     Select,
+    AddToSelection,
+    RemoveFromSelection,
     IsSelected,
     Selection,
 }
@@ -164,6 +170,42 @@ impl Worker {
                 let pattern: IUIAutomationScrollPattern =
                     target.pattern(UIA_ScrollPatternId, "Scroll")?;
                 accepted(unsafe { pattern.Scroll(horizontal.into(), vertical.into()) })
+            }
+            ListAction::ScrollPercent {
+                horizontal,
+                vertical,
+            } => {
+                if (horizontal.is_none() && vertical.is_none())
+                    || [horizontal, vertical]
+                        .into_iter()
+                        .flatten()
+                        .any(|v| !(0.0..=100.0).contains(&v))
+                {
+                    return Err(DesktopError::new(
+                        "invalid_uia_query",
+                        "Specify horizontal or vertical percentages from 0 to 100.",
+                    ));
+                }
+                let pattern: IUIAutomationScrollPattern =
+                    target.pattern(UIA_ScrollPatternId, "Scroll")?;
+                const UNCHANGED: f64 = -1.0;
+                accepted(unsafe {
+                    pattern.SetScrollPercent(
+                        horizontal.unwrap_or(UNCHANGED),
+                        vertical.unwrap_or(UNCHANGED),
+                    )
+                })
+            }
+            ListAction::AddToSelection | ListAction::RemoveFromSelection => {
+                let pattern: IUIAutomationSelectionItemPattern =
+                    target.pattern(UIA_SelectionItemPatternId, "SelectionItem")?;
+                accepted(unsafe {
+                    if matches!(action, ListAction::AddToSelection) {
+                        pattern.AddToSelection()
+                    } else {
+                        pattern.RemoveFromSelection()
+                    }
+                })
             }
             ListAction::ScrollState => {
                 let pattern: IUIAutomationScrollPattern =

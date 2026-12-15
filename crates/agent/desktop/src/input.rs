@@ -156,10 +156,12 @@ impl InputState {
 
 #[allow(unsafe_code)]
 pub fn mouse_position() -> DesktopResult<(i32, i32)> {
-    let mut point = POINT::default();
-    unsafe { GetPhysicalCursorPos(&raw mut point) }
-        .map_err(|error| input_error(error.to_string()))?;
-    Ok((point.x, point.y))
+    crate::window::physical_pixels(|| {
+        let mut point = POINT::default();
+        unsafe { GetPhysicalCursorPos(&raw mut point) }
+            .map_err(|error| input_error(error.to_string()))?;
+        Ok((point.x, point.y))
+    })
 }
 
 #[allow(unsafe_code)]
@@ -173,7 +175,8 @@ pub fn move_cursor(x: i32, y: i32) -> DesktopResult<(i32, i32)> {
             "Use a point on an active display.",
         ));
     }
-    unsafe { SetPhysicalCursorPos(x, y) }.map_err(|error| input_error(error.to_string()))?;
+    crate::window::physical_pixels(|| unsafe { SetPhysicalCursorPos(x, y) })
+        .map_err(|error| input_error(error.to_string()))?;
     mouse_position()
 }
 

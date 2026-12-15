@@ -16,6 +16,7 @@ use windows::{
     core::{Error, Interface},
 };
 
+pub(super) mod controls;
 pub(super) mod events;
 pub(super) mod list;
 mod search;
@@ -28,7 +29,27 @@ use search::control_type_name;
 
 const DEFAULT_DEPTH: u32 = 2;
 const DEFAULT_PAGE_SIZE: usize = 24;
-const NODE_PATTERNS: [(&str, uia::UIA_PATTERN_ID, uia::UIA_PROPERTY_ID); 14] = [
+const NODE_PATTERNS: [(&str, uia::UIA_PATTERN_ID, uia::UIA_PROPERTY_ID); 18] = [
+    (
+        "Toggle",
+        uia::UIA_TogglePatternId,
+        uia::UIA_IsTogglePatternAvailablePropertyId,
+    ),
+    (
+        "RangeValue",
+        uia::UIA_RangeValuePatternId,
+        uia::UIA_IsRangeValuePatternAvailablePropertyId,
+    ),
+    (
+        "MultipleView",
+        uia::UIA_MultipleViewPatternId,
+        uia::UIA_IsMultipleViewPatternAvailablePropertyId,
+    ),
+    (
+        "LegacyIAccessible",
+        uia::UIA_LegacyIAccessiblePatternId,
+        uia::UIA_IsLegacyIAccessiblePatternAvailablePropertyId,
+    ),
     (
         "Invoke",
         uia::UIA_InvokePatternId,
@@ -362,6 +383,8 @@ enum Direction {
     Child,
     Sibling,
     Parent,
+    Previous,
+    LastChild,
 }
 
 #[allow(unsafe_code)]
@@ -375,6 +398,8 @@ fn neighbor(
     let find = match direction {
         Direction::Child => methods.GetFirstChildElement,
         Direction::Sibling => methods.GetNextSiblingElement,
+        Direction::Previous => methods.GetPreviousSiblingElement,
+        Direction::LastChild => methods.GetLastChildElement,
         Direction::Parent => methods.GetParentElement,
     };
     // A leaf or last sibling returns a successful HRESULT with a null result.
@@ -412,6 +437,11 @@ fn read_node(
             enabled: element.CurrentIsEnabled()?.as_bool(),
             offscreen: element.CurrentIsOffscreen()?.as_bool(),
             focused: element.CurrentHasKeyboardFocus()?.as_bool(),
+            focusable: element.CurrentIsKeyboardFocusable()?.as_bool(),
+            password: element.CurrentIsPassword()?.as_bool(),
+            help_text: element.CurrentHelpText()?.to_string(),
+            accelerator_key: element.CurrentAcceleratorKey()?.to_string(),
+            access_key: element.CurrentAccessKey()?.to_string(),
             bounds: Bounds {
                 left: rect.left,
                 top: rect.top,

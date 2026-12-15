@@ -9,6 +9,8 @@ use uuid::Uuid;
 
 mod worker;
 use worker::Worker;
+pub use worker::controls::{ControlAction, QueryOptions, Target};
+use worker::controls::{ControlData, QueryPage};
 pub use worker::events::EventOptions;
 use worker::events::{EventBatch, SubscriptionId};
 pub use worker::list::ListAction;
@@ -53,6 +55,7 @@ pub struct TreeOptions {
 #[serde(deny_unknown_fields)]
 pub struct FindQuery {
     name: Option<String>,
+    name_contains: Option<String>,
     automation_id: Option<String>,
     control_type: Option<ControlType>,
     class_name: Option<String>,
@@ -73,7 +76,7 @@ pub struct ElementRef {
     id: Uuid,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, PartialEq)]
 pub struct Node {
     #[serde(rename = "ref")]
     id: Uuid,
@@ -87,9 +90,14 @@ pub struct Node {
     control_type_name: Option<&'static str>,
     process_id: i32,
     enabled: bool,
-    offscreen: bool,
+    pub offscreen: bool,
     focused: bool,
-    bounds: Bounds,
+    focusable: bool,
+    password: bool,
+    help_text: String,
+    accelerator_key: String,
+    access_key: String,
+    pub bounds: Bounds,
     patterns: Vec<&'static str>,
 }
 
@@ -107,20 +115,23 @@ impl Automation {
         let worker = thread::Builder::new()
             .name("agentelier-uia".into())
             .spawn(move || {
-                let mut automation = match Worker::open() {
-                    Ok(automation) => automation,
-                    Err(error) => {
-                        drop(ready.send(Err(error)));
-                        return;
+                // Match screen captures and native pointer input on scaled monitors.
+                crate::window::physical_pixels(|| {
+                    let mut automation = match Worker::open() {
+                        Ok(automation) => automation,
+                        Err(error) => {
+                            drop(ready.send(Err(error)));
+                            return;
+                        }
+                    };
+                    tracing::debug!(%session, "UI Automation 工作线程已启动");
+                    drop(ready.send(Ok(())));
+                    for request in receiver {
+                        request(&mut automation);
                     }
-                };
-                tracing::debug!(%session, "UI Automation 工作线程已启动");
-                drop(ready.send(Ok(())));
-                for request in receiver {
-                    request(&mut automation);
-                }
-                drop(automation);
-                tracing::debug!(%session, "UI Automation 工作线程已释放会话资源");
+                    drop(automation);
+                    tracing::debug!(%session, "UI Automation 工作线程已释放会话资源");
+                })
             })
             .map_err(|error| unavailable(error.to_string()))?;
         match started
@@ -153,6 +164,52 @@ impl Automation {
         response
             .recv()
             .unwrap_or_else(|_| panic!("UI Automation worker did not answer"))
+    }
+
+    pub fn control(
+        &self,
+        reference: Uuid,
+        action: ControlAction,
+        interrupted: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<ControlData> {
+        self.call(move |worker| worker.control(reference, action, &interrupted))
+    }
+
+    pub fn target(
+        &self,
+        target: Target,
+        interrupted: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<Node> {
+        self.call(move |worker| worker.target(target, &interrupted))
+    }
+
+    pub fn query(
+        &self,
+        root: Uuid,
+        options: QueryOptions,
+        interrupted: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<QueryPage> {
+        self.call(move |worker| worker.query(root, options, &interrupted))
+    }
+
+    pub fn batch(
+        &self,
+        ids: Vec<Uuid>,
+        interrupted: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<Vec<Node>> {
+        self.call(move |worker| {
+            ids.into_iter()
+                .map(|id| worker.properties(id, &interrupted))
+                .collect()
+        })
+    }
+
+    pub fn clickable(
+        &self,
+        id: Uuid,
+        interrupted: impl Fn() -> bool + Send + 'static,
+    ) -> DesktopResult<(i32, i32)> {
+        self.call(move |worker| worker.clickable(id, &interrupted))
     }
 
     pub fn desktop_root(&self) -> DesktopResult<ElementRef> {
@@ -256,9 +313,10 @@ impl Automation {
         scope: Uuid,
         options: WaitOptions,
         deadline: Instant,
+        attempts: Option<usize>,
         cancelled: impl Fn() -> bool + Send + 'static,
     ) -> DesktopResult<WaitData> {
-        self.call(move |worker| worker.wait(scope, options, deadline, &cancelled))
+        self.call(move |worker| worker.wait(scope, options, deadline, attempts, &cancelled))
     }
 
     pub fn snapshot(
@@ -268,6 +326,10 @@ impl Automation {
         interrupted: impl Fn() -> bool + Send + 'static,
     ) -> DesktopResult<SnapshotPage> {
         self.call(move |worker| worker.snapshot(root, options, &interrupted))
+    }
+
+    pub fn diff(&self, before: Uuid, after: Uuid) -> DesktopResult<worker::snapshot::Difference> {
+        self.call(move |worker| worker.diff(before, after))
     }
 
     pub fn snapshot_page(

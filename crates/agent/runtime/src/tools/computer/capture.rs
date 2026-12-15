@@ -11,7 +11,7 @@ use rhai::{Array, Dynamic, Map};
 use std::time::Instant;
 use uuid::Uuid;
 
-const MAX_EDGE: u32 = 1920;
+pub(super) const MAX_EDGE: u32 = 1920;
 const WEBP_QUALITY: f32 = 82.0;
 const LOSSLESS_PIXELS: u32 = 512 * 512;
 
@@ -208,6 +208,24 @@ impl Geometry {
             ));
         }
         Ok(point)
+    }
+
+    pub(super) fn image_at(&self, windows: &Windows, x: i64, y: i64) -> DesktopResult<(i64, i64)> {
+        if !contains(self.area, (x, y)) || !self.monitors.iter().any(|&m| contains(m, (x, y))) {
+            return Err(DesktopError::new(
+                "point_outside_capture",
+                "Point not visible in the last capture.",
+            ));
+        }
+        let map = |v: i64, a: i32, b: i32, len: u32| {
+            (2 * (v - i64::from(a)) + 1) * i64::from(len) / (2 * (i64::from(b) - i64::from(a)))
+        };
+        let p = (
+            map(x, self.area.left, self.area.right, self.width),
+            map(y, self.area.top, self.area.bottom, self.height),
+        );
+        self.screen_at(windows, p.0, p.1)?;
+        Ok(p)
     }
 
     pub(super) fn window_at(

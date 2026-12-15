@@ -19,6 +19,7 @@ mod keyboard;
 mod mouse;
 mod native;
 mod uia;
+mod visual;
 
 pub(super) use agentelier_agent_context::COMPUTER_TOOL as NAME;
 mod help;
@@ -195,9 +196,10 @@ pub(super) fn definition(
         declaration: json!({
             "type": "function", "name": NAME, "strict": true,
             "description": concat!(
-                "Windows Rhai (30s, locals persist). windows() gives id,title,bounds,foreground. Prefer capture_window(\"Lumi\"), capture_window(id), capture_region(x,y,w,h) or capture_desktop(). Only last capture attached. ",
+                "Windows Rhai (30s, locals persist). Prefer built-in UI Automation for reading and operating controls. Use built-in screenshots and input when UIA is insufficient or visual inspection is needed. ",
+                "windows() gives id,title,bounds,foreground. Capture via capture_window(\"Lumi\"), capture_window(id), capture_region(x,y,w,h) or capture_desktop(). Only last capture attached. ",
                 "Map screenshot pixels via screen_at(x,y) or window_at(id,x,y). Doodle in physical pixels with doodle(#{rect:[x,y,w,h]}). Verify foreground and focus before input. ",
-                "computer_help(topic) for capture, doodle, input, uia, events or limits."
+                "Start with uia_window_root(id).data.ref and uia_find_all(root, #{summary:true}). computer_help(topic) for uia, controls, events, visual, capture, doodle, input or limits."
             ),
             "parameters": {
                 "type": "object", "required": ["script"], "additionalProperties": false,
@@ -394,7 +396,10 @@ impl Default for Interpreter {
                     .iter()
                     .find(|(name, _)| *name == topic.as_str())
                     .map(|(_, text)| *text)
-                    .ok_or_else(|| "请选择 capture、doodle、input、uia、events 或 limits。".into())
+                    .ok_or_else(|| {
+                        "请选择 capture、doodle、input、uia、controls、events、visual 或 limits。"
+                            .into()
+                    })
             },
         );
         native::register(&mut engine);
@@ -402,6 +407,7 @@ impl Default for Interpreter {
         mouse::register(&mut engine);
         keyboard::register(&mut engine);
         uia::register(&mut engine);
+        visual::register(&mut engine);
         Self {
             engine,
             scope: Scope::new(),

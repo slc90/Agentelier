@@ -21,7 +21,7 @@ use windows::Win32::UI::Accessibility::{
 
 #[allow(unsafe_code)]
 mod callback;
-pub(super) use callback::runtime_id;
+pub(super) use callback::{runtime_id, take_ids};
 
 const EVENT_CAPACITY: usize = 128;
 static EVENT_REGISTRATION: Mutex<()> = Mutex::new(());
@@ -56,6 +56,8 @@ pub enum EventProperty {
     Value,
     Selected,
     ExpandState,
+    Toggle,
+    Range,
 }
 
 impl From<PropertyFilter> for UIA_PROPERTY_ID {
@@ -72,6 +74,12 @@ impl From<PropertyFilter> for UIA_PROPERTY_ID {
                 EventProperty::Bounds => UIA_BoundingRectanglePropertyId,
                 EventProperty::Value => UIA_ValueValuePropertyId,
                 EventProperty::Selected => UIA_SelectionItemIsSelectedPropertyId,
+                EventProperty::Toggle => {
+                    windows::Win32::UI::Accessibility::UIA_ToggleToggleStatePropertyId
+                }
+                EventProperty::Range => {
+                    windows::Win32::UI::Accessibility::UIA_RangeValueValuePropertyId
+                }
                 EventProperty::ExpandState => UIA_ExpandCollapseExpandCollapseStatePropertyId,
             },
             PropertyFilter::Id(id) => Self(id),

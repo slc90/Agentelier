@@ -33,6 +33,11 @@ pub enum WaitProperty {
     Focused(bool),
     Value(String),
     Selected(bool),
+    Toggle(super::controls::ToggleState),
+    Range(f64),
+    RangeChanged(f64),
+    Expanded(bool),
+    Actionable(bool),
 }
 
 #[derive(Serialize)]
@@ -54,7 +59,7 @@ enum Wake {
 #[derive(Serialize)]
 #[serde(tag = "condition", rename_all = "snake_case")]
 enum Matched {
-    Appears { node: Node },
+    Appears { node: Box<Node> },
     Disappears { target: Uuid },
     Property { target: Uuid, state: WaitProperty },
 }
@@ -70,6 +75,7 @@ impl Worker {
         scope: Uuid,
         options: WaitOptions,
         deadline: Instant,
+        attempts: Option<usize>,
         cancelled: &impl Fn() -> bool,
     ) -> DesktopResult<WaitData> {
         let budget = Budget {
@@ -110,6 +116,7 @@ impl Worker {
         }
         tracing::debug!(%scope, "UI Automation 开始等待控件条件");
         let mut wake = Wake::Initial;
+        let mut queries = 0;
         loop {
             budget.check()?;
             let current = self.read_condition(scope, &options, &interrupted);
@@ -121,6 +128,13 @@ impl Worker {
                     wake,
                     matched,
                 });
+            }
+            queries += 1;
+            if attempts.is_some_and(|n| queries >= n) {
+                return Err(DesktopError::new(
+                    "uia_attempts_exhausted",
+                    "The condition was not met within the allowed attempts.",
+                ));
             }
             wake = budget.next_query(&subscription)?;
         }
@@ -134,7 +148,9 @@ impl Worker {
     ) -> DesktopResult<Option<Matched>> {
         match options {
             WaitOptions::Appears { query } => match self.find(scope, query.clone(), interrupted) {
-                Ok(node) => Ok(Some(Matched::Appears { node })),
+                Ok(node) => Ok(Some(Matched::Appears {
+                    node: Box::new(node),
+                })),
                 Err(error) if error.code == "uia_not_found" => Ok(None),
                 Err(error) => Err(error),
             },
@@ -169,7 +185,7 @@ impl Worker {
     }
 
     #[allow(unsafe_code)]
-    fn is_in_scope(
+    pub(super) fn is_in_scope(
         &self,
         scope: &Binding,
         target: &Binding,
@@ -201,7 +217,7 @@ impl Budget<'_> {
         } else if Instant::now() >= self.deadline {
             Err(DesktopError::new(
                 "uia_wait_timeout",
-                "The UI Automation condition remained unmet at the execution deadline.",
+                "The UI Automation condition remained unmet at the wait deadline.",
             ))
         } else {
             Ok(())
@@ -232,6 +248,10 @@ impl WaitProperty {
             Self::Offscreen(_) => EventProperty::Offscreen,
             Self::Focused(_) => EventProperty::Focused,
             Self::Value(_) => EventProperty::Value,
+            Self::Toggle(_) => EventProperty::Toggle,
+            Self::Expanded(_) => EventProperty::ExpandState,
+            Self::Range(_) | Self::RangeChanged(_) => EventProperty::Range,
+            Self::Actionable(_) => EventProperty::Enabled,
             Self::Selected(_) => EventProperty::Selected,
         }
     }
@@ -265,6 +285,29 @@ impl WaitProperty {
                 let pattern: IUIAutomationValuePattern =
                     target.pattern(UIA_ValuePatternId, "Value")?;
                 unsafe { pattern.CurrentValue() }.map_err(provider_error)? == *wanted
+            }
+            Self::Actionable(wanted) => {
+                super::read_node(element, Uuid::nil(), None, 0)?.actionable() == *wanted
+            }
+            Self::Toggle(wanted) => super::controls::toggle_state(target)? == *wanted,
+            Self::Expanded(wanted) => {
+                use windows::Win32::UI::Accessibility as a;
+                let p: a::IUIAutomationExpandCollapsePattern =
+                    target.pattern(a::UIA_ExpandCollapsePatternId, "ExpandCollapse")?;
+                let state = unsafe { p.CurrentExpandCollapseState() }.map_err(provider_error)?;
+                state
+                    == if *wanted {
+                        a::ExpandCollapseState_Expanded
+                    } else {
+                        a::ExpandCollapseState_Collapsed
+                    }
+            }
+            Self::Range(wanted) | Self::RangeChanged(wanted) => {
+                use windows::Win32::UI::Accessibility as a;
+                let p: a::IUIAutomationRangeValuePattern =
+                    target.pattern(a::UIA_RangeValuePatternId, "RangeValue")?;
+                let v = unsafe { p.CurrentValue() }.map_err(provider_error)?;
+                (v == *wanted) == matches!(self, Self::Range(_))
             }
             Self::Selected(wanted) => {
                 let pattern: IUIAutomationSelectionItemPattern =

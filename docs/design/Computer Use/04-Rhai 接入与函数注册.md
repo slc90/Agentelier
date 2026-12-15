@@ -25,7 +25,8 @@
 | `capture` | [窗口枚举、激活、截图和坐标换算](../../../crates/agent/runtime/src/tools/computer/native.rs) |
 | `input` | [鼠标和拖动](../../../crates/agent/runtime/src/tools/computer/mouse.rs)、[键盘](../../../crates/agent/runtime/src/tools/computer/keyboard.rs) |
 | `doodle` | [添加和清除标记](../../../crates/agent/runtime/src/tools/computer/doodle.rs) |
-| `uia`、`events` | [控件、语义操作、事件和快照](../../../crates/agent/runtime/src/tools/computer/uia.rs) |
+| `visual` | [控件截图、缩放、坐标、取色、点击和等待](../../../crates/agent/runtime/src/tools/computer/visual.rs) |
+| `uia`、`controls`、`events` | [控件、语义操作、事件和快照](../../../crates/agent/runtime/src/tools/computer/uia.rs) |
 | `limits` | [执行时间、输出和桌面占用](01-会话调用与桌面控制.md) |
 
 同名函数按参数类型和个数区分。比如 `mouse_move(x,y)` 使用屏幕物理坐标，`mouse_move(id,x,y)` 使用窗口局部坐标。模型看到的截图还需要[像素换算](02-窗口截图与键鼠输入.md)，不能直接把缩放后的位置传给鼠标。

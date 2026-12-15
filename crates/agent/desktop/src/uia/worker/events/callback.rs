@@ -207,11 +207,15 @@ fn raw_walker() -> Option<IUIAutomationTreeWalker> {
 
 pub(in crate::uia::worker) fn runtime_id(element: &IUIAutomationElement) -> Option<RuntimeId> {
     let array = unsafe { element.GetRuntimeId() }.ok()?;
+    unsafe { take_ids(array) }
+}
+// The caller transfers ownership of a SAFEARRAY returned by UI Automation.
+pub(in crate::uia::worker) unsafe fn take_ids(array: *mut SAFEARRAY) -> Option<Vec<i32>> {
     let result = array_id(array);
     if !array.is_null()
         && let Err(error) = unsafe { SafeArrayDestroy(array) }
     {
-        tracing::error!(%error, "释放 UI Automation RuntimeId 数组失败");
+        tracing::error!(%error, "释放 UI Automation 整数数组失败");
     }
     result
 }

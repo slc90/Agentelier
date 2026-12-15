@@ -114,27 +114,34 @@ fn capture_region(
     height: i64,
 ) -> ScriptResult<Map> {
     with_run(ctx, |run| {
-        let invalid = || {
-            DesktopError::new(
-                "invalid_region",
-                "Use physical screen coordinates and positive width and height within the Windows pixel range.",
-            )
-        };
-        let end = |start: i64, length: i64| {
-            start
-                .checked_add(length)
-                .filter(|_| length > 0)
-                .and_then(|edge| i32::try_from(edge).ok())
-                .ok_or_else(invalid)
-        };
-        let region = Bounds {
-            left: i32::try_from(x).map_err(|_| invalid())?,
-            top: i32::try_from(y).map_err(|_| invalid())?,
-            right: end(x, width)?,
-            bottom: end(y, height)?,
-        };
-        scan(run, agentelier_agent_desktop::capture_region(region)?)
+        scan(
+            run,
+            agentelier_agent_desktop::capture_region(region(x, y, width, height)?)?,
+        )
     })
+}
+
+pub(super) fn region(x: i64, y: i64, width: i64, height: i64) -> DesktopResult<Bounds> {
+    let invalid = || {
+        DesktopError::new(
+            "invalid_region",
+            "Use physical screen coordinates and positive width and height within the Windows pixel range.",
+        )
+    };
+    let end = |start: i64, length: i64| {
+        start
+            .checked_add(length)
+            .filter(|_| length > 0)
+            .and_then(|edge| i32::try_from(edge).ok())
+            .ok_or_else(invalid)
+    };
+    let region = Bounds {
+        left: i32::try_from(x).map_err(|_| invalid())?,
+        top: i32::try_from(y).map_err(|_| invalid())?,
+        right: end(x, width)?,
+        bottom: end(y, height)?,
+    };
+    Ok(region)
 }
 
 fn capture_window(ctx: NativeCallContext<'_>, target: ImmutableString) -> ScriptResult<Map> {
@@ -180,7 +187,7 @@ fn window_at(ctx: NativeCallContext<'_>, id: ImmutableString, x: i64, y: i64) ->
     })
 }
 
-fn last_capture(desktop: &SessionDesktop) -> DesktopResult<&Geometry> {
+pub(super) fn last_capture(desktop: &SessionDesktop) -> DesktopResult<&Geometry> {
     desktop
         .last_capture
         .as_ref()
@@ -200,7 +207,7 @@ pub(super) fn point((x, y): (i64, i64)) -> Map {
     ])
 }
 
-fn scan(run: &Execution, capture: ScreenCapture) -> DesktopResult<Map> {
+pub(super) fn scan(run: &Execution, capture: ScreenCapture) -> DesktopResult<Map> {
     let frame = Frame::encode(capture, run.native_steps.load(Ordering::Relaxed))?;
     let information = frame.information();
     *run.frame() = Some(frame);

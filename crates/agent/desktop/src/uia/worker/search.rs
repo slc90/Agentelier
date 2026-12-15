@@ -15,6 +15,7 @@ impl Worker {
         interrupted: &impl Fn() -> bool,
     ) -> DesktopResult<Node> {
         if query.name.is_none()
+            && query.name_contains.is_none()
             && query.automation_id.is_none()
             && query.class_name.is_none()
             && query.control_type.is_none()
@@ -86,7 +87,7 @@ impl Worker {
     }
 
     #[allow(unsafe_code)]
-    fn owning_window(
+    pub(super) fn owning_window(
         &self,
         element: &IUIAutomationElement,
         interrupted: &impl Fn() -> bool,
@@ -106,10 +107,19 @@ impl Worker {
 }
 
 #[allow(unsafe_code)]
-fn matches(element: &IUIAutomationElement, query: &FindQuery) -> Result<bool, Error> {
+pub(super) fn matches(element: &IUIAutomationElement, query: &FindQuery) -> Result<bool, Error> {
     unsafe {
         if let Some(name) = &query.name
             && element.CurrentName()? != *name
+        {
+            return Ok(false);
+        }
+        if let Some(part) = &query.name_contains
+            && !element
+                .CurrentName()?
+                .to_string()
+                .to_lowercase()
+                .contains(&part.to_lowercase())
         {
             return Ok(false);
         }

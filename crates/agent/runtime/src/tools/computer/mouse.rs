@@ -92,7 +92,7 @@ fn scroll(ctx: NativeCallContext<'_>, horizontal: i64, vertical: i64) -> ScriptR
     })
 }
 
-fn mouse_button(name: &str) -> DesktopResult<MouseButton> {
+pub(super) fn mouse_button(name: &str) -> DesktopResult<MouseButton> {
     match name {
         "left" => Ok(MouseButton::Left),
         "middle" => Ok(MouseButton::Middle),
@@ -104,7 +104,7 @@ fn mouse_button(name: &str) -> DesktopResult<MouseButton> {
     }
 }
 
-fn coordinate(value: i64) -> DesktopResult<i32> {
+pub(super) fn coordinate(value: i64) -> DesktopResult<i32> {
     i32::try_from(value).map_err(|_| {
         DesktopError::new(
             "invalid_coordinate",

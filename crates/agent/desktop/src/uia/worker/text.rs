@@ -34,6 +34,20 @@ pub enum TextAction {
         #[serde(default = "default_limit")]
         max_chars: i32,
     },
+    Move {
+        range: Uuid,
+        unit: Unit,
+        count: i32,
+        endpoint: Option<Endpoint>,
+        #[serde(default = "default_limit")]
+        max_chars: i32,
+    },
+    Expand {
+        range: Uuid,
+        unit: Unit,
+        #[serde(default = "default_limit")]
+        max_chars: i32,
+    },
     Read {
         range: Uuid,
         #[serde(default = "default_limit")]
@@ -155,6 +169,42 @@ impl Worker {
                 })?;
                 self.remember_range(reference, binding.element, range, max_chars)
             }
+            TextAction::Move {
+                range,
+                unit,
+                count,
+                endpoint,
+                max_chars,
+            } => {
+                use windows::Win32::UI::Accessibility as a;
+                let copy = unsafe { self.text_range(reference, &binding.element, range)?.Clone() }
+                    .map_err(provider_error)?;
+                unsafe {
+                    match endpoint {
+                        None => copy.Move(unit.into(), count),
+                        Some(side) => copy.MoveEndpointByUnit(
+                            match side {
+                                Endpoint::Start => a::TextPatternRangeEndpoint_Start,
+                                Endpoint::End => a::TextPatternRangeEndpoint_End,
+                            },
+                            unit.into(),
+                            count,
+                        ),
+                    }
+                }
+                .map_err(provider_error)?;
+                self.remember_range(reference, binding.element, copy, max_chars)
+            }
+            TextAction::Expand {
+                range,
+                unit,
+                max_chars,
+            } => {
+                let copy = unsafe { self.text_range(reference, &binding.element, range)?.Clone() }
+                    .map_err(provider_error)?;
+                unsafe { copy.ExpandToEnclosingUnit(unit.into()) }.map_err(provider_error)?;
+                self.remember_range(reference, binding.element, copy, max_chars)
+            }
             TextAction::Read { range, max_chars } => {
                 let text = range_text(
                     self.text_range(reference, &binding.element, range)?,
@@ -256,4 +306,36 @@ fn range_text(range: &IUIAutomationTextRange, max_chars: i32) -> DesktopResult<S
 
 fn default_limit() -> i32 {
     4096
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Endpoint {
+    Start,
+    End,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unit {
+    Character,
+    Word,
+    Line,
+    Paragraph,
+    Page,
+    Document,
+}
+
+impl From<Unit> for windows::Win32::UI::Accessibility::TextUnit {
+    fn from(unit: Unit) -> Self {
+        use windows::Win32::UI::Accessibility as a;
+        match unit {
+            Unit::Character => a::TextUnit_Character,
+            Unit::Word => a::TextUnit_Word,
+            Unit::Line => a::TextUnit_Line,
+            Unit::Paragraph => a::TextUnit_Paragraph,
+            Unit::Page => a::TextUnit_Page,
+            Unit::Document => a::TextUnit_Document,
+        }
+    }
 }
