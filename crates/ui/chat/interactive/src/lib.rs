@@ -7,6 +7,8 @@ mod canvas3d;
 mod choice;
 mod mount;
 mod number;
+#[cfg(feature = "brp")]
+mod resources;
 mod slider;
 mod state;
 mod text_input;
@@ -30,6 +32,8 @@ impl Plugin for InteractiveRepliesPlugin {
         choice::install(app);
         number::install(app);
         mount::install(app);
+        #[cfg(feature = "brp")]
+        resources::install(app);
         slider::install(app);
         text_input::install(app);
     }

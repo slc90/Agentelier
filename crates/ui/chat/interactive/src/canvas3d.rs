@@ -13,6 +13,7 @@ use bevy::{
     camera::visibility::{RenderLayers, VisibilitySystems},
     core_pipeline::tonemapping::{DebandDither, Tonemapping},
     prelude::*,
+    render::view::NoIndirectDrawing,
     window::RequestRedraw,
 };
 use bevy_widgetry_core::{
@@ -374,6 +375,8 @@ fn bind_scene(
         .spawn((
             Name::new("ChatReplyCanvas3dCamera"),
             Camera3d::default(),
+            // Avoid retaining indirect draw buffers when a transcript viewport is recreated.
+            NoIndirectDrawing,
             Camera {
                 order: -1,
                 is_active: false,
@@ -450,6 +453,11 @@ fn update_viewports(world: &mut World) {
             }
         }
     }
+}
+
+#[cfg(feature = "brp")]
+pub(super) fn material_count(world: &World) -> usize {
+    world.resource::<Assets<geometry::CanvasMaterial>>().len()
 }
 
 #[cfg(feature = "brp")]

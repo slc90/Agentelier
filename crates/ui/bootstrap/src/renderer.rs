@@ -1,3 +1,4 @@
+pub(super) mod font_atlases;
 pub(super) mod on_demand;
 
 use agentelier_ui_runtime::diagnostics;

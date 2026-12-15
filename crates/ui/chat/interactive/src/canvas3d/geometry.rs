@@ -18,7 +18,7 @@ pub(super) fn install(app: &mut App) {
 
 #[derive(Asset, TypePath, AsBindGroup, Clone)]
 #[bind_group_data(bool)]
-struct CanvasMaterial {
+pub(super) struct CanvasMaterial {
     #[uniform(0)]
     color: LinearRgba,
     double_sided: bool,
