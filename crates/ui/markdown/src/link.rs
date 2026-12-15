@@ -276,7 +276,7 @@ fn click(
     parents: Query<&ChildOf>,
     children: Query<&Children>,
     openers: Query<&WidgetryOpenUrlState>,
-    selection: Res<crate::selection::ReplySelection>,
+    selection: Res<crate::selection::TextSelection>,
     mut commands: Commands,
 ) {
     if event.button != PointerButton::Primary || selection.dragged(event.entity, event.pointer.id) {

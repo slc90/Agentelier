@@ -2,6 +2,7 @@
 compile_error!("This application supports Windows x64 only");
 
 mod code;
+mod copy;
 mod diagram;
 mod image_reference;
 mod link;
@@ -11,10 +12,12 @@ mod raster;
 mod selection;
 mod view;
 
+pub use copy::{COPY_SPACE, copy_button, plain_copy_button};
 pub use image_reference::{ImageReference, ResolvedImage, resolved_image_scene};
 #[cfg(feature = "brp")]
 pub use link::LinkPreview;
 pub use parse::top_level_paragraphs;
+pub use selection::selectable;
 #[cfg(feature = "brp")]
 pub use selection::selected_text;
 pub(crate) use view::INK;

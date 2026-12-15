@@ -31,9 +31,9 @@ struct Selected {
 }
 
 #[derive(Resource, Default)]
-pub(super) struct ReplySelection(Option<Selected>);
+pub(super) struct TextSelection(Option<Selected>);
 
-impl ReplySelection {
+impl TextSelection {
     pub(super) fn dragged(&self, entity: Entity, pointer: PointerId) -> bool {
         self.0.as_ref().is_some_and(|selected| {
             selected.entity == entity && selected.pointer == pointer && selected.dragged
@@ -112,11 +112,11 @@ impl Selected {
 }
 
 pub(super) fn install(app: &mut App) {
-    app.init_resource::<ReplySelection>()
+    app.init_resource::<TextSelection>()
         .add_systems(PostUpdate, paint.after(UiSystems::PostLayout));
 }
 
-pub(super) fn selectable() -> impl Scene {
+pub fn selectable() -> impl Scene {
     let cursor = TextCursorStyle {
         selection_color: Color::srgba_u8(224, 151, 87, 118),
         unfocused_selection_color: Color::srgba_u8(172, 142, 197, 105),
@@ -181,7 +181,7 @@ impl Layouts<'_, '_> {
 fn press(
     mut event: On<PointerPress>,
     layouts: Layouts,
-    mut selection: ResMut<ReplySelection>,
+    mut selection: ResMut<TextSelection>,
     mut focus: ResMut<InputFocus>,
 ) {
     if event.button == PointerButton::Primary
@@ -199,7 +199,7 @@ fn press(
     }
 }
 
-fn drag(event: On<PointerDrag>, layouts: Layouts, mut selection: ResMut<ReplySelection>) {
+fn drag(event: On<PointerDrag>, layouts: Layouts, mut selection: ResMut<TextSelection>) {
     if event.button == PointerButton::Primary
         && let Some(selected) = &mut selection.0
         && selected.entity == event.entity
@@ -211,7 +211,7 @@ fn drag(event: On<PointerDrag>, layouts: Layouts, mut selection: ResMut<ReplySel
     }
 }
 
-fn cancel(event: On<PointerCancel>, mut selection: ResMut<ReplySelection>) {
+fn cancel(event: On<PointerCancel>, mut selection: ResMut<TextSelection>) {
     if selection.0.as_ref().is_some_and(|selected| {
         selected.entity == event.entity && selected.pointer == event.pointer.id
     }) {
@@ -222,7 +222,7 @@ fn cancel(event: On<PointerCancel>, mut selection: ResMut<ReplySelection>) {
 fn copy(
     mut event: On<FocusedInput<KeyboardInput>>,
     buttons: Res<ButtonInput<KeyCode>>,
-    selection: Res<ReplySelection>,
+    selection: Res<TextSelection>,
     roots: Query<(&Text, &ComputedTextBlock, Option<&FormulaInk>)>,
     spans: Query<&TextSpan>,
     mut clipboard: ResMut<Clipboard>,
@@ -257,7 +257,7 @@ fn copy(
 }
 
 fn paint(
-    mut selection: ResMut<ReplySelection>,
+    mut selection: ResMut<TextSelection>,
     focus: Res<InputFocus>,
     mut layout: Query<(
         &ComputedNode,
@@ -298,7 +298,7 @@ fn paint(
 
 #[cfg(feature = "brp")]
 pub fn selected_text(world: &World) -> Option<String> {
-    let selection = world.resource::<ReplySelection>().0.as_ref()?;
+    let selection = world.resource::<TextSelection>().0.as_ref()?;
     if world.resource::<InputFocus>().get() != Some(selection.entity) {
         return None;
     }

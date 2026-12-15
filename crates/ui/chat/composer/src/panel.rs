@@ -37,8 +37,17 @@ pub fn scene() -> impl Scene {
             width: percent(100), min_width: px(0) }--
         @crate::completion::popup()--
         Name("ChatFeedback") template(|_| Ok(Feedback { draft_error: false }))
-        Text("") WidgetryText TextLayout { linebreak: LineBreak::WordOrCharacter }
-        Node { display: Display::None, min_width: px(0) }--
+        Node { display: Display::None, min_width: px(0), min_height: px(agentelier_markdown::COPY_SPACE),
+            align_items: AlignItems::Center, border_radius: BorderRadius::all(px(12)),
+            padding: UiRect { right: px(agentelier_markdown::COPY_SPACE), ..UiRect::axes(px(14), px(10)) },
+            border: UiRect::left(px(4)) }
+        BackgroundColor(agentelier_ui_theme::DIALOG) @surface(Wash::Glaze)
+        BorderColor::all(agentelier_ui_theme::FOCUS)
+        Children [
+            Text("") WidgetryText @agentelier_markdown::selectable()
+            Node { width: percent(100), min_width: px(0) } TextLayout { linebreak: LineBreak::WordOrCharacter }--
+            @agentelier_markdown::plain_copy_button("feedback".to_owned())
+        ]--
         @crate::attachments::strip()--
         Node { width: percent(100), min_width: px(0) }
         Children [
@@ -181,10 +190,15 @@ fn dismiss_edited_feedback(
 
 fn show_feedback(
     chat: Res<Chat>,
-    mut feedback: Query<(Entity, &mut Feedback, &mut Text, &mut Node)>,
+    mut feedback: Query<(&Children, &mut Feedback, &mut Node)>,
+    mut texts: Query<&mut Text>,
     mut commands: Commands,
 ) {
-    for (entity, mut state, mut text, mut node) in &mut feedback {
+    for (children, mut state, mut node) in &mut feedback {
+        let entity = children[0];
+        let mut text = texts
+            .get_mut(entity)
+            .unwrap_or_else(|error| panic!("Missing feedback text: {error}"));
         let draft_error = chat.showing_draft_feedback();
         if state.draft_error != draft_error {
             state.draft_error = draft_error;

@@ -170,33 +170,46 @@ fn content(
     }
 }
 
+#[derive(Component)]
+pub(super) struct PlainBubble;
+
 // Measure the shaped line before flex layout so a short reply does not fill the entire row.
 // Rich blocks and media keep their available width. The row caps long lines for wrapping.
 pub(super) fn fit_text(
-    mut bodies: Query<(Ref<ReplyBody>, &Children, &mut Node)>,
+    mut bodies: Query<
+        (Option<Ref<ReplyBody>>, &Children, &mut Node),
+        Or<(With<PlainBubble>, With<ReplyBody>)>,
+    >,
     children: Query<&Children>,
     paragraphs: Query<(), With<agentelier_markdown::SingleParagraph>>,
     text: Query<(Ref<ComputedTextBlock>, &ComputedUiRenderTargetInfo)>,
 ) {
     for (body, slots, mut node) in &mut bodies {
         let content = slots[0];
-        let line = children.get(content).ok().and_then(|parts| {
-            if parts.len() != 1 || !matches!(body.parts.as_slice(), [Part::Markdown(_)]) {
-                return None;
-            }
-            let part = parts[0];
-            if !body.formatted {
-                return text.get(part).ok();
-            }
-            if !paragraphs.contains(part) {
-                return None;
-            }
-            children
-                .iter_descendants(part)
-                .find_map(|entity| text.get(entity).ok())
-        });
+        let line = body.as_ref().map_or_else(
+            || text.get(content).ok(),
+            |body| {
+                let parts = children.get(content).ok()?;
+                if parts.len() != 1 || !matches!(body.parts.as_slice(), [Part::Markdown(_)]) {
+                    return None;
+                }
+                let part = parts[0];
+                if !body.formatted {
+                    return text.get(part).ok();
+                }
+                if !paragraphs.contains(part) {
+                    return None;
+                }
+                children
+                    .iter_descendants(part)
+                    .find_map(|entity| text.get(entity).ok())
+            },
+        );
         let width = if let Some((block, target)) = line {
-            if !body.is_changed() && !block.is_changed() && !node.is_changed() {
+            if !body.as_ref().is_some_and(|body| body.is_changed())
+                && !block.is_changed()
+                && !node.is_changed()
+            {
                 continue;
             }
             let measure = block.buffer().calculate_content_widths().max;

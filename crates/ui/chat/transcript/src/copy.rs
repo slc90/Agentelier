@@ -3,55 +3,17 @@ use crate::{
     body::{HORIZONTAL_PADDING, ReplyBody},
     projection::{EntryKey, ReplyLine},
 };
-use agentelier_bridge_connection::{ArtifactMedia, AssistantPhase};
+use agentelier_bridge_connection::ArtifactMedia;
+use agentelier_markdown::COPY_SPACE;
 use bevy::{clipboard::Clipboard, prelude::*, ui_widgets::Activate};
-use bevy_widgetry::{
-    button::{WidgetryButton, WidgetryButtonColorOverrides, WidgetryButtonStateColorOverrides},
-    icon::WidgetryIcon,
-};
-
-const BUTTON_SIZE: f32 = 32.0;
-const BUTTON_INSET: f32 = 8.0;
-const ICON_SIZE: u32 = 19;
 
 #[derive(Component)]
 pub(super) struct CopyReply;
 
 pub(super) fn scene(address: String) -> impl Scene {
-    let state = |background, foreground| WidgetryButtonStateColorOverrides {
-        background: Some(background),
-        border: Some(Color::NONE),
-        foreground: Some(foreground),
-    };
-    let colors = WidgetryButtonColorOverrides {
-        normal: state(
-            Color::srgba_u8(255, 248, 228, 170),
-            agentelier_ui_theme::CONTROL,
-        ),
-        hovered: state(agentelier_ui_theme::SELECTED, agentelier_ui_theme::TEXT),
-        pressed: state(agentelier_ui_theme::HOVER, agentelier_ui_theme::FOCUS),
-        ..default()
-    };
     bsn! {
-        Name("ChatCopyReply")
-        @WidgetryButton {
-            @colors: colors,
-            @children: bsn_list! {
-                @WidgetryIcon {
-                    @path: {agentelier_ui_assets::copy_reply_icon()},
-                    @max_size: {Some(UVec2::splat(ICON_SIZE))}
-                }
-                Pickable::IGNORE
-            }
-        }
-        Node { display: Display::None, position_type: PositionType::Absolute,
-            top: px(BUTTON_INSET), right: px(BUTTON_INSET), width: px(BUTTON_SIZE),
-            height: px(BUTTON_SIZE), min_height: px(BUTTON_SIZE),
-            border_radius: BorderRadius::MAX, border: UiRect::ZERO, padding: UiRect::ZERO }
-        @agentelier_ui_theme::surface(agentelier_ui_theme::Wash::Glaze)
-        template(|_| Ok(AccessibleLabel::new("复制整条回复")))
+        @agentelier_markdown::copy_button(address, Display::None)
         template(|_| Ok(CopyReply))
-        @button_address(address)
         on(copy)
     }
 }
@@ -65,8 +27,8 @@ pub(super) fn visibility(
         let (children, mut body) = bodies
             .get_mut(children[key.body_index()])
             .unwrap_or_else(|error| panic!("Missing reply body: {error}"));
-        let (display, right_padding, min_height) = if copyable(reply) {
-            let reserved = px(BUTTON_SIZE + 2.0 * BUTTON_INSET);
+        let (display, right_padding, min_height) = if reply.terminal {
+            let reserved = px(COPY_SPACE);
             (Display::Flex, reserved, reserved)
         } else {
             (Display::None, px(HORIZONTAL_PADDING), Val::Auto)
@@ -86,10 +48,6 @@ pub(super) fn visibility(
     }
 }
 
-fn copyable(reply: &ReplyLine) -> bool {
-    reply.terminal && reply.phase == Some(AssistantPhase::FinalAnswer)
-}
-
 fn copy(
     event: On<Activate>,
     parents: Query<&ChildOf, With<CopyReply>>,
@@ -103,11 +61,11 @@ fn copy(
         .parent();
     let (body, parent) = bodies
         .get(body_entity)
-        .unwrap_or_else(|error| panic!("Missing source for the final answer: {error}"));
-    if rows.get(parent.parent()).is_ok_and(copyable) {
+        .unwrap_or_else(|error| panic!("Missing source for the reply: {error}"));
+    if rows.get(parent.parent()).is_ok_and(|reply| reply.terminal) {
         clipboard
             .set_text(clipboard_text(body))
-            .unwrap_or_else(|error| panic!("Could not copy the final answer: {error}"));
+            .unwrap_or_else(|error| panic!("Could not copy the reply: {error}"));
     }
 }
 
@@ -144,15 +102,4 @@ fn clipboard_text(body: &ReplyBody) -> String {
         }
     }
     result
-}
-
-fn button_address(_address: String) -> impl Scene {
-    #[cfg(feature = "brp")]
-    return bsn! {
-        template(move |_| Ok(agentelier_ui_runtime::brp::BrpEntity::new(
-            "chat", format!("{_address}/copy"),
-        )))
-    };
-    #[cfg(not(feature = "brp"))]
-    bsn! {}
 }

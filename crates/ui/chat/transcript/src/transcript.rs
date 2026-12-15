@@ -37,6 +37,15 @@ impl EntryKey {
         }
     }
 
+    pub(super) fn source(self, body: Entity, children: &Query<&Children>) -> Entity {
+        match self {
+            Self::User(..) | Self::Notice(..) => children
+                .get(body)
+                .unwrap_or_else(|error| panic!("Missing text bubble children: {error}"))[0],
+            _ => body,
+        }
+    }
+
     pub(super) fn body_index(self) -> usize {
         match self {
             Self::User(..) => USER_TEXT,
@@ -299,7 +308,7 @@ pub(super) fn render(
                         );
                     } else {
                         let mut text = texts
-                            .get_mut(body_entity)
+                            .get_mut(entry.key.source(body_entity, &content_children))
                             .unwrap_or_else(|reason| panic!("Missing transcript text: {reason}"));
                         if text.0 != entry.text {
                             text.0 = entry.text.to_string();
@@ -391,9 +400,11 @@ pub(super) fn render(
                                 top_margin,
                                 notice_address(session, turn),
                             )),
-                        (EntryKey::Notice(_, _, NoticeStyle::Status), None) => {
-                            commands.spawn_scene_with_error_handler(notice_bubble(&entry.text))
-                        }
+                        (EntryKey::Notice(session, turn, NoticeStyle::Status), None) => commands
+                            .spawn_scene_with_error_handler(notice_bubble(
+                                &entry.text,
+                                notice_address(session, turn),
+                            )),
                         _ => unreachable!("Unexpected transcript motion target"),
                     };
                     row.insert(entry.key);
@@ -550,7 +561,7 @@ fn user_bubble(
     avatar: &DefaultUserAvatar,
     top_margin: Val,
 ) -> impl Scene + use<> {
-    let body = message_body(&entry.text);
+    let body = message_body(&entry.text, format!("session/{session}/message/{message}"));
     let mut attachments: Vec<Box<dyn Scene>> = entry
         .screenshots
         .iter()
@@ -627,17 +638,24 @@ fn message_row(speaker: Speaker, top_margin: Val) -> impl Scene {
     }
 }
 
-fn message_body(message: &str) -> impl Scene + use<> {
+fn message_body(message: &str, address: String) -> impl Scene + use<> {
     let display = body_display(message);
     let message = message.to_owned();
     bsn! {
-        Text({message.clone()}) @agentelier_markdown::message_ink()
-        TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
-        Name("ChatUserNote")
-        Node { display, max_width: percent(100), padding: UiRect::axes(px(16), px(11)),
+        template(|_| Ok(crate::body::PlainBubble))
+        Node { display, max_width: percent(100), min_height: px(agentelier_markdown::COPY_SPACE),
+            align_items: AlignItems::Center,
+            padding: UiRect { right: px(agentelier_markdown::COPY_SPACE), ..UiRect::axes(px(16), px(11)) },
             border_radius: BorderRadius { top_left: px(23), top_right: px(7), bottom_right: px(21), bottom_left: px(17) } }
         BackgroundColor(USER_BUBBLE)
         @surface(Wash::Mist)
+        Children [
+            Name("ChatUserNote") Text({message.clone()}) @agentelier_markdown::message_ink()
+            @agentelier_markdown::selectable()
+            Node { width: percent(100), min_width: px(0) }
+            TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }--
+            @agentelier_markdown::plain_copy_button(address)
+        ]
     }
 }
 
@@ -651,33 +669,37 @@ fn assistant_notice(
     top_margin: Val,
     address: String,
 ) -> impl Scene + use<> {
+    let bubble = notice_text(message, address.clone(), percent(100));
     bsn! {
         @message_row(Speaker::Assistant, top_margin)
         Children [
             @assistant::avatar(avatar, MESSAGE_AVATAR_SIZE) @assistant_avatar_address(address)--
-            @notice_text(message) @notice_surface(percent(100))
+            @bubble
         ]
     }
 }
 
-fn notice_bubble(message: &str) -> impl Scene + use<> {
+fn notice_bubble(message: &str, address: String) -> impl Scene + use<> {
     bsn! {
-        @notice_surface(percent(85))
-        Children [ @notice_text(message) ]
+        Node { width: percent(85), align_self: AlignSelf::Start }
+        Children [ @notice_text(message, address, percent(100)) ]
     }
 }
 
-fn notice_text(message: &str) -> impl Scene + use<> {
+fn notice_text(message: &str, address: String, max_width: Val) -> impl Scene + use<> {
     let message = message.to_owned();
     bsn! {
-        Text({message.clone()}) WidgetryText TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }
-    }
-}
-
-fn notice_surface(max_width: Val) -> impl Scene {
-    bsn! {
-        Node { max_width, align_self: AlignSelf::Start, padding: UiRect::axes(px(12), px(8)), border_radius: BorderRadius::all(px(8)) }
+        template(|_| Ok(crate::body::PlainBubble))
+        Node { max_width, min_height: px(agentelier_markdown::COPY_SPACE), align_items: AlignItems::Center,
+            padding: UiRect { right: px(agentelier_markdown::COPY_SPACE), ..UiRect::axes(px(12), px(8)) },
+            border_radius: BorderRadius::all(px(8)) }
         BackgroundColor(theme::DIALOG) @surface(Wash::Glaze)
+        Children [
+            Text({message.clone()}) WidgetryText @agentelier_markdown::selectable()
+            Node { width: percent(100), min_width: px(0) }
+            TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }--
+            @agentelier_markdown::plain_copy_button(address)
+        ]
     }
 }
 

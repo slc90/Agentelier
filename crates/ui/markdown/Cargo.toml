@@ -5,9 +5,11 @@ version.workspace = true
 edition.workspace = true
 
 [features]
-brp = []
+brp = ["agentelier_ui_runtime/brp"]
 
 [dependencies]
+agentelier_ui_theme = { path = "../theme" }
+agentelier_ui_runtime = { path = "../runtime", optional = true }
 agentelier_ui_assets = { path = "../assets" }
 bevy.workspace = true
 bevy_widgetry = { workspace = true, features = ["button", "scroll_area"] }

@@ -38,7 +38,7 @@ pub(crate) fn install(app: &mut App) {
     register_method(
         app,
         "chat_reply_selection",
-        "Read the selected text in the focused assistant reply block.",
+        "Read the selected text in the focused chat text block.",
         reply_selection,
     );
     register_method(
@@ -345,6 +345,7 @@ fn transcript(
     roots: Query<&Children, With<Transcript>>,
     rows: Query<(&EntryKey, Option<&Children>, Option<&ReplyLine>)>,
     documents: Query<&Documents>,
+    descendants: Query<&Children>,
     text: Query<(Option<&ReplyBody>, Option<&Text>)>,
 ) -> Result<Vec<TranscriptRow>, BrpError> {
     params?;
@@ -368,7 +369,7 @@ fn transcript(
                 .and_then(|children| children.get(key.body_index()))
                 .unwrap_or_else(|| panic!("Transcript row {entity} has no body"));
             let (body, text) = text
-                .get(*body_entity)
+                .get(key.source(*body_entity, &descendants))
                 .unwrap_or_else(|error| panic!("Missing transcript body: {error}"));
             let raw = body
                 .map(|body| &body.raw)
