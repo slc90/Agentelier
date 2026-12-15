@@ -1,4 +1,4 @@
-use agentelier_bridge_connection::{TaskExecution, ToolTask};
+use agentelier_bridge_connection::{TaskExecution, TaskResources, ToolTask};
 use bevy::prelude::*;
 use serde_json::Value;
 
@@ -6,11 +6,11 @@ pub(crate) struct Call<'a> {
     pub task: &'a ToolTask,
     pub args: Option<&'a str>,
     pub active: bool,
+    pub detached: bool,
 }
 
 #[derive(Component, PartialEq)]
 pub(crate) struct Log {
-    pub(super) keyboard: bool,
     pub(super) summary: String,
     pub(super) steps: Vec<Step>,
 }
@@ -24,14 +24,16 @@ pub(super) struct Step {
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum State {
     Running,
+    Background,
     Complete,
     Failed,
     Stopped,
+    Unconfirmed,
     Pending,
 }
 
 impl Log {
-    pub(crate) fn new(calls: Vec<Call>, keyboard: bool) -> Self {
+    pub(crate) fn new(calls: Vec<Call>) -> Self {
         let mut current = None;
         let steps: Vec<_> = calls
             .into_iter()
@@ -43,8 +45,9 @@ impl Log {
                         args["cmd"].as_str().map(single_line)
                     })
                     .flatten();
-                let action = activity(name, command.as_deref());
-                if call.active {
+                let action = tool_action(name, command.as_deref());
+                let state = call.state();
+                if state == State::Running {
                     current = Some(action);
                 }
                 let text = command.filter(|cmd| !cmd.is_empty()).unwrap_or_else(|| {
@@ -63,44 +66,54 @@ impl Log {
                         action.to_owned()
                     }
                 });
-                Step {
-                    text,
-                    state: call.state(),
-                }
+                Step { text, state }
             })
             .collect();
-        let summary = current.map_or_else(
-            || format!("工作记录 · {} 步", steps.len()),
-            |action| format!("正在{action}…"),
-        );
-        Self {
-            keyboard,
-            summary,
-            steps,
-        }
+        let count = steps
+            .iter()
+            .filter(|step| step.state == State::Background)
+            .count();
+        let summary = match current {
+            Some(action) => format!("正在{action}…"),
+            None if count > 0 => format!("后台运行中 · {count} 项"),
+            None => format!("工作记录 · {} 步", steps.len()),
+        };
+        Self { summary, steps }
     }
 }
 
 impl Call<'_> {
     fn state(&self) -> State {
+        if self.task.resources == TaskResources::ReleaseUnconfirmed {
+            return State::Unconfirmed;
+        }
+        if let Some(exit) = &self.task.process_exit {
+            return if exit.stopped {
+                State::Stopped
+            } else if exit.exit_code == Some(0) {
+                State::Complete
+            } else {
+                State::Failed
+            };
+        }
+        if self.detached || (self.active && self.task.asynchronous) {
+            return State::Background;
+        }
         if self.active {
             return State::Running;
         }
         match self.task.execution {
             TaskExecution::Succeeded
-                if self
-                    .task
-                    .process_exit
-                    .as_ref()
-                    .is_some_and(|exit| exit.exit_code != Some(0)) =>
+                if self.task.name == "exec_command"
+                    && self.task.resources == TaskResources::Held =>
             {
-                State::Failed
+                State::Unconfirmed
             }
             TaskExecution::Succeeded => State::Complete,
             TaskExecution::Failed | TaskExecution::TimedOut => State::Failed,
             TaskExecution::Cancelled | TaskExecution::NotExecuted => State::Stopped,
-            TaskExecution::Unconfirmed
-            | TaskExecution::Registered
+            TaskExecution::Unconfirmed => State::Unconfirmed,
+            TaskExecution::Registered
             | TaskExecution::Running
             | TaskExecution::WaitingForPermit
             | TaskExecution::Cancelling => State::Pending,
@@ -115,7 +128,7 @@ fn single_line(value: &str) -> String {
         .replace(['\n', '\r', '\u{2028}', '\u{2029}'], " ↵ ")
 }
 
-fn activity(name: &str, command: Option<&str>) -> &'static str {
+pub fn tool_action(name: &str, command: Option<&str>) -> &'static str {
     match name {
         "exec_command" => {
             let mut words = command.unwrap_or_default().split_whitespace();

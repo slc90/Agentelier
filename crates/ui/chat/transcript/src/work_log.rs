@@ -13,6 +13,7 @@ use bevy_widgetry::{
     text::{WidgetryText, WidgetryTextColorOverrides, WidgetryTextStateColorOverrides},
 };
 use model::State;
+pub use model::tool_action;
 pub(super) use model::{Call, Log};
 
 const GLASS: Color = Color::srgba_u8(44, 38, 78, 214);
@@ -32,7 +33,6 @@ const EXPANDED_WIDTH: f32 = 590.;
 
 #[derive(Component, FromTemplate)]
 struct Panel {
-    keyboard: Entity,
     bubble: Entity,
     summary: Entity,
     bookmark: Entity,
@@ -62,10 +62,9 @@ pub(super) fn scene(session: SessionId, turn: TurnId) -> impl Scene {
     let address = format!("session/{session}/tools/{turn}/bookmark");
     bsn! {
         Name("ChatWorkLog")
-        Panel { keyboard: #Keyboard, bubble: #Bubble, summary: #Summary, bookmark: #Bookmark, details: #Details }
+        Panel { bubble: #Bubble, summary: #Summary, bookmark: #Bookmark, details: #Details }
         Node { width: percent(100), align_items: AlignItems::Start, flex_shrink: 0. }
         Children [
-            #Keyboard Node { flex_shrink: 0. }--
             #Bubble Name("ChatWorkBubble")
             Node { min_width: px(0), max_width: percent(100), flex_direction: FlexDirection::Column,
                 border: UiRect::all(px(1)), border_radius: BorderRadius::all(px(23)),
@@ -103,14 +102,15 @@ fn steps(log: &Log) -> impl Scene + use<> {
     let mut rows: Vec<Box<dyn Scene>> = Vec::with_capacity(log.steps.len());
     for step in &log.steps {
         let (mark, color) = match step.state {
-            State::Running => ("✦", GOLD),
+            State::Running | State::Background => ("✦", GOLD),
             State::Complete => ("✓", MINT),
             State::Failed => ("×", ROSE),
             State::Stopped => ("–", LILAC),
+            State::Unconfirmed => ("!", ROSE),
             State::Pending => ("·", LILAC),
         };
         let text = step.text.clone();
-        let foreground = if step.state == State::Running {
+        let foreground = if matches!(step.state, State::Running | State::Background) {
             GOLD
         } else {
             LILAC
@@ -154,7 +154,7 @@ fn refresh(
     mut bookmarks: Query<&mut Bookmark>,
     mut reading: ResMut<crate::reading::Reading>,
     rows: Query<(Entity, &Rows)>,
-    mut nodes: Query<(&mut Node, Option<&Children>)>,
+    mut nodes: Query<&mut Node>,
     mut texts: Query<&mut Text>,
     mut commands: Commands,
 ) {
@@ -173,19 +173,7 @@ fn refresh(
             continue;
         }
         let expanded = bookmark.expanded();
-        let (_, animation) = nodes
-            .get(panel.keyboard)
-            .unwrap_or_else(|error| panic!("Missing keyboard slot: {error}"));
-        if log.keyboard && animation.is_none() {
-            let motion = crate::assistant::tool_motion(session);
-            let address = format!("session/{session}/tools");
-            commands
-                .spawn_scene_with_error_handler(bsn! { @motion @address_scene(address) })
-                .insert(ChildOf(panel.keyboard));
-        } else if !log.keyboard && animation.is_some() {
-            commands.entity(panel.keyboard).despawn_children();
-        }
-        let (mut bubble, _) = nodes
+        let mut bubble = nodes
             .get_mut(panel.bubble)
             .unwrap_or_else(|error| panic!("Missing work bubble: {error}"));
         bubble.width = if expanded {
@@ -193,17 +181,12 @@ fn refresh(
         } else {
             px(COLLAPSED_WIDTH)
         };
-        bubble.margin = if log.keyboard {
-            UiRect::new(px(10), px(0), px(29), px(0))
-        } else {
-            UiRect::ZERO
-        };
         texts
             .get_mut(panel.summary)
             .unwrap_or_else(|error| panic!("Missing work summary: {error}"))
             .0
             .clone_from(&log.summary);
-        let (mut details, _) = nodes
+        let mut details = nodes
             .get_mut(panel.details)
             .unwrap_or_else(|error| panic!("Missing details slot: {error}"));
         if !expanded {
@@ -238,7 +221,10 @@ struct LogView {
     expanded: bool,
     steps: usize,
     running: usize,
+    background: usize,
     failed: usize,
+    stopped: usize,
+    unconfirmed: usize,
 }
 
 #[cfg(feature = "brp")]
@@ -267,12 +253,27 @@ fn report(
                 running: log
                     .steps
                     .iter()
-                    .filter(|s| s.state == State::Running)
+                    .filter(|s| matches!(s.state, State::Running | State::Background))
+                    .count(),
+                background: log
+                    .steps
+                    .iter()
+                    .filter(|s| s.state == State::Background)
                     .count(),
                 failed: log
                     .steps
                     .iter()
                     .filter(|s| s.state == State::Failed)
+                    .count(),
+                stopped: log
+                    .steps
+                    .iter()
+                    .filter(|s| s.state == State::Stopped)
+                    .count(),
+                unconfirmed: log
+                    .steps
+                    .iter()
+                    .filter(|s| s.state == State::Unconfirmed)
                     .count(),
             }
         })

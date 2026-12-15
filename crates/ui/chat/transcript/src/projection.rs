@@ -111,7 +111,6 @@ pub(super) fn project<'a>(
 ) -> Vec<Entry<'a>> {
     let mut entries = Vec::new();
     let receipts = agentelier_bridge_connection::speech_receipts(session);
-    let mut working = None;
     let active = requests.background().using_tools.get(&session.id);
     let tasks: HashMap<_, _> = session
         .tool_tasks()
@@ -159,6 +158,10 @@ pub(super) fn project<'a>(
                                 task,
                                 args: item["arguments"].as_str(),
                                 active: active.is_some_and(|ids| ids.contains(&task.origin.task)),
+                                detached: requests
+                                    .background()
+                                    .detached
+                                    .contains(&task.origin.task),
                             });
                         }
                     }
@@ -313,16 +316,11 @@ pub(super) fn project<'a>(
             ));
         }
         if !calls.is_empty() {
-            if calls.iter().any(|call| call.active) {
-                working = Some(entries.len());
-            }
             let mut log = Entry::simple(EntryKey::Tool(session.id, turn.id), Some(turn.id), "");
             log.calls = calls;
             entries.push(log);
         }
     }
-    // Only the latest active turn carries the shared keyboard animation.
-    let working = working.map(|index| entries.remove(index));
     entries.extend(
         pending
             .iter()
@@ -367,10 +365,6 @@ pub(super) fn project<'a>(
         );
         entry.motion = Some((MotionTarget::Compaction(target), activity.stage));
         entries.insert(position, entry);
-    }
-    if let Some(mut entry) = working {
-        entry.motion = Some((MotionTarget::Tool(session.id), Stage::UsingTools));
-        entries.push(entry);
     }
     entries
 }

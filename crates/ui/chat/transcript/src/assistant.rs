@@ -1,9 +1,10 @@
-use agentelier_bridge_connection::SessionId;
 use agentelier_ui_assistant_animation::{AssistantAction as Motion, AssistantAssets};
 use agentelier_ui_chat_activity::ChatActivity;
 use agentelier_ui_chat_activity::{CompactionTarget, MotionTarget, Stage};
+use agentelier_ui_chat_session::{Chat, address_scene};
 use agentelier_ui_sprite_animation::{SpriteAnimation, SpriteAnimationFinished, crossfade_layer};
 use bevy::{prelude::*, ui::widget::NodeImageMode, window::RequestRedraw};
+use bevy_widgetry::scene::WidgetrySceneCommandsExt;
 use std::time::Duration;
 
 const MOTION_CROSSFADE: Duration = Duration::from_millis(100);
@@ -64,8 +65,40 @@ pub(super) fn reply_motion(stage: Stage, target: MotionTarget) -> impl Scene {
     layered_motion(stage, target, "ChatReconnectSignal")
 }
 
-pub(super) fn tool_motion(session: SessionId) -> impl Scene {
-    motion(Stage::UsingTools, MotionTarget::Tool(session))
+fn place_keyboard(
+    chat: Res<Chat>,
+    requests: Res<ChatActivity>,
+    motions: Query<(Entity, &ReplyMotion, &ChildOf)>,
+    mut commands: Commands,
+) {
+    let target = chat.session().and_then(|s| requests.tool_response(s));
+    let mut anchor = None;
+    let mut keyboard = None;
+    for (entity, motion, parent) in &motions {
+        match motion.target {
+            MotionTarget::Reply(reply)
+                if Some(reply) == target && motion.stage != Stage::Hidden =>
+            {
+                anchor = Some((entity, reply.session));
+            }
+            MotionTarget::Tool(session) => keyboard = Some((entity, parent.parent(), session)),
+            _ => {}
+        }
+    }
+    if let Some((entity, parent, session)) = keyboard {
+        if anchor == Some((parent, session)) {
+            return;
+        }
+        commands.entity(entity).despawn();
+    }
+    if let Some((parent, session)) = anchor {
+        let address = format!("session/{session}/tools");
+        commands.spawn_scene_with_error_handler(bsn! {
+            @motion(Stage::UsingTools, MotionTarget::Tool(session))
+            @address_scene(address)
+            Node { position_type: PositionType::Absolute, left: percent(100), top: px(0), margin: UiRect::ZERO }
+        }).insert(ChildOf(parent));
+    }
 }
 
 pub(super) fn compaction_motion(stage: Stage, target: CompactionTarget) -> impl Scene {
@@ -77,8 +110,13 @@ pub(super) fn compaction_motion(stage: Stage, target: CompactionTarget) -> impl 
 }
 
 pub(super) fn install(app: &mut App) {
-    app.add_systems(Update, sync.after(crate::transcript::show_progress))
-        .add_observer(complete);
+    app.add_systems(
+        Update,
+        (place_keyboard, sync)
+            .chain()
+            .after(crate::transcript::show_progress),
+    )
+    .add_observer(complete);
 }
 
 type Replies<'w, 's> = Query<

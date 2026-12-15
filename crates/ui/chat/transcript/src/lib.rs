@@ -25,6 +25,7 @@ use agentelier_ui_chat_session::SessionSystems;
 use bevy::prelude::*;
 
 pub use transcript::scene;
+pub use work_log::tool_action;
 
 pub struct TranscriptPlugin;
 

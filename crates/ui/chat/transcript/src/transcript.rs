@@ -439,10 +439,7 @@ pub(super) fn render(
             if let EntryKey::Tool(..) = entry.key {
                 commands
                     .entity(entity)
-                    .insert_if_neq(crate::work_log::Log::new(
-                        entry.calls,
-                        entry.motion.is_some(),
-                    ));
+                    .insert_if_neq(crate::work_log::Log::new(entry.calls));
             }
             if let Some(line) = entry.line {
                 commands.entity(entity).insert(line);

@@ -146,14 +146,14 @@ fn conversation(
         if activity
             .compactions(s.id)
             .any(|a| a.stage == Stage::Compacting)
-            || activity.background().using_tools.contains_key(&s.id)
+            || activity.tool_response(s).is_some()
         {
             return Some(Action::Work);
         }
         if !activity.pending(s.id).is_empty() {
             return Some(Action::Listen);
         }
-        if !activity.is_working(s.id) {
+        if !activity.is_active(s.id) {
             return None;
         }
         let stage = s

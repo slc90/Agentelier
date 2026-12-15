@@ -1,7 +1,7 @@
 use crate::{CompactionTarget, MotionTarget, ReplyTarget, Stage};
 use agentelier_bridge_connection::{
-    AssistantMessage, ChatEvent, MessageId, ReplyStatus, ReplyUpdate, ResponseResult, SessionId,
-    ToolActivity, TurnId, UserMessage,
+    AssistantMessage, ChatEvent, MessageId, ReplyStatus, ReplyUpdate, ResponseResult, Session,
+    SessionId, ToolActivity, TurnId, UserMessage,
 };
 use bevy::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -63,10 +63,31 @@ impl ChatActivity {
     }
 
     pub fn set_background(&mut self, activity: ToolActivity) {
-        if self.background.using_tools != activity.using_tools {
+        if self.background.using_tools != activity.using_tools
+            || self.background.detached != activity.detached
+        {
             self.structure += 1;
         }
         self.background = activity;
+    }
+
+    pub fn tool_response(&self, session: &Session) -> Option<ReplyTarget> {
+        let active = self.active.get(&session.id)?;
+        let tasks = self.background.using_tools.get(&session.id)?;
+        if !tasks.iter().any(|id| {
+            session
+                .tool_tasks()
+                .get(id)
+                .is_some_and(|task| task.origin.turn == active.turn)
+        }) {
+            return None;
+        }
+        Some(ReplyTarget {
+            session: session.id,
+            response: active
+                .response
+                .or_else(|| active.boundary.map(|(id, _)| id))?,
+        })
     }
 
     pub fn is_working(&self, session: SessionId) -> bool {
