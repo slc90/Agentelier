@@ -33,13 +33,13 @@ pub(super) fn sleep_definition() -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": "clock.sleep", "strict": true,
-            "description": "Sleep for the specified duration before returning.",
+            "description": "Wait for the specified duration or until the user adds a message to this turn.",
             "parameters": {
                 "type": "object", "required": ["duration_ms"], "additionalProperties": false,
                 "properties": {"duration_ms": {"type": "integer", "minimum": 0}}
             }
         }),
-        run: Arc::new(|invocation, cancel, _| {
+        run: Arc::new(|invocation, cancel, destination| {
             Box::pin(async move {
                 let arguments: Sleep = match serde_json::from_str(&invocation.arguments) {
                     Ok(arguments) => arguments,
@@ -59,6 +59,10 @@ pub(super) fn sleep_definition() -> ToolDefinition {
                 tokio::select! {
                     biased;
                     () = cancel.cancelled() => result(TaskExecution::Cancelled, json!({"cancelled": true})),
+                    () = destination.wait_for_user() => result(
+                        TaskExecution::Succeeded,
+                        json!({"elapsed_ms": started.elapsed().as_millis() as u64, "woken_by": "user_input"}),
+                    ),
                     () = tokio::time::sleep_until(deadline) => result(
                         TaskExecution::Succeeded,
                         json!({"elapsed_ms": started.elapsed().as_millis() as u64}),
