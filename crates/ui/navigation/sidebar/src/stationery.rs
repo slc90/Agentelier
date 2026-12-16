@@ -1,5 +1,5 @@
 use agentelier_ui_theme::{FOCUS, Wash, surface};
-use bevy::input_focus::InputFocus;
+use bevy::input_focus::{IsFocused, IsFocusedHelper};
 use bevy::{asset::AssetPath, input_focus::tab_navigation::TabIndex, prelude::*, ui::UiSystems};
 use bevy_widgetry::{button::WidgetryButton, text::WidgetryText};
 
@@ -32,12 +32,12 @@ pub fn new_chat(quill: AssetPath<'static>) -> impl Scene {
     }
 }
 
-fn show_focus(focus: Res<InputFocus>, mut buttons: Query<(Entity, &mut Outline), With<NewChat>>) {
+fn show_focus(focus: IsFocusedHelper, mut buttons: Query<(Entity, &mut Outline), With<NewChat>>) {
     for (entity, mut outline) in &mut buttons {
         outline
             .reborrow()
             .map_unchanged(|outline| &mut outline.color)
-            .set_if_neq(if focus.get() == Some(entity) {
+            .set_if_neq(if focus.is_focus_visible(entity) {
                 FOCUS
             } else {
                 Color::NONE

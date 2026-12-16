@@ -64,7 +64,7 @@ fn minimum_window_width(sidebar_collapsed: bool) -> f32 {
 }
 
 pub(super) fn workspace(sidebar: impl SceneList, content: impl SceneList) -> impl Scene {
-    let toggle_colors = flat_colors(theme::CONTROL, theme::HOVER, theme::SELECTED);
+    let toggle_colors = flat_colors(theme::CONTROL, theme::HOVER, theme::PRESSED);
     bsn! {
         Name("Workspace")
         Node {

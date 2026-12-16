@@ -2,7 +2,7 @@ use agentelier_ui_theme as theme;
 use bevy::{
     asset::AssetPath,
     input_focus::{
-        InputFocus,
+        IsFocused, IsFocusedHelper,
         tab_navigation::{TabIndex, TabNavigationPlugin},
     },
     prelude::*,
@@ -71,7 +71,7 @@ fn icon(path: AssetPath<'static>, size: u32) -> impl Scene {
 }
 
 fn sync_focus(
-    focus: Res<InputFocus>,
+    focus: IsFocusedHelper,
     mut buttons: Query<
         (
             Entity,
@@ -85,7 +85,7 @@ fn sync_focus(
 ) {
     for (entity, disabled, inherited, mut outline, mut tab_order) in &mut buttons {
         let enabled = !disabled && !inherited.is_some_and(WidgetryEffectiveDisabled::is_disabled);
-        let color = if enabled && focus.get() == Some(entity) {
+        let color = if enabled && focus.is_focus_visible(entity) {
             theme::FOCUS
         } else {
             Color::NONE

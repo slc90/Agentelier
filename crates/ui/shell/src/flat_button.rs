@@ -4,10 +4,10 @@ use bevy_widgetry::button::{
 };
 use bevy_widgetry::text::WidgetryText;
 
-use agentelier_ui_theme::{HOVER, SELECTED, TEXT};
+use agentelier_ui_theme::{HOVER, PRESSED, TEXT};
 
 pub fn flat_button_colors() -> WidgetryButtonColorOverrides {
-    flat_colors(Color::NONE, HOVER, SELECTED)
+    flat_colors(Color::NONE, HOVER, PRESSED)
 }
 
 pub fn flat_button(alignment: JustifyContent, children: impl SceneList + 'static) -> impl Scene {

@@ -1,9 +1,9 @@
 use crate::row::{ModelControls, address, edit};
 use agentelier_ui_agent_host::{ModelDirectory, ModelEdit};
-use agentelier_ui_theme::{FOCUS, HOVER, SELECTED};
+use agentelier_ui_theme::{FOCUS, HOVER, PRESSED};
 use bevy::{
     asset::AssetPath,
-    input_focus::{InputFocus, tab_navigation::TabIndex},
+    input_focus::{IsFocused, IsFocusedHelper, tab_navigation::TabIndex},
     prelude::*,
     scene::SceneScope,
     ui::{Checked, InteractionDisabled},
@@ -70,7 +70,7 @@ pub(super) fn field(row: Entity, scope: &'static str, icons: &Icons) -> impl Sce
         ..default()
     };
     let hover = HOVER;
-    let press = SELECTED;
+    let press = PRESSED;
     let colors = WidgetryToggleButtonColorOverrides {
         normal: state(Color::NONE),
         hovered: state(hover),
@@ -120,7 +120,7 @@ fn toggle(
 pub(super) fn sync(
     directory: Res<ModelDirectory>,
     rows: Query<&ModelControls>,
-    focus: Res<InputFocus>,
+    focus: IsFocusedHelper,
     mut fields: Query<(
         Entity,
         &Fast,
@@ -166,7 +166,7 @@ pub(super) fn sync(
         outline
             .reborrow()
             .map_unchanged(|outline| &mut outline.color)
-            .set_if_neq(if enabled && focus.get() == Some(entity) {
+            .set_if_neq(if enabled && focus.is_focus_visible(entity) {
                 FOCUS
             } else {
                 Color::NONE

@@ -1,9 +1,11 @@
 use super::{LABEL_WIDTH, row_label, settings_field};
 use agentelier_ui_agent_host::{AgentHost, MicrophoneStatus};
 use agentelier_ui_config::{AppConfig, ConfigFile};
-use agentelier_ui_theme::{CONTROL, DIVIDER, FOCUS, HOVER, MUTED, SELECTED, Wash, surface};
+use agentelier_ui_theme::{
+    CONTROL, DIVIDER, FOCUS, HOVER, MUTED, PRESSED, SELECTED, Wash, surface,
+};
 use bevy::{
-    input_focus::{InputFocus, tab_navigation::TabIndex},
+    input_focus::{IsFocused, IsFocusedHelper, tab_navigation::TabIndex},
     picking::{cursor::EntityCursor, hover::Hovered},
     prelude::*,
     ui::{Checked, Pressed, UiSystems, Val2},
@@ -176,7 +178,7 @@ pub(super) fn row_with_controls(
 
 fn sync_switch(
     config: Res<AppConfig>,
-    focus: Res<InputFocus>,
+    focus: IsFocusedHelper,
     time: Res<Time>,
     mut switches: Query<(
         Entity,
@@ -207,7 +209,7 @@ fn sync_switch(
             }
         };
         track.set_if_neq(BackgroundColor(if pressed {
-            DIVIDER
+            PRESSED
         } else if enabled {
             SELECTED
         } else if hover.0 {
@@ -223,7 +225,7 @@ fn sync_switch(
         outline
             .reborrow()
             .map_unchanged(|outline| &mut outline.color)
-            .set_if_neq(if focus.get() == Some(entity) {
+            .set_if_neq(if focus.is_focus_visible(entity) {
                 FOCUS
             } else {
                 Color::NONE

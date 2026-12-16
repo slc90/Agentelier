@@ -9,7 +9,7 @@ use bevy::{
     },
     picking::hover::Hovered,
     prelude::*,
-    ui::OverrideClip,
+    ui::{OverrideClip, Pressed, UiSystems},
     ui_widgets::{
         Activate, ButtonPlugin, MenuAction, MenuButton, MenuEvent, MenuFocusState, MenuItem,
         MenuPlugin, MenuPopup,
@@ -39,7 +39,10 @@ pub(super) fn install(app: &mut App) {
     if !app.is_plugin_added::<PopoverPlugin>() {
         app.add_plugins(PopoverPlugin);
     }
-    app.add_systems(Update, (highlight, reveal_session_buttons));
+    app.add_systems(
+        PostUpdate,
+        (highlight, reveal_session_buttons).before(UiSystems::Prepare),
+    );
     #[cfg(feature = "brp")]
     app.add_observer(register_control);
 }
@@ -51,6 +54,7 @@ pub fn button(target: Target, name: &str) -> impl Scene + use<> {
     };
     bsn! {
         MenuButton TabIndex(0) Hovered BackgroundColor
+        template(|_| Ok(Outline::new(px(1), px(0), Color::NONE)))
         template(move |_| Ok(AccessibleLabel::new(accessible.clone())))
         template(move |_| Ok(Control::Button(target)))
         Node { width: px(32), height: px(32), flex_shrink: 0.0,
@@ -127,8 +131,9 @@ fn item(control: Control, title: &'static str) -> impl Scene {
     };
     bsn! {
         MenuItem TabIndex(0) Hovered BackgroundColor
+        template(|_| Ok(Outline::new(px(1), px(0), Color::NONE)))
         template(move |_| Ok(control)) template(move |_| Ok(AccessibleLabel::new(title)))
-        Node { min_height: px(menu::ITEM_HEIGHT), align_items: AlignItems::Center, padding: UiRect::horizontal(px(menu::ITEM_INSET)) }
+        Node { border_radius: BorderRadius::all(px(6)), min_height: px(menu::ITEM_HEIGHT), align_items: AlignItems::Center, padding: UiRect::horizontal(px(menu::ITEM_INSET)) }
         Children [
             Text(title) @WidgetryText { @colors: text_colors }
             TextLayout { linebreak: bevy::text::LineBreak::NoWrap } Pickable::IGNORE
@@ -187,19 +192,37 @@ fn reveal_session_buttons(
 }
 
 fn highlight(
-    focus: Res<InputFocus>,
-    mut controls: Query<(Entity, &Control, &Hovered, &mut BackgroundColor)>,
+    focus: IsFocusedHelper,
+    visible: Res<bevy::input_focus::InputFocusVisible>,
+    mut controls: Query<(
+        Entity,
+        &Control,
+        &Hovered,
+        Has<Pressed>,
+        &mut BackgroundColor,
+        &mut Outline,
+    )>,
 ) {
-    for (entity, control, hovered, mut color) in &mut controls {
-        let background = if hovered.get() || focus.get() == Some(entity) {
-            match control {
-                Control::Button(_) => ACTION_HOVER,
-                _ => agentelier_ui_theme::HOVER,
-            }
-        } else {
-            Color::NONE
+    const DELETE_HOVER: Color = Color::srgb_u8(0x70, 0x36, 0x50);
+    const DELETE_PRESSED: Color = Color::srgb_u8(0x57, 0x29, 0x41);
+    for (entity, control, hovered, pressed, mut color, mut outline) in &mut controls {
+        let background = match control {
+            Control::Delete(_) if pressed => DELETE_PRESSED,
+            _ if pressed => agentelier_ui_theme::PRESSED,
+            _ if !hovered.get() || visible.0 => Color::NONE,
+            Control::Button(_) => ACTION_HOVER,
+            Control::Delete(_) => DELETE_HOVER,
+            _ => agentelier_ui_theme::HOVER,
         };
         color.set_if_neq(BackgroundColor(background));
+        outline
+            .reborrow()
+            .map_unchanged(|outline| &mut outline.color)
+            .set_if_neq(if focus.is_focus_visible(entity) {
+                agentelier_ui_theme::FOCUS
+            } else {
+                Color::NONE
+            });
     }
 }
 

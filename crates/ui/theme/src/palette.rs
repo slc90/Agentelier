@@ -39,8 +39,9 @@ pub const CONTROL: Color = Color::srgb_u8(0x39, 0x34, 0x53);
 const CONTROL_BORDER: Color = Color::srgb_u8(0x83, 0x74, 0x9D);
 pub const TEXT: Color = Color::srgb_u8(0xFF, 0xF5, 0xEC);
 pub const MUTED: Color = Color::srgb_u8(0xD1, 0xC4, 0xDF);
-pub const HOVER: Color = Color::srgb_u8(0x49, 0x43, 0x63);
-pub const SELECTED: Color = Color::srgb_u8(0x62, 0x54, 0x7D);
+pub const HOVER: Color = Color::srgb_u8(0x66, 0x59, 0x85);
+pub const SELECTED: Color = Color::srgb_u8(0x79, 0x64, 0x93);
+pub const PRESSED: Color = Color::srgb_u8(0x54, 0x46, 0x6F);
 pub const FOCUS: Color = Color::srgb_u8(0xFF, 0xCE, 0x81);
 const DISABLED: Color = Color::srgb_u8(0x37, 0x33, 0x4C);
 const DISABLED_TEXT: Color = Color::srgb_u8(0xA4, 0x9A, 0xB8);
@@ -76,9 +77,39 @@ pub struct ThemePlugin;
 impl Plugin for ThemePlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(WidgetryThemePlugin);
+        app.add_systems(Update, focus_visibility);
         crate::wash::install(app);
         WidgetryTheme::set_in_world(app.world_mut(), app_theme())
             .unwrap_or_else(|error| panic!("Invalid application theme: {error}"));
+    }
+}
+
+fn focus_visibility(
+    mut visible: ResMut<bevy::input_focus::InputFocusVisible>,
+    mut pointer: MessageReader<bevy::picking::pointer::PointerInput>,
+    keys: Res<ButtonInput<KeyCode>>,
+) {
+    use bevy::picking::pointer::PointerAction;
+    for event in pointer.read() {
+        if matches!(event.action, PointerAction::Press(_))
+            || matches!(event.action, PointerAction::Move { delta } if delta != Vec2::ZERO)
+        {
+            visible.0 = false;
+        }
+    }
+    if keys.any_just_pressed([
+        KeyCode::Tab,
+        KeyCode::ArrowDown,
+        KeyCode::ArrowUp,
+        KeyCode::ArrowLeft,
+        KeyCode::ArrowRight,
+        KeyCode::Home,
+        KeyCode::End,
+        KeyCode::Enter,
+        KeyCode::Space,
+        KeyCode::Escape,
+    ]) {
+        visible.0 = true;
     }
 }
 
@@ -243,7 +274,7 @@ fn window_colors() -> WidgetryWindowColors {
     let neutral = WidgetryWindowButtonColors {
         normal: control(Color::NONE, TEXT),
         hovered: control(HOVER, TEXT),
-        pressed: control(SELECTED, TEXT),
+        pressed: control(PRESSED, TEXT),
         disabled: control(Color::NONE, DISABLED_TEXT),
     };
     WidgetryWindowColors {
@@ -272,7 +303,7 @@ fn secondary_button_colors(foreground: Color, disabled_foreground: Color) -> Wid
     WidgetryButtonColors {
         normal: button_state(CONTROL, CONTROL_BORDER, foreground),
         hovered: button_state(HOVER, MUTED, foreground),
-        pressed: button_state(SELECTED, CONTROL_BORDER, foreground),
+        pressed: button_state(PRESSED, CONTROL_BORDER, foreground),
         disabled: button_state(DISABLED, DIVIDER, disabled_foreground),
     }
 }
@@ -363,7 +394,7 @@ fn list_colors() -> WidgetryListViewColors {
         item: WidgetryListViewItemColors {
             normal: item(Color::NONE, TEXT),
             hovered: item(HOVER, TEXT),
-            pressed: item(SELECTED, TEXT),
+            pressed: item(PRESSED, TEXT),
             selected: item(SELECTED, TEXT),
             disabled: item(DISABLED, DISABLED_TEXT),
             active_border: FOCUS,
@@ -389,7 +420,7 @@ fn combo_box_colors(list: WidgetryListViewColors) -> WidgetryComboBoxColors {
         field: WidgetryComboBoxFieldColors {
             normal: field(CONTROL, CONTROL_BORDER, TEXT, MUTED),
             hovered: field(HOVER, MUTED, TEXT, MUTED),
-            pressed: field(SELECTED, CONTROL_BORDER, TEXT, TEXT),
+            pressed: field(PRESSED, CONTROL_BORDER, TEXT, TEXT),
             open: field(CONTROL, FOCUS, TEXT, TEXT),
             disabled: field(DISABLED, DIVIDER, DISABLED_TEXT, DISABLED_TEXT),
         },
@@ -418,7 +449,7 @@ fn check_box_colors() -> WidgetryCheckBoxColors {
         unchecked: WidgetryCheckBoxInteractionColors {
             normal: state(CONTROL, CONTROL_BORDER, TEXT, Color::NONE),
             hovered: state(HOVER, MUTED, TEXT, Color::NONE),
-            pressed: state(SELECTED, CONTROL_BORDER, TEXT, Color::NONE),
+            pressed: state(PRESSED, CONTROL_BORDER, TEXT, Color::NONE),
             disabled: state(DISABLED, DIVIDER, DISABLED_TEXT, Color::NONE),
         },
         checked,
