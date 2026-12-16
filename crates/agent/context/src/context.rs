@@ -13,6 +13,7 @@ use std::{
 };
 
 use crate::estimate::{self, SCREEN_WINDOW};
+use crate::view_images;
 
 pub const CHAT_DEVELOPER_MESSAGE: &str = include_str!("assistant.md");
 const STOPPED_TURN_CONTEXT: &str =
@@ -54,6 +55,7 @@ pub struct EffectiveContext {
     redacted_legacy_items: bool,
     recent_speech: Vec<usize>,
     recent_screens: Vec<usize>,
+    recent_views: Vec<usize>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -270,6 +272,7 @@ impl EffectiveContext {
                 .recent_speech
                 .iter_mut()
                 .chain(&mut self.recent_screens)
+                .chain(&mut self.recent_views)
             {
                 *index += 1;
             }
@@ -290,7 +293,22 @@ impl EffectiveContext {
         let mut memory_calls = HashSet::new();
         // A delegated task may inherit the frame that prompted its assignment.
         let mut screen_calls = HashSet::new();
+        let mut view_calls = HashSet::new();
         for (index, item) in items.iter_mut().enumerate() {
+            if item["type"] == "function_call"
+                && item["name"] == view_images::TOOL
+                && let Some(id) = item["call_id"].as_str()
+            {
+                view_calls.insert(id.to_owned());
+            } else if item["type"] == "function_call_output"
+                && item["output"].is_array()
+                && item["call_id"]
+                    .as_str()
+                    .is_some_and(|id| view_calls.contains(id))
+            {
+                view_images::prepare(item);
+                context.recent_views.push(index);
+            }
             if item["type"] == "function_call"
                 && item["name"] == COMPUTER_TOOL
                 && let Some(id) = item["call_id"].as_str()
@@ -340,6 +358,12 @@ impl EffectiveContext {
     }
 
     pub fn record_reply(&mut self, reply: &Reply) {
+        let consumed_views = matches!(reply.result, ResponseResult::Completed(_))
+            && view_images::retire(
+                &mut self.items,
+                &mut self.recent_views,
+                &mut self.item_tokens,
+            );
         // Retire old frames together so consecutive observations can share a
         // stable model prefix. Preserve the latest frame for follow-up questions.
         let consumed_screen = matches!(reply.result, ResponseResult::Completed(_))
@@ -394,8 +418,8 @@ impl EffectiveContext {
         }
         self.count_items(&items);
         self.items.extend(items);
-        if consumed_screen {
-            // The server measured the full frame. Resume measured usage after the next reply.
+        if consumed_screen || consumed_views {
+            // The server measured the full images. Resume measured usage after the next reply.
             self.baseline = None;
         } else if matches!(reply.result, ResponseResult::Completed(_))
             && let Some(usage) = reply.usage()
@@ -505,12 +529,16 @@ impl EffectiveContext {
             }
             Value::Array(parts)
         };
-        let item = json!({
+        let mut item = json!({
             "type": "function_call_output",
             "id": output.wire_id(),
             "call_id": output.origin.call_id,
             "output": body,
         });
+        if task.name == view_images::TOOL && item["output"].is_array() {
+            view_images::prepare(&mut item);
+            self.recent_views.push(self.items.len());
+        }
         self.item_tokens += estimate::item_tokens(&item);
         self.items.push(item);
     }

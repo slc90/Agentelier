@@ -182,6 +182,7 @@ dependencies = [
  "image",
  "serde",
  "serde_json",
+ "tracing",
  "webp",
 ]
 
