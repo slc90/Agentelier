@@ -24,6 +24,7 @@ const GROUP_HEIGHT: f32 = 36.;
 const TASK_HEIGHT: f32 = 58.;
 const DIVIDER_HEIGHT: f32 = 15.;
 const PREVIEW_UNITS: usize = 41;
+const TOOLTIP_UNITS: usize = 88;
 
 #[derive(Component, Clone, Copy)]
 pub(super) enum Entry {
@@ -166,11 +167,15 @@ fn header(group: &Group) -> impl Scene + use<> {
 }
 
 fn preview(text: &str) -> String {
+    short_line(text, PREVIEW_UNITS)
+}
+
+fn short_line(text: &str, limit: usize) -> String {
     let mut units = 0;
     let mut line = String::new();
     for c in text.trim().chars() {
         units += if c.is_ascii() { 1 } else { 2 };
-        if units > PREVIEW_UNITS || matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
+        if units > limit || matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}') {
             line.push('…');
             break;
         }
@@ -190,17 +195,22 @@ fn duration(seconds: u64) -> String {
 }
 
 fn row(task: &Task, now: Instant) -> impl Scene + use<> {
-    let (mark, color, state) = match task.finished.map(|(outcome, _)| outcome) {
+    let outcome = task.finished.as_ref().map(|(outcome, _)| outcome);
+    let (mark, color, state) = match outcome {
         None => ("✦", GOLD, "运行中"),
         Some(Outcome::Completed) => ("✓", MINT, "已完成"),
-        Some(Outcome::Failed) => ("×", ROSE, "失败"),
+        Some(Outcome::Failed(_)) => ("×", ROSE, "失败"),
         Some(Outcome::Unconfirmed) => ("!", ROSE, "未确认"),
         Some(Outcome::Stopped) => ("–", LILAC, "已停止"),
     };
     let pulse = task.finished.is_none().then_some(bsn! { Pulse });
     let action = task.action;
     let detail = preview(&task.detail);
-    let full = task.detail.clone();
+    let mut hint = short_line(task.intent.as_deref().unwrap_or(action), TOOLTIP_UNITS);
+    if let Some(Outcome::Failed(reason)) = outcome {
+        hint.push('\n');
+        hint.push_str(&short_line(reason, TOOLTIP_UNITS));
+    }
     let seconds = task.elapsed(now);
     let started = task.started;
     let clock = task
@@ -209,11 +219,11 @@ fn row(task: &Task, now: Instant) -> impl Scene + use<> {
         .then_some(bsn! { template(move |_| Ok(TimerLabel { started, seconds })) });
     let elapsed = duration(seconds);
     let tooltip = TooltipContentFactory::new(move || {
-        let content = full.clone();
+        let content = hint.clone();
         bsn_list! {
             Text({content.clone()}) WidgetryText TextFont { font_size: FontSize::Px(15.) }
             TextLayout { linebreak: LineBreak::WordOrCharacter }
-            Node { max_width: px(520), max_height: Val::Vh(60.), overflow: Overflow::clip() } Pickable::IGNORE
+            Node { max_width: px(340) } Pickable::IGNORE
         }
     });
     bsn! {

@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 pub struct ToolInvocation {
     pub task: ToolTask,
+    pub task_intent: Option<String>,
     pub arguments: String,
     pub mcp_target: Option<McpToolTarget>,
     pub opening: Option<SpeechOpening>,
@@ -433,9 +434,26 @@ pub(crate) fn admit(
             );
             task.asynchronous =
                 asynchronous || task.name == agentelier_agent_session_store::QUESTION_TOOL;
+            let mut arguments = arguments.to_owned();
+            let mut task_intent = None;
+            if (declaration["async"] == true || task.name == "exec_command")
+                && declaration["parameters"]["properties"]
+                    .get("task_intent")
+                    .is_some()
+                && let Ok(Value::Object(mut fields)) = serde_json::from_str(&arguments)
+                && let Some(intent) = fields.remove("task_intent")
+            {
+                task_intent = intent
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                arguments = Value::Object(fields).to_string();
+            }
             Ok(ToolInvocation {
                 task,
-                arguments: arguments.to_owned(),
+                task_intent,
+                arguments,
                 opening: None,
                 mcp_target: match namespace {
                     None => declarations.mcp_targets.get(name).cloned(),

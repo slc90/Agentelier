@@ -28,6 +28,7 @@ pub(super) struct Task {
     pub turn: TurnId,
     pub action: &'static str,
     pub detail: String,
+    pub intent: Option<String>,
     pub started: Instant,
     pub finished: Option<(Outcome, Instant)>,
     pub acknowledged: bool,
@@ -36,7 +37,8 @@ pub(super) struct Task {
 impl Task {
     pub fn elapsed(&self, now: Instant) -> u64 {
         self.finished
-            .map_or(now, |(_, at)| at)
+            .as_ref()
+            .map_or(now, |(_, at)| *at)
             .saturating_duration_since(self.started)
             .as_secs()
     }
@@ -44,7 +46,7 @@ impl Task {
     pub fn failed(&self) -> bool {
         matches!(
             self.finished,
-            Some((Outcome::Failed | Outcome::Unconfirmed, _))
+            Some((Outcome::Failed(_) | Outcome::Unconfirmed, _))
         )
     }
 
@@ -53,7 +55,8 @@ impl Task {
             || (!self.failed()
                 && self
                     .finished
-                    .is_some_and(|(_, at)| now.saturating_duration_since(at) >= NOTICE))
+                    .as_ref()
+                    .is_some_and(|(_, at)| now.saturating_duration_since(*at) >= NOTICE))
     }
 }
 
@@ -95,6 +98,7 @@ impl Board {
                 origin,
                 name,
                 command,
+                intent,
                 at,
             } => {
                 // Delegated agents have private sessions without a navigable chat.
@@ -127,6 +131,7 @@ impl Board {
                     turn: origin.turn,
                     action: agentelier_ui_chat_transcript::tool_action(name, command.as_deref()),
                     detail: command.as_ref().unwrap_or(name).clone(),
+                    intent: intent.clone(),
                     started: *at,
                     finished: None,
                     acknowledged: false,
@@ -139,7 +144,7 @@ impl Board {
                     .flat_map(|g| &mut g.tasks)
                     .find(|t| t.id == *task)
                 {
-                    row.finished = Some((*outcome, *at));
+                    row.finished = Some((outcome.clone(), *at));
                 }
             }
         }

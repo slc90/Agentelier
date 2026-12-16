@@ -422,6 +422,7 @@ impl Processes {
                         origin: process.origin.clone(),
                         name: invocation.task.name,
                         command: Some(command),
+                        intent: invocation.task_intent,
                         at: started,
                     });
                 }
@@ -664,7 +665,9 @@ impl Process {
                 } else if exit.as_ref().is_ok_and(ExitStatus::success) {
                     BackgroundOutcome::Completed
                 } else {
-                    BackgroundOutcome::Failed
+                    BackgroundOutcome::Failed(super::exit_failure(
+                        exit.as_ref().ok().and_then(ExitStatus::code),
+                    ))
                 };
                 background(BackgroundUpdate::Finished {
                     task: self.origin.task,

@@ -90,10 +90,10 @@ fn report(
                     .map(|task| Row {
                         task: task.id.to_string(),
                         turn: task.turn.to_string(),
-                        status: match task.finished.map(|(state, _)| state) {
+                        status: match task.finished.as_ref().map(|(state, _)| state) {
                             None => "running",
                             Some(Outcome::Completed) => "completed",
-                            Some(Outcome::Failed) => "failed",
+                            Some(Outcome::Failed(_)) => "failed",
                             Some(Outcome::Stopped) => "stopped",
                             Some(Outcome::Unconfirmed) => "unconfirmed",
                         },

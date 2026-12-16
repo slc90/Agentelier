@@ -293,7 +293,7 @@ fn animate(
     let now = Instant::now();
     let flash = board
         .tasks()
-        .filter_map(|task| task.finished.map(|(_, at)| at))
+        .filter_map(|task| task.finished.as_ref().map(|(_, at)| *at))
         .max()
         .map(|at| now.saturating_duration_since(at).as_secs_f32() / FLASH_SECONDS)
         .filter(|age| *age < 1.);

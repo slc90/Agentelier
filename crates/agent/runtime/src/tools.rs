@@ -115,10 +115,10 @@ enum Permit {
     Desktop { _guard: computer::DesktopPermit },
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BackgroundOutcome {
     Completed,
-    Failed,
+    Failed(String),
     Stopped,
     Unconfirmed,
 }
@@ -128,6 +128,7 @@ pub enum BackgroundUpdate {
         origin: TaskOrigin,
         name: String,
         command: Option<String>,
+        intent: Option<String>,
         at: Instant,
     },
     Finished {
@@ -138,6 +139,37 @@ pub enum BackgroundUpdate {
 }
 
 type BackgroundSink = Arc<dyn Fn(BackgroundUpdate) + Send + Sync>;
+
+fn exit_failure(code: Option<i32>) -> String {
+    match code {
+        Some(code) => format!("命令异常退出（退出码 {code}）。"),
+        None => "无法读取进程退出状态。".to_owned(),
+    }
+}
+
+fn failure_summary(text: &str) -> String {
+    #[derive(serde::Deserialize)]
+    struct Failure {
+        error: Option<String>,
+        exit_code: Option<i32>,
+    }
+    if let Ok(failure) = serde_json::from_str::<Failure>(text) {
+        if failure.exit_code.is_some() {
+            return exit_failure(failure.exit_code);
+        }
+        if let Some(error) = failure.error {
+            let reason = error
+                .trim()
+                .split(['\n', '\r', '：', '\u{2028}', '\u{2029}'])
+                .next()
+                .unwrap_or_default();
+            if !reason.is_empty() && !reason.contains(['/', '\\', '`', '{', '=']) {
+                return reason.to_owned();
+            }
+        }
+    }
+    "工具未能完成操作，详情见工作记录。".to_owned()
+}
 
 #[derive(Default, PartialEq, Eq)]
 pub struct ToolActivity {
@@ -610,6 +642,13 @@ impl ToolRuntime {
                     clock_tools.push(declaration);
                     return None;
                 }
+                if declaration["async"] == true && (is_gpt_6 || declaration["name"] == "exec_command")
+                    && declaration["name"] != agentelier_agent_session_store::QUESTION_TOOL
+                    && declaration["name"] != agentelier_agent_context::SPEAK_TOOL {
+                    declaration["parameters"]["properties"]["task_intent"] = json!({
+                        "type":"string", "description":"Give the user one short, natural sentence in their language explaining what you are doing and why. No commands, paths, arguments, secrets or status labels."
+                    });
+                }
                 if !is_gpt_6 && let Some(fields) = declaration.as_object_mut() {
                     fields.remove("async");
                 }
@@ -667,6 +706,7 @@ impl ToolRuntime {
                     origin: origin.clone(),
                     name: name.clone(),
                     command,
+                    intent: invocation.task_intent.clone(),
                     at: Instant::now(),
                 });
                 Arc::clone(&self.background)
@@ -685,7 +725,7 @@ impl ToolRuntime {
         self.jobs().spawn_local(async move {
             let _notify = JobCompleted(completed);
             let _tracking = tracking;
-            let mut outcome = Some(BackgroundOutcome::Failed);
+            let mut outcome = Some(BackgroundOutcome::Unconfirmed);
             let result = async {
                 let permit = {
                     // Poll once before recording the wait. Keep the same future in
@@ -723,6 +763,7 @@ impl ToolRuntime {
                     tracing::debug!(session = %origin.session, task_id = %origin.task, ?output.execution, ?execution_us, "工具任务已结束");
                 }
                 let computer = computer.filter(|_| !output.attachments.is_empty());
+                if background.is_some() {
                 outcome = match output.resources {
                     // Once handed off, only the monitor can report a terminal outcome.
                     TaskResources::Held => None,
@@ -730,9 +771,11 @@ impl ToolRuntime {
                     _ => Some(match output.execution {
                         TaskExecution::Succeeded => BackgroundOutcome::Completed,
                         TaskExecution::Cancelled | TaskExecution::NotExecuted => BackgroundOutcome::Stopped,
-                        _ => BackgroundOutcome::Failed,
+                        TaskExecution::TimedOut => BackgroundOutcome::Failed("等待工具响应超时。".to_owned()),
+                        _ => BackgroundOutcome::Failed(failure_summary(&output.text)),
                     }),
                 };
+                }
                 let saved = destination.finish(ToolCompletion {
                     origin: origin.clone(), execution: output.execution, resources: output.resources,
                     text: output.text, attachments: output.attachments,
