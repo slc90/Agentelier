@@ -176,6 +176,7 @@ windows-core = "0.62.2"
 wgpu = { version = "30", default-features = false, features = ["dx12"] }
 winit = { version = "0.30", default-features = false }
 yaml-rust2 = { version = "0.13", default-features = false }
+zstd = { version = "0.14", default-features = false }
 
 [workspace.dependencies.bevy]
 version = "0.20.1"

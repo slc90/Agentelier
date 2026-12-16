@@ -10,6 +10,8 @@ use std::{
 };
 
 pub(crate) const RESPONSE_IDLE_TIMEOUT: Duration = Duration::from_mins(5);
+const MIN_COMPRESS_BYTES: usize = 4096;
+const REQUEST_COMPRESSION_LEVEL: i32 = 3;
 
 pub(crate) fn endpoint(channel: ChatChannel) -> &'static str {
     match channel {
@@ -67,19 +69,33 @@ pub(crate) fn response_request(
     let start = Instant::now();
     let bytes = serde_json::to_vec(payload)
         .unwrap_or_else(|error| panic!("Cannot encode model request: {error}"));
+    let body_bytes = bytes.len();
+    let mut template = client
+        .post(endpoint(channel))
+        .header(reqwest::header::ACCEPT, "text/event-stream")
+        .header(reqwest::header::CONTENT_TYPE, "application/json");
+    let bytes = if channel == ChatChannel::Codex && body_bytes >= MIN_COMPRESS_BYTES {
+        let encoded = zstd::bulk::compress(&bytes, REQUEST_COMPRESSION_LEVEL)
+            .unwrap_or_else(|error| panic!("Failed to compress Codex request: {error}"));
+        if encoded.len() < body_bytes {
+            template = template.header(reqwest::header::CONTENT_ENCODING, "zstd");
+            encoded
+        } else {
+            bytes
+        }
+    } else {
+        bytes
+    };
     tracing::debug!(
         request = id,
         ?channel,
         ?session,
-        body_bytes = bytes.len(),
+        body_bytes,
+        wire_bytes = bytes.len(),
         serialize_ms = start.elapsed().as_millis(),
         "已序列化模型请求"
     );
-    let mut template = client
-        .post(endpoint(channel))
-        .header(reqwest::header::ACCEPT, "text/event-stream")
-        .header(reqwest::header::CONTENT_TYPE, "application/json")
-        .body(bytes);
+    template = template.body(bytes);
     if channel == ChatChannel::Codex
         && let Some(session) = session
     {
