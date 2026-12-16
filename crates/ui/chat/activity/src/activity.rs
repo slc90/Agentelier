@@ -280,6 +280,12 @@ impl ChatActivity {
         )
     }
 
+    pub fn is_writing(&self, id: SessionId) -> bool {
+        self.active.get(&id).is_some_and(|active| {
+            active.response.is_some() && !active.reconnecting && !active.assistant.is_empty()
+        })
+    }
+
     pub fn is_active(&self, id: SessionId) -> bool {
         self.active.contains_key(&id)
     }

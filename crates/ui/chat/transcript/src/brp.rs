@@ -28,7 +28,14 @@ pub(crate) fn install(app: &mut App) {
     presentation::install(app);
     app.add_systems(Update, register_link_preview);
     app.add_systems(Update, register_question_cords);
-    track_named_entities(app, "chat", &[("ChatTranscript", "transcript")]);
+    track_named_entities(
+        app,
+        "chat",
+        &[
+            ("ChatTranscript", "transcript"),
+            ("ChatWritingBadge", "transcript.writing"),
+        ],
+    );
     register_method(
         app,
         "chat_transcript",

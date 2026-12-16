@@ -20,6 +20,7 @@ mod screenshots;
 mod status;
 mod transcript;
 mod work_log;
+mod writing;
 
 use agentelier_ui_chat_session::SessionSystems;
 use bevy::prelude::*;
@@ -58,6 +59,7 @@ impl Plugin for TranscriptPlugin {
         app.add_plugins(agentelier_ui_chat_interactive::InteractiveRepliesPlugin);
         artifact_export::install(app);
         reading::install(app);
+        writing::install(app);
         status::install(app);
         #[cfg(feature = "brp")]
         brp::install(app);

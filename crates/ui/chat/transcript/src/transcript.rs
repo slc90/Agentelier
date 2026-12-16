@@ -143,6 +143,13 @@ pub(super) fn show_progress(
 }
 
 pub fn scene() -> impl Scene {
+    bsn! {
+        Node { flex_grow: 1., min_height: px(0), width: percent(100), flex_direction: FlexDirection::Column }
+        Children [ @scroll_area()-- @crate::writing::scene() ]
+    }
+}
+
+fn scroll_area() -> impl Scene {
     let scrollbar_visibility = ScrollbarVisibility {
         vertical: ScrollbarPolicy::Always,
         ..default()
