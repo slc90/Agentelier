@@ -101,7 +101,7 @@ struct UsageBaseline {
     usage: ResponseUsage,
     covered_tokens: u64,
     tool_tokens: u64,
-    prior_reasoning: u64,
+    covered_reasoning: u64,
     temporary_instruction_tokens: u64,
 }
 
@@ -410,7 +410,7 @@ impl EffectiveContext {
                     tool_tokens,
                     usage,
                     covered_tokens: self.item_tokens,
-                    prior_reasoning: self.reasoning_before_user,
+                    covered_reasoning: self.reasoning_tokens,
                     temporary_instruction_tokens: reply.task_instruction_tokens() + memory_tokens,
                 },
             );
@@ -616,21 +616,32 @@ impl EffectiveContext {
         active_bytes: usize,
         queued_bytes: usize,
     ) -> ContextUsage {
-        let current = self.current_tokens() + self.memory_tokens;
-        let pending_tokens = pending.into_iter().map(estimate::user_tokens).sum::<u64>();
+        let current = self.current_tokens(self.reasoning_before_user) + self.memory_tokens;
+        let mut pending = pending.into_iter().peekable();
+        // A user boundary makes earlier reasoning count even before the next usage arrives.
+        let history = if pending.peek().is_some() {
+            self.current_tokens(self.reasoning_tokens) + self.memory_tokens
+        } else {
+            current
+        };
+        let pending_user_tokens = Self::pending_user_tokens(pending);
         ContextUsage {
             current: current + Self::task_instruction_tokens(active_bytes),
-            projected: current
-                + pending_tokens
+            projected: history
+                + pending_user_tokens
                 + Self::task_instruction_tokens(active_bytes + queued_bytes),
         }
+    }
+
+    pub fn pending_user_tokens<'a>(pending: impl IntoIterator<Item = &'a UserMessage>) -> u64 {
+        pending.into_iter().map(estimate::user_tokens).sum()
     }
 
     pub fn task_instruction_tokens(bytes: usize) -> u64 {
         (bytes as u64).div_ceil(estimate::BYTES_PER_TOKEN)
     }
 
-    fn current_tokens(&self) -> u64 {
+    fn current_tokens(&self, prior_reasoning: u64) -> u64 {
         let Some(baseline) = &self.baseline else {
             return self.item_tokens
                 + estimate::text_tokens(CHAT_DEVELOPER_MESSAGE)
@@ -639,7 +650,7 @@ impl EffectiveContext {
         let unreported_reasoning = if baseline.usage.includes_reasoning {
             0
         } else {
-            baseline.prior_reasoning
+            prior_reasoning.min(baseline.covered_reasoning)
         };
         baseline
             .usage
