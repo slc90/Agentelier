@@ -856,6 +856,11 @@ impl SessionManager {
                 let outputs = conversation
                     .start_request(store, &context, compaction, false)
                     .await;
+                instructions.refresh_deadline();
+                let compact_message = format!(
+                    "{CHAT_DEVELOPER_MESSAGE}{}",
+                    instructions.persistent_blocks().concat()
+                );
                 let result = tokio::select! {
                     biased;
                     () = stop.cancelled() => {
@@ -865,7 +870,7 @@ impl SessionManager {
                         break self.stop_and_end(id, &destination, tools).await;
                     }
                     result = client.compact(session.channel, &session.selection, RequestInput {
-                        developer_message: CHAT_DEVELOPER_MESSAGE,
+                        developer_message: &compact_message,
                         tools: &declarations.items,
                         additional_tools: &[],
                         task_instructions: &[],
@@ -1098,6 +1103,7 @@ impl SessionManager {
                         awaiting_answer, ?included_delegations, ?summary_hash, memory_tokens = context.memory_tokens(),
                         "发送会话模型请求");
                     let (base, additional) = declarations.items.split_at(prepared.base_tool_count);
+                    instructions.refresh_deadline();
                     let request = RequestInput {
                         developer_message: &developer_message,
                         tools: base,

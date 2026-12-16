@@ -73,6 +73,32 @@ impl QueuedUser {
 pub(crate) struct TaskInstructions {
     blocks: Vec<String>,
     has_explicit: bool,
+    persistent: std::ops::Range<usize>,
+    budget: Option<TurnBudget>,
+}
+
+struct TurnBudget {
+    config: agentelier_agent_models::PersistentBudget,
+    block: usize,
+    started: Instant,
+}
+
+impl TurnBudget {
+    fn message(&self) -> String {
+        let deadline = time::OffsetDateTime::now_utc()
+            + time::Duration::seconds(self.config.budget_seconds.into());
+        let timestamp = deadline
+            .format(&time::format_description::well_known::Rfc3339)
+            .unwrap_or_else(|error| panic!("Invalid Persistent deadline: {error}"));
+        let notice = self
+            .config
+            .deadline_template
+            .replace("{{ deadline }}", &timestamp);
+        format!(
+            "\n<developer_instructions>{}</developer_instructions>\n\n{notice}\n",
+            self.config.instructions
+        )
+    }
 }
 
 impl TaskInstructions {
@@ -94,10 +120,13 @@ impl TaskInstructions {
         Self {
             blocks,
             has_explicit: false,
+            persistent: 0..0,
+            budget: None,
         }
     }
 
     pub(crate) fn add_persistent(&mut self, settings: agentelier_agent_models::PersistentSettings) {
+        let start = self.blocks.len();
         if let Some(template) = settings
             .instructions
             .as_deref()
@@ -109,6 +138,34 @@ impl TaskInstructions {
                 .replace("{{ async_message_tool }}", "request_user_input");
             self.blocks
                 .push(format!("\n<persistent_mode>\n{text}\n</persistent_mode>\n"));
+        }
+        if let Some(config) = settings.budget {
+            let budget = TurnBudget {
+                config,
+                block: self.blocks.len(),
+                started: Instant::now(),
+            };
+            self.blocks.push(budget.message());
+            self.budget = Some(budget);
+        }
+        self.persistent = start..self.blocks.len();
+    }
+
+    pub(crate) fn persistent_blocks(&self) -> &[String] {
+        &self.blocks[self.persistent.clone()]
+    }
+
+    pub(crate) fn refresh_deadline(&mut self) {
+        if let Some(budget) = &mut self.budget
+            && let Some(interval) = budget
+                .config
+                .refresh_interval_seconds
+                .filter(|seconds| *seconds > 0)
+            && budget.started.elapsed().as_secs() >= u64::from(interval)
+        {
+            budget.started = Instant::now();
+            self.blocks[budget.block] = budget.message();
+            tracing::debug!(interval, "已按模型目录刷新本轮持续推理截止时间");
         }
     }
 

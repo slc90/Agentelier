@@ -13,6 +13,7 @@ agentelier_agent_context = { path = "../context" }
 agentelier_agent_models = { path = "../models" }
 agentelier_agent_session_store = { path = "../session_store" }
 serde_json.workspace = true
+time = { workspace = true, features = ["formatting"] }
 tokio.workspace = true
 tokio-util.workspace = true
 tracing.workspace = true

@@ -25,6 +25,16 @@ pub struct ModelCapacity {
 pub struct PersistentSettings {
     #[serde(rename = "persistent_instructions")]
     pub instructions: Option<String>,
+    #[serde(rename = "persistent_turn_budget")]
+    pub budget: Option<PersistentBudget>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct PersistentBudget {
+    pub instructions: String,
+    pub deadline_template: String,
+    pub budget_seconds: u32,
+    pub refresh_interval_seconds: Option<u32>,
 }
 
 #[derive(Deserialize)]
