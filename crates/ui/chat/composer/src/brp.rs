@@ -229,6 +229,7 @@ struct View {
     read_only: bool,
     turns: usize,
     status: Option<&'static str>,
+    reconnect_notice: Option<String>,
     waiting: bool,
     operation_id: Option<u64>,
     response_id: Option<String>,
@@ -406,6 +407,9 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
             ReplyStatus::Failed(reason) => Some(Err(reason.clone())),
             ReplyStatus::Interrupted | ReplyStatus::Stopped | ReplyStatus::Pending => None,
         }),
+        reconnect_notice: session
+            .and_then(|s| requests.reconnect_notice(s.id))
+            .map(str::to_owned),
         status: last.map(|(status, _)| match status {
             ReplyStatus::Pending => "pending",
             ReplyStatus::Completed => "completed",

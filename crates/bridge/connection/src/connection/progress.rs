@@ -12,7 +12,7 @@ pub(super) enum Queued {
 struct Progress {
     session: SessionId,
     update: ReplyUpdate,
-    reconnecting: bool,
+    reconnecting: Option<String>,
 }
 
 #[derive(Default)]

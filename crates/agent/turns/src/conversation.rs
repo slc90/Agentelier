@@ -121,7 +121,7 @@ pub enum ChatEvent {
         session: SessionId,
         response: MessageId,
         update: ReplyUpdate,
-        reconnecting: bool,
+        reconnecting: Option<String>,
     },
     ResponseRecorded {
         session: Arc<Session>,
@@ -1146,7 +1146,7 @@ impl SessionManager {
                     };
                     client.reply(session.channel, selected, &session_id, request, &mut output, |progress| {
                         let output = progress.output;
-                        if progress.reconnecting {
+                        if progress.reconnecting.is_some() {
                             partial_arguments.clear();
                         }
                         if let Some(args) = progress.arguments {

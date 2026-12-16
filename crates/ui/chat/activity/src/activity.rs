@@ -38,7 +38,7 @@ struct Active {
     response: Option<MessageId>,
     boundary: Option<(MessageId, Stage)>,
     returning: bool,
-    reconnecting: bool,
+    reconnecting: Option<String>,
 }
 
 pub struct CompactionActivity {
@@ -171,6 +171,14 @@ impl ChatActivity {
         active.speech.values().next().map(String::as_str)
     }
 
+    pub fn reconnect_notice(&self, session: SessionId) -> Option<&str> {
+        self.active
+            .get(&session)
+            .filter(|active| active.response.is_some())?
+            .reconnecting
+            .as_deref()
+    }
+
     pub fn stage(&self, session: SessionId, response: MessageId, text: &str) -> Stage {
         if let Some((target, stage)) = self.settling
             && target.session == session
@@ -185,7 +193,7 @@ impl ChatActivity {
                 return stage;
             }
             if active.response == Some(response) {
-                return if active.reconnecting {
+                return if active.reconnecting.is_some() {
                     Stage::Reconnecting
                 } else if text.is_empty() && active.speech.is_empty() {
                     Stage::Thinking {
@@ -282,7 +290,9 @@ impl ChatActivity {
 
     pub fn is_writing(&self, id: SessionId) -> bool {
         self.active.get(&id).is_some_and(|active| {
-            active.response.is_some() && !active.reconnecting && !active.assistant.is_empty()
+            active.response.is_some()
+                && active.reconnecting.is_none()
+                && !active.assistant.is_empty()
         })
     }
 
@@ -323,7 +333,7 @@ impl ChatActivity {
                         speech: HashMap::new(),
                         boundary: None,
                         returning: false,
-                        reconnecting: false,
+                        reconnecting: None,
                         assistant: String::new(),
                         messages: Vec::new(),
                     },
@@ -347,7 +357,7 @@ impl ChatActivity {
                 assert!(active.response.replace(*response).is_none());
                 active.preparing = None;
                 active.returning = active.boundary.take().is_some();
-                active.reconnecting = false;
+                active.reconnecting = None;
                 active.speech.clear();
                 active.assistant.clear();
                 active.messages.clear();
@@ -358,7 +368,7 @@ impl ChatActivity {
                     panic!("Response rejected without an active turn in {session}")
                 });
                 assert_eq!(active.response.take(), Some(*response));
-                active.reconnecting = false;
+                active.reconnecting = None;
                 self.structure += 1;
             }
             ChatEvent::ResponseRecorded {
@@ -415,7 +425,7 @@ impl ChatActivity {
                         ReplyUpdate::Replace(messages) => messages,
                     };
                     let shape = |message: &AssistantMessage| (message.output_index, message.phase);
-                    if active.reconnecting != *reconnecting
+                    if active.reconnecting.is_some() != reconnecting.is_some()
                         || !active
                             .messages
                             .iter()
@@ -436,7 +446,7 @@ impl ChatActivity {
                         active.assistant.push_str(&message.text);
                     }
                     active.messages.clone_from(messages);
-                    active.reconnecting = *reconnecting;
+                    active.reconnecting.clone_from(reconnecting);
                 }
             }
             ChatEvent::CompactionStarted {

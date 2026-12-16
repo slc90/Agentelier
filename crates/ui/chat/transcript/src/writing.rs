@@ -31,7 +31,8 @@ pub(super) fn scene() -> impl Scene {
         BackgroundColor(Color::NONE)
         Children [
             #Star Text("✦") @ink(19.)--
-            #Label Text("还在写呢…") @ink(17.)
+            #Label Text("") @ink(17.)
+            TextLayout { linebreak: bevy::text::LineBreak::NoWrap }
         ]
     }
 }
@@ -48,24 +49,28 @@ fn animate(
     activity: Res<ChatActivity>,
     time: Res<Time<Real>>,
     mut badges: Query<(&mut Badge, &mut Node, &mut BackgroundColor)>,
-    mut colors: Query<&mut TextColor>,
+    mut labels: Query<(&mut Text, &mut TextColor)>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
     let session = chat.session().map(|session| session.id);
-    let writing = session.is_some_and(|id| activity.is_writing(id));
+    let message = session.and_then(|id| {
+        activity
+            .reconnect_notice(id)
+            .or_else(|| activity.is_writing(id).then_some("还在写呢…"))
+    });
     for (mut badge, mut node, mut background) in &mut badges {
         if badge.session != session {
             badge.session = session;
             badge.opacity = 0.;
         }
-        if !writing && badge.opacity == 0. {
+        if message.is_none() && badge.opacity == 0. {
             if node.display != Display::None {
                 node.display = Display::None;
             }
             continue;
         }
         let step = time.delta_secs() / FADE_SECONDS;
-        let alpha = if writing {
+        let alpha = if message.is_some() {
             (badge.opacity + step).min(1.)
         } else {
             (badge.opacity - step).max(0.)
@@ -80,9 +85,14 @@ fn animate(
             .set_if_neq(display);
         background.set_if_neq(BackgroundColor(DUSK.with_alpha(0.84 * alpha)));
         let phase = time.elapsed_secs() * std::f32::consts::TAU / PULSE_SECONDS;
-        let [mut star, mut label] = colors
+        let [(_, mut star), (mut text, mut label)] = labels
             .get_many_mut([badge.star, badge.label])
             .unwrap_or_else(|error| panic!("Missing writing badge text: {error}"));
+        if let Some(message) = message
+            && text.0 != message
+        {
+            message.clone_into(&mut text.0);
+        }
         star.0 = GOLD.with_alpha(alpha * (0.68 + 0.32 * phase.sin()));
         label.set_if_neq(TextColor(CREAM.with_alpha(alpha)));
         redraw.write(RequestRedraw);

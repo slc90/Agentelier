@@ -25,7 +25,7 @@ const COMPLETED_REPLY_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 
 pub struct ReplyProgress<'a> {
     pub output: &'a ReplyOutput,
-    pub reconnecting: bool,
+    pub reconnecting: Option<String>,
     pub appended: Option<&'a str>,
     pub arguments: Option<ArgumentDelta<'a>>,
 }
@@ -44,6 +44,7 @@ impl ArgumentDelta<'_> {
 
 struct ReplyRetry {
     connection_delay: Duration,
+    connection_retries: u64,
     stream_retries: u32,
 }
 
@@ -51,6 +52,7 @@ impl ReplyRetry {
     fn next_delay(&mut self, failure: &RequestFailure) -> Option<Duration> {
         match failure {
             RequestFailure::Connection(_) => {
+                self.connection_retries += 1;
                 let delay = self.connection_delay;
                 self.connection_delay = (delay * 2).min(MAX_CONNECTION_RETRY_DELAY);
                 Some(delay)
@@ -549,6 +551,7 @@ impl CodexClient {
         let mut binding = None;
         let mut retry = ReplyRetry {
             connection_delay: FIRST_CONNECTION_RETRY,
+            connection_retries: 0,
             stream_retries: 0,
         };
         let mut reconnecting = false;
@@ -559,7 +562,7 @@ impl CodexClient {
                         socket::Outcome::Complete(result) => return Ok(result),
                         socket::Outcome::Http => {}
                         socket::Outcome::Disconnected => {
-                            reader.reconnecting();
+                            reader.reconnecting("连接中断 · 正在通过 HTTP 重新连接".to_owned());
                             reconnecting = true;
                         }
                     }
@@ -571,6 +574,7 @@ impl CodexClient {
                     service::send_stream(request, |builder| auth.authorize(builder)).await?;
                 let source = auth.source();
                 retry.connection_delay = FIRST_CONNECTION_RETRY;
+                retry.connection_retries = 0;
                 if reconnecting {
                     tracing::debug!("已重新打开模型响应流");
                 }
@@ -649,9 +653,26 @@ impl CodexClient {
                     "模型连接中断，等待重试"
                 );
                 reconnecting = true;
-                reader.reconnecting();
             }
+            let reason = match error.cause {
+                RequestFailure::Connection(_) => {
+                    format!("无法建立连接 · 第 {} 次重连", retry.connection_retries)
+                }
+                RequestFailure::Transient { .. } => format!(
+                    "服务暂不可用 · 重试 {}/{MAX_STREAM_RETRIES}",
+                    retry.stream_retries
+                ),
+                _ => format!(
+                    "响应中断 · 重连 {}/{MAX_STREAM_RETRIES}",
+                    retry.stream_retries
+                ),
+            };
+            reader.reconnecting(format!(
+                "{reason} · 等待 {} 秒",
+                delay.as_millis().div_ceil(1000)
+            ));
             tokio::time::sleep(delay).await;
+            reader.reconnecting(format!("{reason} · 正在连接"));
         }
     }
 }
@@ -670,7 +691,7 @@ trait ResponseReader {
     fn may_retry(&self) -> bool {
         true
     }
-    fn reconnecting(&mut self) {}
+    fn reconnecting(&mut self, _notice: String) {}
     async fn read(
         &mut self,
         response: &mut Response,
@@ -711,11 +732,11 @@ impl ResponseReader for ReplyReader<'_, '_> {
             .await
     }
 
-    fn reconnecting(&mut self) {
+    fn reconnecting(&mut self, notice: String) {
         if let Some(report) = &mut self.report {
             report(ReplyProgress {
                 output: self.output,
-                reconnecting: true,
+                reconnecting: Some(notice),
                 arguments: None,
                 appended: None,
             });
@@ -732,7 +753,7 @@ impl ResponseReader for ReplyReader<'_, '_> {
         if reconnected && let Some(report) = &mut self.report {
             report(ReplyProgress {
                 output: self.output,
-                reconnecting: false,
+                reconnecting: None,
                 arguments: None,
                 appended: None,
             });
@@ -764,7 +785,7 @@ impl ReplyReader<'_, '_> {
                 {
                     report(ReplyProgress {
                         output,
-                        reconnecting: false,
+                        reconnecting: None,
                         appended: None,
                         arguments: Some(ArgumentDelta {
                             call,
@@ -783,7 +804,7 @@ impl ReplyReader<'_, '_> {
             if let Some(report) = &mut self.report {
                 report(ReplyProgress {
                     output,
-                    reconnecting: false,
+                    reconnecting: None,
                     arguments: None,
                     appended,
                 });
