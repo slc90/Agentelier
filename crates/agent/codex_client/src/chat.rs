@@ -300,6 +300,7 @@ fn developer(text: &str) -> Value {
 
 fn request_payload<'a>(
     client: &CodexClient,
+    channel: ChatChannel,
     selected: &'a ModelSelection,
     input: &RequestInput<'a>,
 ) -> RequestPayload<'a> {
@@ -352,7 +353,11 @@ fn request_payload<'a>(
     RequestPayload {
         settings: ReplySettings {
             model: &selected.model,
-            reasoning: json!({"effort":client.inference_effort(selected)}),
+            reasoning: if channel == ChatChannel::Api && selected.effort == "persistent" {
+                json!({"experimental": {"persistent": {"deadline": "24h"}}})
+            } else {
+                json!({"effort":client.inference_effort(selected)})
+            },
             service_tier: if selected.fast { "priority" } else { "default" },
             tools: input.tools,
             store: false,
@@ -387,7 +392,7 @@ impl CodexClient {
             tool_output_overrides: None,
         };
         let mut output = ReplyOutput::default();
-        let payload = request_payload(self, selection, &request);
+        let payload = request_payload(self, ChatChannel::Codex, selection, &request);
         self.stream_response(ChatChannel::Codex, &payload, None, &mut output, None)
             .await?;
         let text = output.text();
@@ -408,7 +413,7 @@ impl CodexClient {
         mut report: impl FnMut(ReplyProgress<'_>) + Send,
     ) -> Result<Completion, String> {
         let previous = self.prefixes.previous(session_id);
-        let mut payload = request_payload(self, selected, &input);
+        let mut payload = request_payload(self, channel, selected, &input);
         payload.settings.prompt_cache_key = Some(session_id);
         let mut signature = prefix::Snapshot::prepare(&mut payload, &input, previous.as_deref());
         signature.report(session_id, previous.as_deref());
