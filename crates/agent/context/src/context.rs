@@ -94,7 +94,6 @@ pub struct MemoryToolOutput {
     pub tool: MemoryTool,
     pub turn: TurnId,
     pub result: Arc<ToolResult>,
-    task: TaskId,
 }
 
 struct UsageBaseline {
@@ -538,28 +537,6 @@ impl EffectiveContext {
             }));
     }
 
-    pub(crate) fn undelivered_memory_items(
-        &self,
-        session: &Session,
-    ) -> impl Iterator<Item = &Value> {
-        let calls: HashSet<_> = self
-            .memory_outputs
-            .iter()
-            .filter(|(_, output)| {
-                session.tool_tasks()[&output.task].delivery != RequestDelivery::Succeeded
-            })
-            .filter_map(|(index, _)| self.items[*index]["call_id"].as_str())
-            .collect();
-        self.items.iter().filter(move |item| {
-            matches!(
-                item["type"].as_str(),
-                Some("function_call" | "function_call_output")
-            ) && item["call_id"]
-                .as_str()
-                .is_some_and(|id| calls.contains(id))
-        })
-    }
-
     pub fn items(&self) -> &[Value] {
         &self.items
     }
@@ -673,7 +650,6 @@ fn memory_output(session: &Session, output: &ToolOutput) -> Option<MemoryToolOut
         tool: MemoryTool::from_name(&task.name)?,
         turn: output.origin.turn,
         result: Arc::clone(&output.result),
-        task: output.origin.task,
     })
 }
 

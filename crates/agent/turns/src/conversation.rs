@@ -4,8 +4,8 @@ use crate::{
 };
 use agentelier_agent_codex_client::{CodexClient, ReplyOutput, RequestInput};
 use agentelier_agent_context::{
-    CHAT_DEVELOPER_MESSAGE, COMPUTER_TOOL, ContextUsage, EffectiveContext, MemoryTool, SPEAK_TOOL,
-    rebuild_history,
+    CHAT_DEVELOPER_MESSAGE, COMPUTER_TOOL, CompactionHistory, ContextUsage, EffectiveContext,
+    MemoryTool, SPEAK_TOOL,
 };
 use agentelier_agent_models::{AssistantMessage, AssistantPhase, ChatChannel, ModelCapacity};
 use agentelier_agent_session_store::{
@@ -667,7 +667,8 @@ impl SessionManager {
                 let store = Arc::clone(store);
                 tokio::task::spawn_blocking(move || {
                     store.create_session(&session);
-                    store.save_checkpoint(Arc::make_mut(&mut session), &history, None);
+                    let covered = Arc::clone(&session);
+                    store.save_checkpoint(Arc::make_mut(&mut session), &covered, &history, None);
                 })
                 .await
                 .unwrap_or_else(|error| panic!("Cannot seed delegated history {id}: {error}"));
@@ -829,25 +830,22 @@ impl SessionManager {
                 prepare_ms = preparing.elapsed().as_millis(),
                 "已估算普通请求上下文");
             let requested = std::mem::take(&mut compaction).is_requested();
-            let can_compact = (requested || prepared.usage.projected >= capacity.auto_compact)
-                && session
-                    .tool_tasks()
-                    .values()
-                    .all(|task| task.output_id.is_some());
-            if requested && !can_compact {
-                break self.end(
-                    id,
-                    ReplyStatus::Failed("工具结果仍在交付，无法压缩上下文。".to_owned()),
-                );
-            }
-            if can_compact {
+            let threshold = capacity.auto_compact.min(capacity.effective);
+            if requested
+                || (prepared.usage.projected >= threshold && !context.checkpoint_items().is_empty())
+            {
                 if !self.begin_compaction(id) {
                     break self.stop_and_end(id, &destination, tools).await;
                 }
                 let compaction = MessageId::new_v4();
                 let before = prepared.usage.current;
-                tracing::info!(session = %id, %turn, %compaction, channel = ?session.channel, requested, current_tokens = before,
-                    projected_tokens = prepared.usage.projected, threshold = capacity.auto_compact,
+                let pending_tools = session
+                    .tool_tasks()
+                    .values()
+                    .filter(|task| task.output_id.is_none())
+                    .count();
+                tracing::info!(session = %id, %turn, %compaction, channel = ?session.channel, requested, pending_tools, current_tokens = before,
+                    projected_tokens = prepared.usage.projected, threshold,
                     "开始压缩会话上下文");
                 deliver(ChatEvent::CompactionStarted {
                     session: id,
@@ -861,23 +859,29 @@ impl SessionManager {
                     "{CHAT_DEVELOPER_MESSAGE}{}",
                     instructions.persistent_blocks().concat()
                 );
+                let history = CompactionHistory::new(&context, &session);
                 let result = tokio::select! {
                     biased;
-                    () = stop.cancelled() => {
-                        if let Err(error) = conversation.finish_request(store, compaction, outputs, false).await {
-                            tracing::error!(session = %id, %error, "停止压缩时工具结果交付失败");
-                        }
-                        break self.stop_and_end(id, &destination, tools).await;
-                    }
+                    () = stop.cancelled() => None,
+                    () = shutdown.cancelled() => None,
                     result = client.compact(session.channel, &session.selection, RequestInput {
                         developer_message: &compact_message,
                         tools: &declarations.items,
                         additional_tools: &[],
                         task_instructions: &[],
-                        items: context.items(),
+                        items: history.items(),
                         memory_summary: None,
                         tool_output_overrides: None,
-                    }) => result,
+                    }) => Some(result),
+                };
+                let Some(result) = result else {
+                    if let Err(error) = conversation
+                        .finish_request(store, compaction, outputs, false)
+                        .await
+                    {
+                        tracing::error!(session = %id, %error, "停止压缩时工具结果交付失败");
+                    }
+                    break self.stop_and_end(id, &destination, tools).await;
                 };
                 let summary = match result {
                     Ok(summary) => summary,
@@ -904,17 +908,28 @@ impl SessionManager {
                     }
                 };
                 instructions.refresh_time(true);
-                let mut replacement = rebuild_history(&context, summary, &session);
+                // Reserve the latest queue, excluding reasoning folded into the summary.
+                let reserved = {
+                    let sessions = self.sessions();
+                    let queue = &sessions[&id].queue;
+                    EffectiveContext::task_instruction_tokens(
+                        instructions.active_bytes() + instructions.queued_bytes(queue),
+                    ) + EffectiveContext::pending_user_tokens(queue.iter().map(|entry| &entry.user))
+                };
+                let mut replacement =
+                    history.rebuild(summary, threshold.saturating_sub(reserved + 1));
                 replacement.set_tools(&declarations.items);
                 tools.refresh_memory(&mut replacement, turn);
                 let after = replacement.measure([]).current;
                 let restriction =
-                    (after >= capacity.auto_compact).then_some(SendRestriction::ContextAtCapacity);
+                    (after >= threshold).then_some(SendRestriction::ContextAtCapacity);
+                let covered = Arc::clone(&session);
                 let replacement = conversation
                     .persist(store, move |conversation, store| {
                         conversation.commit(|session| {
                             store.save_checkpoint(
                                 session,
+                                &covered,
                                 replacement.checkpoint_items(),
                                 restriction,
                             );
@@ -980,13 +995,15 @@ impl SessionManager {
             if prepared.usage.projected > capacity.effective {
                 tracing::debug!(session = %id, %turn, current_tokens = prepared.usage.current,
                     projected_tokens = prepared.usage.projected, effective_capacity = capacity.effective,
-                    "本批待接纳消息超过会话模型的有效容量");
-                break self.end(
-                    id,
-                    ReplyStatus::Failed(
-                        "本次输入与上下文合计超过模型容量，请减少输入内容。".to_owned(),
-                    ),
-                );
+                    "普通请求超过会话模型的有效容量");
+                let message = if prepared.messages.is_empty()
+                    || prepared.usage.current > capacity.effective
+                {
+                    "整理后的上下文仍超过模型容量，无法继续本轮。"
+                } else {
+                    "本批输入超过剩余容量，请分批发送或减少附件。"
+                };
+                break self.end(id, ReplyStatus::Failed(message.to_owned()));
             }
             if !prepared.messages.is_empty() {
                 let count = prepared.messages.len();

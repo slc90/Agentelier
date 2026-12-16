@@ -118,18 +118,19 @@ fn content_bytes(content: &Value) -> u64 {
     let Some(parts) = content.as_array() else {
         return text_bytes(content);
     };
-    parts
-        .iter()
-        .map(|part| match part["type"].as_str() {
-            Some("input_text" | "output_text") => text_bytes(&part["text"]),
-            Some("refusal") => text_bytes(&part["refusal"]),
-            Some("input_image") => image_bytes(part),
-            Some("input_file") => part["file_data"].as_str().map_or(0, document_bytes),
-            Some("input_audio") => audio_tokens(text_bytes(&part["audio_url"])) * BYTES_PER_TOKEN,
-            Some("encrypted_content") => (text_bytes(&part["encrypted_content"]) * 9).div_ceil(16),
-            _ => 0,
-        })
-        .sum()
+    parts.iter().map(part_bytes).sum()
+}
+
+pub(super) fn part_bytes(part: &Value) -> u64 {
+    match part["type"].as_str() {
+        Some("input_text" | "output_text") => text_bytes(&part["text"]),
+        Some("refusal") => text_bytes(&part["refusal"]),
+        Some("input_image") => image_bytes(part),
+        Some("input_file") => part["file_data"].as_str().map_or(0, document_bytes),
+        Some("input_audio") => audio_tokens(text_bytes(&part["audio_url"])) * BYTES_PER_TOKEN,
+        Some("encrypted_content") => (text_bytes(&part["encrypted_content"]) * 9).div_ceil(16),
+        _ => 0,
+    }
 }
 
 fn text_bytes(value: &Value) -> u64 {

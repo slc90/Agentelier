@@ -5,7 +5,7 @@ mod compaction;
 mod context;
 mod estimate;
 
-pub use compaction::rebuild_history;
+pub use compaction::CompactionHistory;
 pub use context::{
     CHAT_DEVELOPER_MESSAGE, COMPUTER_TOOL, ContextUsage, EffectiveContext, MemoryTool,
     MemoryToolOutput, SPEAK_TOOL, repeats_speech,

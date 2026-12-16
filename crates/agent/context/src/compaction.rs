@@ -1,72 +1,151 @@
-use crate::EffectiveContext;
-use crate::estimate::{BYTES_PER_TOKEN, text_tokens};
+use crate::estimate::{self, BYTES_PER_TOKEN, item_tokens, text_tokens};
+use crate::{CHAT_DEVELOPER_MESSAGE, EffectiveContext, MemoryTool};
 use agentelier_agent_session_store::{QUESTION_TOOL, RequestDelivery, Session};
 use serde_json::Value;
-use std::collections::HashSet;
+use std::{borrow::Cow, collections::HashSet};
 
 const RETAINED_USER_TOKENS: u64 = 64_000;
 
-pub fn rebuild_history(
-    context: &EffectiveContext,
-    summary: Vec<Value>,
-    session: &Session,
-) -> EffectiveContext {
-    let mut budget = RETAINED_USER_TOKENS;
-    let mut retained = Vec::new();
-    let questions: HashSet<_> = session
-        .tool_tasks()
-        .values()
-        .filter(|task| task.name == QUESTION_TOOL)
-        .map(|task| task.origin.call_id.as_str())
-        .collect();
-    let mut keep: HashSet<_> = session
-        .tool_tasks()
-        .values()
-        .filter(|task| task.name == QUESTION_TOOL && task.delivery != RequestDelivery::Succeeded)
-        .map(|task| task.origin.call_id.as_str())
-        .collect();
-    for item in context.checkpoint_items().iter().rev() {
-        if let Some(id) = item["call_id"].as_str().filter(|id| questions.contains(id)) {
-            if item["type"] == "function_call_output" && budget > 0 {
-                keep.insert(id);
+pub struct CompactionHistory<'a> {
+    context: &'a EffectiveContext,
+    session: &'a Session,
+    deferred: HashSet<&'a str>,
+    input: Cow<'a, [Value]>,
+}
+
+impl<'a> CompactionHistory<'a> {
+    pub fn new(context: &'a EffectiveContext, session: &'a Session) -> Self {
+        let mut pending = HashSet::new();
+        let mut deferred = HashSet::new();
+        for task in session.tool_tasks().values() {
+            let id = task.origin.call_id.as_str();
+            if task.output_id.is_none() {
+                pending.insert(id);
+                deferred.insert(id);
+            } else if task.delivery != RequestDelivery::Succeeded
+                && (task.name == QUESTION_TOOL || MemoryTool::from_name(&task.name).is_some())
+            {
+                deferred.insert(id);
             }
-            if keep.contains(id) {
-                budget = budget.saturating_sub(text_tokens(&item.to_string()));
-                retained.push(item.clone());
-            }
-            continue;
         }
-        if budget == 0 || item["role"] != "user" {
-            continue;
+        // The output may arrive during compaction or several model steps later.
+        // Keep the original call outside the summary so its call_id remains live.
+        let input = if pending.is_empty() {
+            Cow::Borrowed(context.items())
+        } else {
+            Cow::Owned(
+                context
+                    .items()
+                    .iter()
+                    .filter(|item| !belongs_to(item, &pending))
+                    .cloned()
+                    .collect(),
+            )
+        };
+        Self {
+            context,
+            session,
+            deferred,
+            input,
         }
-        let mut item = item.clone();
-        if let Some(parts) = item["content"].as_array_mut() {
-            parts.retain_mut(|part| {
-                if let Some(text) = part["text"].as_str() {
-                    if budget == 0 {
-                        return false;
-                    }
-                    let kept = retain_text(text, &mut budget);
-                    part["text"] = Value::String(kept);
-                }
-                true
-            });
-            if parts.is_empty() {
-                continue;
-            }
-        } else if let Some(text) = item["content"].as_str() {
-            item["content"] = Value::String(retain_text(text, &mut budget));
-        }
-        retained.push(item);
     }
-    retained.reverse();
-    retained.extend(summary);
-    // Results omitted from compaction still need delivery in the next ordinary request.
-    retained.extend(context.undelivered_memory_items(session).cloned());
-    let mut replacement = EffectiveContext::from_items(retained);
-    replacement.bind_checkpoint_memory(session);
-    replacement.restore_project_instructions(session);
-    replacement
+
+    pub fn items(&self) -> &[Value] {
+        &self.input
+    }
+
+    pub fn rebuild(&self, summary: Vec<Value>, available: u64) -> EffectiveContext {
+        let mut tail = summary;
+        tail.extend(
+            self.context
+                .checkpoint_items()
+                .iter()
+                .filter(|item| belongs_to(item, &self.deferred))
+                .cloned(),
+        );
+        let project = self
+            .session
+            .project_instructions()
+            .and_then(|snapshot| snapshot.model_text())
+            .map_or(0, text_tokens);
+        let fixed = text_tokens(CHAT_DEVELOPER_MESSAGE)
+            + self.context.tool_tokens()
+            + self.context.memory_tokens()
+            + project
+            + tail.iter().map(item_tokens).sum::<u64>();
+        let mut budget = available.saturating_sub(fixed).min(RETAINED_USER_TOKENS);
+        let questions: HashSet<_> = self
+            .session
+            .tool_tasks()
+            .values()
+            .filter(|task| {
+                task.name == QUESTION_TOOL && task.delivery == RequestDelivery::Succeeded
+            })
+            .map(|task| task.origin.call_id.as_str())
+            .collect();
+        let mut retained = Vec::new();
+        let mut keep = HashSet::new();
+        for item in self.context.checkpoint_items().iter().rev() {
+            if let Some(id) = item["call_id"].as_str().filter(|id| questions.contains(id)) {
+                if item["type"] == "function_call_output" && budget > 0 {
+                    keep.insert(id);
+                }
+                if keep.contains(id) {
+                    budget = budget.saturating_sub(item_tokens(item));
+                    retained.push(item.clone());
+                }
+            } else if budget > 0
+                && item["role"] == "user"
+                && let Some(item) = retain_user(item, &mut budget)
+            {
+                retained.push(item);
+            }
+        }
+        retained.reverse();
+        retained.extend(tail);
+        let mut replacement = EffectiveContext::from_items(retained);
+        replacement.bind_checkpoint_memory(self.session);
+        replacement.restore_project_instructions(self.session);
+        replacement
+    }
+}
+
+fn belongs_to(item: &Value, ids: &HashSet<&str>) -> bool {
+    matches!(
+        item["type"].as_str(),
+        Some("function_call" | "function_call_output")
+    ) && item["call_id"].as_str().is_some_and(|id| ids.contains(id))
+}
+
+fn retain_user(item: &Value, budget: &mut u64) -> Option<Value> {
+    let mut item = item.clone();
+    if let Some(parts) = item["content"].as_array_mut() {
+        // User text follows attachments. Keep it first when only part of the message fits.
+        parts.reverse();
+        parts.retain_mut(|part| {
+            if *budget == 0 {
+                return false;
+            }
+            if let Some(text) = part["text"].as_str() {
+                part["text"] = Value::String(retain_text(text, budget));
+            } else {
+                let cost = estimate::part_bytes(part).div_ceil(BYTES_PER_TOKEN);
+                if cost > *budget {
+                    *budget = 0;
+                    return false;
+                }
+                *budget -= cost;
+            }
+            true
+        });
+        if parts.is_empty() {
+            return None;
+        }
+        parts.reverse();
+    } else if let Some(text) = item["content"].as_str() {
+        item["content"] = Value::String(retain_text(text, budget));
+    }
+    Some(item)
 }
 
 fn retain_text(text: &str, budget: &mut u64) -> String {

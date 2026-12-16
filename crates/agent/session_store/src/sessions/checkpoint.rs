@@ -117,13 +117,18 @@ impl SessionStore {
     pub fn save_checkpoint(
         &self,
         session: &mut Session,
+        covered: &Session,
         items: &[Value],
         send_restriction: Option<SendRestriction>,
     ) {
+        assert_eq!(session.id, covered.id);
+        assert!(session.is_at_least_as_recent_as(covered));
         let _guard = self.lock();
+        // A tool output can land between request preparation and the in-flight guard.
+        // Only advance past entries that were actually in the compaction snapshot.
         let state = CheckpointState {
-            covered_log_bytes: session.log_bytes,
-            project_instructions_initialized: session.project_instructions().is_some(),
+            covered_log_bytes: covered.log_bytes,
+            project_instructions_initialized: covered.project_instructions().is_some(),
             send_restriction,
         };
         expect_execution(
