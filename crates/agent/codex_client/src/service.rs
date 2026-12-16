@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::{
     error::Error,
     sync::atomic::{AtomicU64, Ordering},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 pub(crate) const RESPONSE_IDLE_TIMEOUT: Duration = Duration::from_mins(5);
@@ -25,15 +25,37 @@ pub(crate) type SendError = ModelSendError<RequestFailure>;
 pub(crate) enum RequestFailure {
     Connection(String),
     Interrupted(String),
+    Transient {
+        message: String,
+        retry_after: Option<Duration>,
+    },
     ContextLengthExceeded,
     Other(String),
 }
 
 impl RequestFailure {
-    fn rejection(code: Option<&str>, detail: String) -> Self {
+    fn rejection(
+        code: Option<&str>,
+        detail: String,
+        status: Option<u16>,
+        retry_after: Option<Duration>,
+    ) -> Self {
         match code {
             Some("context_length_exceeded" | "context_window_exceeded") => {
                 Self::ContextLengthExceeded
+            }
+            _ if matches!(status, Some(408 | 500 | 502 | 503 | 504))
+                || (status == Some(429)
+                    && retry_after.is_some()
+                    && matches!(
+                        code,
+                        None | Some("rate_limit_exceeded" | "server_overloaded")
+                    )) =>
+            {
+                Self::Transient {
+                    message: detail,
+                    retry_after,
+                }
             }
             _ => Self::Other(detail),
         }
@@ -42,6 +64,7 @@ impl RequestFailure {
     pub(crate) fn message(&self) -> &str {
         match self {
             Self::ContextLengthExceeded => "服务端报告模型上下文已满。",
+            Self::Transient { message, .. } => message,
             Self::Connection(reason) | Self::Interrupted(reason) | Self::Other(reason) => reason,
         }
     }
@@ -184,6 +207,11 @@ pub(crate) async fn send(operation: &str, request: RequestBuilder) -> Result<Res
         .get("x-request-id")
         .and_then(|v| v.to_str().ok())
         .map(str::to_owned);
+    let retry_after = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(retry_delay);
     let body = response
         .text()
         .await
@@ -209,8 +237,25 @@ pub(crate) async fn send(operation: &str, request: RequestBuilder) -> Result<Res
     let label = code.map_or_else(String::new, |code| format!(" ({code})"));
     Err(ModelSendError {
         status: Some(status),
-        cause: RequestFailure::rejection(code, format!("HTTP {status}{label} {}", detail.trim())),
+        cause: RequestFailure::rejection(
+            code,
+            format!("HTTP {status}{label} {}", detail.trim()),
+            Some(status.as_u16()),
+            retry_after,
+        ),
     })
+}
+
+fn retry_delay(value: &str) -> Option<Duration> {
+    if let Ok(seconds) = value.trim().parse::<u64>() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let deadline = httpdate::parse_http_date(value).ok()?;
+    Some(
+        deadline
+            .duration_since(SystemTime::now())
+            .unwrap_or_default(),
+    )
 }
 
 pub(crate) async fn read_events<T>(
@@ -360,9 +405,25 @@ pub(crate) fn check_event(
         .into_iter()
         .find_map(|path| event.pointer(path).and_then(Value::as_str))
         .unwrap_or("模型请求失败，服务未提供具体原因");
+        let status = event["status"]
+            .as_u64()
+            .and_then(|value| u16::try_from(value).ok());
+        let retry_after = [&event["headers"], &error["headers"]]
+            .into_iter()
+            .filter_map(Value::as_object)
+            .flat_map(|headers| headers.iter())
+            .find_map(|(key, value)| {
+                if !key.eq_ignore_ascii_case("retry-after") {
+                    return None;
+                }
+                value
+                    .as_str()
+                    .and_then(retry_delay)
+                    .or_else(|| value.as_u64().map(Duration::from_secs))
+            });
         return Err(ModelSendError {
             status: None,
-            cause: RequestFailure::rejection(code, reason.to_owned()),
+            cause: RequestFailure::rejection(code, reason.to_owned(), status, retry_after),
         });
     }
     Ok(event)

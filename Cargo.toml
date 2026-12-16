@@ -98,6 +98,7 @@ futures-util = { version = "0.3", features = ["sink"] }
 getrandom = "0.4"
 gif = "0.14"
 httparse = "1.10"
+httpdate = "1"
 ignore = "0.4.33"
 image = { version = "0.25", default-features = false, features = [
   "jpeg",

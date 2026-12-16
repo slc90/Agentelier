@@ -55,12 +55,21 @@ impl ReplyRetry {
                 self.connection_delay = (delay * 2).min(MAX_CONNECTION_RETRY_DELAY);
                 Some(delay)
             }
-            RequestFailure::Interrupted(_) if self.stream_retries < MAX_STREAM_RETRIES => {
+            RequestFailure::Interrupted(_) | RequestFailure::Transient { .. }
+                if self.stream_retries < MAX_STREAM_RETRIES =>
+            {
                 let delay = FIRST_STREAM_RETRY * 2_u32.pow(self.stream_retries);
                 self.stream_retries += 1;
-                Some(delay)
+                match failure {
+                    RequestFailure::Transient {
+                        retry_after: Some(wait),
+                        ..
+                    } => Some(delay.max(*wait)),
+                    _ => Some(delay),
+                }
             }
             RequestFailure::Interrupted(_)
+            | RequestFailure::Transient { .. }
             | RequestFailure::ContextLengthExceeded
             | RequestFailure::Other(_) => None,
         }
@@ -591,6 +600,7 @@ impl CodexClient {
                 result.map_err(|mut error: SendError| {
                     if let RequestFailure::Connection(message)
                     | RequestFailure::Interrupted(message)
+                    | RequestFailure::Transient { message, .. }
                     | RequestFailure::Other(message) = &mut error.cause
                     {
                         *message = format!("OpenAI API：{}", key.redact(message));
@@ -624,6 +634,7 @@ impl CodexClient {
                 }
                 RequestFailure::Connection(_) => "connection",
                 RequestFailure::Interrupted(_) => "interrupted",
+                RequestFailure::Transient { .. } => "transient",
                 RequestFailure::Other(_) => "request",
             };
             let can_retry = recover && reader.may_retry();
