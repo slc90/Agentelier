@@ -7,9 +7,8 @@ use crate::{
 };
 use agentelier_agent_account::{AccessCredential, AccountBinding, ModelSendError, OutputBoundary};
 use agentelier_agent_models::ChatChannel;
-use futures_util::{SinkExt, StreamExt};
-use reqwest::{Client, RequestBuilder, StatusCode, Version};
-use reqwest_websocket::{CloseCode, Message, Upgrade, WebSocket};
+use futures_util::SinkExt;
+use reqwest::{Client, RequestBuilder, StatusCode, Version, header};
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -20,12 +19,23 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{sync::oneshot, time::timeout};
+use tungstenite::handshake::{client::generate_key, derive_accept_key};
+use yawc::{Frame, OpCode, Options, Role, WebSocket, close::CloseCode};
 
 const UPGRADE_TIMEOUT: Duration = Duration::from_secs(5);
 const UPGRADE_BACKOFF: Duration = Duration::from_secs(60);
 const IDLE_LIMIT: Duration = Duration::from_mins(3);
 const MAX_IDLE: usize = 8;
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
+const SESSION_HTTP_WINDOW: Duration = Duration::from_mins(10);
+const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+
+pub(super) enum Outcome<T> {
+    Complete(T),
+    Http,
+    Disconnected,
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Authorization<'a> {
@@ -92,7 +102,8 @@ struct Prefix {
 }
 
 struct Connection {
-    socket: WebSocket,
+    socket: WebSocket<reqwest::Upgraded>,
+    max_message_bytes: Option<usize>,
     includes_reasoning: bool,
     prefix: Option<Prefix>,
 }
@@ -107,6 +118,7 @@ struct Idle {
 struct Registry {
     idle: VecDeque<Idle>,
     backoff: Vec<(ChatChannel, Instant)>,
+    http_sessions: Vec<(String, Owner, Instant)>,
 }
 
 #[derive(Default)]
@@ -120,9 +132,23 @@ impl Pool {
     }
 
     pub(crate) fn forget(&self, session: &str) {
-        self.registry()
+        let mut registry = self.registry();
+        registry.http_sessions.retain(|(id, _, _)| id != session);
+        registry
             .idle
             .retain(|slot| slot.session.as_deref() != Some(session));
+    }
+
+    fn prefer_http(&self, session: &str, owner: Owner) {
+        let mut registry = self.registry();
+        registry
+            .http_sessions
+            .retain(|(id, _, until)| id != session && *until > Instant::now());
+        registry.http_sessions.push((
+            session.to_owned(),
+            owner,
+            Instant::now() + SESSION_HTTP_WINDOW,
+        ));
     }
 
     async fn take(&self, session: &str, owner: &Owner) -> Option<Connection> {
@@ -180,10 +206,10 @@ impl Pool {
                         break;
                     }
                     () = &mut idle => break,
-                    frame = connection.socket.next() => match frame {
-                        Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
-                        Some(Ok(Message::Text(text))) => {
-                            let Ok(event) = serde_json::from_str::<Value>(&text) else { return };
+                    frame = connection.socket.next_frame() => match frame {
+                        Ok(frame) if matches!(frame.opcode(), OpCode::Ping | OpCode::Pong) => {}
+                        Ok(frame) if frame.opcode() == OpCode::Text => {
+                            let Ok(event) = serde_json::from_slice::<Value>(frame.payload()) else { return };
                             if event["type"].as_str().is_none_or(|kind| kind == "error" || kind.starts_with("response.")) {
                                 return;
                             }
@@ -195,7 +221,7 @@ impl Pool {
             drop(
                 timeout(
                     CLOSE_TIMEOUT,
-                    connection.socket.close(CloseCode::Normal, None),
+                    connection.socket.send(Frame::close(CloseCode::Normal, "")),
                 )
                 .await,
             );
@@ -247,24 +273,81 @@ impl Pool {
             }
         }
         let mut status = None;
+        let mut deflate = false;
         let open = async {
-            let response = request.upgrade().send().await?;
+            // Keep reqwest's proxy and TLS settings and inspect the upgrade headers
+            // before handing the negotiated stream to the frame codec.
+            let key = generate_key();
+            let response = request
+                .header(header::CONNECTION, "Upgrade")
+                .header(header::UPGRADE, "websocket")
+                .header(header::SEC_WEBSOCKET_KEY, &key)
+                .header(header::SEC_WEBSOCKET_VERSION, "13")
+                .header(header::SEC_WEBSOCKET_EXTENSIONS, "permessage-deflate")
+                .send()
+                .await
+                .ok()?;
             status = Some(response.status().as_u16());
-            let includes_reasoning = response.headers().contains_key("x-reasoning-included");
-            let socket = response.into_websocket().await?;
-            Ok::<_, reqwest_websocket::Error>(Connection {
+            let headers = response.headers();
+            let token = |name, expected: &str| {
+                headers
+                    .get_all(name)
+                    .iter()
+                    .filter_map(|v| v.to_str().ok())
+                    .flat_map(|v| v.split(','))
+                    .any(|v| v.trim().eq_ignore_ascii_case(expected))
+            };
+            if response.status() != StatusCode::SWITCHING_PROTOCOLS
+                || !token(header::CONNECTION, "upgrade")
+                || !token(header::UPGRADE, "websocket")
+                || headers.get(header::SEC_WEBSOCKET_ACCEPT)?.as_bytes()
+                    != derive_accept_key(key.as_bytes()).as_bytes()
+                || headers.contains_key(header::SEC_WEBSOCKET_PROTOCOL)
+            {
+                return None;
+            }
+            let includes_reasoning = headers.contains_key("x-reasoning-included");
+            let max_message_bytes = headers
+                .get("x-codex-websocket-max-message-bytes")
+                .and_then(|value| value.to_str().ok()?.parse().ok());
+            let extensions = headers.get(header::SEC_WEBSOCKET_EXTENSIONS).cloned();
+            let extensions = extensions
+                .as_ref()
+                .map(|value| value.to_str())
+                .transpose()
+                .ok()?;
+            if let Some(value) = extensions {
+                if value.split(';').next()?.trim() != "permessage-deflate" || value.contains(',') {
+                    return None;
+                }
+                deflate = true;
+            }
+            let socket = WebSocket::from_stream_with_extensions(
+                response.upgrade().await.ok()?,
+                Role::Client,
+                extensions,
+                Options::default()
+                    .with_low_latency_compression()
+                    .with_limits(MAX_FRAME_BYTES, MAX_RESPONSE_BYTES)
+                    .with_utf8(),
+            )
+            .ok()?;
+            Some(Connection {
                 socket,
+                max_message_bytes,
                 includes_reasoning,
                 prefix: None,
             })
         };
         let upgrade = timeout(UPGRADE_TIMEOUT, open).await;
         let connect_ms = start.elapsed().as_millis();
-        if let Ok(Ok(connection)) = upgrade {
+        if let Ok(Some(connection)) = upgrade {
             tracing::debug!(
                 session,
                 ?channel,
                 connect_ms,
+                deflate,
+                max_message_bytes = connection.max_message_bytes,
                 warmup = session.is_none(),
                 "会话 WebSocket 已连接"
             );
@@ -314,13 +397,26 @@ impl Pool {
         (payload, signature): (&RequestPayload<'_>, &Snapshot),
         reader: &mut ReplyReader<'_, '_>,
         boundary: &mut OutputBoundary,
-    ) -> Result<Option<Completion>, SendError> {
+    ) -> Result<Outcome<Completion>, SendError> {
         let session = payload
             .settings
             .prompt_cache_key
             .unwrap_or_else(|| panic!("Chat request missing session ID"));
         let owner = auth.owner();
         let channel = owner.channel();
+        {
+            let mut registry = self.registry();
+            registry
+                .http_sessions
+                .retain(|(_, _, until)| *until > Instant::now());
+            if registry
+                .http_sessions
+                .iter()
+                .any(|(id, auth, _)| id == session && *auth == owner)
+            {
+                return Ok(Outcome::Http);
+            }
+        }
         let idle = self.take(session, &owner).await;
         let reused = idle.is_some();
         let mut connection = match idle {
@@ -328,7 +424,7 @@ impl Pool {
             None => {
                 let Some(connection) = self.connect(client, auth, Some(session), channel).await
                 else {
-                    return Ok(None);
+                    return Ok(Outcome::Http);
                 };
                 connection
             }
@@ -336,6 +432,19 @@ impl Pool {
         loop {
             let encoding = Instant::now();
             let (body, skipped) = frame(payload, signature, connection.prefix.as_ref());
+            if let Some(limit) = connection.max_message_bytes
+                && body.len() > limit
+            {
+                tracing::debug!(
+                    session,
+                    ?channel,
+                    limit,
+                    body_bytes = body.len(),
+                    "请求超过连接声明的消息上限，改用 HTTP"
+                );
+                self.prefer_http(session, owner);
+                return Ok(Outcome::Http);
+            }
             tracing::debug!(
                 session,
                 ?channel,
@@ -349,7 +458,7 @@ impl Pool {
             let start = Instant::now();
             let sent = timeout(
                 service::RESPONSE_IDLE_TIMEOUT,
-                connection.socket.send(Message::Text(body)),
+                connection.socket.send(Frame::text(body)),
             )
             .await;
             if !matches!(sent, Ok(Ok(()))) {
@@ -361,23 +470,31 @@ impl Pool {
                     elapsed_ms = start.elapsed().as_millis(),
                     "WebSocket 发送失败，改用 HTTP 发送完整请求"
                 );
-                return Ok(None);
+                self.prefer_http(session, owner);
+                return Ok(Outcome::Disconnected);
             }
             let send_ms = start.elapsed().as_millis();
             let mut first_event = None;
             let mut started = false;
             let mut last_event = Instant::now();
             loop {
-                let next = timeout(service::RESPONSE_IDLE_TIMEOUT, connection.socket.next()).await;
+                let next = timeout(
+                    service::RESPONSE_IDLE_TIMEOUT,
+                    connection.socket.next_frame(),
+                )
+                .await;
                 let text = match next {
-                    Ok(Some(Ok(Message::Text(text)))) => text,
-                    Ok(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => continue,
+                    Ok(Ok(frame)) if frame.opcode() == OpCode::Text => frame,
+                    Ok(Ok(frame)) if matches!(frame.opcode(), OpCode::Ping | OpCode::Pong) => {
+                        continue;
+                    }
                     failure => {
                         let (cause, close_code) = match failure {
                             Err(_) => ("idle_timeout", None),
-                            Ok(None) => ("eof", None),
-                            Ok(Some(Err(_))) => ("transport", None),
-                            Ok(Some(Ok(Message::Close { code, .. }))) => ("closed", Some(code)),
+                            Ok(Err(_)) => ("transport", None),
+                            Ok(Ok(frame)) if frame.opcode() == OpCode::Close => {
+                                ("closed", frame.close_code())
+                            }
                             _ => ("unexpected_frame", None),
                         };
                         tracing::warn!(
@@ -392,8 +509,9 @@ impl Pool {
                             http_fallback = !started,
                             "WebSocket 在完成事件前中断"
                         );
+                        self.prefer_http(session, owner);
                         if !started {
-                            return Ok(None);
+                            return Ok(Outcome::Disconnected);
                         }
                         return Err(ModelSendError {
                             status: None,
@@ -403,14 +521,14 @@ impl Pool {
                         });
                     }
                 };
-                let event: Value = serde_json::from_str(&text)
+                let event: Value = serde_json::from_slice(text.payload())
                     .inspect_err(|error| {
                         tracing::error!(
                             session,
                             ?channel,
                             line = error.line(),
                             column = error.column(),
-                            frame_bytes = text.len(),
+                            frame_bytes = text.payload().len(),
                             "无法解析 WebSocket 响应帧"
                         )
                     })
@@ -438,7 +556,8 @@ impl Pool {
                         || event["status"] == 413
                     {
                         tracing::debug!(session, "WebSocket 传输受限，改用 HTTP");
-                        return Ok(None);
+                        self.prefer_http(session, owner);
+                        return Ok(Outcome::Http);
                     }
                 }
                 let status = event["status"]
@@ -490,7 +609,7 @@ impl Pool {
                         connection.prefix = None;
                     }
                     self.park(Some(session), owner, connection);
-                    return Ok(Some(completion));
+                    return Ok(Outcome::Complete(completion));
                 }
             }
         }

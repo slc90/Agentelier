@@ -545,10 +545,15 @@ impl CodexClient {
         let mut reconnecting = false;
         loop {
             let mut attempt = async |auth: Authorization<'_>, boundary: &mut OutputBoundary| {
-                if !reconnecting
-                    && let Some(result) = reader.try_socket(self, client, auth, boundary).await?
-                {
-                    return Ok(result);
+                if !reconnecting {
+                    match reader.try_socket(self, client, auth, boundary).await? {
+                        socket::Outcome::Complete(result) => return Ok(result),
+                        socket::Outcome::Http => {}
+                        socket::Outcome::Disconnected => {
+                            reader.reconnecting();
+                            reconnecting = true;
+                        }
+                    }
                 }
                 let request = request.get_or_init(|| {
                     service::response_request(client, channel, payload, session_id)
@@ -648,8 +653,8 @@ trait ResponseReader {
         _client: &reqwest::Client,
         _auth: Authorization<'_>,
         _boundary: &mut OutputBoundary,
-    ) -> Result<Option<Self::Output>, SendError> {
-        Ok(None)
+    ) -> Result<socket::Outcome<Self::Output>, SendError> {
+        Ok(socket::Outcome::Http)
     }
     fn may_retry(&self) -> bool {
         true
@@ -685,9 +690,9 @@ impl ResponseReader for ReplyReader<'_, '_> {
         client: &reqwest::Client,
         auth: Authorization<'_>,
         boundary: &mut OutputBoundary,
-    ) -> Result<Option<Completion>, SendError> {
+    ) -> Result<socket::Outcome<Completion>, SendError> {
         let Some(chat) = self.chat else {
-            return Ok(None);
+            return Ok(socket::Outcome::Http);
         };
         owner
             .sockets

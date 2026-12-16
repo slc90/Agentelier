@@ -11,12 +11,13 @@ agentelier_agent_models = { path = "../models" }
 base64.workspace = true
 futures-util.workspace = true
 reqwest = { workspace = true, features = ["multipart"] }
-reqwest-websocket.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tokio = { workspace = true, features = ["fs"] }
 tracing.workspace = true
+tungstenite.workspace = true
+yawc.workspace = true
 zstd.workspace = true
 
 [lints]
