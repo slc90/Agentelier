@@ -818,6 +818,7 @@ impl SessionManager {
                 HashSet::new()
             };
             tools.refresh_memory(&mut context, turn);
+            instructions.refresh_time(false);
             let (mut prepared, mut declarations) =
                 self.prepare(&session, &mut context, &instructions, tools);
             if stop.is_cancelled() || shutdown.is_cancelled() {
@@ -856,7 +857,6 @@ impl SessionManager {
                 let outputs = conversation
                     .start_request(store, &context, compaction, false)
                     .await;
-                instructions.refresh_deadline();
                 let compact_message = format!(
                     "{CHAT_DEVELOPER_MESSAGE}{}",
                     instructions.persistent_blocks().concat()
@@ -903,6 +903,7 @@ impl SessionManager {
                         break self.end(id, ReplyStatus::Failed(reason));
                     }
                 };
+                instructions.refresh_time(true);
                 let mut replacement = rebuild_history(&context, summary, &session);
                 replacement.set_tools(&declarations.items);
                 tools.refresh_memory(&mut replacement, turn);
@@ -1103,7 +1104,6 @@ impl SessionManager {
                         awaiting_answer, ?included_delegations, ?summary_hash, memory_tokens = context.memory_tokens(),
                         "发送会话模型请求");
                     let (base, additional) = declarations.items.split_at(prepared.base_tool_count);
-                    instructions.refresh_deadline();
                     let request = RequestInput {
                         developer_message: &developer_message,
                         tools: base,

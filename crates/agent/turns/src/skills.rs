@@ -75,6 +75,7 @@ pub(crate) struct TaskInstructions {
     has_explicit: bool,
     persistent: std::ops::Range<usize>,
     budget: Option<TurnBudget>,
+    clock: Option<std::ops::Range<usize>>,
 }
 
 struct TurnBudget {
@@ -122,6 +123,7 @@ impl TaskInstructions {
             has_explicit: false,
             persistent: 0..0,
             budget: None,
+            clock: None,
         }
     }
 
@@ -149,13 +151,31 @@ impl TaskInstructions {
             self.budget = Some(budget);
         }
         self.persistent = start..self.blocks.len();
+        self.clock = Some(self.blocks.len()..self.blocks.len());
     }
 
     pub(crate) fn persistent_blocks(&self) -> &[String] {
         &self.blocks[self.persistent.clone()]
     }
 
-    pub(crate) fn refresh_deadline(&mut self) {
+    pub(crate) fn refresh_time(&mut self, new_window: bool) {
+        if let Some(range) = &mut self.clock {
+            // Replacing earlier reminders in place would invalidate the cached suffix.
+            if new_window {
+                self.blocks.drain(range.clone());
+                range.end = range.start;
+            }
+            let now = time::OffsetDateTime::now_utc()
+                .replace_nanosecond(0)
+                .unwrap_or_else(|error| panic!("Invalid clock precision: {error}"))
+                .format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_else(|error| panic!("Invalid clock reading: {error}"));
+            let reminder = format!("\n<current_time_reminder>{now}</current_time_reminder>\n");
+            if self.blocks[range.clone()].last() != Some(&reminder) {
+                self.blocks.insert(range.end, reminder);
+                range.end += 1;
+            }
+        }
         if let Some(budget) = &mut self.budget
             && let Some(interval) = budget
                 .config
