@@ -106,7 +106,9 @@ fn restore_after_layout(
                     Val::Px(px) => px,
                     _ => 0.,
                 };
-                computed.size().y * computed.inverse_scale_factor() + margin
+                // Virtual padding replaces flex rows before pixel snapping. Rounded heights depend
+                // on the row origin and would feed a different pixel back into the next layout.
+                computed.unrounded_size().y * computed.inverse_scale_factor() + margin
             }),
         );
     }
