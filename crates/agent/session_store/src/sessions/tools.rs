@@ -91,6 +91,10 @@ pub struct ToolTask {
 }
 
 impl ToolTask {
+    pub fn delivery_request(&self) -> Option<MessageId> {
+        self.last_delivery_request
+    }
+
     pub fn register(origin: TaskOrigin, directory: Option<PathBuf>) -> Self {
         Self {
             origin,

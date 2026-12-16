@@ -1,11 +1,10 @@
 use super::{ToolDefinition, ToolResult, media_path};
+use agentelier_agent_context::ViewDetail;
 use agentelier_agent_session_store::{TaskExecution, TaskResources, ToolAttachment};
 use agentelier_agent_turns::ToolInvocation;
 use image::{
-    DynamicImage, ImageDecoder, ImageFormat, ImageReader,
-    codecs::{jpeg::JpegEncoder, png::PngEncoder},
-    imageops::FilterType,
-    metadata::Orientation,
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, codecs::png::PngEncoder,
+    imageops::FilterType, metadata::Orientation,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -22,7 +21,6 @@ const MAX_IMAGE_MIB: u64 = 79;
 const MAX_IMAGE_BYTES: u64 = MAX_IMAGE_MIB * 1024 * 1024;
 const MAX_DECODED_PIXELS: u64 = 10_240_000;
 const MAX_ATTACHMENT_EDGE: u32 = 2048;
-const JPEG_QUALITY: u8 = 90;
 
 pub(super) fn definition(root: &Path) -> ToolDefinition {
     let root = root.to_owned();
@@ -34,7 +32,18 @@ pub(super) fn definition(root: &Path) -> ToolDefinition {
                 "type": "object", "required": ["path"], "additionalProperties": false,
                 "properties": {
                     "path": {"type": "string"},
-                    "detail": {"type":"string","enum":["auto","original"],"description":"Default auto uses a compact preview. Request original for small text, transparency or exact pixel inspection."}
+                    "detail": {"type":"string","enum":["auto","original"],"description":"Use auto for overall review and comparisons. Use original for fine detail. Large images and batches can be recompressed or resized. Reuse recent views and crop small areas for close inspection."},
+                    "crop": {
+                        "type":"object","additionalProperties":false,
+                        "description":"Read only this rectangle. Use pixels of the upright source (source_width, source_height), origin at top left, not the scaled preview. Defaults to original detail when cropped.",
+                        "required":["x","y","width","height"],
+                        "properties":{
+                            "x":{"type":"integer","minimum":0},
+                            "y":{"type":"integer","minimum":0},
+                            "width":{"type":"integer","minimum":1},
+                            "height":{"type":"integer","minimum":1}
+                        }
+                    }
                 }
             }
         }),
@@ -53,16 +62,36 @@ pub(super) fn definition(root: &Path) -> ToolDefinition {
 #[serde(deny_unknown_fields)]
 struct Arguments {
     path: PathBuf,
-    #[serde(default)]
-    detail: Detail,
+    detail: Option<ViewDetail>,
+    crop: Option<Crop>,
 }
 
-#[derive(Default, Clone, Copy, Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Detail {
-    #[default]
-    Auto,
-    Original,
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct Crop {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
+}
+
+impl Crop {
+    fn extract(&self, image: &DynamicImage) -> Result<DynamicImage, String> {
+        let (w, h) = (image.width(), image.height());
+        if self.width == 0
+            || self.height == 0
+            || self.x.checked_add(self.width).is_none_or(|right| right > w)
+            || self
+                .y
+                .checked_add(self.height)
+                .is_none_or(|bottom| bottom > h)
+        {
+            return Err(format!(
+                "裁剪区域须有正宽高，且完全位于转正后的 {w} × {h} 原图内。"
+            ));
+        }
+        Ok(image.crop_imm(self.x, self.y, self.width, self.height))
+    }
 }
 
 fn read(invocation: ToolInvocation, cancel: &CancellationToken, root: &Path) -> ToolResult {
@@ -81,58 +110,42 @@ fn read(invocation: ToolInvocation, cancel: &CancellationToken, root: &Path) -> 
             return Err(format!("输入图像超过 {MAX_IMAGE_MIB} MiB。"));
         }
         let file = File::open(path).map_err(|error| error.to_string())?;
-        let (image, source) = read_pixels(file)?;
-        let original = matches!(arguments.detail, Detail::Original);
-        let encoding = match source {
-            _ if original || image.color().has_alpha() => AttachmentEncoding::Png,
-            ImageFormat::Png | ImageFormat::Gif => AttachmentEncoding::Png,
-            ImageFormat::Jpeg | ImageFormat::WebP => AttachmentEncoding::Jpeg,
-            _ => unreachable!("Unsupported view image format {source:?}"),
-        };
-        let image = if source == ImageFormat::WebP && matches!(encoding, AttachmentEncoding::Jpeg) {
-            image.into_rgb8().into()
+        let (mut image, source, bytes) = read_source(file)?;
+        let (source_width, source_height) = (image.width(), image.height());
+        let detail = arguments.detail.unwrap_or(if arguments.crop.is_some() {
+            ViewDetail::Original
         } else {
-            image
-        };
-        let mut image = if !original && image.width().max(image.height()) > MAX_ATTACHMENT_EDGE {
-            image.resize(
+            ViewDetail::Auto
+        });
+        if let Some(crop) = &arguments.crop {
+            image = crop.extract(&image)?;
+        }
+        if detail == ViewDetail::Auto && image.width().max(image.height()) > MAX_ATTACHMENT_EDGE {
+            image = image.resize(
                 MAX_ATTACHMENT_EDGE,
                 MAX_ATTACHMENT_EDGE,
                 FilterType::Triangle,
-            )
-        } else {
-            image
-        };
-        let mut encoded = Vec::new();
-        match encoding {
-            AttachmentEncoding::Png => image.write_with_encoder(PngEncoder::new(&mut encoded)),
-            AttachmentEncoding::Jpeg => {
-                image.write_with_encoder(JpegEncoder::new_with_quality(&mut encoded, JPEG_QUALITY))
-            }
+            );
         }
-        .map_err(|error| format!("无法编码工具附件：{error}"))?;
-        if encoded.len() as u64 > MAX_IMAGE_BYTES {
-            return Err(format!("编码后的图像超过 {MAX_IMAGE_MIB} MiB。"));
-        }
-        let preview = if !original && matches!(encoding, AttachmentEncoding::Png) {
-            agentelier_agent_context::view_image_preview(&mut image, encoded.len())?
-        } else {
-            None
-        };
-        let attachment = preview.unwrap_or_else(|| ToolAttachment {
-            mime: encoding.mime().to_owned(),
-            bytes: encoded,
-        });
-        let details = json!({
+        // Reusing the file after cropping would send pixels outside the requested area.
+        let full_source = arguments.crop.is_none().then_some(bytes);
+        let attachment = encode_attachment(&mut image, source, full_source, detail)?;
+        let mut details = json!({
+            "source_width": source_width,
+            "source_height": source_height,
             "width": image.width(),
             "height": image.height(),
             "mime": attachment.mime,
-            "detail": arguments.detail,
+            "detail": detail,
         });
+        if let Some(crop) = &arguments.crop {
+            details["crop"] = json!(crop);
+        }
         tracing::debug!(
             width = image.width(),
             height = image.height(),
-            original,
+            original = detail == ViewDetail::Original,
+            cropped = arguments.crop.is_some(),
             mime = attachment.mime,
             bytes = attachment.bytes.len(),
             "已编码看图附件"
@@ -159,22 +172,72 @@ fn read(invocation: ToolInvocation, cancel: &CancellationToken, root: &Path) -> 
     }
 }
 
-#[derive(Clone, Copy)]
-enum AttachmentEncoding {
-    Png,
-    Jpeg,
+fn encode_attachment(
+    image: &mut DynamicImage,
+    source: ImageFormat,
+    bytes: Option<Vec<u8>>,
+    detail: ViewDetail,
+) -> Result<ToolAttachment, String> {
+    if detail == ViewDetail::Original
+        && source == ImageFormat::Jpeg
+        && let Some(bytes) = bytes
+        && plain_jpeg(&bytes)
+    {
+        return detail.fit(
+            image,
+            Some(ToolAttachment {
+                mime: source.to_mime_type().to_owned(),
+                bytes,
+            }),
+        );
+    }
+    if detail == ViewDetail::Auto && matches!(source, ImageFormat::Jpeg | ImageFormat::WebP) {
+        return detail.fit(image, None);
+    }
+    let mut bytes = Vec::new();
+    image
+        .write_with_encoder(PngEncoder::new(&mut bytes))
+        .map_err(|error| format!("无法编码工具附件：{error}"))?;
+    detail.fit(
+        image,
+        Some(ToolAttachment {
+            mime: ImageFormat::Png.to_mime_type().to_owned(),
+            bytes,
+        }),
+    )
 }
 
-impl AttachmentEncoding {
-    fn mime(self) -> &'static str {
-        match self {
-            Self::Png => "image/png",
-            Self::Jpeg => "image/jpeg",
-        }
-    }
+fn plain_jpeg(bytes: &[u8]) -> bool {
+    // Keep only the standard thumbnail-free JFIF and Adobe color headers.
+    // EXIF orientation, comments, other application data or extra images
+    // require the decoded pixels so private metadata never travels with them.
+    let Some(body) = bytes
+        .strip_prefix(b"\xff\xd8")
+        .and_then(|body| body.strip_suffix(b"\xff\xd9"))
+    else {
+        return false;
+    };
+    body.windows(2)
+        .enumerate()
+        .all(|(offset, marker)| match marker {
+            [0xff, 0xe0] => matches!(
+                body[offset..].strip_prefix(b"\xff\xe0\x00\x10JFIF\0"),
+                Some([_, _, _, _, _, _, _, 0, 0, ..])
+            ),
+            [0xff, 0xee] => matches!(
+                body[offset..].strip_prefix(b"\xff\xee\x00\x0eAdobe"),
+                Some([_, _, _, _, _, _, 0..=2, ..])
+            ),
+            [0xff, 0xd8 | 0xd9 | 0xe1..=0xef | 0xfe] => false,
+            _ => true,
+        })
 }
 
 pub(super) fn read_pixels(file: impl Read) -> Result<(DynamicImage, ImageFormat), String> {
+    read_source(file).map(|(image, format, _)| (image, format))
+}
+
+fn read_source(file: impl Read) -> Result<(DynamicImage, ImageFormat, Vec<u8>), String> {
     let mut bytes = Vec::new();
     file.take(MAX_IMAGE_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -182,7 +245,9 @@ pub(super) fn read_pixels(file: impl Read) -> Result<(DynamicImage, ImageFormat)
     if bytes.len() as u64 > MAX_IMAGE_BYTES {
         return Err(format!("输入图像超过 {MAX_IMAGE_MIB} MiB。"));
     }
-    catch_unwind(|| decode_image(&bytes)).map_err(|_| "解码器拒绝了损坏的图像数据。".to_owned())?
+    let (image, format) = catch_unwind(|| decode_image(&bytes))
+        .map_err(|_| "解码器拒绝了损坏的图像数据。".to_owned())??;
+    Ok((image, format, bytes))
 }
 
 fn decode_image(bytes: &[u8]) -> Result<(DynamicImage, ImageFormat), String> {

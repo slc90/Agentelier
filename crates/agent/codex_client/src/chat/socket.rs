@@ -28,6 +28,7 @@ const IDLE_LIMIT: Duration = Duration::from_mins(3);
 const MAX_IDLE: usize = 8;
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 const SESSION_HTTP_WINDOW: Duration = Duration::from_mins(10);
+const CODEX_HTTP_THRESHOLD: usize = 1536 * 1024;
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -417,21 +418,36 @@ impl Pool {
                 return Ok(Outcome::Http);
             }
         }
-        let idle = self.take(session, &owner).await;
+        let mut idle = self.take(session, &owner).await;
         let reused = idle.is_some();
-        let mut connection = match idle {
-            Some(connection) => connection,
-            None => {
-                let Some(connection) = self.connect(client, auth, Some(session), channel).await
-                else {
-                    return Ok(Outcome::Http);
-                };
-                connection
-            }
-        };
         loop {
             let encoding = Instant::now();
-            let (body, skipped) = frame(payload, signature, connection.prefix.as_ref());
+            let previous = idle
+                .as_ref()
+                .and_then(|connection| connection.prefix.as_ref());
+            let (body, skipped) = frame(payload, signature, previous);
+            let prepare_us = encoding.elapsed().as_micros();
+            // A slow upload can outlive the socket even below its advertised limit.
+            // Check the actual delta before upgrading and again if the prefix expires.
+            if channel == ChatChannel::Codex && body.len() >= CODEX_HTTP_THRESHOLD {
+                tracing::debug!(
+                    session,
+                    skipped,
+                    body_bytes = body.len(),
+                    "大请求直接使用 Codex HTTP 传输"
+                );
+                return Ok(Outcome::Http);
+            }
+            let mut connection = match idle.take() {
+                Some(connection) => connection,
+                None => {
+                    let Some(connection) = self.connect(client, auth, Some(session), channel).await
+                    else {
+                        return Ok(Outcome::Http);
+                    };
+                    connection
+                }
+            };
             if let Some(limit) = connection.max_message_bytes
                 && body.len() > limit
             {
@@ -452,7 +468,7 @@ impl Pool {
                 skipped,
                 sent_items = payload.input.len() - skipped,
                 body_bytes = body.len(),
-                prepare_us = encoding.elapsed().as_micros(),
+                prepare_us,
                 "已准备 WebSocket 模型请求"
             );
             let start = Instant::now();
@@ -547,8 +563,9 @@ impl Pool {
                             || error["param"] == "previous_response_id"
                             || reason.contains("previous_response_id"))
                     {
-                        tracing::debug!(session, "续答标识失效，在当前连接重发完整上下文");
+                        tracing::debug!(session, "续答标识失效，按完整上下文重新选择传输方式");
                         connection.prefix = None;
+                        idle = Some(connection);
                         break;
                     }
                     if error["code"] == "websocket_connection_limit_reached"

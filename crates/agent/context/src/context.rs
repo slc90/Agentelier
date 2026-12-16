@@ -1,7 +1,7 @@
 use agentelier_agent_models::ResponseUsage;
 use agentelier_agent_session_store::{
-    CollaborationContent, CollaborationInput, ContextEvent, ContextSource, HistoryMessage, Reply,
-    ReplyStatus, RequestDelivery, ResponseResult, Session, SessionStore, TaskId,
+    CollaborationContent, CollaborationInput, ContextEvent, ContextSource, HistoryMessage,
+    MessageId, Reply, ReplyStatus, RequestDelivery, ResponseResult, Session, SessionStore, TaskId,
     ToolHistoryPosition, ToolOutput, ToolResult, TurnId, UserMessage, expect_execution,
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -56,6 +56,7 @@ pub struct EffectiveContext {
     recent_speech: Vec<usize>,
     recent_screens: Vec<usize>,
     recent_views: Vec<usize>,
+    pending_views: Vec<(usize, Option<MessageId>)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -114,7 +115,7 @@ pub struct ContextUsage {
 
 impl EffectiveContext {
     pub fn load(store: &SessionStore, session: &Session) -> Self {
-        store.restore_context(
+        let mut context = store.restore_context(
             session,
             |source| match source {
                 ContextSource::History(session) => Self::restore(store, session),
@@ -138,9 +139,11 @@ impl EffectiveContext {
                 ContextEvent::ToolOutput(output) => {
                     context.record_tool_output(store, session, output)
                 }
-                ContextEvent::TurnStopped => context.record_user_text(STOPPED_TURN_CONTEXT),
+                ContextEvent::TurnStopped => context.record_stop(),
             },
-        )
+        );
+        context.prepare_views();
+        context
     }
 
     fn restore(store: &SessionStore, session: &Session) -> Self {
@@ -162,7 +165,7 @@ impl EffectiveContext {
                 append_outputs(&mut context, ToolHistoryPosition::Message(message.id()));
             }
             if turn.status == ReplyStatus::Stopped {
-                context.record_user_text(STOPPED_TURN_CONTEXT);
+                context.record_stop();
             }
             append_outputs(&mut context, ToolHistoryPosition::TurnEnded(turn.id));
         }
@@ -212,7 +215,9 @@ impl EffectiveContext {
                     self.items
                         .push(json!({"type":"message", "role":"user", "content":content}));
                 }
-                HistoryMessage::Assistant(reply) => self.record_reply(reply),
+                HistoryMessage::Assistant(reply) => {
+                    self.append_reply(reply, view_images::Boundary::Replay(reply.id))
+                }
                 HistoryMessage::Collaboration(input) => {
                     self.record_user_text(&collaboration_text(input));
                 }
@@ -273,6 +278,7 @@ impl EffectiveContext {
                 .iter_mut()
                 .chain(&mut self.recent_screens)
                 .chain(&mut self.recent_views)
+                .chain(self.pending_views.iter_mut().map(|(index, _)| index))
             {
                 *index += 1;
             }
@@ -285,6 +291,50 @@ impl EffectiveContext {
         self.reasoning_before_user = self.reasoning_tokens;
         self.item_tokens += estimate::text_tokens(text);
         self.items.push(user_item(text));
+    }
+
+    fn prepare_views(&mut self) {
+        let indices: Vec<_> = self.pending_views.iter().map(|&(index, _)| index).collect();
+        if view_images::prepare_batch(&mut self.items, &indices, &mut self.item_tokens) {
+            self.pending_views
+                .retain(|&(index, _)| self.items[index]["output"].is_array());
+        }
+    }
+
+    fn finish_views(&mut self, boundary: view_images::Boundary) -> bool {
+        // A result can be journaled after a request snapshot but before its reply.
+        // Only the delivery record identifies which reply actually saw that image.
+        let mut included = Vec::new();
+        self.pending_views.retain(|&(index, delivery)| {
+            if let view_images::Boundary::Replay(request) = boundary
+                && delivery != Some(request)
+            {
+                return true;
+            }
+            included.push(index);
+            false
+        });
+        let prepared =
+            view_images::prepare_batch(&mut self.items, &included, &mut self.item_tokens);
+        self.recent_views.extend(
+            included
+                .into_iter()
+                .filter(|&index| self.items[index]["output"].is_array()),
+        );
+        let shrunk = view_images::shrink(
+            &mut self.items,
+            &mut self.recent_views,
+            &mut self.item_tokens,
+            boundary,
+        );
+        prepared || shrunk
+    }
+
+    fn record_stop(&mut self) {
+        if self.finish_views(view_images::Boundary::Stopped) {
+            self.baseline = None;
+        }
+        self.record_user_text(STOPPED_TURN_CONTEXT);
     }
 
     pub(crate) fn from_items(mut items: Vec<Value>) -> Self {
@@ -306,7 +356,6 @@ impl EffectiveContext {
                     .as_str()
                     .is_some_and(|id| view_calls.contains(id))
             {
-                view_images::prepare(item);
                 context.recent_views.push(index);
             }
             if item["type"] == "function_call"
@@ -341,6 +390,14 @@ impl EffectiveContext {
         }
         context.count_items(&items);
         context.items = items;
+        view_images::prepare_batch(
+            &mut context.items,
+            &context.recent_views,
+            &mut context.item_tokens,
+        );
+        context
+            .recent_views
+            .retain(|&index| context.items[index]["output"].is_array());
         context
     }
 
@@ -358,12 +415,12 @@ impl EffectiveContext {
     }
 
     pub fn record_reply(&mut self, reply: &Reply) {
-        let consumed_views = matches!(reply.result, ResponseResult::Completed(_))
-            && view_images::retire(
-                &mut self.items,
-                &mut self.recent_views,
-                &mut self.item_tokens,
-            );
+        self.append_reply(reply, view_images::Boundary::Completed);
+    }
+
+    fn append_reply(&mut self, reply: &Reply, boundary: view_images::Boundary) {
+        let consumed_views =
+            matches!(reply.result, ResponseResult::Completed(_)) && self.finish_views(boundary);
         // Retire old frames together so consecutive observations can share a
         // stable model prefix. Preserve the latest frame for follow-up questions.
         let consumed_screen = matches!(reply.result, ResponseResult::Completed(_))
@@ -464,6 +521,7 @@ impl EffectiveContext {
             for output in added {
                 self.record_tool_output(store, session, output);
             }
+            self.prepare_views();
         } else {
             *self = Self::load(store, session);
         }
@@ -529,15 +587,15 @@ impl EffectiveContext {
             }
             Value::Array(parts)
         };
-        let mut item = json!({
+        let item = json!({
             "type": "function_call_output",
             "id": output.wire_id(),
             "call_id": output.origin.call_id,
             "output": body,
         });
         if task.name == view_images::TOOL && item["output"].is_array() {
-            view_images::prepare(&mut item);
-            self.recent_views.push(self.items.len());
+            self.pending_views
+                .push((self.items.len(), task.delivery_request()));
         }
         self.item_tokens += estimate::item_tokens(&item);
         self.items.push(item);

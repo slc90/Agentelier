@@ -8,7 +8,7 @@ edition.workspace = true
 agentelier_agent_models = { path = "../models" }
 agentelier_agent_session_store = { path = "../session_store" }
 base64.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["webp"] }
 serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true

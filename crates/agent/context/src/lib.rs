@@ -13,4 +13,4 @@ pub use context::{
     MemoryToolOutput, SPEAK_TOOL, repeats_speech,
 };
 pub use progress::TaskProgress;
-pub use view_images::view_image_preview;
+pub use view_images::ViewDetail;
