@@ -286,6 +286,7 @@ impl Completion {
 
 pub struct RequestInput<'a> {
     pub developer_message: &'a str,
+    pub task_progress: Option<&'a str>,
     pub tools: &'a [Value],
     pub additional_tools: &'a [Value],
     pub task_instructions: &'a [String],
@@ -339,6 +340,12 @@ fn request_payload<'a>(
     );
     let mut items = Vec::with_capacity(input.items.len() + 2);
     items.push(Cow::Owned(developer(input.developer_message)));
+    if let Some(progress) = input.task_progress {
+        items.push(Cow::Owned(json!({
+            "type":"message", "role":"assistant", "phase":"commentary",
+            "content":[{"type":"output_text", "text":progress}],
+        })));
+    }
     items.extend(input.items.iter().enumerate().map(|(index, item)| {
         Cow::Borrowed(
             input
@@ -413,6 +420,7 @@ impl CodexClient {
         })];
         let request = RequestInput {
             developer_message: instructions,
+            task_progress: None,
             tools: &[],
             additional_tools: &[],
             task_instructions: &[],

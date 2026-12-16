@@ -29,6 +29,7 @@ mod artifacts;
 mod catalog;
 mod clock;
 mod collaboration;
+mod progress;
 pub(crate) use collaboration::SessionTools;
 mod computer;
 mod control;
@@ -338,6 +339,7 @@ impl ToolRuntime {
             computer::definition(&computer, &desktop),
             clock::current_definition(),
             clock::sleep_definition(),
+            progress::definition(),
             control::list_definition(&processes),
             control::wait_definition(),
             control::cancel_definition(&active, &processes),
@@ -526,9 +528,11 @@ impl ToolRuntime {
             | artifacts::WEB
             | drawing::NAME
             | artifacts::GENERATE => Admission::Independent,
-            catalog::NAME | "list_async_tasks" | "wait_for_tasks" | "cancel_async_tasks" => {
-                Admission::Control
-            }
+            catalog::NAME
+            | agentelier_agent_context::TaskProgress::NAME
+            | "list_async_tasks"
+            | "wait_for_tasks"
+            | "cancel_async_tasks" => Admission::Control,
             name if collaboration::is_tool(name) => Admission::Control,
             _ => {
                 let mut permits = self

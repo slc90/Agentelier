@@ -156,6 +156,7 @@ pub fn tool_action(name: &str, command: Option<&str>) -> &'static str {
         "memory_change" => "整理记忆",
         "world_execute" => "查看应用状态",
         "load_tools" => "准备工具",
+        "update_task_progress" => "更新本轮进度",
         "space_search" => "翻找收藏",
         "space_change" => "整理收藏",
         "clock.sleep" | "wait_for_tasks" => "等待任务完成",

@@ -76,6 +76,7 @@ pub(crate) struct TaskInstructions {
     persistent: std::ops::Range<usize>,
     budget: Option<TurnBudget>,
     clock: Option<std::ops::Range<usize>>,
+    pub(crate) progress: Option<String>,
 }
 
 struct TurnBudget {
@@ -124,6 +125,7 @@ impl TaskInstructions {
             persistent: 0..0,
             budget: None,
             clock: None,
+            progress: None,
         }
     }
 
@@ -203,7 +205,8 @@ impl TaskInstructions {
     }
 
     pub(crate) fn active_bytes(&self) -> usize {
-        self.blocks.iter().map(String::len).sum()
+        self.blocks.iter().map(String::len).sum::<usize>()
+            + self.progress.as_ref().map_or(0, String::len)
     }
 
     pub(crate) fn queued_bytes<'a>(

@@ -5,7 +5,7 @@ use crate::{
 use agentelier_agent_codex_client::{CodexClient, ReplyError, ReplyOutput, RequestInput};
 use agentelier_agent_context::{
     CHAT_DEVELOPER_MESSAGE, COMPUTER_TOOL, CompactionHistory, ContextUsage, EffectiveContext,
-    MemoryTool, SPEAK_TOOL,
+    MemoryTool, SPEAK_TOOL, TaskProgress,
 };
 use agentelier_agent_models::{AssistantMessage, AssistantPhase, ChatChannel, ModelCapacity};
 use agentelier_agent_session_store::{
@@ -913,6 +913,7 @@ impl SessionManager {
                         break self.end(id, ReplyStatus::Failed(reason));
                     }
                 };
+                instructions.progress = TaskProgress::snapshot(&session);
                 instructions.refresh_time(true);
                 // Reserve the latest queue, excluding reasoning folded into the summary.
                 let reserved = {
@@ -966,7 +967,7 @@ impl SessionManager {
                 client.reset_prefix(&id.to_string());
                 self.update_usage(id, after);
                 tracing::info!(session = %id, %turn, %compaction, channel = ?session.channel, before_tokens = before,
-                    after_tokens = after, ?restriction, "会话上下文压缩完成");
+                    after_tokens = after, progress_bytes = instructions.progress.as_ref().map_or(0, String::len), ?restriction, "会话上下文压缩完成");
                 self.set_phase(id, ContextPhase::Preparing);
                 deliver(ChatEvent::CompactionFinished {
                     session: id,
@@ -1131,6 +1132,7 @@ impl SessionManager {
                     let (base, additional) = declarations.items.split_at(prepared.base_tool_count);
                     let request = RequestInput {
                         developer_message: &developer_message,
+                        task_progress: instructions.progress.as_deref(),
                         tools: base,
                         additional_tools: additional,
                         task_instructions: instructions.blocks(),
@@ -1544,6 +1546,7 @@ async fn compact(
     loop {
         let request = RequestInput {
             developer_message,
+            task_progress: None,
             tools: &declarations.items,
             additional_tools: &[],
             task_instructions: &[],

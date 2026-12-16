@@ -4,9 +4,11 @@ compile_error!("This application supports Windows x64 only");
 mod compaction;
 mod context;
 mod estimate;
+mod progress;
 
 pub use compaction::CompactionHistory;
 pub use context::{
     CHAT_DEVELOPER_MESSAGE, COMPUTER_TOOL, ContextUsage, EffectiveContext, MemoryTool,
     MemoryToolOutput, SPEAK_TOOL, repeats_speech,
 };
+pub use progress::TaskProgress;
