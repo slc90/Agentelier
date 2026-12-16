@@ -100,6 +100,23 @@ fn contain_preview(
 #[derive(Component, Clone)]
 struct LinkSpan(Arc<Link>);
 
+pub(super) fn local_path(target: &str) -> bool {
+    let path = target.split(['?', '#']).next().unwrap_or_default();
+    if path.is_empty() || path.starts_with("//") {
+        return false;
+    }
+    if std::path::Path::new(path).is_absolute() {
+        return true;
+    }
+    match url::Url::parse(target) {
+        Ok(url) => url.scheme() == "file",
+        Err(url::ParseError::RelativeUrlWithoutBase) => {
+            path.contains(['/', '\\']) || std::path::Path::new(path).extension().is_some()
+        }
+        Err(_) => false,
+    }
+}
+
 pub(super) fn supported(target: &str) -> bool {
     WidgetryOpenUrl::supports_url(target)
 }

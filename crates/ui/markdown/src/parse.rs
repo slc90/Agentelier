@@ -320,12 +320,25 @@ fn inlines(
                     active.as_ref(),
                     &mut label,
                 );
+                let local_path = crate::link::local_path(target);
+                if local_path {
+                    for run in &mut label {
+                        if run.text.contains("%20") {
+                            run.text = run.text.replace("%20", " ");
+                        }
+                    }
+                }
                 if label.is_empty() {
-                    push_inline(runs, target, local, active.as_ref());
+                    let visible = if local_path {
+                        Cow::Owned(target.replace("%20", " "))
+                    } else {
+                        Cow::Borrowed(target)
+                    };
+                    push_inline(runs, &visible, local, active.as_ref());
                 } else {
                     let already_visible = label.len() == 1 && label[0].text == target;
                     runs.extend(label);
-                    if active.is_none() && !already_visible {
+                    if !local_path && active.is_none() && !already_visible {
                         push_inline(runs, &format!(" ({target})"), local, None);
                     }
                 }
