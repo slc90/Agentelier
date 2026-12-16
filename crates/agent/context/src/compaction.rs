@@ -8,7 +8,7 @@ const RETAINED_USER_TOKENS: u64 = 64_000;
 
 pub fn rebuild_history(
     context: &EffectiveContext,
-    summary: Value,
+    summary: Vec<Value>,
     session: &Session,
 ) -> EffectiveContext {
     let mut budget = RETAINED_USER_TOKENS;
@@ -60,7 +60,7 @@ pub fn rebuild_history(
         retained.push(item);
     }
     retained.reverse();
-    retained.push(summary);
+    retained.extend(summary);
     // Results omitted from compaction still need delivery in the next ordinary request.
     retained.extend(context.undelivered_memory_items(session).cloned());
     let mut replacement = EffectiveContext::from_items(retained);
