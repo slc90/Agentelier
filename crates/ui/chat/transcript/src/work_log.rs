@@ -73,7 +73,7 @@ pub(super) fn scene(session: SessionId, turn: TurnId) -> impl Scene {
             Children [
                 Node { min_height: px(45), column_gap: px(10), align_items: AlignItems::Center }
                 Children [
-                    Text("✦") @ink(GOLD, 22.)--
+                    @marker("✦", GOLD, 22.)--
                     #Summary Text("") @ink(CREAM, 18.)
                     Node { min_width: px(0), flex_grow: 1. }
                     TextLayout { linebreak: LineBreak::WordOrCharacter }--
@@ -85,6 +85,13 @@ pub(super) fn scene(session: SessionId, turn: TurnId) -> impl Scene {
                     border: UiRect::top(px(DIVIDER)), max_height: Val::Vh(30.) } BorderColor::all(EDGE)
             ]
         ]
+    }
+}
+
+fn marker(mark: &'static str, color: Color, size: f32) -> impl Scene {
+    bsn! {
+        Node { width: px(22), flex_shrink: 0., justify_content: JustifyContent::Center } Pickable::IGNORE
+        Children [ Text(mark) @ink(color, size) ]
     }
 }
 
@@ -118,7 +125,7 @@ fn steps(log: &Log) -> impl Scene + use<> {
         rows.push(Box::new(bsn! {
             Node { height: px(LINE_HEIGHT), flex_shrink: 0., align_items: AlignItems::Center, column_gap: px(7) }
             Children [
-                Text(mark) @ink(color, 18.) Node { width: px(20), flex_shrink: 0. }--
+                @marker(mark, color, 18.)--
                 Text(text) TextColor(foreground) Pickable::IGNORE
                 template(|_| Ok(TextFont { font: FontSource::list([FontSource::family("Consolas"), FontSource::family("Microsoft YaHei")]), font_size: FontSize::Px(16.), ..default() }))
                 TextLayout::linebreak(LineBreak::NoWrap) Node { flex_shrink: 0. }
