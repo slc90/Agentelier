@@ -32,7 +32,10 @@ pub(super) fn definition(root: &Path) -> ToolDefinition {
             "description": "Read a local PNG/JPEG/GIF/WebP (absolute, session-relative or data/lumi_space/collection/...).",
             "parameters": {
                 "type": "object", "required": ["path"], "additionalProperties": false,
-                "properties": {"path": {"type": "string"}}
+                "properties": {
+                    "path": {"type": "string"},
+                    "detail": {"type":"string","enum":["auto","original"],"description":"Default auto uses a compact preview. Request original for small text, transparency or exact pixel inspection."}
+                }
             }
         }),
         run: Arc::new(move |invocation, cancel, _| {
@@ -50,6 +53,16 @@ pub(super) fn definition(root: &Path) -> ToolDefinition {
 #[serde(deny_unknown_fields)]
 struct Arguments {
     path: PathBuf,
+    #[serde(default)]
+    detail: Detail,
+}
+
+#[derive(Default, Clone, Copy, Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Detail {
+    #[default]
+    Auto,
+    Original,
 }
 
 fn read(invocation: ToolInvocation, cancel: &CancellationToken, root: &Path) -> ToolResult {
@@ -69,17 +82,19 @@ fn read(invocation: ToolInvocation, cancel: &CancellationToken, root: &Path) -> 
         }
         let file = File::open(path).map_err(|error| error.to_string())?;
         let (image, source) = read_pixels(file)?;
+        let original = matches!(arguments.detail, Detail::Original);
         let encoding = match source {
+            _ if original || image.color().has_alpha() => AttachmentEncoding::Png,
             ImageFormat::Png | ImageFormat::Gif => AttachmentEncoding::Png,
             ImageFormat::Jpeg | ImageFormat::WebP => AttachmentEncoding::Jpeg,
             _ => unreachable!("Unsupported view image format {source:?}"),
         };
-        let image = if source == ImageFormat::WebP {
+        let image = if source == ImageFormat::WebP && matches!(encoding, AttachmentEncoding::Jpeg) {
             image.into_rgb8().into()
         } else {
             image
         };
-        let image = if image.width().max(image.height()) > MAX_ATTACHMENT_EDGE {
+        let mut image = if !original && image.width().max(image.height()) > MAX_ATTACHMENT_EDGE {
             image.resize(
                 MAX_ATTACHMENT_EDGE,
                 MAX_ATTACHMENT_EDGE,
@@ -88,12 +103,6 @@ fn read(invocation: ToolInvocation, cancel: &CancellationToken, root: &Path) -> 
         } else {
             image
         };
-        let mime = encoding.mime();
-        let details = json!({
-            "width": image.width(),
-            "height": image.height(),
-            "mime": mime,
-        });
         let mut encoded = Vec::new();
         match encoding {
             AttachmentEncoding::Png => image.write_with_encoder(PngEncoder::new(&mut encoded)),
@@ -105,13 +114,30 @@ fn read(invocation: ToolInvocation, cancel: &CancellationToken, root: &Path) -> 
         if encoded.len() as u64 > MAX_IMAGE_BYTES {
             return Err(format!("编码后的图像超过 {MAX_IMAGE_MIB} MiB。"));
         }
-        Ok((
-            details,
-            ToolAttachment {
-                mime: mime.to_owned(),
-                bytes: encoded,
-            },
-        ))
+        let preview = if !original && matches!(encoding, AttachmentEncoding::Png) {
+            agentelier_agent_context::view_image_preview(&mut image, encoded.len())?
+        } else {
+            None
+        };
+        let attachment = preview.unwrap_or_else(|| ToolAttachment {
+            mime: encoding.mime().to_owned(),
+            bytes: encoded,
+        });
+        let details = json!({
+            "width": image.width(),
+            "height": image.height(),
+            "mime": attachment.mime,
+            "detail": arguments.detail,
+        });
+        tracing::debug!(
+            width = image.width(),
+            height = image.height(),
+            original,
+            mime = attachment.mime,
+            bytes = attachment.bytes.len(),
+            "已编码看图附件"
+        );
+        Ok((details, attachment))
     })();
     let (execution, text, attachments) = if cancel.is_cancelled() {
         (

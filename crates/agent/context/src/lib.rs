@@ -5,6 +5,7 @@ mod compaction;
 mod context;
 mod estimate;
 mod progress;
+mod view_images;
 
 pub use compaction::CompactionHistory;
 pub use context::{
@@ -12,3 +13,4 @@ pub use context::{
     MemoryToolOutput, SPEAK_TOOL, repeats_speech,
 };
 pub use progress::TaskProgress;
+pub use view_images::view_image_preview;
