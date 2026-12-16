@@ -3,8 +3,8 @@ use agentelier_agent_context::ViewDetail;
 use agentelier_agent_session_store::{TaskExecution, TaskResources, ToolAttachment};
 use agentelier_agent_turns::ToolInvocation;
 use image::{
-    DynamicImage, ImageDecoder, ImageFormat, ImageReader, codecs::png::PngEncoder,
-    imageops::FilterType, metadata::Orientation,
+    DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader,
+    codecs::png::PngEncoder, imageops::FilterType, metadata::Orientation,
 };
 use serde::Deserialize;
 use serde_json::json;
@@ -14,13 +14,21 @@ use std::{
     panic::catch_unwind,
     path::{Path, PathBuf},
     sync::Arc,
+    time::Instant,
 };
 use tokio_util::sync::CancellationToken;
 
 const MAX_IMAGE_MIB: u64 = 79;
 const MAX_IMAGE_BYTES: u64 = MAX_IMAGE_MIB * 1024 * 1024;
-const MAX_DECODED_PIXELS: u64 = 10_240_000;
-const MAX_ATTACHMENT_EDGE: u32 = 2048;
+const MAX_DRAWING_PIXELS: u64 = 10_240_000;
+const MAX_VIEW_PIXELS: u64 = 64_000_000;
+const MAX_DECODED_MIB: u64 = 256;
+const MAX_DECODED_BYTES: u64 = MAX_DECODED_MIB * 1024 * 1024;
+const PATCH_EDGE: u32 = 32;
+const AUTO_EDGE: u32 = 2048;
+const AUTO_PATCHES: u32 = 2500;
+const ORIGINAL_EDGE: u32 = 6000;
+const ORIGINAL_PATCHES: u32 = 10_000;
 
 pub(super) fn definition(root: &Path) -> ToolDefinition {
     let root = root.to_owned();
@@ -96,6 +104,7 @@ impl Crop {
 
 fn read(invocation: ToolInvocation, cancel: &CancellationToken, root: &Path) -> ToolResult {
     let result = (|| {
+        let started = Instant::now();
         let arguments: Arguments =
             serde_json::from_str(&invocation.arguments).map_err(|error| error.to_string())?;
         let path = media_path(root, invocation.task.directory.as_deref(), &arguments.path)?;
@@ -110,8 +119,12 @@ fn read(invocation: ToolInvocation, cancel: &CancellationToken, root: &Path) -> 
             return Err(format!("输入图像超过 {MAX_IMAGE_MIB} MiB。"));
         }
         let file = File::open(path).map_err(|error| error.to_string())?;
-        let (mut image, source, bytes) = read_source(file)?;
-        let (source_width, source_height) = (image.width(), image.height());
+        let (mut image, source, bytes) = read_source(file, MAX_VIEW_PIXELS)?;
+        let decoded = Instant::now();
+        let (source_width, source_height) = image.dimensions();
+        if cancel.is_cancelled() {
+            return Err("图像读取已取消。".to_owned());
+        }
         let detail = arguments.detail.unwrap_or(if arguments.crop.is_some() {
             ViewDetail::Original
         } else {
@@ -120,16 +133,24 @@ fn read(invocation: ToolInvocation, cancel: &CancellationToken, root: &Path) -> 
         if let Some(crop) = &arguments.crop {
             image = crop.extract(&image)?;
         }
-        if detail == ViewDetail::Auto && image.width().max(image.height()) > MAX_ATTACHMENT_EDGE {
-            image = image.resize(
-                MAX_ATTACHMENT_EDGE,
-                MAX_ATTACHMENT_EDGE,
-                FilterType::Triangle,
-            );
+        let (width, height) = preview_size(image.width(), image.height(), detail);
+        let resized = (width, height) != image.dimensions();
+        // Only an unchanged whole frame can reuse the original encoded pixels.
+        let full_source = (arguments.crop.is_none() && !resized).then_some(bytes);
+        if resized {
+            // Triangle uses a full-width RGBA32F intermediate, even for a narrow output.
+            let intermediate =
+                u64::from(image.width()) * u64::from(height) * size_of::<[f32; 4]>() as u64;
+            image = if intermediate > MAX_DECODED_BYTES {
+                image.thumbnail_exact(width, height)
+            } else {
+                image.resize_exact(width, height, FilterType::Triangle)
+            };
         }
-        // Reusing the file after cropping would send pixels outside the requested area.
-        let full_source = arguments.crop.is_none().then_some(bytes);
-        let attachment = encode_attachment(&mut image, source, full_source, detail)?;
+        if cancel.is_cancelled() {
+            return Err("图像读取已取消。".to_owned());
+        }
+        let attachment = encode_attachment(&mut image, source, full_source, detail, resized)?;
         let mut details = json!({
             "source_width": source_width,
             "source_height": source_height,
@@ -142,12 +163,16 @@ fn read(invocation: ToolInvocation, cancel: &CancellationToken, root: &Path) -> 
             details["crop"] = json!(crop);
         }
         tracing::debug!(
+            source_width,
+            source_height,
             width = image.width(),
             height = image.height(),
             original = detail == ViewDetail::Original,
             cropped = arguments.crop.is_some(),
             mime = attachment.mime,
             bytes = attachment.bytes.len(),
+            read_decode_ms = (decoded - started).as_millis(),
+            prepare_ms = decoded.elapsed().as_millis(),
             "已编码看图附件"
         );
         Ok((details, attachment))
@@ -172,11 +197,31 @@ fn read(invocation: ToolInvocation, cancel: &CancellationToken, root: &Path) -> 
     }
 }
 
+fn preview_size(width: u32, height: u32, detail: ViewDetail) -> (u32, u32) {
+    let (edge, patches) = match detail {
+        ViewDetail::Auto => (AUTO_EDGE, AUTO_PATCHES),
+        ViewDetail::Original => (ORIGINAL_EDGE, ORIGINAL_PATCHES),
+    };
+    let scale = (f64::from(edge) / f64::from(width.max(height))).min(1.0);
+    let fit_edge = |side| ((f64::from(side) * scale).round() as u32).max(1);
+    let (w, h) = (fit_edge(width), fit_edge(height));
+    if w.div_ceil(PATCH_EDGE) * h.div_ceil(PATCH_EDGE) <= patches {
+        return (w, h);
+    }
+    // Each partial patch counts as a whole one. Bound both axes by whole patches
+    // before fitting the original aspect ratio into that rectangle.
+    let (w, h) = (f64::from(w), f64::from(h));
+    let fit_grid = |ratio: f64| (f64::from(patches) * ratio).sqrt().floor() * f64::from(PATCH_EDGE);
+    let scale = (fit_grid(w / h) / w).min(fit_grid(h / w) / h);
+    ((w * scale).floor() as u32, (h * scale).floor() as u32)
+}
+
 fn encode_attachment(
     image: &mut DynamicImage,
     source: ImageFormat,
     bytes: Option<Vec<u8>>,
     detail: ViewDetail,
+    resized: bool,
 ) -> Result<ToolAttachment, String> {
     if detail == ViewDetail::Original
         && source == ImageFormat::Jpeg
@@ -191,7 +236,9 @@ fn encode_attachment(
             }),
         );
     }
-    if detail == ViewDetail::Auto && matches!(source, ImageFormat::Jpeg | ImageFormat::WebP) {
+    if (detail == ViewDetail::Auto || resized)
+        && matches!(source, ImageFormat::Jpeg | ImageFormat::WebP)
+    {
         return detail.fit(image, None);
     }
     let mut bytes = Vec::new();
@@ -234,10 +281,13 @@ fn plain_jpeg(bytes: &[u8]) -> bool {
 }
 
 pub(super) fn read_pixels(file: impl Read) -> Result<(DynamicImage, ImageFormat), String> {
-    read_source(file).map(|(image, format, _)| (image, format))
+    read_source(file, MAX_DRAWING_PIXELS).map(|(image, format, _)| (image, format))
 }
 
-fn read_source(file: impl Read) -> Result<(DynamicImage, ImageFormat, Vec<u8>), String> {
+fn read_source(
+    file: impl Read,
+    max_pixels: u64,
+) -> Result<(DynamicImage, ImageFormat, Vec<u8>), String> {
     let mut bytes = Vec::new();
     file.take(MAX_IMAGE_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -245,12 +295,12 @@ fn read_source(file: impl Read) -> Result<(DynamicImage, ImageFormat, Vec<u8>), 
     if bytes.len() as u64 > MAX_IMAGE_BYTES {
         return Err(format!("输入图像超过 {MAX_IMAGE_MIB} MiB。"));
     }
-    let (image, format) = catch_unwind(|| decode_image(&bytes))
+    let (image, format) = catch_unwind(|| decode_image(&bytes, max_pixels))
         .map_err(|_| "解码器拒绝了损坏的图像数据。".to_owned())??;
     Ok((image, format, bytes))
 }
 
-fn decode_image(bytes: &[u8]) -> Result<(DynamicImage, ImageFormat), String> {
+fn decode_image(bytes: &[u8], max_pixels: u64) -> Result<(DynamicImage, ImageFormat), String> {
     let reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|error| error.to_string())?;
@@ -266,10 +316,16 @@ fn decode_image(bytes: &[u8]) -> Result<(DynamicImage, ImageFormat), String> {
     let mut decoder = reader.into_decoder().map_err(|error| error.to_string())?;
     let (width, height) = decoder.dimensions();
     let pixels = u64::from(width) * u64::from(height);
-    if pixels > MAX_DECODED_PIXELS {
+    if pixels == 0 {
+        return Err("图片宽高须为正整数。".to_owned());
+    }
+    if pixels > max_pixels {
         return Err(format!(
-            "原图共有 {pixels} 像素，超过 {MAX_DECODED_PIXELS} 像素的上限。"
+            "原图共有 {pixels} 像素，超过 {max_pixels} 像素的上限。"
         ));
+    }
+    if decoder.total_bytes() > MAX_DECODED_BYTES {
+        return Err(format!("原图解码后的像素数据超过 {MAX_DECODED_MIB} MiB。"));
     }
     let orientation = if source == ImageFormat::Jpeg {
         decoder.orientation().map_err(|error| error.to_string())?
