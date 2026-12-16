@@ -483,6 +483,9 @@ fn submit_message(
     world.resource_mut::<Chat>().loading = None;
     tracing::debug!(session = %id, message_id = %user.id,
         submit_us = submitted.elapsed().as_micros(), "界面已提交聊天消息");
+    if !world.resource::<ChatActivity>().contains(id) {
+        (world.resource::<view::ReadingView>().restore)(world, view::ReadingPosition::Bottom);
+    }
     world.resource_mut::<ChatActivity>().submit(id, user);
     if let Some(session) = prepared {
         world.resource_mut::<Chat>().open(session);

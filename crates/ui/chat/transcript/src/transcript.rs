@@ -18,6 +18,7 @@ use bevy_widgetry::{
 #[derive(Component, Default)]
 pub(super) struct Transcript {
     structure: u64,
+    pub(super) reply_pending: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -194,6 +195,9 @@ pub(super) fn render(
             continue;
         }
         marker.structure = requests.structure();
+        marker.reply_pending = chat
+            .session()
+            .is_some_and(|session| requests.contains(session.id));
         let font = asset_server.load(bevy_widgetry_asset::BuiltinFont::Default.path());
         let mut previous: std::collections::HashMap<_, _> = children
             .into_iter()

@@ -1,8 +1,6 @@
 use agentelier_bridge_connection::{ChatChannel, ChatFileScope, Microphone, MicrophoneEvent};
 use agentelier_ui_agent_host::{AgentHost, MicrophoneMode, MicrophoneStatus, SpeakerEnrollment};
-use agentelier_ui_chat_session::{
-    Chat, ReadingPosition, ReadingView, SessionSystems, submit_microphone,
-};
+use agentelier_ui_chat_session::{Chat, SessionSystems, submit_microphone};
 use agentelier_ui_config::AppConfig;
 use bevy::{prelude::*, window::PrimaryWindow};
 
@@ -147,8 +145,6 @@ fn poll(world: &mut World) {
                     };
                     capture.target = target;
                     world.resource_mut::<Chat>().dismiss_status();
-                    let reading = *world.resource::<ReadingView>();
-                    (reading.restore)(world, ReadingPosition::Bottom);
                     continue;
                 }
             };

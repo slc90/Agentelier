@@ -10,7 +10,7 @@ pub(super) struct Reading {
     pub(super) target: ReadingPosition,
     pub(super) expand: Option<agentelier_bridge_connection::TurnId>,
     pub(super) window: crate::row_window::RowWindow,
-    applied: Option<(f32, f32)>,
+    applied: Option<f32>,
 }
 
 impl Reading {
@@ -25,14 +25,7 @@ impl Reading {
     }
 
     fn observed(&self, offset: f32) -> ReadingPosition {
-        if let Some((previous, limit)) = self.applied
-            && offset != previous
-        {
-            // A change in virtual padding can round the layout by one pixel between frames.
-            const BOTTOM_TOLERANCE: f32 = 1.0;
-            if offset >= limit - BOTTOM_TOLERANCE {
-                return ReadingPosition::Bottom;
-            }
+        if self.applied.is_some_and(|previous| offset != previous) {
             return self.window.capture(offset);
         }
         self.target
@@ -81,7 +74,7 @@ fn restore_after_layout(
     roots: Query<&Children, With<ScrollRoot>>,
     mut viewports: Query<(&ComputedNode, &mut ScrollPosition), With<WidgetryScrollAreaViewport>>,
     mut scrollbars: Query<&mut Visibility, With<Scrollbar>>,
-    transcripts: Query<&Children, With<crate::transcript::Transcript>>,
+    transcripts: Query<(&crate::transcript::Transcript, Option<&Children>)>,
     rows: Query<(&ComputedNode, &Node), With<crate::projection::EntryKey>>,
     mut reading: ResMut<Reading>,
     mut redraw: MessageWriter<RequestRedraw>,
@@ -95,7 +88,10 @@ fn restore_after_layout(
         .unwrap_or_else(|reason| panic!("Missing transcript viewport: {reason}"));
     let maximum = limit(node);
     let target = reading.observed(position.y);
-    if let Ok(children) = transcripts.single() {
+    let Ok((transcript, mounted)) = transcripts.single() else {
+        return;
+    };
+    if let Some(children) = mounted {
         reading.window.measure(
             node.size().y * node.inverse_scale_factor(),
             children.iter().map(|entity| {
@@ -113,8 +109,15 @@ fn restore_after_layout(
         );
     }
     let offset = reading.window.offset(target, maximum);
+    // Resolve the initial jump only once. Growing text, tools and final reflow must not
+    // turn the current bottom pixel back into a moving destination.
+    let target = if transcript.reply_pending && matches!(target, ReadingPosition::Bottom) {
+        reading.window.capture(offset)
+    } else {
+        target
+    };
     reading.target = target;
-    reading.applied = Some((offset, maximum));
+    reading.applied = Some(offset);
     let mut changed = position
         .map_unchanged(|position| &mut position.y)
         .set_if_neq(offset);

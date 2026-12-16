@@ -143,7 +143,10 @@ pub(crate) fn send_draft_with(
     let draft = draft_history::capture(world, field).draft;
     match draft.text.trim() {
         "" if draft.attachments.is_empty() => return false,
-        STATUS_COMMAND if draft.attachments.is_empty() => show_status(world),
+        STATUS_COMMAND if draft.attachments.is_empty() => {
+            show_status(world);
+            (world.resource::<ReadingView>().restore)(world, ReadingPosition::Bottom);
+        }
         _ => {
             let ModelDirectory::Ready(models) = world.resource::<ModelDirectory>() else {
                 return false;
@@ -190,7 +193,5 @@ pub(crate) fn send_draft_with(
     world.resource_mut::<DraftFiles>().0.clear();
     *world.resource_mut::<DraftAttachments>() = default();
     *world.resource_mut::<draft_history::DraftHistory>() = default();
-    let reading = *world.resource::<ReadingView>();
-    (reading.restore)(world, ReadingPosition::Bottom);
     true
 }
