@@ -317,7 +317,7 @@ pub struct UserScreenshot {
     pub filename: Option<String>,
     pub width: u32,
     pub height: u32,
-    pub png_base64: Arc<str>,
+    pub png_base64: StoredText,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -188,7 +188,7 @@ impl EffectiveContext {
                     for image in &user.screenshots {
                         content.push(json!({
                             "type": "input_image",
-                            "image_url": format!("data:image/png;base64,{}", image.png_base64),
+                            "image_url": format!("data:image/png;base64,{}", image.png_base64.as_str()),
                         }));
                     }
                     for document in &user.documents {

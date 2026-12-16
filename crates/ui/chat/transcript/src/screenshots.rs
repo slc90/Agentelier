@@ -6,7 +6,6 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures::check_ready},
     window::RequestRedraw,
 };
-use std::sync::Arc;
 
 #[derive(Component)]
 struct Loading(Task<Image>);
@@ -20,7 +19,7 @@ fn load(
     mut commands: Commands,
 ) {
     for (entity, thumbnail) in &added {
-        let source = Arc::clone(&thumbnail.0.png_base64);
+        let source = thumbnail.0.png_base64.clone();
         let id = thumbnail.0.id;
         let task = AsyncComputeTaskPool::get().spawn(async move {
             let bytes = STANDARD

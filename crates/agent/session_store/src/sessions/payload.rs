@@ -88,36 +88,76 @@ struct ResultFields<'a> {
     text: &'a RawValue,
 }
 
+#[derive(Deserialize)]
+struct Accepted<'a> {
+    #[serde(borrow)]
+    message: MessageFields<'a>,
+}
+
+#[derive(Deserialize)]
+struct MessageFields<'a> {
+    #[serde(default, borrow)]
+    screenshots: Vec<ImageFields<'a>>,
+}
+
+#[derive(Deserialize)]
+struct ImageFields<'a> {
+    #[serde(borrow)]
+    png_base64: &'a RawValue,
+}
+
 // Use an independent cursor: reading a prior result during conflict checks must not move replay.
 pub(super) type PayloadFile = Arc<Mutex<File>>;
 
 pub(super) fn decode(bytes: &[u8], offset: u64, file: &PayloadFile) -> serde_json::Result<Entry> {
     // Short bodies cost less to retain than a later seek. Noncanonical JSON still uses normal replay.
     const MIN_DEFERRED_BYTES: usize = 4096;
-    if bytes.len() < MIN_DEFERRED_BYTES || !bytes.starts_with(br#"{"type":"tool_result_saved","#) {
+    if bytes.len() < MIN_DEFERRED_BYTES {
         return serde_json::from_slice(bytes);
     }
-    let raw = serde_json::from_slice::<Saved<'_>>(bytes)?
-        .result
-        .text
-        .get();
-    if !raw.starts_with('"') || raw.len() < MIN_DEFERRED_BYTES {
+    let fields = if bytes.starts_with(br#"{"type":"tool_result_saved","#) {
+        vec![serde_json::from_slice::<Saved<'_>>(bytes)?.result.text]
+    } else if bytes.starts_with(br#"{"type":"user_accepted","#) {
+        serde_json::from_slice::<Accepted<'_>>(bytes)?
+            .message
+            .screenshots
+            .into_iter()
+            .map(|image| image.png_base64)
+            .collect()
+    } else {
         return serde_json::from_slice(bytes);
-    }
-    let start = raw.as_ptr() as usize - bytes.as_ptr() as usize;
-    let mut header = Vec::with_capacity(bytes.len() - raw.len() + 2);
-    header.extend_from_slice(&bytes[..start]);
-    header.extend_from_slice(b"\"\"");
-    header.extend_from_slice(&bytes[start + raw.len()..]);
-    let mut entry = serde_json::from_slice(&header)?;
-    let Entry::ToolResultSaved { result, .. } = &mut entry else {
-        unreachable!("Unexpected saved tool entry")
     };
-    Arc::make_mut(result).text = StoredText(Arc::new(Source::Journal {
-        file: Arc::clone(file),
-        offset: offset + start as u64,
-        length: raw.len(),
-        value: OnceLock::new(),
-    }));
+    let mut header = Vec::new();
+    let mut deferred = Vec::new();
+    let mut cursor = 0;
+    for (index, field) in fields.into_iter().enumerate() {
+        let raw = field.get();
+        if !raw.starts_with('"') || raw.len() < MIN_DEFERRED_BYTES {
+            continue;
+        }
+        let start = raw.as_ptr() as usize - bytes.as_ptr() as usize;
+        header.extend_from_slice(&bytes[cursor..start]);
+        header.extend_from_slice(b"\"\"");
+        cursor = start + raw.len();
+        let text = StoredText(Arc::new(Source::Journal {
+            file: Arc::clone(file),
+            offset: offset + start as u64,
+            length: raw.len(),
+            value: OnceLock::new(),
+        }));
+        deferred.push((index, text));
+    }
+    if deferred.is_empty() {
+        return serde_json::from_slice(bytes);
+    }
+    header.extend_from_slice(&bytes[cursor..]);
+    let mut entry = serde_json::from_slice(&header)?;
+    for (index, text) in deferred {
+        match &mut entry {
+            Entry::ToolResultSaved { result, .. } => Arc::make_mut(result).text = text,
+            Entry::UserAccepted { message, .. } => message.screenshots[index].png_base64 = text,
+            _ => unreachable!("Unexpected journal payload entry"),
+        }
+    }
     Ok(entry)
 }
