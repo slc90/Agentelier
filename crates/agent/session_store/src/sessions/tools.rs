@@ -154,7 +154,7 @@ pub struct StoredToolAttachment {
 pub struct ToolResult {
     pub execution: TaskExecution,
     pub resources: TaskResources,
-    pub text: String,
+    pub text: super::StoredText,
     pub attachments: Vec<StoredToolAttachment>,
 }
 
@@ -453,7 +453,7 @@ impl SessionStore {
         let mut result = ToolResult {
             execution,
             resources,
-            text,
+            text: text.into(),
             attachments: attachment_references(&origin, "tool", &attachments),
         };
         let conflict = if let Some(previous) = &task.result {
@@ -664,7 +664,7 @@ impl SessionStore {
                     result: Arc::new(ToolResult {
                         execution,
                         resources: TaskResources::None,
-                        text: text.to_owned(),
+                        text: text.to_owned().into(),
                         attachments: Vec::new(),
                     }),
                 },

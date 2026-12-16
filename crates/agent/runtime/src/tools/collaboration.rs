@@ -379,9 +379,9 @@ impl ToolDispatcher for SessionTools {
         }
         let (wiki, summary, at) = self.runtime.memory.chat_snapshot();
         context.set_memory(summary, |output| {
-            let text = &output.result.text;
+            let text = output.result.text.as_str();
             if output.result.execution != TaskExecution::Succeeded {
-                return text.clone();
+                return text.to_owned();
             }
             use agentelier_agent_memory::dialogue;
             match output.tool {

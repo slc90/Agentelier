@@ -589,11 +589,21 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message.into())
 }
 
-fn replay(file: &mut File, session: &mut Session) -> io::Result<()> {
+fn replay(
+    file: &mut File,
+    session: &mut Session,
+    payloads: Option<&super::payload::PayloadFile>,
+) -> io::Result<()> {
     file.seek(SeekFrom::Start(session.log_bytes))?;
     let mut reader = BufReader::new(file);
     let mut bytes = Vec::new();
-    while let Some(entry) = read_entry(&mut reader, &mut bytes, session.id, session.log_bytes)? {
+    while let Some(entry) = read_entry(
+        &mut reader,
+        &mut bytes,
+        session.id,
+        session.log_bytes,
+        payloads,
+    )? {
         if !entry.changes(session)? {
             return Err(invalid(format!(
                 "会话 {} 在日志位置 {} 出现重复记录",
@@ -611,15 +621,19 @@ fn read_entry(
     bytes: &mut Vec<u8>,
     id: SessionId,
     offset: u64,
+    payloads: Option<&super::payload::PayloadFile>,
 ) -> io::Result<Option<Entry>> {
     bytes.clear();
     reader.read_until(b'\n', bytes)?;
     if bytes.last() != Some(&b'\n') {
         return Ok(None);
     }
-    serde_json::from_slice(bytes)
-        .map(Some)
-        .map_err(|error| invalid(format!("会话 {id} 在日志位置 {offset} 的记录无效：{error}")))
+    match payloads {
+        Some(file) => super::payload::decode(bytes, offset, file),
+        None => serde_json::from_slice(bytes),
+    }
+    .map(Some)
+    .map_err(|error| invalid(format!("会话 {id} 在日志位置 {offset} 的记录无效：{error}")))
 }
 
 impl SessionStore {
@@ -651,10 +665,9 @@ impl SessionStore {
         let mut reader = BufReader::new(file.take(end - offset));
         let mut bytes = Vec::new();
         while offset < end {
-            let entry =
-                read_entry(&mut reader, &mut bytes, session.id, offset)?.ok_or_else(|| {
-                    invalid(format!("会话 {} 的日志在 {offset} 提前结束", session.id))
-                })?;
+            let entry = read_entry(&mut reader, &mut bytes, session.id, offset, None)?.ok_or_else(
+                || invalid(format!("会话 {} 的日志在 {offset} 提前结束", session.id)),
+            )?;
             match entry {
                 Entry::ProjectInstructionsInitialized { .. } => {
                     append(ContextEvent::ProjectInstructionsInitialized);
@@ -697,7 +710,12 @@ impl SessionStore {
         match File::open(self.log_path(session.id)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(error),
-            Ok(mut file) => replay(&mut file, session),
+            Ok(mut file) => {
+                let payloads = Arc::new(std::sync::Mutex::new(File::open(
+                    self.log_path(session.id),
+                )?));
+                replay(&mut file, session, Some(&payloads))
+            }
         }
     }
 
@@ -738,7 +756,7 @@ impl SessionStore {
             let file = file
                 .as_mut()
                 .unwrap_or_else(|| panic!("Nonempty journal has no file handle"));
-            replay(file, &mut latest)?;
+            replay(file, &mut latest, None)?;
             restored = Some(latest);
         }
         let current = restored.as_ref().unwrap_or(session);

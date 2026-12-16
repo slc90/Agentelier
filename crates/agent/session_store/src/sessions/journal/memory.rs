@@ -110,7 +110,7 @@ fn scan_range(mut file: File, mut range: SavedTurnRange) -> io::Result<SavedTurn
     let mut bytes = Vec::new();
     let mut offset = range.from;
     let mut current: Option<(TurnId, Vec<SavedExchange>)> = None;
-    while let Some(entry) = read_entry(&mut reader, &mut bytes, range.session, offset)? {
+    while let Some(entry) = read_entry(&mut reader, &mut bytes, range.session, offset, None)? {
         offset += bytes.len() as u64;
         match entry {
             Entry::TurnStarted { turn } => {

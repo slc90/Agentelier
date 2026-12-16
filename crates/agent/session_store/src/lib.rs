@@ -8,7 +8,7 @@ mod sessions;
 mod slider_script;
 
 pub use image_sequence::ImageSequence;
-pub use sessions::DocumentId;
+pub use sessions::{DocumentId, StoredText};
 pub use slider_script::{SliderInput, SliderScript, SliderScriptError};
 
 pub use sessions::{
