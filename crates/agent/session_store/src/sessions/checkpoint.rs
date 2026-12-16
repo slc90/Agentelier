@@ -84,13 +84,17 @@ impl SessionStore {
 
     pub fn persisted_send_restriction(&self, id: SessionId) -> io::Result<Option<SendRestriction>> {
         let _guard = self.lock();
-        self.read_send_restriction(id)
+        self.read_send_restriction(&self.read_base(id)?)
     }
 
     pub(super) fn read_send_restriction(
         &self,
-        id: SessionId,
+        session: &Session,
     ) -> io::Result<Option<SendRestriction>> {
+        if !session.channel.supports(&session.selection) {
+            return Ok(Some(SendRestriction::UnsupportedEffort));
+        }
+        let id = session.id;
         let file = match File::open(self.checkpoint_path(id)) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             result => result?,

@@ -39,7 +39,7 @@ impl CodexClient {
     }
 
     pub(crate) fn inference_effort(&self, selection: &ModelSelection) -> String {
-        // Persistent is a local preset, not a wire effort. Hosted API reasoning bypasses this path.
+        // Codex expects the wire effort "disabled" for the local Persistent preset.
         if selection.effort == "persistent" {
             return "disabled".to_owned();
         }

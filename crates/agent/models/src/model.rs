@@ -109,7 +109,7 @@ impl ChatChannel {
     }
 
     pub fn supports_effort(self, effort: &str) -> bool {
-        self == Self::Codex || effort != "ultra"
+        self == Self::Codex || !matches!(effort, "ultra" | "persistent")
     }
 }
 

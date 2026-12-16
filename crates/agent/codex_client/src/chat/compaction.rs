@@ -17,24 +17,8 @@ impl CodexClient {
         ));
         payload.parallel_tool_calls = Some(true);
         payload.tool_choice = Some("auto");
-        let mut items = self
-            .stream_request(channel, &payload, None, true, CompactionReader)
-            .await?;
-        if channel == ChatChannel::Api
-            && selection.effort == "persistent"
-            && !items
-                .iter()
-                .any(|item| item["type"] == "reasoning_deadline")
-            && let Some(deadline) = context
-                .items
-                .iter()
-                .rev()
-                .take_while(|item| item["phase"] != "final_answer")
-                .find(|item| item["type"] == "reasoning_deadline")
-        {
-            items.push(deadline.clone());
-        }
-        Ok(items)
+        self.stream_request(channel, &payload, None, true, CompactionReader)
+            .await
     }
 }
 
@@ -53,7 +37,7 @@ impl ResponseReader for CompactionReader {
         let mut items = Vec::new();
         service::read_events(response, |mut event| {
             match event["type"].as_str() {
-                Some("response.output_item.done") if retained(&event["item"]) => {
+                Some("response.output_item.done") if is_compaction(&event["item"]) => {
                     boundary.mark_started();
                     items.push(event["item"].take());
                 }
@@ -67,16 +51,14 @@ impl ResponseReader for CompactionReader {
                         items.extend(
                             output
                                 .iter_mut()
-                                .filter(|item| retained(item))
+                                .filter(|item| is_compaction(item))
                                 .map(Value::take),
                         );
                     }
-                    let summaries: Vec<_> =
-                        items.iter().filter(|item| is_compaction(item)).collect();
-                    let [summary] = summaries.as_slice() else {
+                    let [summary] = items.as_slice() else {
                         return Err(service::protocol_error(format!(
                             "压缩完成事件应包含一个压缩项，实际收到 {} 个",
-                            summaries.len()
+                            items.len()
                         )));
                     };
                     if summary["encrypted_content"]
@@ -99,8 +81,4 @@ fn is_compaction(item: &Value) -> bool {
         item["type"].as_str(),
         Some("compaction" | "compaction_summary")
     )
-}
-
-fn retained(item: &Value) -> bool {
-    is_compaction(item) || item["type"] == "reasoning_deadline"
 }

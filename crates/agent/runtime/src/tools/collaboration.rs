@@ -266,14 +266,6 @@ impl ToolDispatcher for SessionTools {
                 web_search=tools.items.iter().any(|tool|tool["type"]=="web_search"),
                 mcp=tools.mcp_targets.len(), "已按子模型与委派权限生成工具声明");
         }
-        if session.channel == agentelier_agent_models::ChatChannel::Api
-            && session.selection.effort == "persistent"
-        {
-            tools
-                .items
-                .retain(|tool| !(tool["type"] == "namespace" && tool["name"] == "clock"));
-            tools.items.push(json!({"type": "clock"}));
-        }
         let mut operations = vec![
             declaration(
                 "send_message",

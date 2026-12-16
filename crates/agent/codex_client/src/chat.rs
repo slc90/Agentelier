@@ -304,6 +304,11 @@ fn request_payload<'a>(
     selected: &'a ModelSelection,
     input: &RequestInput<'a>,
 ) -> RequestPayload<'a> {
+    assert!(
+        channel.supports(selected),
+        "Unsupported effort {} on {channel:?}",
+        selected.effort
+    );
     let mut items = Vec::with_capacity(input.items.len() + 2);
     items.push(Cow::Owned(developer(input.developer_message)));
     items.extend(input.items.iter().enumerate().map(|(index, item)| {
@@ -353,11 +358,7 @@ fn request_payload<'a>(
     RequestPayload {
         settings: ReplySettings {
             model: &selected.model,
-            reasoning: if channel == ChatChannel::Api && selected.effort == "persistent" {
-                json!({"experimental": {"persistent": {"deadline": "24h"}}})
-            } else {
-                json!({"effort":client.inference_effort(selected)})
-            },
+            reasoning: json!({"effort":client.inference_effort(selected)}),
             service_tier: if selected.fast { "priority" } else { "default" },
             tools: input.tools,
             store: false,

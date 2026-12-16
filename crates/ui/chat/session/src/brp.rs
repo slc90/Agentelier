@@ -111,6 +111,7 @@ fn context(
             .send_restriction
             .map(|restriction| match restriction {
                 SendRestriction::ContextAtCapacity => "context_at_capacity",
+                SendRestriction::UnsupportedEffort => "unsupported_effort",
             }),
     }))
 }

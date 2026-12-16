@@ -112,7 +112,7 @@ pub struct Session {
 
 #[derive(Debug)]
 pub enum SessionPrepareError {
-    ApiUltra,
+    UnsupportedEffort(String),
     Directory { path: PathBuf, reason: io::Error },
     Instructions(InstructionLoadError),
 }
@@ -120,7 +120,7 @@ pub enum SessionPrepareError {
 impl fmt::Display for SessionPrepareError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::ApiUltra => f.write_str("API 渠道不支持 Ultra 推理强度"),
+            Self::UnsupportedEffort(effort) => write!(f, "API 渠道不支持 {effort} 推理强度"),
             Self::Directory { path, reason } => write!(
                 f,
                 "工作目录不可用，请重新选择或清除（{}）：{reason}",
@@ -141,7 +141,7 @@ impl Session {
         selection: ModelSelection,
     ) -> Result<Self, SessionPrepareError> {
         if !channel.supports(&selection) {
-            return Err(SessionPrepareError::ApiUltra);
+            return Err(SessionPrepareError::UnsupportedEffort(selection.effort));
         }
         if let Some(path) = &directory {
             ProjectStore::check_directory(path).map_err(|reason| {
@@ -200,12 +200,14 @@ impl Session {
 #[serde(rename_all = "snake_case")]
 pub enum SendRestriction {
     ContextAtCapacity,
+    UnsupportedEffort,
 }
 
 impl SendRestriction {
     pub fn message(self) -> &'static str {
         match self {
             Self::ContextAtCapacity => "压缩后的上下文仍达到限制，请新建会话继续。",
+            Self::UnsupportedEffort => "当前渠道不再支持此推理档位，请新建会话继续。",
         }
     }
 }
@@ -620,10 +622,8 @@ impl SessionStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             result => result?,
         };
-        Ok(Some((
-            session.selection.model,
-            self.read_send_restriction(id)?,
-        )))
+        let restriction = self.read_send_restriction(&session)?;
+        Ok(Some((session.selection.model, restriction)))
     }
 
     fn lock(&self) -> MutexGuard<'_, HashSet<SessionId>> {
@@ -649,13 +649,13 @@ impl SessionStore {
     fn load_unlocked(&self, id: SessionId) -> io::Result<Session> {
         let mut session = self.load_history(id)?;
         session.artifacts = Arc::new(self.artifacts(id)?);
-        session.send_restriction = self.read_send_restriction(id)?;
+        session.send_restriction = self.read_send_restriction(&session)?;
         Ok(session)
     }
 
     fn read_base(&self, id: SessionId) -> io::Result<Session> {
         let session: Session = read_record(&self.base_path(id))?;
-        if session.id != id || !session.channel.supports(&session.selection) {
+        if session.id != id {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("无效的会话记录 {id}"),

@@ -179,11 +179,6 @@ pub(crate) async fn send(operation: &str, request: RequestBuilder) -> Result<Res
         .and_then(|value| value.pointer("/error/code"))
         .and_then(Value::as_str);
     tracing::warn!(operation, %status, ?request_id, code, elapsed_ms = started.elapsed().as_millis(), json = json.is_some(), "服务拒绝 HTTP 请求");
-    let detail = if code == Some(DEADLINE_EXCEEDED) {
-        DEADLINE_MESSAGE
-    } else {
-        detail
-    };
     let code = code.map_or_else(String::new, |code| format!(" ({code})"));
     Err(ModelSendError {
         status: Some(status),
@@ -321,14 +316,6 @@ pub(crate) fn check_event(
                 .and_then(serde_json::Value::as_str),
             "模型服务返回失败事件"
         );
-        if error["code"] == DEADLINE_EXCEEDED
-            || event
-                .pointer("/response/incomplete_details/reason")
-                .and_then(Value::as_str)
-                == Some(DEADLINE_EXCEEDED)
-        {
-            return Err(protocol_error(DEADLINE_MESSAGE));
-        }
         let reason = [
             "/response/error/message",
             "/error/message",
@@ -342,9 +329,6 @@ pub(crate) fn check_event(
     }
     Ok(event)
 }
-
-const DEADLINE_EXCEEDED: &str = "reasoning_deadline_exceeded";
-const DEADLINE_MESSAGE: &str = "持续推理的时间预算已耗尽，服务端已结束本轮。";
 
 pub(crate) fn protocol_error(cause: impl Into<String>) -> SendError {
     ModelSendError {
