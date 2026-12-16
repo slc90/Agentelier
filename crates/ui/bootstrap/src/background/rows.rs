@@ -18,6 +18,8 @@ use bevy_widgetry::{
 };
 use std::time::Instant;
 
+const MARK_WIDTH: f32 = 22.;
+const CHEVRON_SIZE: f32 = 8.;
 const GROUP_HEIGHT: f32 = 36.;
 const TASK_HEIGHT: f32 = 58.;
 const DIVIDER_HEIGHT: f32 = 15.;
@@ -119,10 +121,23 @@ fn button(entry: Entry, height: f32, label: String) -> impl Scene {
     }
 }
 
+fn marker() -> impl Scene {
+    bsn! {
+        Node { width: px(MARK_WIDTH), flex_shrink: 0., align_items: AlignItems::Center, justify_content: JustifyContent::Center }
+        Pickable::IGNORE
+    }
+}
+
 fn header(group: &Group) -> impl Scene + use<> {
     let title = preview(&group.title);
     let count = group.tasks.len().to_string();
-    let angle = if group.collapsed { -45. } else { 45. };
+    // Only two edges are painted. Center their rotated bounds rather than the square.
+    let shift = CHEVRON_SIZE * std::f32::consts::FRAC_1_SQRT_2 / 2.;
+    let (angle, translation) = if group.collapsed {
+        (-45., Val2::px(-shift, 0.))
+    } else {
+        (45., Val2::px(0., -shift))
+    };
     let selected = group.selected.then_some(bsn! { Text("✦") @ink(GOLD, 16.) });
     let archived = group
         .archived
@@ -135,9 +150,12 @@ fn header(group: &Group) -> impl Scene + use<> {
     bsn! {
         Name("BackgroundSession") @button(Entry::Session(group.id), GROUP_HEIGHT, group.title.clone())
         Children [
-            Node { width: px(8), height: px(8), margin: UiRect::right(px(3)),
-                border: UiRect::new(px(0),px(1.6),px(0),px(1.6)) }
-            BorderColor::all(GOLD) UiTransform { rotation: Rot2::degrees(angle) } Pickable::IGNORE--
+            @marker()
+            Children [
+                Node { width: px(CHEVRON_SIZE), height: px(CHEVRON_SIZE),
+                    border: UiRect::new(px(0),px(1.6),px(0),px(1.6)) }
+                BorderColor::all(GOLD) UiTransform { rotation: Rot2::degrees(angle), translation } Pickable::IGNORE
+            ]--
             @selected--
             Text({title.clone()}) @ink(CREAM, 17.) TextLayout { linebreak: LineBreak::NoWrap }
             Node { min_width: px(0), flex_grow: 1., overflow: Overflow::clip() }--
@@ -202,7 +220,7 @@ fn row(task: &Task, now: Instant) -> impl Scene + use<> {
         Name("BackgroundTask") @button(Entry::Task(task.id), TASK_HEIGHT, format!("{action} · {state}"))
         @WidgetryTooltip { @content: tooltip }
         Children [
-            Text(mark) @ink(color, 20.) @pulse Node { width: px(20), flex_shrink: 0. }--
+            @marker() Children [ Text(mark) @ink(color, 20.) @pulse ]--
             Node { flex_direction: FlexDirection::Column, flex_grow: 1., min_width: px(0), row_gap: px(3), overflow: Overflow::clip() } Pickable::IGNORE
             Children [
                 Node { align_items: AlignItems::Center, column_gap: px(12) } Pickable::IGNORE
