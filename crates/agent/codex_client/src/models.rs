@@ -1,5 +1,7 @@
 use crate::{client::CodexClient, service};
-use agentelier_agent_models::{GPT_6_3_ASTRA, Model, ModelCapacity, ModelSelection};
+use agentelier_agent_models::{
+    GPT_6_3_ASTRA, Model, ModelCapacity, ModelSelection, PersistentSettings,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::Duration;
@@ -74,6 +76,17 @@ impl CodexClient {
             .iter()
             .find(|model| model.id == id)
             .map(Model::capacity)
+    }
+
+    pub fn persistent_settings(&self, id: &str) -> PersistentSettings {
+        self.model_catalog
+            .lock()
+            .unwrap_or_else(|_| panic!("Model catalog lock was poisoned"))
+            .iter()
+            .find(|model| model.id == id)
+            .unwrap_or_else(|| panic!("Missing Persistent model {id}"))
+            .persistent
+            .clone()
     }
 
     pub fn supports_image_input(&self, id: &str) -> bool {

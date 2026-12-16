@@ -305,7 +305,7 @@ pub trait ToolDispatcher: Sync {
         false
     }
 
-    fn gates_final_answer(&self) -> bool {
+    fn is_main_assistant(&self) -> bool {
         false
     }
 

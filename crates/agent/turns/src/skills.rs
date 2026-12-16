@@ -97,6 +97,21 @@ impl TaskInstructions {
         }
     }
 
+    pub(crate) fn add_persistent(&mut self, settings: agentelier_agent_models::PersistentSettings) {
+        if let Some(template) = settings
+            .instructions
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let text = template
+                .replace("{{ approval_request_channel }}", "")
+                .replace("{{ async_message_tool }}", "request_user_input");
+            self.blocks
+                .push(format!("\n<persistent_mode>\n{text}\n</persistent_mode>\n"));
+        }
+    }
+
     pub(crate) fn append(&mut self, queued: QueuedUser) -> UserMessage {
         if let Some(instructions) = queued.instructions {
             let header = if self.has_explicit {

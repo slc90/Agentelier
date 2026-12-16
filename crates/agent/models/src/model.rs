@@ -9,6 +9,7 @@ pub struct Model {
     pub efforts: Vec<String>,
     pub fast: bool,
     image_input: bool,
+    pub persistent: PersistentSettings,
     capacity: ModelCapacity,
     multi_agent_reasoning_effort: Option<String>,
 }
@@ -18,6 +19,12 @@ pub struct ModelCapacity {
     pub window: u64,
     pub effective: u64,
     pub auto_compact: u64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct PersistentSettings {
+    #[serde(rename = "persistent_instructions")]
+    pub instructions: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -204,19 +211,24 @@ impl ModelSelection {
 }
 
 impl Model {
-    pub fn from_catalog(id: String, efforts: Vec<String>, fast: bool, record: Value) -> Self {
+    pub fn from_catalog(id: String, efforts: Vec<String>, fast: bool, mut record: Value) -> Self {
         let image_input = record["input_modalities"]
             .as_array()
             .is_some_and(|values| values.iter().any(|value| value == "image"));
         let multi_agent_reasoning_effort = record["multi_agent_reasoning_effort"]
             .as_str()
             .map(str::to_owned);
+        let persistent =
+            serde_json::from_value::<Option<PersistentSettings>>(record["model_messages"].take())
+                .unwrap_or_else(|error| panic!("Invalid Persistent settings for {id}: {error}"))
+                .unwrap_or_default();
         let capacity = ModelCapacity::from_catalog(&id, record);
         Self {
             id,
             efforts,
             fast,
             image_input,
+            persistent,
             capacity,
             multi_agent_reasoning_effort,
         }

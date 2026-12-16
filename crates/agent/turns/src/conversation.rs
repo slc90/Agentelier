@@ -7,7 +7,7 @@ use agentelier_agent_context::{
     CHAT_DEVELOPER_MESSAGE, COMPUTER_TOOL, ContextUsage, EffectiveContext, MemoryTool, SPEAK_TOOL,
     rebuild_history,
 };
-use agentelier_agent_models::{AssistantMessage, AssistantPhase, ModelCapacity};
+use agentelier_agent_models::{AssistantMessage, AssistantPhase, ChatChannel, ModelCapacity};
 use agentelier_agent_session_store::{
     self as sessions, Collaborator, MessageId, QUESTION_TOOL, Reply, ReplyStatus, RequestDelivery,
     ResponseResult, SendRestriction, Session, SessionId, SessionStore, TaskId, TaskOrigin,
@@ -755,7 +755,13 @@ impl SessionManager {
         let capacity = client.model_capacity(&session.selection.model);
         tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
         let mut instructions = TaskInstructions::new(suggestions);
-        let gate_final = tools.gates_final_answer();
+        let gate_final = tools.is_main_assistant();
+        if gate_final
+            && session.channel == ChatChannel::Codex
+            && session.selection.effort == "persistent"
+        {
+            instructions.add_persistent(client.persistent_settings(&session.selection.model));
+        }
         let questions = stop.child_token();
         let _cancel_questions = questions.clone().drop_guard();
         let mut visible_outputs = session.tool_outputs().len();

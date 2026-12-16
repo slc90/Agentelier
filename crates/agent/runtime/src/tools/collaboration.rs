@@ -385,7 +385,7 @@ impl ToolDispatcher for SessionTools {
         });
     }
 
-    fn gates_final_answer(&self) -> bool {
+    fn is_main_assistant(&self) -> bool {
         self.child.is_none()
     }
 
