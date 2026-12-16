@@ -353,6 +353,14 @@ impl ChatActivity {
                 active.messages.clear();
                 self.structure += 1;
             }
+            ChatEvent::ResponseRejected { session, response } => {
+                let active = self.active.get_mut(session).unwrap_or_else(|| {
+                    panic!("Response rejected without an active turn in {session}")
+                });
+                assert_eq!(active.response.take(), Some(*response));
+                active.reconnecting = false;
+                self.structure += 1;
+            }
             ChatEvent::ResponseRecorded {
                 session,
                 response,

@@ -107,6 +107,7 @@ struct UsageBaseline {
 pub struct ContextUsage {
     pub current: u64,
     pub projected: u64,
+    pub pending_user_tokens: u64,
 }
 
 impl EffectiveContext {
@@ -607,6 +608,7 @@ impl EffectiveContext {
             projected: history
                 + pending_user_tokens
                 + Self::task_instruction_tokens(active_bytes + queued_bytes),
+            pending_user_tokens,
         }
     }
 

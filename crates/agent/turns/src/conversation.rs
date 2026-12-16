@@ -2,7 +2,7 @@ use crate::{
     QueuedUser, SkillSuggestion, ToolDeclarations, ToolDestination, ToolDispatcher,
     TurnDestination, skills::TaskInstructions, tools,
 };
-use agentelier_agent_codex_client::{CodexClient, ReplyOutput, RequestInput};
+use agentelier_agent_codex_client::{CodexClient, ReplyError, ReplyOutput, RequestInput};
 use agentelier_agent_context::{
     CHAT_DEVELOPER_MESSAGE, COMPUTER_TOOL, CompactionHistory, ContextUsage, EffectiveContext,
     MemoryTool, SPEAK_TOOL,
@@ -111,6 +111,10 @@ pub enum ChatEvent {
     ResponseStarted {
         session: SessionId,
         turn: TurnId,
+        response: MessageId,
+    },
+    ResponseRejected {
+        session: SessionId,
         response: MessageId,
     },
     Progress {
@@ -778,6 +782,7 @@ impl SessionManager {
             operation_id,
         });
         let mut awaiting_text_since = None;
+        let mut rejected: Option<(Arc<Session>, u64)> = None;
         let ending = loop {
             let preparing = Instant::now();
             if stop.is_cancelled() {
@@ -802,7 +807,15 @@ impl SessionManager {
             if let Some(reason) = session.tool_delivery_error() {
                 break self.end(id, ReplyStatus::Failed(reason.to_owned()));
             }
-            if received || visible_outputs != session.tool_outputs().len() {
+            let recovering = rejected.is_some();
+            let mut replay_tokens = 0;
+            if let Some((covered, reserved)) = rejected.take() {
+                // Leave the rejected batch in the journal suffix. It has already been accepted.
+                session = covered;
+                context = EffectiveContext::load(store, &session);
+                visible_outputs = session.tool_outputs().len();
+                replay_tokens = reserved;
+            } else if received || visible_outputs != session.tool_outputs().len() {
                 if received {
                     context = EffectiveContext::load(store, &session);
                 } else {
@@ -832,6 +845,7 @@ impl SessionManager {
             let requested = std::mem::take(&mut compaction).is_requested();
             let threshold = capacity.auto_compact.min(capacity.effective);
             if requested
+                || recovering
                 || (prepared.usage.projected >= threshold && !context.checkpoint_items().is_empty())
             {
                 if !self.begin_compaction(id) {
@@ -844,7 +858,7 @@ impl SessionManager {
                     .values()
                     .filter(|task| task.output_id.is_none())
                     .count();
-                tracing::info!(session = %id, %turn, %compaction, channel = ?session.channel, requested, pending_tools, current_tokens = before,
+                tracing::info!(session = %id, %turn, %compaction, channel = ?session.channel, requested, recovering, pending_tools, current_tokens = before,
                     projected_tokens = prepared.usage.projected, threshold,
                     "开始压缩会话上下文");
                 deliver(ChatEvent::CompactionStarted {
@@ -859,20 +873,12 @@ impl SessionManager {
                     "{CHAT_DEVELOPER_MESSAGE}{}",
                     instructions.persistent_blocks().concat()
                 );
-                let history = CompactionHistory::new(&context, &session);
+                let mut history = CompactionHistory::new(&context, &session);
                 let result = tokio::select! {
                     biased;
                     () = stop.cancelled() => None,
                     () = shutdown.cancelled() => None,
-                    result = client.compact(session.channel, &session.selection, RequestInput {
-                        developer_message: &compact_message,
-                        tools: &declarations.items,
-                        additional_tools: &[],
-                        task_instructions: &[],
-                        items: history.items(),
-                        memory_summary: None,
-                        tool_output_overrides: None,
-                    }) => Some(result),
+                    result = compact(client, &session, &compact_message, &declarations, &mut history) => Some(result),
                 };
                 let Some(result) = result else {
                     if let Err(error) = conversation
@@ -915,6 +921,7 @@ impl SessionManager {
                     EffectiveContext::task_instruction_tokens(
                         instructions.active_bytes() + instructions.queued_bytes(queue),
                     ) + EffectiveContext::pending_user_tokens(queue.iter().map(|entry| &entry.user))
+                        + replay_tokens
                 };
                 let mut replacement =
                     history.rebuild(summary, threshold.saturating_sub(reserved + 1));
@@ -949,7 +956,7 @@ impl SessionManager {
                         );
                     }
                 };
-                context = if visible_outputs == session.tool_outputs().len() {
+                context = if !recovering && visible_outputs == session.tool_outputs().len() {
                     replacement
                 } else {
                     visible_outputs = session.tool_outputs().len();
@@ -1005,6 +1012,7 @@ impl SessionManager {
                 };
                 break self.end(id, ReplyStatus::Failed(message.to_owned()));
             }
+            let before_admission = Arc::clone(&session);
             if !prepared.messages.is_empty() {
                 let count = prepared.messages.len();
                 let users = self
@@ -1197,6 +1205,33 @@ impl SessionManager {
             } else {
                 completion
             };
+            if matches!(completion, Some(Err(ReplyError::ContextLengthExceeded)))
+                && !recovering
+                && output.is_empty()
+                && opening.is_none()
+                && !context.checkpoint_items().is_empty()
+                && before_admission
+                    .turns
+                    .iter()
+                    .any(|turn| !turn.messages.is_empty())
+            {
+                deliver(ChatEvent::ResponseRejected {
+                    session: id,
+                    response,
+                });
+                if let Err(reason) = conversation
+                    .finish_request(store, response, included_outputs, false)
+                    .await
+                {
+                    break self.end(
+                        id,
+                        ReplyStatus::Failed(format!("工具结果交付失败：{reason}")),
+                    );
+                }
+                tracing::warn!(session = %id, %turn, %response, "服务端拒绝超限请求，将压缩历史后重试一次");
+                rejected = Some((before_admission, prepared.usage.pending_user_tokens));
+                continue;
+            }
             let source = completion
                 .as_ref()
                 .and_then(|result| result.as_ref().ok())
@@ -1224,10 +1259,10 @@ impl SessionManager {
                         response,
                         text,
                         messages,
-                        ResponseResult::Failed(reason.clone()),
+                        ResponseResult::Failed(reason.to_string()),
                         None,
                     ),
-                    ReplyStatus::Failed(reason),
+                    ReplyStatus::Failed(reason.to_string()),
                     None,
                 ),
                 None => (
@@ -1495,6 +1530,39 @@ impl SessionManager {
             .await;
         self.finishing.fetch_sub(1, Ordering::Release);
         Some(session)
+    }
+}
+
+async fn compact(
+    client: &CodexClient,
+    session: &Session,
+    developer_message: &str,
+    declarations: &ToolDeclarations,
+    history: &mut CompactionHistory<'_>,
+) -> Result<Vec<serde_json::Value>, ReplyError> {
+    let mut retried = false;
+    loop {
+        let request = RequestInput {
+            developer_message,
+            tools: &declarations.items,
+            additional_tools: &[],
+            task_instructions: &[],
+            items: history.items(),
+            memory_summary: None,
+            tool_output_overrides: None,
+        };
+        let result = client
+            .compact(session.channel, &session.selection, request)
+            .await;
+        if retried || !matches!(result, Err(ReplyError::ContextLengthExceeded)) {
+            return result;
+        }
+        let trimmed = history.trim_delivered_outputs();
+        if trimmed == 0 {
+            return result;
+        }
+        tracing::warn!(session = %session.id, trimmed, "压缩请求超限，缩减已交付的工具输出后重试一次");
+        retried = true;
     }
 }
 

@@ -10,7 +10,7 @@ impl CodexClient {
         channel: ChatChannel,
         selection: &ModelSelection,
         context: RequestInput<'_>,
-    ) -> Result<Vec<Value>, String> {
+    ) -> Result<Vec<Value>, super::ReplyError> {
         let mut payload = request_payload(self, channel, selection, &context);
         payload.input.push(std::borrow::Cow::Owned(
             json!({"type": "compaction_trigger"}),

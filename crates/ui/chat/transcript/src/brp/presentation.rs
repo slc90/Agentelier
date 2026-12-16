@@ -95,6 +95,7 @@ fn observe(
                 complete = false;
             }
             ChatEvent::ResponseRecorded { response, .. }
+            | ChatEvent::ResponseRejected { response, .. }
                 if active.is_some_and(|(_, id)| id == *response) =>
             {
                 complete = true

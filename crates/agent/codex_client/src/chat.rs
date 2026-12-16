@@ -60,7 +60,31 @@ impl ReplyRetry {
                 self.stream_retries += 1;
                 Some(delay)
             }
-            RequestFailure::Interrupted(_) | RequestFailure::Other(_) => None,
+            RequestFailure::Interrupted(_)
+            | RequestFailure::ContextLengthExceeded
+            | RequestFailure::Other(_) => None,
+        }
+    }
+}
+
+pub enum ReplyError {
+    ContextLengthExceeded,
+    Other(String),
+}
+
+impl From<String> for ReplyError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl std::fmt::Display for ReplyError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::ContextLengthExceeded => {
+                f.write_str(RequestFailure::ContextLengthExceeded.message())
+            }
+            Self::Other(message) => f.write_str(message),
         }
     }
 }
@@ -79,6 +103,10 @@ struct StreamedMessage {
 }
 
 impl ReplyOutput {
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty() && self.open_calls.is_empty() && self.messages.is_empty()
+    }
+
     pub fn awaiting_input(awaiting_input: bool) -> Self {
         Self {
             awaiting_input,
@@ -412,7 +440,7 @@ impl CodexClient {
         input: RequestInput<'_>,
         output: &mut ReplyOutput,
         mut report: impl FnMut(ReplyProgress<'_>) + Send,
-    ) -> Result<Completion, String> {
+    ) -> Result<Completion, ReplyError> {
         let previous = self.prefixes.previous(session_id);
         let mut payload = request_payload(self, channel, selected, &input);
         payload.settings.prompt_cache_key = Some(session_id);
@@ -483,6 +511,7 @@ impl CodexClient {
             },
         )
         .await
+        .map_err(|error| error.to_string())
     }
 
     async fn stream_request<R: ResponseReader>(
@@ -492,7 +521,7 @@ impl CodexClient {
         session_id: Option<&str>,
         recover: bool,
         mut reader: R,
-    ) -> Result<R::Output, String> {
+    ) -> Result<R::Output, ReplyError> {
         let client = self.reply_client().await?;
         // The HTTP fallback is the only path that needs a second encoding of the full history.
         let request = std::sync::OnceLock::new();
@@ -547,10 +576,12 @@ impl CodexClient {
             let result = if let Some(key) = &api_key {
                 let result = attempt(Authorization::Api(key), &mut OutputBoundary::default()).await;
                 result.map_err(|mut error: SendError| {
-                    let (RequestFailure::Connection(message)
+                    if let RequestFailure::Connection(message)
                     | RequestFailure::Interrupted(message)
-                    | RequestFailure::Other(message)) = &mut error.cause;
-                    *message = format!("OpenAI API：{}", key.redact(message));
+                    | RequestFailure::Other(message) = &mut error.cause
+                    {
+                        *message = format!("OpenAI API：{}", key.redact(message));
+                    }
                     ModelRequestError::Send(error)
                 })
             } else {
@@ -571,10 +602,13 @@ impl CodexClient {
                         recovery = matches!(error, ModelRequestError::Recovery { .. }),
                         "模型请求凭据获取或恢复失败"
                     );
-                    return Err(service::request_error(error));
+                    return Err(service::request_error(error).into());
                 }
             };
             let failure = match &error.cause {
+                RequestFailure::ContextLengthExceeded => {
+                    return Err(ReplyError::ContextLengthExceeded);
+                }
                 RequestFailure::Connection(_) => "connection",
                 RequestFailure::Interrupted(_) => "interrupted",
                 RequestFailure::Other(_) => "request",
@@ -582,7 +616,7 @@ impl CodexClient {
             let can_retry = recover && reader.may_retry();
             let Some(delay) = can_retry.then(|| retry.next_delay(&error.cause)).flatten() else {
                 tracing::error!(?session_id, ?channel, failure, status = ?error.status, can_retry, stream_retries = retry.stream_retries, "模型请求失败，不再重试");
-                return Err(service::request_error(ModelRequestError::Send(error)));
+                return Err(service::request_error(ModelRequestError::Send(error)).into());
             };
             if !reconnecting {
                 tracing::warn!(

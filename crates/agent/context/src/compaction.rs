@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::{borrow::Cow, collections::HashSet};
 
 const RETAINED_USER_TOKENS: u64 = 64_000;
+const LARGE_OUTPUT_TOKENS: u64 = 1_024;
 
 pub struct CompactionHistory<'a> {
     context: &'a EffectiveContext,
@@ -52,6 +53,32 @@ impl<'a> CompactionHistory<'a> {
 
     pub fn items(&self) -> &[Value] {
         &self.input
+    }
+
+    pub fn trim_delivered_outputs(&mut self) -> usize {
+        let delivered: HashSet<_> = self
+            .session
+            .tool_tasks()
+            .values()
+            .filter(|task| {
+                task.delivery == RequestDelivery::Succeeded && task.name != QUESTION_TOOL
+            })
+            .map(|task| task.origin.call_id.as_str())
+            .collect();
+        let mut count = 0;
+        for index in 0..self.input.len() {
+            let item = &self.input[index];
+            if item["type"] == "function_call_output"
+                && belongs_to(item, &delivered)
+                && item_tokens(item) > LARGE_OUTPUT_TOKENS
+            {
+                self.input.to_mut()[index]["output"] = Value::String(
+                    "[Previously delivered output omitted to fit the compaction request.]".into(),
+                );
+                count += 1;
+            }
+        }
+        count
     }
 
     pub fn rebuild(&self, summary: Vec<Value>, available: u64) -> EffectiveContext {

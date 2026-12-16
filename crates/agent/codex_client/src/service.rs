@@ -23,12 +23,23 @@ pub(crate) type SendError = ModelSendError<RequestFailure>;
 pub(crate) enum RequestFailure {
     Connection(String),
     Interrupted(String),
+    ContextLengthExceeded,
     Other(String),
 }
 
 impl RequestFailure {
+    fn rejection(code: Option<&str>, detail: String) -> Self {
+        match code {
+            Some("context_length_exceeded" | "context_window_exceeded") => {
+                Self::ContextLengthExceeded
+            }
+            _ => Self::Other(detail),
+        }
+    }
+
     pub(crate) fn message(&self) -> &str {
         match self {
+            Self::ContextLengthExceeded => "服务端报告模型上下文已满。",
             Self::Connection(reason) | Self::Interrupted(reason) | Self::Other(reason) => reason,
         }
     }
@@ -179,10 +190,10 @@ pub(crate) async fn send(operation: &str, request: RequestBuilder) -> Result<Res
         .and_then(|value| value.pointer("/error/code"))
         .and_then(Value::as_str);
     tracing::warn!(operation, %status, ?request_id, code, elapsed_ms = started.elapsed().as_millis(), json = json.is_some(), "服务拒绝 HTTP 请求");
-    let code = code.map_or_else(String::new, |code| format!(" ({code})"));
+    let label = code.map_or_else(String::new, |code| format!(" ({code})"));
     Err(ModelSendError {
         status: Some(status),
-        cause: RequestFailure::Other(format!("HTTP {status}{code} {}", detail.trim())),
+        cause: RequestFailure::rejection(code, format!("HTTP {status}{label} {}", detail.trim())),
     })
 }
 
@@ -316,6 +327,14 @@ pub(crate) fn check_event(
                 .and_then(serde_json::Value::as_str),
             "模型服务返回失败事件"
         );
+        let code = error["code"]
+            .as_str()
+            .or_else(|| event["code"].as_str())
+            .or_else(|| {
+                event
+                    .pointer("/response/incomplete_details/reason")
+                    .and_then(Value::as_str)
+            });
         let reason = [
             "/response/error/message",
             "/error/message",
@@ -325,7 +344,10 @@ pub(crate) fn check_event(
         .into_iter()
         .find_map(|path| event.pointer(path).and_then(Value::as_str))
         .unwrap_or("模型请求失败，服务未提供具体原因");
-        return Err(protocol_error(reason));
+        return Err(ModelSendError {
+            status: None,
+            cause: RequestFailure::rejection(code, reason.to_owned()),
+        });
     }
     Ok(event)
 }
