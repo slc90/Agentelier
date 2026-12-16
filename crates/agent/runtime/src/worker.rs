@@ -152,7 +152,7 @@ impl fmt::Display for SubmitError {
             Self::SessionRestricted(reason) => reason.message(),
             Self::SessionStopping => "会话正在停止后台工作。",
             #[cfg(feature = "brp")]
-            Self::CompactionUnavailable => "只有空闲的已有会话可以主动压缩。",
+            Self::CompactionUnavailable => "只有已有会话可以主动压缩。",
         })
     }
 }
@@ -610,10 +610,7 @@ impl Worker {
         }
         let id = target.id();
         #[cfg(feature = "brp")]
-        if compaction.is_requested()
-            && (!matches!(target, SessionTarget::Existing(_))
-                || self.check_session_idle(id).is_err())
-        {
+        if compaction.is_requested() && !matches!(target, SessionTarget::Existing(_)) {
             return Err(SubmitChatError::Worker(SubmitError::CompactionUnavailable));
         }
         let foreground = self.shared.sessions.context_state(id).0 != ContextPhase::Idle;

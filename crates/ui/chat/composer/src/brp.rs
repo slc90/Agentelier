@@ -84,7 +84,7 @@ pub(crate) fn install(app: &mut App) {
     register_method(
         app,
         "chat_compact",
-        "Submit the current draft in an idle existing session, forcing its saved context to compact before accepting the draft.",
+        "Submit the current draft in an existing session, including a running turn. Compact at the next request boundary before accepting the draft.",
         compact_and_send,
     );
     register_method(

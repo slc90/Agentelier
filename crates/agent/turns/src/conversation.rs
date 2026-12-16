@@ -176,6 +176,7 @@ pub struct ContextStatus {
 
 struct PreparedRequest {
     usage: ContextUsage,
+    compaction: RequestCompaction,
     base_tool_count: usize,
     messages: Vec<MessageId>,
     submitted_at: Option<Instant>,
@@ -462,6 +463,9 @@ impl SessionManager {
         match sessions.entry(id) {
             Entry::Occupied(mut slot) => {
                 let runtime = slot.get_mut();
+                if compaction.is_requested() {
+                    runtime.compaction = compaction;
+                }
                 runtime.queue.push_back(user);
                 runtime.queued_users.send_replace(true);
                 Ok(())
@@ -602,6 +606,7 @@ impl SessionManager {
         (
             PreparedRequest {
                 usage,
+                compaction: std::mem::take(&mut runtime.compaction),
                 base_tool_count,
                 messages: queue.iter().map(|entry| entry.user.id).collect(),
                 submitted_at: queue.front().map(|entry| entry.submitted_at),
@@ -735,7 +740,7 @@ impl SessionManager {
             self.discard_unstarted(id);
             return None;
         }
-        let (operation_id, stop, queued_users, mut compaction) = {
+        let (operation_id, stop, queued_users) = {
             let sessions = self.sessions();
             let runtime = sessions
                 .get(&id)
@@ -744,7 +749,6 @@ impl SessionManager {
                 runtime.operation_id,
                 runtime.stop.clone(),
                 runtime.queued_users.subscribe(),
-                runtime.compaction,
             )
         };
         let conversation = self.conversation(store, target).await;
@@ -842,7 +846,7 @@ impl SessionManager {
                 projected_tokens = prepared.usage.projected, tool_tokens = context.tool_tokens(),
                 prepare_ms = preparing.elapsed().as_millis(),
                 "已估算普通请求上下文");
-            let requested = std::mem::take(&mut compaction).is_requested();
+            let requested = prepared.compaction.is_requested();
             let threshold = capacity.auto_compact.min(capacity.effective);
             if requested
                 || recovering
