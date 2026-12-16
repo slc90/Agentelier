@@ -1184,29 +1184,24 @@ impl SessionManager {
                 .as_ref()
                 .and_then(|result| result.as_ref().ok())
                 .map(|completion| completion.source);
+            let cached_tokens = completion
+                .as_ref()
+                .and_then(|result| result.as_ref().ok())
+                .and_then(|value| value.cached_input_tokens);
             let text = output.text();
             let messages = output.messages().cloned().collect();
             let (mut reply, mut status, end_turn) = match completion {
-                Some(Ok(completion)) => {
-                    let input_tokens = completion.usage.as_ref().map(|usage| usage.input_tokens);
-                    let uncached_tokens = input_tokens
-                        .zip(completion.cached_input_tokens)
-                        .and_then(|(total, cached)| total.checked_sub(cached));
-                    tracing::debug!(session = %id, %response, ?summary_hash,
-                        ?input_tokens, ?uncached_tokens,
-                        cached_tokens = ?completion.cached_input_tokens, "已收到普通请求的缓存用量");
-                    (
-                        Reply::new(
-                            response,
-                            text,
-                            messages,
-                            ResponseResult::Completed(completion.items),
-                            completion.usage,
-                        ),
-                        ReplyStatus::Completed,
-                        completion.end_turn,
-                    )
-                }
+                Some(Ok(completion)) => (
+                    Reply::new(
+                        response,
+                        text,
+                        messages,
+                        ResponseResult::Completed(completion.items),
+                        completion.usage,
+                    ),
+                    ReplyStatus::Completed,
+                    completion.end_turn,
+                ),
                 Some(Err(reason)) => (
                     Reply::new(
                         response,
@@ -1314,7 +1309,7 @@ impl SessionManager {
                 .any(|call| tools.captures_history(call))
                 .then(|| Arc::from(context.checkpoint_items()));
             let usage = reply.usage();
-            tracing::debug!(session = %id, %turn, %response, ?end_turn, ?usage, elapsed_ms = sent_at.elapsed().as_millis(), awaiting_answer, "模型请求已结束");
+            tracing::debug!(session = %id, %turn, %response, ?end_turn, ?usage, ?cached_tokens, elapsed_ms = sent_at.elapsed().as_millis(), awaiting_answer, "模型请求已结束");
             tools.record_at_boundary(|closed| {
                 if (closed || stop.is_cancelled() || shutdown.is_cancelled())
                     && status != ReplyStatus::Stopped

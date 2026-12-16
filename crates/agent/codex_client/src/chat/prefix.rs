@@ -160,12 +160,11 @@ impl Snapshot {
             .take_while(|(a, b)| a.digest == b.digest)
             .count();
         let change = match previous {
-            None => "cold",
+            None => return,
             Some(p) if self.tools != p.tools => "tools",
             Some(p) if self.settings != p.settings => "settings",
             Some(_) if common < previous_items.len() => "rewrite",
-            Some(_) if common == self.items.len() => "unchanged",
-            Some(_) => "append",
+            Some(_) => return,
         };
         let short = |hash: &Hash| {
             let (head, _) = hash

@@ -716,7 +716,12 @@ impl ToolRuntime {
                     }
                     Err(rejection) => (rejection, None),
                 };
-                tracing::debug!(session = %origin.session, task_id = %origin.task, ?output.execution, ?execution_us, "工具任务已结束");
+                const SLOW_TOOL_US: u128 = 5_000_000;
+                if !matches!(output.execution, TaskExecution::Succeeded)
+                    || execution_us.is_some_and(|us| us >= SLOW_TOOL_US)
+                {
+                    tracing::debug!(session = %origin.session, task_id = %origin.task, ?output.execution, ?execution_us, "工具任务已结束");
+                }
                 let computer = computer.filter(|_| !output.attachments.is_empty());
                 outcome = match output.resources {
                     // Once handed off, only the monitor can report a terminal outcome.

@@ -845,7 +845,11 @@ impl SessionStore {
         if publish {
             self.publish_summary(session);
         }
-        tracing::debug!(session = %session.id, changed, open_us, write_us, sync_us, journal_us, publish, total_us = started.elapsed().as_micros(), "已提交会话日志");
+        const SLOW_COMMIT: std::time::Duration = std::time::Duration::from_millis(250);
+        let elapsed = started.elapsed();
+        if elapsed >= SLOW_COMMIT {
+            tracing::debug!(session = %session.id, changed, open_us, write_us, sync_us, journal_us, publish, total_us = elapsed.as_micros(), "会话日志提交较慢");
+        }
         Ok(())
     }
 }
