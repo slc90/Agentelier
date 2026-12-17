@@ -1,8 +1,4 @@
-use bevy::{
-    prelude::*,
-    text::{InlineBox, InlineBoxKind, TextLayoutInfo},
-    ui::{UiSystems, widget::NodeImageMode},
-};
+use bevy::{prelude::*, ui::widget::NodeImageMode};
 use latex_rust::{BoxContent, Dim, MathBox, MathFont, MathStyle, SvgOptions};
 use std::sync::{Arc, OnceLock};
 
@@ -25,19 +21,6 @@ pub(super) struct FormulaInk {
 pub(super) struct Glyph {
     pub character: char,
     pub bounds: Rect,
-}
-
-#[derive(Component)]
-pub(super) struct FormulaParagraph;
-
-#[derive(Component, Clone, Copy)]
-struct InlineFormula(usize);
-
-#[derive(Component, Clone, Copy)]
-struct FormulaSlot(usize);
-
-pub(super) fn install(app: &mut App) {
-    app.add_systems(PostUpdate, place_inline.after(UiSystems::PostLayout));
 }
 
 pub(super) fn render(latex: &str, size: f32, style: MathStyle) -> Option<Picture> {
@@ -149,20 +132,12 @@ fn collect_glyphs(layout: &MathBox, origin: Vec2, em: f32, size: Vec2, glyphs: &
     }
 }
 
-pub(super) fn slot(index: usize, picture: &Picture) -> Box<dyn Scene> {
-    let size = Vec2::new(picture.size.x, picture.baseline);
-    Box::new(bsn! {
-        InlineBox { kind: InlineBoxKind::InFlow, size }
-        template(move |_| Ok(FormulaSlot(index)))
-    })
-}
-
 pub(super) fn inline(index: usize, picture: Picture) -> Box<dyn Scene> {
     let size = picture.size;
     let image = picture.scene();
     Box::new(bsn! {
         Name("MarkdownInlineFormula")
-        template(move |_| Ok(InlineFormula(index)))
+        template(move |_| Ok(crate::inline::InlineObject(index)))
         Node { display: Display::None, position_type: PositionType::Absolute, width: px(size.x), height: px(size.y) }
         @image
     })
@@ -193,39 +168,6 @@ impl Picture {
             })
             template(move |_| Ok(ink.clone()))
             @crate::selection::selectable()
-        }
-    }
-}
-
-fn place_inline(
-    paragraphs: Query<(&ChildOf, &ComputedNode, &TextLayoutInfo), With<FormulaParagraph>>,
-    children: Query<&Children>,
-    slots: Query<&FormulaSlot>,
-    mut images: Query<(&InlineFormula, &mut Node)>,
-) {
-    for (parent, computed, text) in &paragraphs {
-        let Ok(children) = children.get(parent.parent()) else {
-            continue;
-        };
-        for entity in children.iter() {
-            let Ok((formula, mut node)) = images.get_mut(entity) else {
-                continue;
-            };
-            if let Some((_, _, bounds)) = text
-                .inline_boxes
-                .iter()
-                .find(|(slot, _, _)| slots.get(*slot).is_ok_and(|slot| slot.0 == formula.0))
-            {
-                let position = bounds.min * computed.inverse_scale_factor();
-                node.reborrow()
-                    .map_unchanged(|node| &mut node.left)
-                    .set_if_neq(px(position.x));
-                node.reborrow()
-                    .map_unchanged(|node| &mut node.top)
-                    .set_if_neq(px(position.y));
-                node.map_unchanged(|node| &mut node.display)
-                    .set_if_neq(Display::Flex);
-            }
         }
     }
 }

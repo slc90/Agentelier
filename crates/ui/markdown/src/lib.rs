@@ -5,8 +5,11 @@ mod code;
 mod copy;
 mod diagram;
 mod image_reference;
+mod inline;
 mod link;
 mod math;
+pub use inline::EmbedResolver;
+pub use view::{PlainSource, embedded_scene, plain_embedded_scene};
 mod parse;
 mod raster;
 mod selection;
@@ -26,6 +29,6 @@ pub use view::{SingleParagraph, artifact_scene, message_ink, scene, scene_range}
 pub fn install(app: &mut bevy::prelude::App) {
     link::install(app);
     selection::install(app);
-    math::install(app);
+    inline::install(app);
     diagram::install(app);
 }

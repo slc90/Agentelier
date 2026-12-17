@@ -22,21 +22,23 @@ fn copy_plain(
     parents: Query<&ChildOf>,
     children: Query<&Children>,
     texts: Query<&Text>,
+    sources: Query<&crate::PlainSource>,
     mut clipboard: ResMut<Clipboard>,
 ) {
     let parent = parents
         .get(event.entity)
         .unwrap_or_else(|error| panic!("Missing copy button parent: {error}"))
         .parent();
-    let text = texts
-        .get(
-            children
-                .get(parent)
-                .unwrap_or_else(|error| panic!("Missing copy siblings: {error}"))[0],
-        )
-        .unwrap_or_else(|error| panic!("Expected text beside the copy button: {error}"));
+    let first = children
+        .get(parent)
+        .unwrap_or_else(|error| panic!("Missing copy siblings: {error}"))[0];
+    let text = sources
+        .get(first)
+        .map(|source| &source.0)
+        .or_else(|_| texts.get(first).map(|text| &text.0))
+        .unwrap_or_else(|error| panic!("Expected copy source: {error}"));
     clipboard
-        .set_text(&text.0)
+        .set_text(text)
         .unwrap_or_else(|error| panic!("Could not copy text: {error}"));
 }
 

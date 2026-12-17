@@ -58,6 +58,49 @@ pub fn scene_range(
     styled_scene(source, range, RenderStyle::ordinary(font))
 }
 
+pub fn embedded_scene(
+    source: &str,
+    range: std::ops::Range<usize>,
+    font: &Handle<Font>,
+    embeds: &crate::EmbedResolver,
+) -> impl Scene + use<> {
+    styled_scene(
+        source,
+        range,
+        RenderStyle {
+            embeds: Some(embeds),
+            ..RenderStyle::ordinary(font)
+        },
+    )
+}
+
+#[derive(Component)]
+pub struct PlainSource(pub String);
+
+pub fn plain_embedded_scene(
+    text: String,
+    font: &Handle<Font>,
+    embeds: &crate::EmbedResolver,
+) -> impl Scene + use<> {
+    let run = Inline {
+        text: text.clone(),
+        style: InlineStyle::default(),
+        link: None,
+        latex: None,
+        image: None,
+    };
+    let flow = paragraph(
+        vec![run],
+        RenderStyle {
+            embeds: Some(embeds),
+            ..RenderStyle::ordinary(font)
+        },
+        BODY_SIZE,
+        false,
+    );
+    bsn! { Name("ChatUserNote") template(move |_|Ok(PlainSource(text.clone()))) @{flow} }
+}
+
 pub fn artifact_scene(
     source: &str,
     font: &Handle<Font>,
@@ -68,6 +111,7 @@ pub fn artifact_scene(
         font,
         ink: ink.unwrap_or(INK),
         images: Some(images),
+        embeds: None,
     };
     styled_scene(source, 0..source.len(), style)
 }
@@ -76,6 +120,7 @@ pub fn artifact_scene(
 struct RenderStyle<'a> {
     font: &'a Handle<Font>,
     ink: Color,
+    embeds: Option<&'a crate::EmbedResolver<'a>>,
     images: Option<&'a BTreeMap<String, ResolvedImage>>,
 }
 
@@ -85,6 +130,7 @@ impl<'a> RenderStyle<'a> {
             font,
             ink: INK,
             images: None,
+            embeds: None,
         }
     }
 }
@@ -388,39 +434,76 @@ fn text_line(
     let mut urls = Vec::<String>::new();
     let mut titled = false;
     let mut pictures = Vec::<Box<dyn Scene>>::new();
-    let runs: Vec<_> = runs
-        .into_iter()
-        .map(|run| {
-            let formula = run
-                .latex
-                .as_ref()
-                .and_then(|source| math::render(source, size, MathStyle::Text));
-            (run, formula)
-        })
-        .collect();
-    let (height, descent) = runs
-        .iter()
-        .filter_map(|(_, formula)| formula.as_ref())
-        .fold((0.0_f32, 0.0_f32), |(height, descent), formula| {
-            (
-                height.max(formula.size.y),
-                descent.max(formula.size.y - formula.baseline),
-            )
-        });
+    enum Piece {
+        Slot(Box<dyn Scene>),
+        Text(Inline),
+    }
+    let mut pieces = Vec::new();
+    let (mut height, mut descent) = (0.0_f32, 0.0_f32);
+    for mut run in runs {
+        if let Some(picture) = run
+            .latex
+            .as_ref()
+            .and_then(|source| math::render(source, size, MathStyle::Text))
+        {
+            height = height.max(picture.size.y);
+            descent = descent.max(picture.size.y - picture.baseline);
+            let index = pictures.len();
+            pieces.push(Piece::Slot(crate::inline::slot(
+                index,
+                Vec2::new(picture.size.x, picture.baseline),
+            )));
+            pictures.push(math::inline(index, picture));
+            continue;
+        }
+        if let Some(resolve) = style
+            .embeds
+            .filter(|_| !run.style.code && run.link.is_none() && run.latex.is_none())
+        {
+            let mut remaining = run.text.as_str();
+            while let Some((range, content)) = resolve(remaining) {
+                assert!(!range.is_empty(), "Empty embedded object range");
+                if range.start > 0 {
+                    pieces.push(Piece::Text(Inline {
+                        text: remaining[..range.start].to_owned(),
+                        style: run.style,
+                        link: None,
+                        latex: None,
+                        image: None,
+                    }));
+                }
+                let edge = size * 1.2;
+                let index = pictures.len();
+                height = height.max(edge);
+                descent = descent.max(edge - size);
+                pieces.push(Piece::Slot(crate::inline::slot(
+                    index,
+                    Vec2::new(edge, size),
+                )));
+                pictures.push(crate::inline::overlay(index, Vec2::splat(edge), content));
+                remaining = &remaining[range.end..];
+            }
+            if remaining.is_empty() {
+                continue;
+            }
+            if remaining.len() != run.text.len() {
+                run.text = remaining.to_owned();
+            }
+        }
+        pieces.push(Piece::Text(run));
+    }
     let line_height = if height > 0.0 {
         LineHeight::Px((height + size * 0.35).max(size * 1.2))
     } else {
         LineHeight::default()
     };
-    let spans: Vec<_> = runs
+    let spans: Vec<_> = pieces
         .into_iter()
-        .enumerate()
-        .map(|(index, (run, formula))| {
-            if let Some(picture) = formula {
-                let slot = math::slot(index, &picture);
-                pictures.push(math::inline(index, picture));
-                return slot;
-            }
+        .map(|piece| {
+            let run = match piece {
+                Piece::Slot(slot) => return slot,
+                Piece::Text(run) => run,
+            };
             let properties = text_font(style.font, size, heading, run.style);
             let text = run.text;
             let color = if run.style.code { INLINE_CODE } else { ink };
@@ -444,7 +527,7 @@ fn text_line(
         .collect();
     let interaction = (!urls.is_empty()).then_some(crate::link::interaction());
     let formulas = (!pictures.is_empty()).then_some(bsn! {
-        template(|_| Ok(math::FormulaParagraph))
+        template(|_| Ok(crate::inline::InlineParagraph))
     });
     let paragraph = bsn! {
         Name(name)
