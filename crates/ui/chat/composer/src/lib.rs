@@ -13,7 +13,6 @@ mod file_paste;
 mod panel;
 mod questions;
 mod readout;
-mod stickers;
 
 use agentelier_ui_chat_session::DraftView;
 use bevy::prelude::*;
@@ -40,7 +39,6 @@ impl Plugin for ComposerPlugin {
         draft_history::install(app);
         attachments::install(app);
         panel::install(app);
-        stickers::install(app);
         questions::install(app);
         #[cfg(feature = "brp")]
         brp::install(app);

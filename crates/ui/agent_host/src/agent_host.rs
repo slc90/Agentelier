@@ -187,10 +187,6 @@ impl AgentHost {
         }
     }
 
-    pub fn collection(&self) -> std::sync::Arc<agentelier_bridge_connection::Space> {
-        self.connection().collection()
-    }
-
     pub fn is_closing(&self) -> bool {
         matches!(
             self.lifecycle,

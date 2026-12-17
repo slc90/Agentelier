@@ -48,7 +48,6 @@ pub fn scene() -> impl Scene {
             Node { width: percent(100), min_width: px(0) } TextLayout { linebreak: LineBreak::WordOrCharacter }--
             @agentelier_markdown::plain_copy_button("feedback".to_owned())
         ]--
-        @crate::stickers::panel()--
         @crate::attachments::strip()--
         Node { width: percent(100), min_width: px(0) }
         Children [
@@ -61,7 +60,6 @@ pub fn scene() -> impl Scene {
             template(|_| Ok(AccessibleLabel::new("消息")))
             on(crate::draft_history::undo_shortcut)
             Node { width: percent(100), min_width: px(0) }--
-            @crate::stickers::draft_layer()--
             @washi_tape()
         ]--
         Node { align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween,
@@ -70,7 +68,6 @@ pub fn scene() -> impl Scene {
             Name("ChatModelFooter") @model_controls("chat", true) template(|_| Ok(Footer))
             Node { flex_shrink: 0.0 }
             on(edit_selection) on(change_channel)--
-            @crate::stickers::toggle()--
             @crate::readout::title()--
             @crate::directory::scene()
         ]

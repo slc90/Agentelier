@@ -429,10 +429,6 @@ impl Worker {
         self.shared.mcp.catalog()
     }
 
-    pub fn collection(&self) -> std::sync::Arc<crate::Space> {
-        self.shared.tools.space.clone()
-    }
-
     #[cfg(feature = "brp")]
     pub fn space_search(&self, query: crate::SpaceQuery) -> io::Result<crate::SpacePage> {
         self.shared.tools.space.search(query)

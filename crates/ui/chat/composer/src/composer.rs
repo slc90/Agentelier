@@ -185,7 +185,6 @@ pub(crate) fn send_draft_with(
                 return false;
             }
             world.resource_mut::<Chat>().dismiss_status();
-            crate::stickers::close(world);
         }
     }
 

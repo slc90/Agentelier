@@ -14,8 +14,6 @@ brp = [
 ]
 
 [dependencies]
-parley.workspace = true
-agentelier_ui_chat_images = { path = "../images" }
 agentelier_markdown = { path = "../../markdown" }
 agentelier_ui_question_card = { path = "../../question_card" }
 agentelier_bridge_connection = { path = "../../../bridge/connection" }

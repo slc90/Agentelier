@@ -12,7 +12,7 @@ use std::{
 const MAX_DECODED_PIXELS: u64 = 10_240_000;
 const MAX_EDGE: u32 = 2048;
 
-pub(crate) fn snapshot(bytes: Vec<u8>, id: DocumentId, name: &str) -> io::Result<UserScreenshot> {
+pub(super) fn snapshot(bytes: Vec<u8>, id: DocumentId, name: &str) -> io::Result<UserScreenshot> {
     let image = catch_unwind(|| decode(bytes))
         .map_err(|_| io::Error::other("解码器拒绝了损坏的图像数据"))??;
     let image = if image.width().max(image.height()) > MAX_EDGE {

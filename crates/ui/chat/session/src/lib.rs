@@ -42,9 +42,9 @@ pub use status::{ContextTokens, StatusReport, show_status};
 pub use titles::NamingRequests;
 pub use view::{
     AudioPreview, ChatDraft, Composer, DraftAttachment, DraftAttachments, DraftFile, DraftFileKind,
-    DraftSnapshot, DraftView, FileSnapshot, ReadingPosition, ReadingView, STICKER_SPACE,
-    SavedDraft, ScreenshotThumbnail, TranscriptBackdrop, address_scene, audio_preview,
-    document_size, image_thumbnail, screenshot_thumbnail,
+    DraftSnapshot, DraftView, FileSnapshot, ReadingPosition, ReadingView, SavedDraft,
+    ScreenshotThumbnail, TranscriptBackdrop, address_scene, audio_preview, document_size,
+    image_thumbnail, screenshot_thumbnail,
 };
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]

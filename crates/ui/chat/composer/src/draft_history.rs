@@ -256,14 +256,7 @@ fn apply_edit(
         let value = editor.value();
         let changed =
             value != before.draft.text.as_str() || (!range.is_empty() && after.is_collapsed());
-        if changed
-            && (!files.0.is_empty()
-                || context
-                    .attachments
-                    .items
-                    .iter()
-                    .any(|item| item.inline().is_some()))
-        {
+        if changed && !files.0.is_empty() {
             // Use the edit's actual selection to distinguish equal occurrences of a path.
             let new_len = value.into_iter().map(str::len).sum::<usize>();
             let old_len = before.draft.text.len();
@@ -273,9 +266,6 @@ fn apply_edit(
             } else {
                 range.start
             };
-            context
-                .attachments
-                .replace_inline(start..start + removed, new_len + removed - old_len);
             files.replace(start..start + removed, new_len + removed - old_len);
         }
         if starts_composition {
