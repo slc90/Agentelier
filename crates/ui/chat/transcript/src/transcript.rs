@@ -317,7 +317,11 @@ pub(super) fn render(
                             &mut texts,
                             &mut commands,
                         );
-                    } else {
+                    } else if !entry
+                        .screenshots
+                        .iter()
+                        .any(|image| matches!(image.sticker, Some(StickerPlacement::Inline { .. })))
+                    {
                         let mut text = texts
                             .get_mut(entry.key.source(body_entity, &content_children))
                             .unwrap_or_else(|reason| panic!("Missing transcript text: {reason}"));
@@ -401,6 +405,7 @@ pub(super) fn render(
                                 &entry,
                                 session,
                                 message,
+                                &font,
                                 &user_avatar,
                                 top_margin,
                             )),
@@ -562,19 +567,33 @@ fn compaction_bubble(message: &str, stage: Stage, target: CompactionTarget) -> i
     }
 }
 
+use agentelier_bridge_connection::{StickerPlacement, UserScreenshot};
 fn user_bubble(
     entry: &Entry<'_>,
     session: SessionId,
     message: MessageId,
+    font: &Handle<Font>,
     avatar: &DefaultUserAvatar,
     top_margin: Val,
 ) -> impl Scene + use<> {
-    let body = message_body(&entry.text, format!("session/{session}/message/{message}"));
+    let body = message_body(
+        &entry.text,
+        entry.screenshots,
+        font,
+        format!("session/{session}/message/{message}"),
+    );
     let mut attachments: Vec<Box<dyn Scene>> = entry
         .screenshots
         .iter()
+        .filter(|image| !matches!(image.sticker,Some(StickerPlacement::Inline{..})))
         .cloned()
         .map(|image| {
+            if image.sticker.is_some(){
+                let limit=160.0;
+                let scale=(limit/image.width.max(image.height) as f32).min(1.0);
+                let size=Vec2::new(image.width as f32,image.height as f32)*scale;
+                return Box::new(bsn!{Name("ChatBlockSticker") template(move |_|Ok(agentelier_ui_chat_session::ScreenshotThumbnail(image.clone()))) Node{width:px(size.x),height:px(size.y)}}) as Box<dyn Scene>;
+            }
             Box::new(agentelier_ui_chat_session::screenshot_thumbnail(image)) as Box<dyn Scene>
         })
         .collect();
@@ -646,9 +665,59 @@ fn message_row(speaker: Speaker, top_margin: Val) -> impl Scene {
     }
 }
 
-fn message_body(message: &str, address: String) -> impl Scene + use<> {
+fn message_body(
+    message: &str,
+    images: &[UserScreenshot],
+    font: &Handle<Font>,
+    address: String,
+) -> impl Scene + use<> {
     let display = body_display(message);
+    let mut inline = images
+        .iter()
+        .enumerate()
+        .filter_map(|(index, image)| {
+            let Some(StickerPlacement::Inline { byte }) = image.sticker else {
+                return None;
+            };
+            Some((byte, index, image))
+        })
+        .collect::<Vec<_>>();
+    inline.sort_by_key(|entry| entry.0);
     let message = message.to_owned();
+    let note: Box<dyn Scene> = if inline.is_empty() {
+        Box::new(
+            bsn! {            Name("ChatUserNote") Text({message.clone()}) @agentelier_markdown::message_ink()
+            @agentelier_markdown::selectable()
+            Node { width: percent(100), min_width: px(0) }
+            TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }},
+        )
+    } else {
+        let len = message.len();
+        Box::new(agentelier_markdown::plain_embedded_scene(
+            message,
+            font,
+            &|remaining| {
+                let offset = len - remaining.len();
+                let &(byte, index, image) = inline.iter().find(|(byte, _, _)| *byte >= offset)?;
+                let start = byte - offset;
+                let marker = UserScreenshot::sticker_label(index);
+                assert!(
+                    remaining[start..].starts_with(&marker),
+                    "Invalid sticker offset for {}",
+                    image.id
+                );
+                let image = image.clone();
+                let ratio = image.width as f32 / image.height as f32;
+                Some((
+                    start..start + marker.len(),
+                    Box::new(bsn! {
+                        Name("ChatUserInlineSticker") template(move |_|Ok(agentelier_ui_chat_session::ScreenshotThumbnail(image.clone())))
+                        Node{width:percent(100.0*ratio.min(1.0)),height:percent(100.0/ratio.max(1.0))}
+                    }),
+                ))
+            },
+        ))
+    };
     bsn! {
         template(|_| Ok(crate::body::PlainBubble))
         Node { display, max_width: percent(100), min_height: px(agentelier_markdown::COPY_SPACE),
@@ -658,10 +727,7 @@ fn message_body(message: &str, address: String) -> impl Scene + use<> {
         BackgroundColor(USER_BUBBLE)
         @surface(Wash::Mist)
         Children [
-            Name("ChatUserNote") Text({message.clone()}) @agentelier_markdown::message_ink()
-            @agentelier_markdown::selectable()
-            Node { width: percent(100), min_width: px(0) }
-            TextLayout { linebreak: bevy::text::LineBreak::WordOrCharacter }--
+            @{note}--
             @agentelier_markdown::plain_copy_button(address)
         ]
     }

@@ -353,7 +353,11 @@ fn transcript(
     rows: Query<(&EntryKey, Option<&Children>, Option<&ReplyLine>)>,
     documents: Query<&Documents>,
     descendants: Query<&Children>,
-    text: Query<(Option<&ReplyBody>, Option<&Text>)>,
+    text: Query<(
+        Option<&ReplyBody>,
+        Option<&Text>,
+        Option<&agentelier_markdown::PlainSource>,
+    )>,
 ) -> Result<Vec<TranscriptRow>, BrpError> {
     params?;
     let Ok(children) = roots.single() else {
@@ -375,11 +379,12 @@ fn transcript(
             let body_entity = children
                 .and_then(|children| children.get(key.body_index()))
                 .unwrap_or_else(|| panic!("Transcript row {entity} has no body"));
-            let (body, text) = text
+            let (body, text, plain) = text
                 .get(key.source(*body_entity, &descendants))
                 .unwrap_or_else(|error| panic!("Missing transcript body: {error}"));
             let raw = body
                 .map(|body| &body.raw)
+                .or_else(|| plain.map(|source| &source.0))
                 .or_else(|| text.map(|text| &text.0))
                 .unwrap_or_else(|| panic!("Missing transcript source"));
             Some(TranscriptRow {

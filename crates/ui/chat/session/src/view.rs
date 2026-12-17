@@ -34,7 +34,37 @@ pub struct DraftAttachments {
     pub items: Vec<DraftAttachment>,
 }
 
+pub const STICKER_SPACE: char = '　';
+impl DraftAttachment {
+    pub fn inline(&self) -> Option<(&UserScreenshot, usize)> {
+        if let Self::Screenshot(image) = self
+            && let Some(agentelier_bridge_connection::StickerPlacement::Inline { byte }) =
+                image.sticker
+        {
+            Some((image, byte))
+        } else {
+            None
+        }
+    }
+}
 impl DraftAttachments {
+    pub fn replace_inline(&mut self, range: std::ops::Range<usize>, inserted: usize) {
+        self.items.retain_mut(|item| {
+            if let DraftAttachment::Screenshot(image) = item
+                && let Some(agentelier_bridge_connection::StickerPlacement::Inline { byte }) =
+                    &mut image.sticker
+            {
+                if range.contains(byte) {
+                    return false;
+                }
+                if *byte >= range.end {
+                    *byte = *byte - range.len() + inserted;
+                }
+            }
+            true
+        });
+    }
+
     pub fn is_empty(&self) -> bool {
         self.items.is_empty()
     }

@@ -32,6 +32,15 @@ pub(crate) fn install(app: &mut App) {
     app.add_systems(Update, register_question_cords);
     register_method(
         app,
+        "chat_insert_sticker",
+        "Insert a visible sticker choice in the current picker mode.",
+        |In(params): Request<StickerTarget>, world: &mut World| -> Result<bool, BrpError> {
+            Ok(Entity::try_from_bits(params?.entity)
+                .is_some_and(|entity| crate::stickers::insert(world, entity)))
+        },
+    );
+    register_method(
+        app,
         "chat_question_action",
         "Act on a question card by entity. Choose uses a zero-based option index.",
         question_action,
@@ -134,6 +143,11 @@ struct PrepareParams {
 
 fn new_chat(In(params): Request<PrepareParams>, world: &mut World) -> Result<bool, BrpError> {
     Ok(prepare(world, params?.project_id))
+}
+
+#[derive(Deserialize, JsonSchema)]
+struct StickerTarget {
+    entity: u64,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -241,6 +255,7 @@ struct View {
     subagent_selection: Option<SubagentView>,
     draft: String,
     draft_screenshots: Vec<String>,
+    inline_stickers: Vec<(String, usize)>,
     draft_documents: Vec<DraftFileView>,
     selection_anchor_byte: Option<usize>,
     caret_byte: Option<usize>,
@@ -430,11 +445,20 @@ fn state(In(params): Request, world: &mut World) -> Result<View, BrpError> {
             _ => None,
         },
         draft,
+        inline_stickers: world
+            .resource::<DraftAttachments>()
+            .items
+            .iter()
+            .filter_map(|item| {
+                item.inline()
+                    .map(|(image, byte)| (image.id.to_string(), byte))
+            })
+            .collect(),
         draft_screenshots: world
             .resource::<DraftAttachments>()
             .items
             .iter()
-            .filter(|item| item.file().is_none())
+            .filter(|item| item.file().is_none() && item.inline().is_none())
             .map(|item| item.id().to_string())
             .collect(),
         draft_documents: world

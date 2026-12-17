@@ -133,7 +133,7 @@ pub(crate) fn edit_attachment(world: &mut World, id: DocumentId, action: Attachm
         .resource::<DraftAttachments>()
         .items
         .iter()
-        .position(|file| file.id() == id)
+        .position(|file| file.id() == id && file.inline().is_none())
     else {
         return false;
     };
@@ -157,6 +157,9 @@ pub(crate) fn edit_attachment(world: &mut World, id: DocumentId, action: Attachm
         text.replace_range(range.clone(), &path);
         draft_history::set_text_and_caret(world, field, &text, range.start + path.len());
         world
+            .resource_mut::<DraftAttachments>()
+            .replace_inline(range.clone(), path.len());
+        world
             .resource_mut::<DraftFiles>()
             .replace(range, path.len());
         world.resource_mut::<ComposerCompletion>().reset();
@@ -166,7 +169,10 @@ pub(crate) fn edit_attachment(world: &mut World, id: DocumentId, action: Attachm
     world
         .resource_mut::<DraftHistory>()
         .record_confirmation(before);
-    world.resource_mut::<DraftAttachments>().items.remove(index);
+    world
+        .resource_mut::<DraftAttachments>()
+        .items
+        .retain(|item| item.id() != id);
     world.resource_mut::<Chat>().clear_draft_feedback();
     true
 }

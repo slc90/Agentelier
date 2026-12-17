@@ -158,7 +158,14 @@ fn content(
         }
     };
     if formatted {
-        Box::new(agentelier_markdown::scene_range(raw, range.clone(), font))
+        let occurrence = std::cell::Cell::new(0);
+        let scope = format!("{address}/part/{index}");
+        Box::new(agentelier_markdown::embedded_scene(
+            raw,
+            range.clone(),
+            font,
+            &|text| artifacts::sticker(text, session, &scope, &occurrence),
+        ))
     } else {
         let raw = raw[range.clone()].to_owned();
         Box::new(bsn! {
@@ -187,7 +194,13 @@ pub(super) fn fit_text(
     for (body, slots, mut node) in &mut bodies {
         let content = slots[0];
         let line = body.as_ref().map_or_else(
-            || text.get(content).ok(),
+            || {
+                text.get(content).ok().or_else(|| {
+                    children
+                        .iter_descendants(content)
+                        .find_map(|e| text.get(e).ok())
+                })
+            },
             |body| {
                 let parts = children.get(content).ok()?;
                 if parts.len() != 1 || !matches!(body.parts.as_slice(), [Part::Markdown(_)]) {

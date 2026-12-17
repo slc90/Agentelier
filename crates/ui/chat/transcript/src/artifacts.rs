@@ -137,3 +137,39 @@ pub(super) fn scene(artifact: Option<Artifact>, address: String) -> impl Scene {
 fn label(text: &'static str) -> impl Scene {
     bsn! { Text(text) @agentelier_markdown::message_ink() }
 }
+
+#[derive(Component)]
+pub(super) struct InlineSticker;
+
+pub(super) fn sticker(
+    text: &str,
+    session: &Session,
+    address: &str,
+    occurrence: &std::cell::Cell<usize>,
+) -> Option<(Range<usize>, Box<dyn Scene>)> {
+    for (start, _) in text.match_indices(PREFIX) {
+        let end = start + text[start..].find(']')? + 1;
+        let Some(image) = marker_id(&text[start..end])
+            .and_then(|id| id.parse().ok())
+            .and_then(|id| session.artifact(id))
+            .filter(|a| a.sticker && matches!(a.media, ArtifactMedia::Image { .. }))
+        else {
+            continue;
+        };
+        let number = occurrence.get();
+        occurrence.set(number + 1);
+        let address = format!("{address}/sticker/{}/{number}", image.id);
+        let block = MediaBlock(Some(image.clone()));
+        return Some((
+            start..end,
+            Box::new(bsn! {
+                Name("ChatInlineSticker") @address_scene(address)
+                template(move |_|Ok(block.clone())) template(|_|Ok(InlineSticker))
+                @crate::artifact_export::interaction()
+                Node { width:percent(100),height:percent(100),align_items:AlignItems::Center,justify_content:JustifyContent::Center,overflow:Overflow::clip() }
+                Children [@label("…")-- @crate::artifact_export::status()]
+            }),
+        ));
+    }
+    None
+}

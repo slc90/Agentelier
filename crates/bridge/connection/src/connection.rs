@@ -105,6 +105,10 @@ impl Connection {
         self.worker().voice_state()
     }
 
+    pub fn collection(&self) -> std::sync::Arc<crate::Space> {
+        self.worker().collection()
+    }
+
     #[cfg(feature = "brp")]
     pub fn space_search(&self, query: crate::SpaceQuery) -> io::Result<crate::SpacePage> {
         self.worker().space_search(query)

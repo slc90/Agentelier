@@ -349,9 +349,46 @@ pub fn submit_microphone(world: &mut World, wav: Arc<str>, seconds: f32) -> bool
     })
 }
 
+fn expand_stickers(
+    text: &mut String,
+    files: &mut [FileReference],
+    images: &mut [agentelier_bridge_connection::UserScreenshot],
+) {
+    let mut places = images
+        .iter_mut()
+        .enumerate()
+        .filter_map(|(index, image)| {
+            let Some(agentelier_bridge_connection::StickerPlacement::Inline { byte }) =
+                &mut image.sticker
+            else {
+                return None;
+            };
+            Some((byte, index))
+        })
+        .collect::<Vec<_>>();
+    places.sort_by_key(|(byte, _)| **byte);
+    let mut shift = 0;
+    for (byte, index) in places {
+        *byte += shift;
+        let label = agentelier_bridge_connection::UserScreenshot::sticker_label(index);
+        let space = crate::STICKER_SPACE;
+        assert!(
+            text[*byte..].starts_with(space),
+            "Missing draft sticker at {byte}"
+        );
+        text.replace_range(*byte..*byte + space.len_utf8(), &label);
+        let delta = label.len() - space.len_utf8();
+        shift += delta;
+        for file in files.iter_mut().filter(|file| file.range.start > *byte) {
+            file.range.start += delta;
+            file.range.end += delta;
+        }
+    }
+}
+
 fn submit_message(
     world: &mut World,
-    draft: ChatDraft,
+    mut draft: ChatDraft,
     microphone_wav: Option<Arc<str>>,
     dispatch: impl FnOnce(
         &World,
@@ -365,7 +402,7 @@ fn submit_message(
     if chat.selection().is_none() || chat.session().and_then(Session::send_restriction).is_some() {
         return false;
     }
-    let snapshots = match draft.attachments.into_snapshots() {
+    let mut snapshots = match draft.attachments.into_snapshots() {
         Ok(snapshots) => snapshots,
         Err(reason) => {
             world
@@ -443,13 +480,15 @@ fn submit_message(
         .or_else(|| chat.session())
         .unwrap_or_else(|| panic!("Missing submitted session"))
         .id;
+    let mut text = draft.text.clone();
+    expand_stickers(&mut text, &mut draft.files, &mut snapshots.screenshots);
     let user = UserMessage {
         microphone_wav,
         id: MessageId::new_v4(),
-        text: if draft.text.trim().is_empty() {
+        text: if text.trim().is_empty() {
             String::new()
         } else {
-            draft.text
+            text
         },
         screenshots: snapshots.screenshots,
         documents: snapshots.documents,
@@ -461,14 +500,14 @@ fn submit_message(
             SubmitChatError::SkillReference(error) => {
                 tracing::info!(session = %id, skill = %error.name, "消息中的 Skill 引用未通过校验");
                 chat.draft_feedback = Some(DraftFeedback {
-                    draft: user.text,
+                    draft: draft.text,
                     message: error.to_string(),
                 });
             }
             SubmitChatError::FileReference(error) => {
                 tracing::info!(session = %id, path = %error.relative_path, reason = %error.reason, "消息中的文件引用未通过校验");
                 chat.draft_feedback = Some(DraftFeedback {
-                    draft: user.text,
+                    draft: draft.text,
                     message: error.to_string(),
                 });
             }

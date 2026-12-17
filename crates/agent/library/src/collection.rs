@@ -52,6 +52,21 @@ pub struct Space {
 }
 
 impl Space {
+    pub fn sticker_page(&self, offset: usize) -> io::Result<(Vec<PathBuf>, Option<usize>)> {
+        self.with_catalog(offset == 0, |catalog| {
+            let page = catalog.search(Some("表情包"), "", offset)?;
+            let files = page
+                .files
+                .keys()
+                .map(|path| {
+                    let name = indexed_name(&self.root, path)?;
+                    crate::paths::checked_path(&self.root, &name)
+                })
+                .collect::<io::Result<_>>()?;
+            Ok((files, page.next_offset))
+        })
+    }
+
     pub fn new(root: &Path) -> Self {
         Self {
             root: root.join(COLLECTION),

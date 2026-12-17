@@ -10,7 +10,7 @@ use image::{
 use std::path::PathBuf;
 
 mod documents;
-mod images;
+pub(super) mod images;
 
 pub(super) enum Paste {
     Text(TextEdit),
@@ -25,6 +25,10 @@ pub(super) fn resolve<'a>(existing: impl Iterator<Item = &'a DraftFile>) -> Resu
     if let Some(paths) = read_clipboard()? {
         return documents::prepare(paths, existing);
     }
+    clipboard_image()
+}
+
+pub(super) fn clipboard_image() -> Result<Paste, String> {
     let mut clipboard =
         arboard::Clipboard::new().map_err(|error| format!("无法访问剪贴板（{error}）"))?;
     let image = match clipboard.get_image() {
@@ -43,6 +47,7 @@ pub(super) fn resolve<'a>(existing: impl Iterator<Item = &'a DraftFile>) -> Resu
         .write_image(&image.bytes, width, height, image::ExtendedColorType::Rgba8)
         .map_err(|error| format!("无法保存剪贴板图片（{error}）"))?;
     Ok(Paste::Screenshot(UserScreenshot {
+        sticker: None,
         id: uuid::Uuid::new_v4(),
         filename: None,
         width,

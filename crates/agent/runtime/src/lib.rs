@@ -8,6 +8,7 @@ mod image_edits;
 mod openai_api;
 mod reference_image;
 use agentelier_agent_library as space;
+pub use space::Space;
 #[cfg(feature = "brp")]
 pub use space::{SpaceChange, SpacePage, SpaceQuery};
 mod tools;

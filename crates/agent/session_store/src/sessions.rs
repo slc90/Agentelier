@@ -313,13 +313,27 @@ impl UserDocument {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StickerPlacement {
+    Block,
+    Inline { byte: usize },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UserScreenshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sticker: Option<StickerPlacement>,
     pub id: uuid::Uuid,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filename: Option<String>,
     pub width: u32,
     pub height: u32,
     pub png_base64: StoredText,
+}
+
+impl UserScreenshot {
+    pub fn sticker_label(index: usize) -> String {
+        format!("[表情图{}]", index + 1)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

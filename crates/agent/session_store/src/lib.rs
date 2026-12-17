@@ -17,9 +17,9 @@ pub use sessions::{
     DelegationStatus, ExecutionId, HistoryMessage, ImageFormat, MessageId, NameSource, ProcessExit,
     Reply, ReplyStatus, RequestDelivery, ResponseResult, ResultPersistence, SendRestriction,
     Session, SessionId, SessionImage, SessionImageSource, SessionPrepareError, SessionStore,
-    SessionSummary, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment,
-    ToolCompletion, ToolHistoryPosition, ToolOutput, ToolResult, ToolTask, Turn, TurnId, UserAudio,
-    UserDocument, UserMessage, UserScreenshot, WebCitation, expect_execution,
+    SessionSummary, StickerPlacement, TaskExecution, TaskId, TaskOrigin, TaskResources,
+    ToolAttachment, ToolCompletion, ToolHistoryPosition, ToolOutput, ToolResult, ToolTask, Turn,
+    TurnId, UserAudio, UserDocument, UserMessage, UserScreenshot, WebCitation, expect_execution,
 };
 pub use sessions::{
     ArtifactColor, CANVAS_2D_SIZE, Canvas2dDrawing, ProjectedCanvasGeometry, ProjectedCanvasItem,

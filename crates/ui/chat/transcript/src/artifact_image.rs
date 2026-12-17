@@ -54,14 +54,21 @@ fn start(
 }
 
 fn finish(
-    mut loading: Query<(Entity, &MediaBlock, &Children, &mut Node, &mut ImageLoad)>,
+    mut loading: Query<(
+        Entity,
+        &MediaBlock,
+        &Children,
+        &mut Node,
+        &mut ImageLoad,
+        Has<crate::artifacts::InlineSticker>,
+    )>,
     mut labels: Query<(&mut Text, &mut Node), Without<ImageLoad>>,
     mut images: ResMut<Assets<Image>>,
     time: Res<Time<Real>>,
     mut commands: Commands,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    for (entity, block, children, mut node, mut state) in &mut loading {
+    for (entity, block, children, mut node, mut state, inline) in &mut loading {
         let ImageLoad::Loading(task) = &mut *state else {
             continue;
         };
@@ -79,13 +86,15 @@ fn finish(
                     .0
                     .as_ref()
                     .unwrap_or_else(|| panic!("Loaded a missing image artifact"));
-                node.width = if artifact.sticker {
+                let ratio = size.x / size.y;
+                node.width = if inline {
+                    percent(100.0 * ratio.min(1.0))
+                } else if artifact.sticker {
                     px(size.x * (STICKER_MAX_EDGE / size.max_element()).min(1.0))
                 } else {
                     px(size.x)
                 };
                 label_node.display = Display::None;
-                let ratio = size.x / size.y;
                 let surface = commands
                     .spawn_scene_with_error_handler(bsn! {
                         Name("ChatArtifactImageSurface") Pickable::IGNORE

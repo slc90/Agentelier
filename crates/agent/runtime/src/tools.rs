@@ -280,7 +280,6 @@ impl Admission {
 
 pub(crate) struct ToolRuntime {
     questions: Arc<questions::Inbox>,
-    #[cfg(feature = "brp")]
     pub(crate) space: Arc<crate::space::Space>,
     definitions: Vec<ToolDefinition>,
     pub(crate) voice: Option<Arc<crate::voice::Voice>>,
@@ -363,7 +362,6 @@ impl ToolRuntime {
             ));
         }
         Self {
-            #[cfg(feature = "brp")]
             space,
             questions,
             definitions,

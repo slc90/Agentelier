@@ -52,6 +52,24 @@ pub struct SpaceChange {
 }
 
 impl Space {
+    pub fn save_sticker(&self, name: &str, bytes: Vec<u8>) -> io::Result<String> {
+        if name.contains(['/', '\\']) {
+            return Err(io::Error::other("表情名不能包含目录"));
+        }
+        self.change(
+            SpaceChange {
+                action: Action::Save,
+                path: format!("表情包/{name}.png"),
+                move_to: None,
+                source: None,
+                sticker_png: true,
+                description: None,
+                tags: None,
+            },
+            Some(Box::new(io::Cursor::new(bytes))),
+        )
+    }
+
     pub fn change(
         &self,
         change: SpaceChange,

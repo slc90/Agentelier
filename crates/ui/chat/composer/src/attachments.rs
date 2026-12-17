@@ -45,7 +45,7 @@ pub(super) fn install(app: &mut App) {
 fn keep_editor_selection(
     controls: Query<Entity, Added<TabIndex>>,
     parents: Query<&ChildOf>,
-    items: Query<(), With<Items>>,
+    items: Query<(), Or<(With<Items>, With<crate::stickers::Controls>)>>,
     mut commands: Commands,
 ) {
     // Even a negative TabIndex takes pointer focus on press. The editor
@@ -107,7 +107,7 @@ fn sync_strip(
     let Ok(mut strip) = strips.single_mut() else {
         return;
     };
-    strip.display = if draft.is_empty() {
+    strip.display = if draft.items.iter().all(|item| item.inline().is_some()) {
         Display::None
     } else {
         Display::Grid
@@ -117,7 +117,7 @@ fn sync_strip(
         .map(|(entity, item)| (item.id, (entity, item.pending.is_some())))
         .collect();
     let mut ordered = Vec::with_capacity(draft.items.len());
-    for attachment in &draft.items {
+    for attachment in draft.items.iter().filter(|item| item.inline().is_none()) {
         let id = attachment.id();
         let pending = attachment
             .file()

@@ -27,7 +27,7 @@ pub(super) fn local_definition(lumi_space: &Path) -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": LOCAL, "strict": false,
-            "description": "Deliver a local image (JPEG, PNG, WebP, GIF, BMP) or audio file (WAV, MP3, FLAC) to this chat. Insert the returned marker verbatim in its own ordinary Markdown paragraph where the media should appear.",
+            "description": "Deliver a local image (JPEG, PNG, WebP, GIF, BMP) or audio file (WAV, MP3, FLAC) to this chat. Insert the returned marker verbatim in its own ordinary Markdown paragraph where the media should appear. Only for images from 表情包, put the marker within ordinary prose for a small inline sticker, or alone in a paragraph for a large sticker. Adjacent inline stickers are allowed.",
             "parameters": {
                 "type": "object", "required": ["path"], "additionalProperties": false,
                 "properties": {

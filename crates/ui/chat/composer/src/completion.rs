@@ -845,16 +845,17 @@ fn confirm_pending(world: &mut World) {
     }
     let caret = name_end + separator.len_utf8();
     crate::draft_history::set_text_and_caret(world, field, &text, caret);
+    let inserted = replacement.len()
+        + if insert_separator {
+            separator.len_utf8()
+        } else {
+            0
+        };
+    world
+        .resource_mut::<agentelier_ui_chat_session::DraftAttachments>()
+        .replace_inline(query.range.clone(), inserted);
     let mut files = world.resource_mut::<DraftFiles>();
-    files.replace(
-        query.range,
-        replacement.len()
-            + if insert_separator {
-                separator.len_utf8()
-            } else {
-                0
-            },
-    );
+    files.replace(query.range, inserted);
     if let Some(directory) = directory {
         files.0.push(FileReference {
             relative_path: choice.name.to_string(),
