@@ -356,10 +356,25 @@ pub(super) fn insert(world: &mut World, target: Entity) -> bool {
 
 #[derive(Component)]
 struct DraftIcon(Uuid);
+
+#[derive(Component)]
+struct DraftLayer;
+
+// The editor must remain a leaf and its frame only accepts text field slots.
+pub(super) fn draft_layer() -> impl Scene {
+    bsn! {
+        Name("ChatDraftStickerLayer") template(|_| Ok(DraftLayer)) Pickable::IGNORE
+        Node {
+            position_type: PositionType::Absolute, left: px(0), top: px(0),
+            width: percent(100), height: percent(100), overflow: Overflow::clip(),
+        }
+    }
+}
+
 fn place(
     fields: Query<&WidgetryTextFieldHeadless, With<Composer>>,
-    editors: Query<(&EditableText, &ChildOf)>,
-    nodes: Query<(&ComputedNode, &UiGlobalTransform)>,
+    editors: Query<(&EditableText, &ComputedNode, &UiGlobalTransform)>,
+    layers: Query<(Entity, &ComputedNode, &UiGlobalTransform), With<DraftLayer>>,
     draft: Res<DraftAttachments>,
     mut icons: Query<(Entity, &DraftIcon, &mut Node)>,
     mut commands: Commands,
@@ -367,7 +382,7 @@ fn place(
     let Ok(field) = fields.single() else {
         return;
     };
-    let Ok((editor, parent)) = editors.get(field.editor) else {
+    let Ok((editor, computed, transform)) = editors.get(field.editor) else {
         return;
     };
     if icons.is_empty() && !draft.items.iter().any(|item| item.inline().is_some()) {
@@ -376,11 +391,7 @@ fn place(
     let Some(layout) = editor.editor().try_layout() else {
         return;
     };
-    // Keep the measured text node a leaf: children disable its intrinsic size.
-    let Ok((computed, transform)) = nodes.get(field.editor) else {
-        return;
-    };
-    let Ok((container, outer)) = nodes.get(parent.parent()) else {
+    let Ok((layer, container, outer)) = layers.single() else {
         return;
     };
     let offset =
@@ -430,10 +441,13 @@ fn place(
         }
         let image = image.clone();
         let id = image.id;
-        let child=commands.spawn_scene_with_error_handler(bsn!{Name("ChatDraftInlineSticker") Pickable::IGNORE
-            template(move |_|Ok(DraftIcon(id))) template(move |_|Ok(agentelier_ui_chat_session::ScreenshotThumbnail(image.clone()))) template(move |_|Ok(node.clone()))
+        let child = commands.spawn_scene_with_error_handler(bsn! {
+            Name("ChatDraftInlineSticker") Pickable::IGNORE
+            template(move |_| Ok(DraftIcon(id)))
+            template(move |_| Ok(agentelier_ui_chat_session::ScreenshotThumbnail(image.clone())))
+            template(move |_| Ok(node.clone()))
         }).id();
-        commands.entity(parent.parent()).add_child(child);
+        commands.entity(layer).add_child(child);
     }
     for entity in existing.into_values() {
         commands.entity(entity).despawn();

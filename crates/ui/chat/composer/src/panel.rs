@@ -61,6 +61,7 @@ pub fn scene() -> impl Scene {
             template(|_| Ok(AccessibleLabel::new("消息")))
             on(crate::draft_history::undo_shortcut)
             Node { width: percent(100), min_width: px(0) }--
+            @crate::stickers::draft_layer()--
             @washi_tape()
         ]--
         Node { align_items: AlignItems::Center, justify_content: JustifyContent::SpaceBetween,
