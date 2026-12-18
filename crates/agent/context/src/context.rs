@@ -337,6 +337,11 @@ impl EffectiveContext {
         self.record_user_text(STOPPED_TURN_CONTEXT);
     }
 
+    pub fn is_stop_marker(item: &Value) -> bool {
+        item["content"][0]["text"] == STOPPED_TURN_CONTEXT
+            && *item == user_item(STOPPED_TURN_CONTEXT)
+    }
+
     pub(crate) fn from_items(mut items: Vec<Value>) -> Self {
         let mut context = Self::default();
         // Older delegated checkpoints can contain raw memory results.

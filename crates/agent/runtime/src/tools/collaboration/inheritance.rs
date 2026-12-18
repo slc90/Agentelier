@@ -1,5 +1,6 @@
 use super::NAMESPACE;
 use crate::tools::memory;
+use agentelier_agent_context::EffectiveContext;
 use agentelier_agent_turns::{McpToolTarget, ToolDeclarations, ToolDestination};
 use serde_json::Value;
 use std::{
@@ -113,5 +114,9 @@ pub(super) fn replayable_history(history: Option<&[Value]>) -> Result<Vec<Value>
     if !pending.is_empty() {
         return Err("委派请求历史仍有未交付结果的工具调用。".to_owned());
     }
-    Ok(history.to_vec())
+    Ok(history
+        .iter()
+        .filter(|item| !EffectiveContext::is_stop_marker(item))
+        .cloned()
+        .collect())
 }
