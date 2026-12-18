@@ -1,5 +1,6 @@
 use super::{
-    Completion, ReplyReader, ReplySettings, RequestPayload, RequestSource, prefix::Snapshot,
+    Completion, InputItem, ReplyReader, ReplySettings, RequestPayload, RequestSource,
+    prefix::Snapshot,
 };
 use crate::{
     ApiKey,
@@ -13,7 +14,6 @@ use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
-    borrow::Cow,
     collections::VecDeque,
     sync::{
         Arc, Mutex, MutexGuard,
@@ -97,7 +97,7 @@ struct Create<'a> {
     settings: &'a ReplySettings<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     previous_response_id: Option<&'a str>,
-    input: &'a [Cow<'a, Value>],
+    input: &'a [InputItem<'a>],
 }
 
 struct Prefix {

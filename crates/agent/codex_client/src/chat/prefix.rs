@@ -1,6 +1,6 @@
-use super::{RequestInput, RequestPayload, developer};
+use super::{InputItem, RequestInput, RequestPayload, developer};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::{Value, value::RawValue};
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
@@ -55,7 +55,7 @@ enum Addition {
 
 #[derive(Default)]
 struct Batch<'a> {
-    tools: Vec<&'a Value>,
+    tools: Vec<&'a RawValue>,
     instructions: String,
     memory: String,
 }
@@ -68,9 +68,9 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
-    pub(super) fn prepare(
-        payload: &mut RequestPayload<'_>,
-        input: &RequestInput<'_>,
+    pub(super) fn prepare<'a>(
+        payload: &mut RequestPayload<'a>,
+        input: &RequestInput<'a>,
         previous: Option<&Self>,
     ) -> Self {
         // Positions count history items only. Always source the definitions from
@@ -87,8 +87,8 @@ impl Snapshot {
             positions.insert(key, position);
             position
         };
-        for tool in input.additional_tools {
-            let position = locate(Addition::Tool(fingerprint(tool)));
+        for tool in &input.tools.additional {
+            let position = locate(Addition::Tool(Sha256::digest(tool.get()).into()));
             groups.entry(position).or_default().tools.push(tool);
         }
         for block in input.task_instructions {
@@ -109,29 +109,43 @@ impl Snapshot {
         for (position, batch) in groups.into_iter().rev() {
             let index = header + position;
             if !batch.instructions.is_empty() {
-                payload
-                    .input
-                    .insert(index, Cow::Owned(developer(&batch.instructions)));
+                payload.input.insert(
+                    index,
+                    InputItem::Model(Cow::Owned(developer(&batch.instructions))),
+                );
             }
             if !batch.memory.is_empty() {
-                payload
-                    .input
-                    .insert(index, Cow::Owned(developer(&batch.memory)));
+                payload.input.insert(
+                    index,
+                    InputItem::Model(Cow::Owned(developer(&batch.memory))),
+                );
             }
             if !batch.tools.is_empty() {
                 payload.input.insert(
                     index,
-                    Cow::Owned(json!({
-                        "type": "additional_tools", "role": "developer", "tools": batch.tools,
-                    })),
+                    InputItem::AdditionalTools {
+                        role: "developer",
+                        tools: batch.tools,
+                        kind: "additional_tools",
+                    },
                 );
             }
         }
         Self {
             positions,
             settings: fingerprint(&payload.settings),
-            tools: fingerprint(payload.settings.tools),
-            items: payload.input.iter().map(|item| Item::new(item)).collect(),
+            tools: Sha256::digest(payload.settings.tools.get()).into(),
+            items: payload
+                .input
+                .iter()
+                .map(|item| match item {
+                    InputItem::Model(value) => Item::new(value),
+                    InputItem::AdditionalTools { .. } => Item {
+                        digest: fingerprint(item),
+                        kind: "additional_tools",
+                    },
+                })
+                .collect(),
         }
     }
 

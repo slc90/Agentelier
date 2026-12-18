@@ -13,7 +13,9 @@ mod video;
 
 pub use agentelier_agent_account::AccountBinding;
 pub use api::ApiKey;
-pub use chat::{Completion, ReplyError, ReplyOutput, ReplyProgress, RequestInput, RequestSource};
+pub use chat::{
+    Completion, ReplyError, ReplyOutput, ReplyProgress, RequestInput, RequestSource, RequestTools,
+};
 pub use client::CodexClient;
 pub use release::codex_update_available;
 pub use usage::{CodexUsage, CodexUsageWindow};

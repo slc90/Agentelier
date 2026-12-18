@@ -12,9 +12,11 @@ impl CodexClient {
         context: RequestInput<'_>,
     ) -> Result<Vec<Value>, super::ReplyError> {
         let mut payload = request_payload(self, channel, selection, &context);
-        payload.input.push(std::borrow::Cow::Owned(
-            json!({"type": "compaction_trigger"}),
-        ));
+        payload
+            .input
+            .push(super::InputItem::Model(std::borrow::Cow::Owned(
+                json!({"type": "compaction_trigger"}),
+            )));
         payload.parallel_tool_calls = Some(true);
         payload.tool_choice = Some("auto");
         self.stream_request(channel, &payload, None, true, CompactionReader)

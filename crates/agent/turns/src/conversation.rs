@@ -2,7 +2,9 @@ use crate::{
     QueuedUser, SkillSuggestion, ToolDeclarations, ToolDestination, ToolDispatcher,
     TurnDestination, skills::TaskInstructions, tools,
 };
-use agentelier_agent_codex_client::{CodexClient, ReplyError, ReplyOutput, RequestInput};
+use agentelier_agent_codex_client::{
+    CodexClient, ReplyError, ReplyOutput, RequestInput, RequestTools,
+};
 use agentelier_agent_context::{
     CHAT_DEVELOPER_MESSAGE, COMPUTER_TOOL, CompactionHistory, ContextUsage, EffectiveContext,
     MemoryTool, SPEAK_TOOL, TaskProgress,
@@ -177,7 +179,7 @@ pub struct ContextStatus {
 struct PreparedRequest {
     usage: ContextUsage,
     compaction: RequestCompaction,
-    base_tool_count: usize,
+    tools: RequestTools,
     messages: Vec<MessageId>,
     submitted_at: Option<Instant>,
 }
@@ -597,7 +599,8 @@ impl SessionManager {
             &mut declarations,
         );
         let encoding = Instant::now();
-        context.set_tools(&declarations.items);
+        let tools = RequestTools::new(&declarations.items, base_tool_count);
+        context.set_tool_bytes(tools.declaration_bytes());
         tracing::debug!(session = %id, tools = declarations.items.len(), prepare_us = encoding.elapsed().as_micros(), "已计算请求工具预算");
         let usage = context.measure_with_task_instructions(
             queue.iter().map(|entry| &entry.user),
@@ -609,7 +612,7 @@ impl SessionManager {
             PreparedRequest {
                 usage,
                 compaction: std::mem::take(&mut runtime.compaction),
-                base_tool_count,
+                tools,
                 messages: queue.iter().map(|entry| entry.user.id).collect(),
                 submitted_at: queue.front().map(|entry| entry.submitted_at),
             },
@@ -933,7 +936,7 @@ impl SessionManager {
                 };
                 let mut replacement =
                     history.rebuild(summary, threshold.saturating_sub(reserved + 1));
-                replacement.set_tools(&declarations.items);
+                replacement.set_tool_bytes(prepared.tools.declaration_bytes());
                 tools.refresh_memory(&mut replacement, turn);
                 let after = replacement.measure([]).current;
                 let restriction =
@@ -1137,12 +1140,10 @@ impl SessionManager {
                         channel = ?session.channel, model = selected.model, effort = selected.effort, fast = selected.fast, input_items = context.items().len(),
                         awaiting_answer, ?included_delegations, ?summary_hash, memory_tokens = context.memory_tokens(),
                         "发送会话模型请求");
-                    let (base, additional) = declarations.items.split_at(prepared.base_tool_count);
                     let request = RequestInput {
                         developer_message: &developer_message,
                         task_progress: instructions.progress.as_deref(),
-                        tools: base,
-                        additional_tools: additional,
+                        tools: &prepared.tools,
                         task_instructions: instructions.blocks(),
                         items: context.items(),
                         memory_summary: context.memory_summary(),
@@ -1590,12 +1591,12 @@ async fn compact(
     history: &mut CompactionHistory<'_>,
 ) -> Result<Vec<serde_json::Value>, ReplyError> {
     let mut retried = false;
+    let tools = RequestTools::new(&declarations.items, declarations.items.len());
     loop {
         let request = RequestInput {
             developer_message,
             task_progress: None,
-            tools: &declarations.items,
-            additional_tools: &[],
+            tools: &tools,
             task_instructions: &[],
             items: history.items(),
             memory_summary: None,

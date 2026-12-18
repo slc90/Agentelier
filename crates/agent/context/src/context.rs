@@ -662,8 +662,8 @@ impl EffectiveContext {
         self.tool_tokens
     }
 
-    pub fn set_tools(&mut self, declarations: &[Value]) {
-        self.tool_tokens = estimate::tool_tokens(declarations);
+    pub fn set_tool_bytes(&mut self, bytes: usize) {
+        self.tool_tokens = (bytes as u64).div_ceil(estimate::BYTES_PER_TOKEN);
     }
 
     pub fn set_memory(

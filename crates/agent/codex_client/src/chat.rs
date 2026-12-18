@@ -8,7 +8,10 @@ use agentelier_agent_models::{
 };
 use reqwest::Response;
 use serde::{Serialize, de::DeserializeOwned};
-use serde_json::{Value, json};
+use serde_json::{
+    Value, json,
+    value::{RawValue, to_raw_value},
+};
 use std::{borrow::Cow, collections::BTreeMap, time::Duration};
 
 mod compaction;
@@ -317,11 +320,51 @@ impl Completion {
     }
 }
 
+pub struct RequestTools {
+    base: Box<RawValue>,
+    base_count: usize,
+    additional: Vec<Box<RawValue>>,
+}
+
+impl RequestTools {
+    pub fn new(declarations: &[Value], base_count: usize) -> Self {
+        let (base, additional) = declarations.split_at(base_count);
+        let encode = |result: serde_json::Result<Box<RawValue>>| {
+            result.unwrap_or_else(|error| panic!("Cannot encode tool declaration: {error}"))
+        };
+        Self {
+            base: encode(to_raw_value(base)),
+            base_count,
+            additional: additional
+                .iter()
+                .map(|tool| encode(to_raw_value(tool)))
+                .collect(),
+        }
+    }
+
+    pub fn declaration_bytes(&self) -> usize {
+        if self.base_count == 0 && self.additional.is_empty() {
+            return 0;
+        }
+        // The budget counts a single array, even when tools move into input items.
+        let commas = self
+            .additional
+            .len()
+            .saturating_sub(usize::from(self.base_count == 0));
+        self.base.get().len()
+            + commas
+            + self
+                .additional
+                .iter()
+                .map(|tool| tool.get().len())
+                .sum::<usize>()
+    }
+}
+
 pub struct RequestInput<'a> {
     pub developer_message: &'a str,
     pub task_progress: Option<&'a str>,
-    pub tools: &'a [Value],
-    pub additional_tools: &'a [Value],
+    pub tools: &'a RequestTools,
     pub task_instructions: &'a [String],
     pub items: &'a [Value],
     pub memory_summary: Option<&'a [String]>,
@@ -329,10 +372,22 @@ pub struct RequestInput<'a> {
 }
 
 #[derive(Serialize)]
+#[serde(untagged)]
+enum InputItem<'a> {
+    Model(Cow<'a, Value>),
+    AdditionalTools {
+        role: &'static str,
+        tools: Vec<&'a RawValue>,
+        #[serde(rename = "type")]
+        kind: &'static str,
+    },
+}
+
+#[derive(Serialize)]
 struct RequestPayload<'a> {
     #[serde(flatten)]
     settings: ReplySettings<'a>,
-    input: Vec<Cow<'a, Value>>,
+    input: Vec<InputItem<'a>>,
     stream: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     parallel_tool_calls: Option<bool>,
@@ -345,7 +400,7 @@ struct ReplySettings<'a> {
     model: &'a str,
     reasoning: Value,
     service_tier: &'static str,
-    tools: &'a [Value],
+    tools: &'a RawValue,
     store: bool,
     include: [&'static str; 1],
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -428,12 +483,12 @@ fn request_payload<'a>(
             model: &selected.model,
             reasoning: json!({"effort":client.inference_effort(selected)}),
             service_tier: if selected.fast { "priority" } else { "default" },
-            tools: input.tools,
+            tools: &input.tools.base,
             store: false,
             include: ["reasoning.encrypted_content"],
             prompt_cache_key: None,
         },
-        input: items,
+        input: items.into_iter().map(InputItem::Model).collect(),
         stream: true,
         parallel_tool_calls: None,
         tool_choice: None,
@@ -454,8 +509,7 @@ impl CodexClient {
         let request = RequestInput {
             developer_message: instructions,
             task_progress: None,
-            tools: &[],
-            additional_tools: &[],
+            tools: &RequestTools::new(&[], 0),
             task_instructions: &[],
             items: &items,
             memory_summary: None,
@@ -487,8 +541,8 @@ impl CodexClient {
         let mut payload = request_payload(self, channel, selected, &input);
         payload.settings.prompt_cache_key = Some(session_id);
         let mut signature = prefix::Snapshot::prepare(&mut payload, &input, previous.as_deref());
-        tracing::debug!(session = session_id, model = %selected.model, tools = input.tools.len(),
-            additional_tools = input.additional_tools.len(), input_items = payload.input.len(),
+        tracing::debug!(session = session_id, model = %selected.model, tools = input.tools.base_count,
+            additional_tools = input.tools.additional.len(), input_items = payload.input.len(),
             prepare_us = preparing.elapsed().as_micros(), "已准备模型请求与前缀指纹");
         signature.report(session_id, previous.as_deref());
         let completion = self

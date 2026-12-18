@@ -67,13 +67,6 @@ pub(super) fn user_tokens(user: &agentelier_agent_session_store::UserMessage) ->
             .map_or(0, |wav| audio_tokens(wav.len() as u64))
 }
 
-pub(super) fn tool_tokens(tools: &[Value]) -> u64 {
-    if tools.is_empty() {
-        return 0;
-    }
-    json_bytes(&tools).div_ceil(BYTES_PER_TOKEN)
-}
-
 pub(super) fn item_tokens(item: &Value) -> u64 {
     let kind = item["type"]
         .as_str()
