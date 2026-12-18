@@ -5,6 +5,7 @@ mod execution;
 mod http;
 mod references;
 mod response;
+mod stdio;
 
 pub use references::is_mcp_reference_start;
 

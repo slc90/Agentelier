@@ -2,8 +2,8 @@ use super::{
     McpServers, ServerConfig, TransportConfig,
     http::HttpClient,
     response::{HttpError, ResponseFailure, ResponseGuard, http_error, request_error},
+    stdio::StdioTransport,
 };
-use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
 use reqwest::StatusCode;
 use rmcp::transport::streamable_http_client::{
     StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
@@ -12,20 +12,17 @@ use rmcp::{
     ClientHandler, Peer, RoleClient, ServiceExt,
     model::{Prompt, Resource, ServerCapabilities, Tool},
     service::{ClientInitializeError, NotificationContext, RunningService, ServiceError},
-    transport::TokioChildProcess,
 };
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
     future::Future,
-    process::Stdio,
     sync::{Arc, OnceLock},
     time::Duration,
 };
 use tokio::{sync::watch, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
-use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 const INITIALIZATION_TIMEOUT: Duration = Duration::from_secs(30);
 const DISCOVERY_TIMEOUT: Duration = Duration::from_secs(30);
@@ -356,7 +353,10 @@ async fn connect(
 ) -> Result<RunningService<RoleClient, Client>, ConnectionFailure> {
     match transport {
         TransportConfig::Stdio { command, args } => {
-            let transport = stdio_transport(command, args).map_err(ConnectionFailure::permanent)?;
+            let transport =
+                StdioTransport::spawn(command, args, guard.clone()).map_err(|error| {
+                    ConnectionFailure::permanent(format!("启动 MCP 程序失败：{error}"))
+                })?;
             client.serve_with_ct(transport, guard.stop.clone()).await
         }
         TransportConfig::StreamableHttp { endpoint } => {
@@ -370,24 +370,6 @@ async fn connect(
         }
     }
     .map_err(ConnectionFailure::initialization)
-}
-
-fn stdio_transport(
-    command: &std::path::Path,
-    args: &[String],
-) -> Result<TokioChildProcess, String> {
-    let mut process = CommandWrap::with_new(command, |process| {
-        process.args(args);
-    });
-    process
-        .wrap(KillOnDrop)
-        .wrap(CreationFlags(CREATE_NO_WINDOW.0))
-        .wrap(JobObject);
-    TokioChildProcess::builder(process)
-        .stderr(Stdio::null())
-        .spawn()
-        .map(|(transport, _)| transport)
-        .map_err(|error| format!("启动 MCP 程序失败：{error}"))
 }
 
 async fn discover(

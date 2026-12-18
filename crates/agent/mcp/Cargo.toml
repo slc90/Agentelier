@@ -14,7 +14,7 @@ reqwest.workspace = true
 rmcp = { workspace = true, features = [
   "client",
   "reqwest-native-tls",
-  "transport-child-process",
+  "transport-async-rw",
   "transport-streamable-http-client-reqwest",
 ] }
 schemars.workspace = true
