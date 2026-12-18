@@ -163,14 +163,21 @@ impl Memory {
         scan: scan::ScanProgress,
     ) -> io::Result<Arc<MemoryWiki>> {
         let mut wiki = (*published.wiki).clone();
+        let has_edits = !edits.is_empty();
         let at = now();
         for edit in edits {
             wiki.apply(edit, at)?;
         }
-        wiki.validate()?;
+        let topics_changed = has_edits && wiki.topics != published.wiki.topics;
+        if topics_changed {
+            wiki.validate()?;
+        }
         wiki.revision = Some(Uuid::new_v4());
         markdown::publish(&self.root, &wiki, published.wiki.revision, &scan)?;
-        published.summary.replace(&wiki, now());
+        let published_at = now();
+        if topics_changed || !published.summary.covers(published_at) {
+            published.summary.replace(&wiki, published_at);
+        }
         published.wiki = Arc::new(wiki);
         published.scan = scan;
         (self.on_publish)();

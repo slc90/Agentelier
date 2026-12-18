@@ -63,6 +63,10 @@ impl PublishedSummary {
         }
     }
 
+    pub(super) fn covers(&self, at: u64) -> bool {
+        self.starts_at <= at && self.ends_at.is_none_or(|end| at < end)
+    }
+
     pub(super) fn replace(&mut self, wiki: &MemoryWiki, at: u64) {
         let mut next = Self::build(wiki, at);
         if self.rows == next.rows {
@@ -77,9 +81,7 @@ impl Memory {
         let mut published = self.published();
         let at = now();
         let wiki = Arc::clone(&published.wiki);
-        if at < published.summary.starts_at
-            || published.summary.ends_at.is_some_and(|end| at >= end)
-        {
+        if !published.summary.covers(at) {
             published.summary.replace(&wiki, at);
         }
         (wiki, Arc::clone(&published.summary.rows), at)
