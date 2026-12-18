@@ -36,6 +36,9 @@ impl McpServers {
             let Discovery::Ready(tools) = &catalog.tools else {
                 continue;
             };
+            let Some(generation) = catalog.tool_generation() else {
+                continue;
+            };
             if attempt.cancel.is_cancelled() || catalog.peer.is_transport_closed() {
                 continue;
             }
@@ -48,7 +51,7 @@ impl McpServers {
                     entry.name.clone(),
                     McpToolTarget {
                         server_id: config.id,
-                        generation: attempt.generation,
+                        generation,
                         operation: entry.operation.clone(),
                     },
                 );

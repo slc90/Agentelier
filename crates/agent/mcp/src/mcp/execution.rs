@@ -67,11 +67,7 @@ impl McpServers {
                     target.server_id
                 ))
             })?;
-        let attempt = registry
-            .connections
-            .attempts
-            .get(&target.server_id)
-            .filter(|attempt| attempt.generation == target.generation);
+        let attempt = registry.connections.attempts.get(&target.server_id);
         let (attempt, catalog) = connected(config, attempt).map_err(|_| {
             RequestError::Failed(format!(
                 "MCP 服务器 {} 的目标连接已过期，请重新检查连接并查找工具。",
@@ -84,6 +80,12 @@ impl McpServers {
                 config.name
             )));
         };
+        if catalog.tool_generation() != Some(target.generation) {
+            return Err(RequestError::Failed(format!(
+                "服务器 {} 的工具目录已更新，请重新查找工具。",
+                config.name
+            )));
+        }
         execute(config, attempt, catalog, tools)
     }
 
@@ -93,7 +95,7 @@ impl McpServers {
         query: &str,
         offset: usize,
     ) -> Result<Value, RequestError> {
-        self.with_tools(target, |config, attempt, _, tools| {
+        self.with_tools(target, |config, _, _, tools| {
             let query = query.to_lowercase();
             let mut matches = tools.iter().filter(|tool| {
                 let text = format!("{} {}", tool.name, tool.description.as_deref().unwrap_or_default()).to_lowercase();
@@ -103,7 +105,7 @@ impl McpServers {
                 "name": tool.name, "description": tool.description, "input_schema": tool.input_schema.as_ref(),
             })).collect::<Vec<_>>();
             let next_offset = matches.next().map(|_| offset + page.len());
-            Ok(json!({"server":config.name,"server_id":config.id,"generation":attempt.generation,"tools":page,"next_offset":next_offset}))
+            Ok(json!({"server":config.name,"server_id":config.id,"generation":target.generation,"tools":page,"next_offset":next_offset}))
         })
     }
 

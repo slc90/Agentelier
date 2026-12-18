@@ -5,9 +5,9 @@ use rmcp::transport::streamable_http_client::{
     StreamableHttpClientTransport, StreamableHttpClientTransportConfig, StreamableHttpError,
 };
 use rmcp::{
-    Peer, RoleClient, ServiceExt,
+    ClientHandler, Peer, RoleClient, ServiceExt,
     model::{Prompt, Resource, ServerCapabilities, Tool},
-    service::{ClientInitializeError, RunningService, ServiceError},
+    service::{ClientInitializeError, NotificationContext, RunningService, ServiceError},
     transport::TokioChildProcess,
 };
 use serde_json::{Value, json};
@@ -34,6 +34,7 @@ pub(super) enum Discovery<T> {
 
 pub(super) struct Capabilities {
     pub(super) peer: Peer<RoleClient>,
+    tool_version: watch::Receiver<Uuid>,
     pub(super) tools: Discovery<Tool>,
     pub(super) declarations: OnceLock<Vec<super::declarations::Declaration>>,
     pub(super) resources: Discovery<Resource>,
@@ -41,14 +42,35 @@ pub(super) struct Capabilities {
 }
 
 impl Capabilities {
-    fn new(peer: Peer<RoleClient>, advertised: &ServerCapabilities) -> Self {
+    fn new(
+        peer: Peer<RoleClient>,
+        advertised: &ServerCapabilities,
+        tool_version: watch::Receiver<Uuid>,
+    ) -> Self {
         Self {
             peer,
+            tool_version,
             declarations: OnceLock::new(),
             tools: Discovery::initial(advertised.tools.is_some()),
             resources: Discovery::initial(advertised.resources.is_some()),
             prompts: Discovery::initial(advertised.prompts.is_some()),
         }
+    }
+
+    pub(super) fn tool_generation(&self) -> Option<Uuid> {
+        // A notification can arrive before the discovery task gets polled again.
+        let version = self.tool_version.borrow();
+        (!version.has_changed()).then_some(*version)
+    }
+}
+
+struct Client {
+    tools_changed: watch::Sender<Uuid>,
+}
+
+impl ClientHandler for Client {
+    async fn on_tool_list_changed(&self, _: NotificationContext<RoleClient>) {
+        self.tools_changed.send_replace(Uuid::new_v4());
     }
 }
 
@@ -266,37 +288,38 @@ async fn run(
     cancel: CancellationToken,
     ready: &watch::Sender<Option<Readiness>>,
 ) -> Result<(), ConnectionFailure> {
+    let (tools_changed, changes) = watch::channel(generation);
     let service = tokio::select! {
         biased;
         () = cancel.cancelled() => return Ok(()),
-        result = tokio::time::timeout(INITIALIZATION_TIMEOUT, connect(&config.transport, cancel.clone())) => result,
+        result = tokio::time::timeout(INITIALIZATION_TIMEOUT, connect(&config.transport, cancel.clone(), Client { tools_changed })) => result,
     }
     .map_err(|_| ConnectionFailure {
         reason: "MCP 初始化超时。".to_owned(),
         retry: matches!(config.transport, TransportConfig::StreamableHttp { .. }),
     })??;
     let id = config.id;
-    let advertised = service
+    let peer = service.peer().clone();
+    let advertised = peer
         .peer_info()
         .unwrap_or_else(|| panic!("MCP initialized without peer information"));
-    let capabilities = Capabilities::new(service.peer().clone(), &advertised.capabilities);
-    if servers
+    let capabilities = Capabilities::new(peer.clone(), &advertised.capabilities, changes.clone());
+    let mut waiting = std::pin::pin!(service.waiting());
+    let active = servers
         .update_connection(id, generation, |state| {
             *state = ConnectionState::Connected(Box::new(capabilities));
         })
-        .is_some()
-    {
+        .is_some();
+    if active {
         tracing::info!(server_id = %id, "已连接 MCP 服务器");
-        tokio::select! {
-            biased;
-            () = cancel.cancelled() => {}
-            () = discover(servers, id, generation, &service, &advertised.capabilities, ready) => {}
-        }
     }
-    let reason = service
-        .waiting()
-        .await
-        .unwrap_or_else(|error| panic!("MCP protocol task failed: {error}"));
+    let reason = tokio::select! {
+        biased;
+        result = &mut waiting => result,
+        () = cancel.cancelled() => waiting.await,
+        () = discover(servers, id, generation, &peer, &advertised.capabilities, ready, changes), if active => waiting.await,
+    }
+    .unwrap_or_else(|error| panic!("MCP protocol task failed: {error}"));
     if cancel.is_cancelled() {
         return Ok(());
     }
@@ -308,17 +331,18 @@ async fn run(
 async fn connect(
     transport: &TransportConfig,
     cancel: CancellationToken,
-) -> Result<RunningService<RoleClient, ()>, ConnectionFailure> {
+    client: Client,
+) -> Result<RunningService<RoleClient, Client>, ConnectionFailure> {
     match transport {
         TransportConfig::Stdio { command, args } => {
             let transport = stdio_transport(command, args).map_err(ConnectionFailure::permanent)?;
-            ().serve_with_ct(transport, cancel).await
+            client.serve_with_ct(transport, cancel).await
         }
         TransportConfig::StreamableHttp { endpoint } => {
             let config = StreamableHttpClientTransportConfig::with_uri(endpoint.as_str())
                 .reinit_on_expired_session(false);
             let transport = StreamableHttpClientTransport::from_config(config);
-            ().serve_with_ct(transport, cancel).await
+            client.serve_with_ct(transport, cancel).await
         }
     }
     .map_err(ConnectionFailure::initialization)
@@ -346,17 +370,46 @@ async fn discover(
     servers: &McpServers,
     id: Uuid,
     generation: Uuid,
-    service: &RunningService<RoleClient, ()>,
+    service: &Peer<RoleClient>,
     advertised: &ServerCapabilities,
     ready: &watch::Sender<Option<Readiness>>,
+    mut changes: watch::Receiver<Uuid>,
 ) {
     let tools = async {
-        let tools =
-            discover_list("工具", advertised.tools.is_some(), service.list_all_tools()).await;
-        if let Some(server) = servers.update_connection(id, generation, |state| {
-            connected(state).tools = tools;
-        }) {
+        loop {
+            let tools = discover_list("工具", advertised.tools.is_some(), async {
+                loop {
+                    changes.borrow_and_update();
+                    let result = service.list_all_tools().await;
+                    // Discard a list invalidated during pagination within the original timeout.
+                    if !matches!(changes.has_changed(), Ok(true)) {
+                        break result;
+                    }
+                }
+            })
+            .await;
+            let Some(server) = servers.update_connection(id, generation, |state| {
+                let catalog = connected(state);
+                catalog.tool_version = changes.clone();
+                catalog.tools = tools;
+            }) else {
+                return;
+            };
             ready.send_replace(Some(Ok(json!(server))));
+            if advertised.tools.is_none() || changes.changed().await.is_err() {
+                return;
+            }
+            ready.send_replace(None);
+            if servers
+                .update_connection(id, generation, |state| {
+                    let catalog = connected(state);
+                    catalog.tools = Discovery::Loading;
+                    catalog.declarations.take();
+                })
+                .is_none()
+            {
+                return;
+            }
         }
     };
     let resources = async {
