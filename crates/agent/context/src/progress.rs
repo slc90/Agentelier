@@ -1,8 +1,11 @@
 use agentelier_agent_models::AssistantPhase;
-use agentelier_agent_session_store::{HistoryMessage, ResponseResult, Session, TaskExecution};
+use agentelier_agent_session_store::{
+    CollaborationContent, Collaborator, DelegationStatus, HistoryMessage, ResponseResult, Session,
+    TaskExecution, Turn,
+};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
-use std::collections::HashMap;
+use serde_json::{Value, json};
+use std::collections::{HashMap, HashSet};
 
 const NOTE_BYTES: usize = 4_096;
 const USER_BYTES: usize = 1_024;
@@ -119,7 +122,7 @@ impl TaskProgress {
         additions.reverse();
         updates.reverse();
         tools.reverse();
-        let report = json!({
+        let mut report = json!({
             "initial_request": excerpt(&first.text, USER_BYTES),
             "recent_user_updates": additions,
             "last_saved_progress": note,
@@ -128,10 +131,74 @@ impl TaskProgress {
             "pending_count": pending_count,
             "pending_tools": pending,
         });
+        if let Some(delegations) = delegation_progress(session, turn) {
+            report["delegations"] = delegations;
+        }
         Some(format!(
             "本轮压缩时的进度快照（仅供续接，摘录可能不完整）。以最新用户要求和实际工具结果为准，勿重复已执行的操作。\n{report}"
         ))
     }
+}
+
+fn delegation_progress(session: &Session, turn: &Turn) -> Option<Value> {
+    if session.delegations().is_empty() {
+        return None;
+    }
+    let mut unfinished = Vec::new();
+    let mut awaiting_report = HashSet::new();
+    for task in session.delegations() {
+        if task.parent_turn == turn.id && !task.status.is_terminal() {
+            awaiting_report.insert(task.agent);
+            unfinished.push(json!({
+                "agent_id": task.agent, "task_id": task.id, "state": task.status.name(),
+                "name": excerpt(&task.name, UPDATE_BYTES),
+                "goal": excerpt(&task.instructions, USER_BYTES),
+            }));
+        }
+    }
+    let mut completed = Vec::new();
+    let mut reports = Vec::new();
+    for message in turn.messages.iter().rev() {
+        let HistoryMessage::Collaboration(input) = message else {
+            continue;
+        };
+        let Collaborator::Child(agent) = input.sender else {
+            continue;
+        };
+        // Messages identify an agent, not a task. A follow-up may use the
+        // same agent, so never treat a report as task completion.
+        match &input.content {
+            CollaborationContent::Message { text }
+                if awaiting_report.remove(&agent) || reports.len() < RECENT_ENTRIES =>
+            {
+                reports.push(json!({
+                    "agent_id": agent, "message": excerpt(text, UPDATE_BYTES),
+                }));
+            }
+            CollaborationContent::TaskResult { result }
+                if result.parent_turn == turn.id
+                    && completed.len() < RECENT_ENTRIES
+                    && let DelegationStatus::Completed(text) = &result.status =>
+            {
+                completed.push(json!({
+                    "agent_id": agent, "task_id": result.task_id,
+                    "name": excerpt(&result.name, UPDATE_BYTES),
+                    "result": excerpt(text, USER_BYTES),
+                }));
+            }
+            _ => {}
+        }
+    }
+    if unfinished.is_empty() && completed.is_empty() && reports.is_empty() {
+        return None;
+    }
+    completed.reverse();
+    reports.reverse();
+    Some(json!({
+        "unfinished": unfinished,
+        "recent_completed": completed,
+        "recent_agent_messages": reports,
+    }))
 }
 
 fn excerpt(text: &str, bytes: usize) -> String {
