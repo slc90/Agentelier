@@ -501,12 +501,16 @@ impl ExecutionOutput {
         }
         self.has_line = true;
         let available = OUTPUT_LIMIT.saturating_sub(self.text.len());
+        let clean = super::tool_redaction::redacted(text);
+        let text = clean.as_deref().unwrap_or(text);
         self.text.push_str(prefix(text, available));
         self.truncated = text.len() > available || self.text.len() > OUTPUT_LIMIT;
     }
 
     fn finish(mut self, execution: TaskExecution, error: Option<&str>) -> ToolResult {
         let error = error.unwrap_or_default();
+        let clean = super::tool_redaction::redacted(error);
+        let error = clean.as_deref().unwrap_or(error);
         let separator = if self.has_line && !error.is_empty() {
             "\n"
         } else {

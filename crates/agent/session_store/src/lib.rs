@@ -6,6 +6,7 @@ mod questions;
 pub use questions::{Answer, Answers, Choice, QUESTION_TOOL, Question, QuestionSet};
 mod sessions;
 mod slider_script;
+pub mod tool_redaction;
 
 pub use image_sequence::ImageSequence;
 pub use sessions::{DocumentId, StoredText};

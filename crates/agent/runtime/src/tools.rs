@@ -4,6 +4,7 @@ use agentelier_agent_memory::Memory;
 use agentelier_agent_models::{ChatChannel, GPT_6_3_ASTRA};
 use agentelier_agent_session_store::{
     SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources, ToolAttachment, ToolCompletion,
+    tool_redaction,
 };
 use agentelier_agent_skills::SkillLibrary;
 use agentelier_agent_turns::{ToolDeclarations, ToolDestination, ToolInvocation};
@@ -751,7 +752,7 @@ impl ToolRuntime {
                         }
                     }
                 };
-                let (output, execution_us) = match permit {
+                let (mut output, execution_us) = match permit {
                     Ok(_permit) => {
                         destination.start(&origin).await.map_err(|error| format!("无法保存工具启动记录：{error}"))?;
                         let started = std::time::Instant::now();
@@ -760,6 +761,7 @@ impl ToolRuntime {
                     }
                     Err(rejection) => (rejection, None),
                 };
+                tool_redaction::redact(&mut output.text);
                 const SLOW_TOOL_US: u128 = 5_000_000;
                 if !matches!(output.execution, TaskExecution::Succeeded)
                     || execution_us.is_some_and(|us| us >= SLOW_TOOL_US)

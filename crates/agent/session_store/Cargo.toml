@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+aho-corasick.workspace = true
 agentelier_agent_models = { path = "../models" }
 agentelier_agent_projects = { path = "../projects" }
 agentelier_agent_records = { path = "../records" }

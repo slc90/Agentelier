@@ -678,7 +678,9 @@ impl EffectiveContext {
         for (index, output) in &self.memory_outputs {
             let base = &self.items[*index];
             let mut item = base.clone();
-            item["output"] = json!(render(output));
+            let mut text = render(output);
+            agentelier_agent_session_store::tool_redaction::redact(&mut text);
+            item["output"] = Value::String(text);
             self.memory_tokens += estimate::item_tokens(&item) - estimate::item_tokens(base);
             self.memory_overrides.insert(*index, item);
         }
