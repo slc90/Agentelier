@@ -12,6 +12,7 @@ pub(super) const NAME: &str = "load_tools";
 #[serde(rename_all = "snake_case")]
 enum Group {
     Mcp,
+    McpResources,
     Skills,
     Sliders,
     Widgets,
@@ -25,9 +26,8 @@ enum Group {
 fn group(name: &str) -> Option<Group> {
     match name {
         "mcp_list" | "mcp_add" | "mcp_enable" | "mcp_disable" | "mcp_delete"
-        | "mcp_list_resources" | "mcp_read_resource" | "mcp_list_prompts" | "mcp_get_prompt" => {
-            Some(Group::Mcp)
-        }
+        | "mcp_list_prompts" | "mcp_get_prompt" => Some(Group::Mcp),
+        "mcp_list_resources" | "mcp_read_resource" => Some(Group::McpResources),
         "skill_create" | "skill_import" | "skill_delete" => Some(Group::Skills),
         "deliver_slider" | "update_slider" => Some(Group::Sliders),
         "deliver_artifact" => Some(Group::Widgets),
@@ -271,6 +271,9 @@ fn match_groups(text: &str, enabled: &mut BTreeSet<Group>, search: bool) {
         enabled.insert(Group::Images);
         enabled.insert(Group::Widgets);
     }
+    if any(&["资源", "resource"]) && (search || mentioned("mcp")) {
+        enabled.insert(Group::McpResources);
+    }
     if mentioned("mcp")
         && (search
             || any(&[
@@ -281,7 +284,6 @@ fn match_groups(text: &str, enabled: &mut BTreeSet<Group>, search: bool) {
                 "禁用",
                 "删除",
                 "列出",
-                "资源",
                 "提示词",
                 "list",
                 "add ",
@@ -289,7 +291,6 @@ fn match_groups(text: &str, enabled: &mut BTreeSet<Group>, search: bool) {
                 "disable",
                 "delete",
                 "server",
-                "resource",
                 "prompt",
             ]))
     {
@@ -375,9 +376,9 @@ pub(super) fn definition() -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type":"function", "name":NAME, "strict":false,
-            "description": "Find and load missing tools by query or groups for later calls. sliders, widgets (deliver_artifact: native diagrams, charts, 2D/3D canvases, controls and Rhai demos), images (draw_image for local PNG composition, cards, labels and mockups, generate_image for original illustrations), media (deliver, search and manage personal files), mcp (servers/resources/prompts), skills (create/import/delete), memory (change), tasks (async controls), agents (delegation). Loading grants no permissions.",
+            "description": "Find and load missing tools by query or groups for later calls. sliders, widgets (deliver_artifact: native diagrams, charts, 2D/3D canvases, controls and Rhai demos), images (draw_image for local PNG composition, cards, labels and mockups, generate_image for original illustrations), media (deliver, search and manage personal files), mcp (servers/prompts), mcp_resources (list/read this turn), skills (create/import/delete), memory (change), tasks (async controls), agents (delegation). Loading grants no permissions.",
             "parameters":{"type":"object","additionalProperties":false,
-                "properties":{"query":{"type":"string"},"groups":{"type":"array","minItems":1,"items":{"type":"string","enum":[Group::Mcp,Group::Skills,Group::Sliders,Group::Widgets,Group::Images,Group::Media,Group::Memory,Group::Tasks,Group::Agents]}}}}
+                "properties":{"query":{"type":"string"},"groups":{"type":"array","minItems":1,"items":{"type":"string","enum":[Group::Mcp,Group::McpResources,Group::Skills,Group::Sliders,Group::Widgets,Group::Images,Group::Media,Group::Memory,Group::Tasks,Group::Agents]}}}}
         }),
         run: Arc::new(|call, _, destination| {
             Box::pin(async move {
@@ -409,6 +410,13 @@ pub(super) fn select<'a>(
     tools: &mut ToolDeclarations,
 ) -> usize {
     let mut enabled = BTreeSet::new();
+    let retain = |group: &Group, task_turn| {
+        *group != Group::McpResources
+            || session
+                .turns
+                .last()
+                .is_some_and(|turn| turn.id == task_turn)
+    };
     if child || session.selection.allows_proactive_delegation() || !session.delegations().is_empty()
     {
         enabled.insert(Group::Agents);
@@ -417,7 +425,9 @@ pub(super) fn select<'a>(
         if task.asynchronous || task.resources != TaskResources::None {
             enabled.insert(Group::Tasks);
         }
-        if let Some(group) = group(&task.name) {
+        if let Some(group) = group(&task.name)
+            && retain(&group, task.origin.turn)
+        {
             enabled.insert(group);
         }
     }
@@ -428,7 +438,12 @@ pub(super) fn select<'a>(
                 serde_json::from_str(&output.result.text).unwrap_or_else(|error| {
                     panic!("Invalid tool selection for {}: {error}", output.origin.task)
                 });
-            enabled.extend(loaded.groups);
+            enabled.extend(
+                loaded
+                    .groups
+                    .into_iter()
+                    .filter(|group| retain(group, task.origin.turn)),
+            );
         } else if task.name == MemoryTool::Inspect.name()
             && output.result.execution == TaskExecution::Succeeded
             && session
