@@ -1,13 +1,22 @@
+use crate::paths::{DATABASE, check};
 use rusqlite::{Connection, ErrorCode, OpenFlags};
 use std::{
+    fs, io,
+    os::windows::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::mpsc::{self, Receiver, SyncSender, TryRecvError},
     thread,
-    time::Duration,
+    time::{Duration, Instant},
+};
+use windows::Win32::{
+    Storage::FileSystem::FILE_ATTRIBUTE_COMPRESSED, System::Threading::CREATE_NO_WINDOW,
 };
 
 const PAGES_PER_BATCH: u32 = 32;
 const BATCH_PAUSE: Duration = Duration::from_millis(100);
+const MIN_COMPRESSION_PAGES: u32 = 64;
+const COMPRESSION_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub(super) enum Mode {
     Incremental,
@@ -17,6 +26,7 @@ pub(super) enum Mode {
 enum Next {
     Idle,
     Continue,
+    Compress,
 }
 
 pub(super) fn configure(db: &Connection) -> rusqlite::Result<Mode> {
@@ -28,6 +38,7 @@ pub(super) fn configure(db: &Connection) -> rusqlite::Result<Mode> {
     if has_pointer_maps {
         Ok(Mode::Incremental)
     } else {
+        db.execute_batch("PRAGMA secure_delete=ON")?;
         Ok(Mode::Legacy)
     }
 }
@@ -94,6 +105,13 @@ fn run(path: &Path, mode: Mode, requests: Receiver<()>) -> rusqlite::Result<()> 
                 return Ok(());
             }
             match batch(&db, &mode) {
+                Ok(Next::Compress) => {
+                    drop(db);
+                    if let Err(error) = compress(path, &requests) {
+                        tracing::warn!(%error, "旧资料库索引未完成 NTFS 压缩，下次打开时重新检查");
+                    }
+                    return Ok(());
+                }
                 Ok(Next::Continue) => continue,
                 Ok(Next::Idle) => break,
                 Err(error)
@@ -113,7 +131,14 @@ fn run(path: &Path, mode: Mode, requests: Receiver<()>) -> rusqlite::Result<()> 
 
 fn batch(db: &Connection, mode: &Mode) -> rusqlite::Result<Next> {
     let free: u32 = db.query_row("PRAGMA freelist_count", [], |row| row.get(0))?;
-    if matches!(mode, Mode::Legacy) || free == 0 {
+    if matches!(mode, Mode::Legacy) {
+        return Ok(if free >= MIN_COMPRESSION_PAGES {
+            Next::Compress
+        } else {
+            Next::Idle
+        });
+    }
+    if free == 0 {
         return Ok(Next::Idle);
     }
     // SQLite yields a row per step. execute_batch would stop after the first page.
@@ -128,4 +153,50 @@ fn batch(db: &Connection, mode: &Mode) -> rusqlite::Result<Next> {
     } else {
         Next::Idle
     })
+}
+
+fn compress(path: &Path, requests: &Receiver<()>) -> io::Result<()> {
+    let root = path
+        .parent()
+        .unwrap_or_else(|| panic!("Missing collection root"));
+    check(root)?;
+    check(path)?;
+    let metadata = fs::metadata(path)?;
+    if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_COMPRESSED.0 != 0 {
+        return Ok(());
+    }
+    let system =
+        winsafe::GetSystemDirectory().map_err(|error| io::Error::other(error.to_string()))?;
+    let mut child = Command::new(Path::new(&system).join("compact.exe"))
+        .current_dir(root)
+        .args(["/C", "/A", "/Q", DATABASE])
+        .creation_flags(CREATE_NO_WINDOW.0)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let start = Instant::now();
+    tracing::debug!("旧资料库索引 NTFS 压缩已启动");
+    loop {
+        if let Some(status) = child.try_wait()? {
+            if !status.success()
+                || fs::metadata(path)?.file_attributes() & FILE_ATTRIBUTE_COMPRESSED.0 == 0
+            {
+                return Err(io::Error::other(format!("未启用文件压缩：{status}")));
+            }
+            tracing::debug!("旧资料库索引已启用 NTFS 压缩");
+            return Ok(());
+        }
+        let cancelled = requests.try_recv() == Err(TryRecvError::Disconnected);
+        if cancelled || start.elapsed() >= COMPRESSION_TIMEOUT {
+            child.kill()?;
+            child.wait()?;
+            if cancelled {
+                tracing::debug!("旧资料库索引 NTFS 压缩已取消");
+                return Ok(());
+            }
+            return Err(io::ErrorKind::TimedOut.into());
+        }
+        thread::sleep(BATCH_PAUSE);
+    }
 }
