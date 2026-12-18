@@ -192,9 +192,9 @@ impl SessionStore {
     ) -> io::Result<Session> {
         let _guard = self.lock();
         let mut session = self.load_unlocked(id)?;
-        assert_eq!(
-            session.selection.effort, "ultra",
-            "Session {id} is not using Ultra"
+        assert!(
+            session.selection.allows_proactive_delegation(),
+            "Session {id} does not support a separate subagent selection"
         );
         self.commit_entry(&mut session, Entry::SubagentSelectionChanged { selection })?;
         Ok(session)

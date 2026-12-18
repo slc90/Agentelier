@@ -137,6 +137,10 @@ pub enum ModelEdit<'a> {
 }
 
 impl ModelSelection {
+    pub fn allows_proactive_delegation(&self) -> bool {
+        matches!(self.effort.as_str(), "ultra" | "persistent")
+    }
+
     pub fn supports_audio_input(&self) -> bool {
         self.model == GPT_6_3_ASTRA
     }
@@ -206,7 +210,7 @@ impl ModelSelection {
     }
 
     pub fn subagent_selection(&self, models: &[Model]) -> Option<SubagentSelection> {
-        if self.effort != "ultra" {
+        if !self.allows_proactive_delegation() {
             return None;
         }
         if let Some(selection) = &self.subagent {

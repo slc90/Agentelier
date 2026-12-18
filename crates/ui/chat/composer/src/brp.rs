@@ -120,7 +120,7 @@ pub(crate) fn install(app: &mut App) {
     register_method(
         app,
         "chat_set_subagent_selection",
-        "Change the subagent model or reasoning effort for new agents in the current Ultra chat.",
+        "Change the subagent model or reasoning effort for new agents in the current Ultra or Persistent chat.",
         set_subagent_selection,
     );
 }

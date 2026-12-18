@@ -31,6 +31,10 @@ const DEFAULT_WAIT_SECONDS: u64 = 20;
 const MAX_WAIT_SECONDS: u64 = 120;
 pub(super) const NAMESPACE: &str = "agentelier_collaboration";
 
+fn has_agent_limits(parent: &Session) -> bool {
+    parent.selection.effort != "persistent"
+}
+
 pub(super) fn is_tool(name: &str) -> bool {
     operation(name).is_some()
 }
@@ -45,7 +49,7 @@ fn delegates(operation: &str) -> bool {
 }
 
 const EXPLICIT_DELEGATION: &str = "Delegate only when the user requests delegation for the current task. Follow any requested division of work and give each child a concrete assignment. Keep edits to shared files in disjoint scopes.";
-const ULTRA_DELEGATION: &str = "Actively consider delegating independent work when it will improve speed or quality. Choose a concrete assignment for each child and continue your own work in parallel. Keep edits to shared files in disjoint scopes. The user's explicit instructions about whether and how to delegate take precedence.";
+const PROACTIVE_DELEGATION: &str = "Decide whether to delegate independent work and how many children would improve speed or quality. Give each child a concrete assignment and continue your own work in parallel. Keep edits to shared files in disjoint scopes. The user's explicit instructions about whether and how to delegate take precedence.";
 
 #[derive(Default)]
 pub(super) struct Collaborations(Mutex<HashMap<SessionId, Arc<Collaboration>>>);
@@ -292,7 +296,7 @@ impl ToolDispatcher for SessionTools {
                     "Read the names and execution states of tasks for a child agent. Omit agent_id to list tasks in this session.",
                     json!({"agent_id": {"type": "string"}}), &[]),
                 declaration("followup_task",
-                    "Assign a new task to an existing child in this session. It runs with that child's own history when the previous turn and its tools have finished and a slot is available.",
+                    "Assign a new task to an existing child in this session. It runs with that child's own history after the previous turn and its tools finish, subject to any session concurrency limit.",
                     json!({"agent_id": {"type": "string"}, "name": {"type": "string"}, "task": {"type": "string"}}),
                     &["agent_id", "name", "task"]),
                 declaration("interrupt_agent",
@@ -322,9 +326,9 @@ impl ToolDispatcher for SessionTools {
         if self.child.is_some() {
             return "You are a child agent in this chat. Work on the assigned task only, within the user's authorization and the scope your parent delegated. Keep shared edits within your assignment. Return findings and any limitations to your parent.".into();
         }
-        let delegation = if selection.effort == "ultra" {
-            tracing::debug!(session = %self.control.session, "为当前 Ultra 请求附加主动委派指导");
-            ULTRA_DELEGATION
+        let delegation = if selection.allows_proactive_delegation() {
+            tracing::debug!(session = %self.control.session, effort = %selection.effort, "为当前请求附加主动委派指导");
+            PROACTIVE_DELEGATION
         } else {
             EXPLICIT_DELEGATION
         };
@@ -740,18 +744,20 @@ impl SessionTools {
             return Err("会话已停止接纳子任务。".to_owned());
         }
         let source = destination.snapshot();
-        if source
-            .delegations()
-            .iter()
-            .filter(|task| task.kind == DelegationKind::Initial)
-            .count()
-            >= MAX_AGENTS
+        let limited = has_agent_limits(&source);
+        if limited
+            && source
+                .delegations()
+                .iter()
+                .filter(|task| task.kind == DelegationKind::Initial)
+                .count()
+                >= MAX_AGENTS
         {
             return Err(format!(
                 "会话已达到累计创建上限（{MAX_AGENTS} 个子 Agent）。"
             ));
         }
-        if state.used_slots() >= MAX_ACTIVE_AGENTS {
+        if limited && state.used_slots() >= MAX_ACTIVE_AGENTS {
             return Err(format!(
                 "会话已达到并发执行上限（{MAX_ACTIVE_AGENTS} 个子 Agent）。"
             ));
@@ -853,7 +859,11 @@ impl SessionTools {
             drop(self.cancel_queued(state, None, "会话已停止，追加任务未启动。"));
             return;
         }
-        if state.unconfirmed.len() >= MAX_ACTIVE_AGENTS {
+        let Some(first) = state.queued.front() else {
+            return;
+        };
+        let limited = has_agent_limits(&first.parent.snapshot());
+        if limited && state.unconfirmed.len() >= MAX_ACTIVE_AGENTS {
             drop(self.cancel_queued(
                 state,
                 None,
@@ -861,7 +871,7 @@ impl SessionTools {
             ));
             return;
         }
-        while state.used_slots() < MAX_ACTIVE_AGENTS {
+        while !limited || state.used_slots() < MAX_ACTIVE_AGENTS {
             let Some(index) = state.queued.iter().position(|job| {
                 !state.active.contains_key(&job.task.agent)
                     && !state.unconfirmed.contains_key(&job.task.agent)

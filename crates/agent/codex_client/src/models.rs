@@ -13,7 +13,7 @@ struct Directory {
 
 impl CodexClient {
     pub fn delegated_selection(&self, parent: &ModelSelection) -> ModelSelection {
-        if parent.effort != "ultra" {
+        if !parent.allows_proactive_delegation() {
             return ModelSelection {
                 subagent: None,
                 ..parent.clone()
@@ -23,9 +23,12 @@ impl CodexClient {
             .model_catalog
             .lock()
             .unwrap_or_else(|_| panic!("Model catalog lock was poisoned"));
-        let child = parent
-            .subagent_selection(&catalog)
-            .unwrap_or_else(|| panic!("Ultra model {} has no subagent selection", parent.model));
+        let child = parent.subagent_selection(&catalog).unwrap_or_else(|| {
+            panic!(
+                "Model {} at effort {} has no subagent selection",
+                parent.model, parent.effort
+            )
+        });
         let fast = parent.fast
             && catalog
                 .iter()

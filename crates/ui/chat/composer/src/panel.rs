@@ -146,7 +146,7 @@ pub(crate) fn apply_channel(world: &mut World, channel: ChatChannel) -> bool {
 pub(crate) fn apply_selection(world: &mut World, next: ModelSelection) -> bool {
     if let Some(session) = world.resource::<Chat>().session() {
         if let Some(selection) = next.subagent
-            && session.selection.effort == "ultra"
+            && session.selection.allows_proactive_delegation()
             && session.selection.subagent.as_ref() != Some(&selection)
         {
             return set_subagent_selection(world, session.id, selection).is_ok();

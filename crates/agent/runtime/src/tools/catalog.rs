@@ -409,7 +409,8 @@ pub(super) fn select<'a>(
     tools: &mut ToolDeclarations,
 ) -> usize {
     let mut enabled = BTreeSet::new();
-    if child || session.selection.effort == "ultra" || !session.delegations().is_empty() {
+    if child || session.selection.allows_proactive_delegation() || !session.delegations().is_empty()
+    {
         enabled.insert(Group::Agents);
     }
     for task in session.tool_tasks().values() {
