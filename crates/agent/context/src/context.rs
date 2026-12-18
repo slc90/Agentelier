@@ -416,6 +416,24 @@ impl EffectiveContext {
             {
                 item["output"] = json!("");
                 context.redacted_legacy_items = true;
+            } else if item["type"] == "function_call_output"
+                && let Some(output) = item.get_mut("output")
+            {
+                match output {
+                    Value::String(text) => {
+                        agentelier_agent_session_store::tool_redaction::redact(text)
+                    }
+                    Value::Array(parts) => {
+                        for part in parts {
+                            if part["type"] == "input_text"
+                                && let Some(Value::String(text)) = part.get_mut("text")
+                            {
+                                agentelier_agent_session_store::tool_redaction::redact(text);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
             }
         }
         context.count_items(&items);

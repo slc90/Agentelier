@@ -158,6 +158,7 @@ pub struct StoredToolAttachment {
 pub struct ToolResult {
     pub execution: TaskExecution,
     pub resources: TaskResources,
+    #[serde(deserialize_with = "super::StoredText::deserialize_tool")]
     pub text: super::StoredText,
     pub attachments: Vec<StoredToolAttachment>,
 }

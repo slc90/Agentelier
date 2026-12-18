@@ -8,13 +8,22 @@ use std::{
     sync::{Arc, Mutex, OnceLock},
 };
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(from = "String")]
 pub struct StoredText(Arc<Source>);
 
-#[derive(Debug)]
+impl std::fmt::Debug for StoredText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("StoredText(..)")
+    }
+}
+
 enum Source {
     Inline(String),
+    ReplayedTool {
+        original: StoredText,
+        visible: OnceLock<Option<String>>,
+    },
     Journal {
         file: Arc<Mutex<File>>,
         offset: u64,
@@ -30,9 +39,34 @@ impl From<String> for StoredText {
 }
 
 impl StoredText {
+    fn replayed_tool(self) -> Self {
+        Self(Arc::new(Source::ReplayedTool {
+            original: self,
+            visible: OnceLock::new(),
+        }))
+    }
+
+    pub(super) fn deserialize_tool<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Self, D::Error> {
+        Self::deserialize(deserializer).map(Self::replayed_tool)
+    }
+
+    // Distinct historical results must still validate as a conflict even if both mask identically.
+    fn original(&self) -> &str {
+        match self.0.as_ref() {
+            Source::ReplayedTool { original, .. } => original.as_str(),
+            _ => self.as_str(),
+        }
+    }
+
     pub fn as_str(&self) -> &str {
         match self.0.as_ref() {
             Source::Inline(text) => text,
+            Source::ReplayedTool { original, visible } => visible
+                .get_or_init(|| crate::tool_redaction::redacted(original))
+                .as_deref()
+                .unwrap_or_else(|| original.as_str()),
             Source::Journal {
                 file,
                 offset,
@@ -65,7 +99,7 @@ impl Deref for StoredText {
 
 impl PartialEq for StoredText {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0) || self.as_str() == other.as_str()
+        Arc::ptr_eq(&self.0, &other.0) || self.original() == other.original()
     }
 }
 impl Eq for StoredText {}
@@ -154,7 +188,9 @@ pub(super) fn decode(bytes: &[u8], offset: u64, file: &PayloadFile) -> serde_jso
     let mut entry = serde_json::from_slice(&header)?;
     for (index, text) in deferred {
         match &mut entry {
-            Entry::ToolResultSaved { result, .. } => Arc::make_mut(result).text = text,
+            Entry::ToolResultSaved { result, .. } => {
+                Arc::make_mut(result).text = text.replayed_tool()
+            }
             Entry::UserAccepted { message, .. } => message.screenshots[index].png_base64 = text,
             _ => unreachable!("Unexpected journal payload entry"),
         }
