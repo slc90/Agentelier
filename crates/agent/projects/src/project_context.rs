@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
+    borrow::Cow,
     fmt,
     fmt::Write as _,
     fs, io,
@@ -135,8 +136,15 @@ impl ProjectInstructions {
         })
     }
 
-    pub fn model_text(&self) -> Option<&str> {
-        self.model_text.as_deref()
+    pub fn model_text(&self) -> Option<Cow<'_, str>> {
+        if let Some(text) = &self.model_text {
+            return Some(Cow::Borrowed(text));
+        }
+        let directory = self.directory.as_deref()?;
+        Some(Cow::Owned(format!(
+            "Working directory: {}",
+            directory.display()
+        )))
     }
 }
 

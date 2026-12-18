@@ -283,7 +283,7 @@ impl EffectiveContext {
             .project_instructions()
             .and_then(|snapshot| snapshot.model_text())
         {
-            self.items.insert(0, user_item(text));
+            self.items.insert(0, user_item(&text));
             for (index, _) in &mut self.memory_outputs {
                 *index += 1;
             }
@@ -296,7 +296,7 @@ impl EffectiveContext {
             {
                 *index += 1;
             }
-            self.item_tokens += estimate::text_tokens(text);
+            self.item_tokens += estimate::text_tokens(&text);
             self.first_item_is_project_instruction = true;
         }
     }

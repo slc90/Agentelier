@@ -90,6 +90,7 @@ impl<'a> CompactionHistory<'a> {
             .session
             .project_instructions()
             .and_then(|snapshot| snapshot.model_text())
+            .as_deref()
             .map_or(0, text_tokens);
         let fixed = text_tokens(CHAT_DEVELOPER_MESSAGE)
             + self.context.tool_tokens()
