@@ -1,6 +1,6 @@
 use crate::{client::CodexClient, service};
 use agentelier_agent_models::{
-    GPT_6_3_ASTRA, Model, ModelCapacity, ModelSelection, PersistentSettings,
+    GPT_6_3_ASTRA, Model, ModelCapacity, ModelSelection, PersistentSettings, SubagentSelection,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -11,39 +11,78 @@ struct Directory {
     models: Vec<Value>,
 }
 
+fn persistent_child_efforts<'a>(catalog: &'a [Model], id: &str) -> impl Iterator<Item = &'a str> {
+    catalog
+        .iter()
+        .find(|model| model.id == id)
+        .unwrap_or_else(|| panic!("Missing Persistent model {id}"))
+        .subagent_efforts()
+        .filter(|effort| *effort != "persistent")
+}
+
 impl CodexClient {
-    pub fn delegated_selection(&self, parent: &ModelSelection) -> ModelSelection {
+    pub fn persistent_subagent_efforts(&self, id: &str) -> Vec<String> {
+        let catalog = self
+            .model_catalog
+            .lock()
+            .unwrap_or_else(|_| panic!("Model catalog lock was poisoned"));
+        let efforts: Vec<_> = persistent_child_efforts(&catalog, id)
+            .map(str::to_owned)
+            .collect();
+        assert!(!efforts.is_empty(), "No ordinary subagent efforts for {id}");
+        efforts
+    }
+
+    pub fn delegated_selection(
+        &self,
+        parent: &ModelSelection,
+        reasoning_effort: Option<&str>,
+    ) -> Result<ModelSelection, String> {
+        if !parent.is_persistent() && reasoning_effort.is_some() {
+            return Err("只有 Persistent 会话可以在创建子助手时指定推理档位。".to_owned());
+        }
         if !parent.allows_proactive_delegation() {
-            return ModelSelection {
+            return Ok(ModelSelection {
                 subagent: None,
                 ..parent.clone()
-            };
+            });
         }
         let catalog = self
             .model_catalog
             .lock()
             .unwrap_or_else(|_| panic!("Model catalog lock was poisoned"));
-        let child = parent.subagent_selection(&catalog).unwrap_or_else(|| {
-            panic!(
-                "Model {} at effort {} has no subagent selection",
-                parent.model, parent.effort
-            )
-        });
+        let child = if parent.is_persistent() {
+            let effort = reasoning_effort
+                .ok_or_else(|| "请用 reasoning_effort 为本次子任务选择推理档位。".to_owned())?;
+            if !persistent_child_efforts(&catalog, &parent.model).any(|level| level == effort) {
+                return Err(format!(
+                    "子助手不支持推理档位 {effort}，请从当前可选档位中选择。"
+                ));
+            }
+            SubagentSelection {
+                model: parent.model.clone(),
+                effort: effort.to_owned(),
+            }
+        } else {
+            parent
+                .subagent_selection(&catalog)
+                .unwrap_or_else(|| panic!("Ultra model {} has no subagent selection", parent.model))
+        };
         let fast = parent.fast
             && catalog
                 .iter()
                 .any(|model| model.id == child.model && model.fast);
-        ModelSelection {
+        Ok(ModelSelection {
             model: child.model,
             effort: child.effort,
             fast,
             subagent: None,
-        }
+        })
     }
 
     pub(crate) fn inference_effort(&self, selection: &ModelSelection) -> String {
         // Codex expects the wire effort "disabled" for the local Persistent preset.
-        if selection.effort == "persistent" {
+        if selection.is_persistent() {
             return "disabled".to_owned();
         }
         if selection.effort != "ultra" {

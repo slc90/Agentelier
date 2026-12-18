@@ -25,14 +25,30 @@ use std::{
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
-const MAX_AGENTS: usize = 32;
-const MAX_ACTIVE_AGENTS: usize = 4;
 const DEFAULT_WAIT_SECONDS: u64 = 20;
 const MAX_WAIT_SECONDS: u64 = 120;
 pub(super) const NAMESPACE: &str = "agentelier_collaboration";
 
-fn has_agent_limits(parent: &Session) -> bool {
-    parent.selection.effort != "persistent"
+struct AgentLimits {
+    concurrent: usize,
+    total: Option<usize>,
+}
+
+const DEFAULT_LIMITS: AgentLimits = AgentLimits {
+    concurrent: 4,
+    total: Some(32),
+};
+const PERSISTENT_LIMITS: AgentLimits = AgentLimits {
+    concurrent: 8,
+    total: None,
+};
+
+fn agent_limits(parent: &ModelSelection) -> AgentLimits {
+    if parent.is_persistent() {
+        PERSISTENT_LIMITS
+    } else {
+        DEFAULT_LIMITS
+    }
 }
 
 pub(super) fn is_tool(name: &str) -> bool {
@@ -222,6 +238,7 @@ struct ChildTools {
 struct SpawnArguments {
     name: String,
     task: String,
+    reasoning_effort: Option<String>,
     #[serde(default)]
     inherit_history: bool,
 }
@@ -286,12 +303,7 @@ impl ToolDispatcher for SessionTools {
         ];
         if self.child.is_none() {
             operations.extend([
-                declaration("spawn_agent",
-                    "Delegate a concrete independent task. Returns agent and task IDs after admission while the child works in parallel.",
-                    json!({
-                        "name": {"type": "string"}, "task": {"type": "string"},
-                        "inherit_history": {"type": "boolean", "description": "Start with the conversation seen by this request. Defaults to false."}
-                    }), &["name", "task"]),
+                self.spawn_declaration(&session.selection),
                 declaration("agent_status",
                     "Read the names and execution states of tasks for a child agent. Omit agent_id to list tasks in this session.",
                     json!({"agent_id": {"type": "string"}}), &[]),
@@ -518,6 +530,31 @@ impl ToolDispatcher for SessionTools {
 }
 
 impl SessionTools {
+    fn spawn_declaration(&self, parent: &ModelSelection) -> Value {
+        let mut properties = json!({
+            "name": {"type": "string"}, "task": {"type": "string"},
+            "inherit_history": {"type": "boolean", "description": "Start with the conversation seen by this request. Defaults to false."}
+        });
+        let mut required = vec!["name", "task"];
+        if parent.is_persistent() {
+            properties["reasoning_effort"] = json!({
+                "type": "string",
+                "enum": self.control.client.persistent_subagent_efforts(&parent.model),
+                "description": "Choose this child's reasoning effort yourself based on the task's complexity. Follow-ups reuse it."
+            });
+            required.push("reasoning_effort");
+        }
+        let limit = agent_limits(parent).concurrent;
+        declaration(
+            "spawn_agent",
+            &format!(
+                "Delegate a concrete independent task. Returns agent and task IDs after admission. Up to {limit} children can run concurrently in this session. Wait for a slot before spawning more."
+            ),
+            properties,
+            &required,
+        )
+    }
+
     async fn interrupt(
         &self,
         call: &ToolInvocation,
@@ -744,22 +781,21 @@ impl SessionTools {
             return Err("会话已停止接纳子任务。".to_owned());
         }
         let source = destination.snapshot();
-        let limited = has_agent_limits(&source);
-        if limited
+        let limits = agent_limits(&source.selection);
+        if let Some(total) = limits.total
             && source
                 .delegations()
                 .iter()
                 .filter(|task| task.kind == DelegationKind::Initial)
                 .count()
-                >= MAX_AGENTS
+                >= total
         {
-            return Err(format!(
-                "会话已达到累计创建上限（{MAX_AGENTS} 个子 Agent）。"
-            ));
+            return Err(format!("会话已达到累计创建上限（{total} 个子 Agent）。"));
         }
-        if limited && state.used_slots() >= MAX_ACTIVE_AGENTS {
+        if state.used_slots() >= limits.concurrent {
             return Err(format!(
-                "会话已达到并发执行上限（{MAX_ACTIVE_AGENTS} 个子 Agent）。"
+                "会话已达到并发执行上限（{} 个子 Agent）。",
+                limits.concurrent
             ));
         }
         let agent = SessionId::new_v4();
@@ -776,7 +812,9 @@ impl SessionTools {
         let child = destination
             .commit(|store, session| {
                 store.register_subagent(session, &mut task, |parent| {
-                    self.control.client.delegated_selection(parent)
+                    self.control
+                        .client
+                        .delegated_selection(parent, arguments.reasoning_effort.as_deref())
                 })
             })
             .map_err(|error| format!("无法登记子 Agent：{error}"))?;
@@ -862,8 +900,8 @@ impl SessionTools {
         let Some(first) = state.queued.front() else {
             return;
         };
-        let limited = has_agent_limits(&first.parent.snapshot());
-        if limited && state.unconfirmed.len() >= MAX_ACTIVE_AGENTS {
+        let limit = agent_limits(&first.parent.snapshot().selection).concurrent;
+        if state.unconfirmed.len() >= limit {
             drop(self.cancel_queued(
                 state,
                 None,
@@ -871,7 +909,7 @@ impl SessionTools {
             ));
             return;
         }
-        while !limited || state.used_slots() < MAX_ACTIVE_AGENTS {
+        while state.used_slots() < limit {
             let Some(index) = state.queued.iter().position(|job| {
                 !state.active.contains_key(&job.task.agent)
                     && !state.unconfirmed.contains_key(&job.task.agent)

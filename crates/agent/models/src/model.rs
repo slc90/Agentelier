@@ -137,8 +137,16 @@ pub enum ModelEdit<'a> {
 }
 
 impl ModelSelection {
+    pub fn is_persistent(&self) -> bool {
+        self.effort == "persistent"
+    }
+
+    pub fn can_edit_subagent(&self) -> bool {
+        self.effort == "ultra"
+    }
+
     pub fn allows_proactive_delegation(&self) -> bool {
-        matches!(self.effort.as_str(), "ultra" | "persistent")
+        self.is_persistent() || self.can_edit_subagent()
     }
 
     pub fn supports_audio_input(&self) -> bool {
@@ -210,7 +218,7 @@ impl ModelSelection {
     }
 
     pub fn subagent_selection(&self, models: &[Model]) -> Option<SubagentSelection> {
-        if !self.allows_proactive_delegation() {
+        if !self.can_edit_subagent() {
             return None;
         }
         if let Some(selection) = &self.subagent {

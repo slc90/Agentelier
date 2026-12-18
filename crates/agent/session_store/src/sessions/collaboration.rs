@@ -193,7 +193,7 @@ impl SessionStore {
         let _guard = self.lock();
         let mut session = self.load_unlocked(id)?;
         assert!(
-            session.selection.allows_proactive_delegation(),
+            session.selection.can_edit_subagent(),
             "Session {id} does not support a separate subagent selection"
         );
         self.commit_entry(&mut session, Entry::SubagentSelectionChanged { selection })?;
@@ -204,11 +204,13 @@ impl SessionStore {
         &self,
         session: &mut Session,
         task: &mut DelegatedTask,
-        select: impl FnOnce(&ModelSelection) -> ModelSelection,
+        select: impl FnOnce(&ModelSelection) -> Result<ModelSelection, String>,
     ) -> io::Result<Session> {
         let _guard = self.lock();
         self.replay_log(session)?;
-        task.selection = Some(select(&session.selection));
+        let selection = select(&session.selection)
+            .map_err(|reason| io::Error::new(io::ErrorKind::InvalidInput, reason))?;
+        task.selection = Some(selection);
         let child = session.delegated(task);
         self.commit_entry(session, Entry::DelegationRegistered { task: task.clone() })?;
         Ok(child)
