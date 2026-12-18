@@ -199,6 +199,34 @@ impl McpServers {
         connection::wait_ready(ready, cancel).await
     }
 
+    pub async fn retry_connections(self: &Arc<Self>, cancel: &CancellationToken) {
+        let waiting = {
+            let mut registry = self.registry();
+            let Registry {
+                configs: Ok(configs),
+                connections,
+                ..
+            } = &mut *registry
+            else {
+                return;
+            };
+            if cancel.is_cancelled() {
+                return;
+            }
+            let waiting = connections.retry_pending(self, configs);
+            if !waiting.is_empty() {
+                registry.publish(&*self.on_changed);
+            }
+            waiting
+        };
+        for mut ready in waiting {
+            tokio::select! {
+                () = cancel.cancelled() => return,
+                _ = ready.wait_for(Option::is_some) => {}
+            }
+        }
+    }
+
     pub async fn disable(&self, server: &str) -> Result<Value, String> {
         let (config, attempt) = {
             let mut registry = self.registry();

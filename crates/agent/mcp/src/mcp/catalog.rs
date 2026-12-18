@@ -69,8 +69,8 @@ impl McpServer {
         let connection = match attempt.map(|attempt| &attempt.state) {
             None => McpConnection::Disabled,
             Some(ConnectionState::Connecting) => McpConnection::Connecting,
-            Some(ConnectionState::Failed(reason)) => McpConnection::Failed {
-                reason: reason.clone(),
+            Some(ConnectionState::Failed(failure)) => McpConnection::Failed {
+                reason: failure.reason.clone(),
             },
             Some(ConnectionState::Connected(catalog)) => McpConnection::Connected {
                 tools: directory(&catalog.tools, |tool| McpEntry {

@@ -277,6 +277,8 @@ impl TurnDestination {
 }
 
 pub trait ToolDispatcher: Sync {
+    fn prepare_turn(&self, cancel: &CancellationToken) -> impl Future<Output = ()> + Send;
+
     fn declarations(&self, session: &Session) -> ToolDeclarations;
 
     fn select_tools<'a>(

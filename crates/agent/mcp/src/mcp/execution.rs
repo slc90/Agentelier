@@ -271,11 +271,11 @@ fn connected<'a>(
         return Ok((attempt, catalog));
     }
     if let Some(Attempt {
-        state: ConnectionState::Failed(reason),
+        state: ConnectionState::Failed(failure),
         ..
     }) = attempt
     {
-        return Err(RequestError::Failed(reason.clone()));
+        return Err(RequestError::Failed(failure.reason.clone()));
     }
     Err(RequestError::Failed(format!(
         "MCP 服务器 {} 的目标连接当前不可用。",

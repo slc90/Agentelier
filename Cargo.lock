@@ -226,6 +226,7 @@ dependencies = [
  "agentelier_agent_references",
  "agentelier_agent_turns",
  "process-wrap",
+ "reqwest",
  "rmcp",
  "schemars",
  "serde",

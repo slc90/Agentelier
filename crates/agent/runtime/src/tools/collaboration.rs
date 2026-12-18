@@ -277,6 +277,12 @@ struct WaitArguments {
 }
 
 impl ToolDispatcher for SessionTools {
+    async fn prepare_turn(&self, cancel: &CancellationToken) {
+        if self.child.is_none() {
+            self.runtime.servers.retry_connections(cancel).await;
+        }
+    }
+
     fn declarations(&self, session: &Session) -> ToolDeclarations {
         let model = session.selection.model.as_str();
         let mut tools = self.runtime.declarations(model, session.channel);

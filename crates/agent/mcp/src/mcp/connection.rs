@@ -1,12 +1,13 @@
 use super::{McpServers, ServerConfig, TransportConfig};
 use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
+use reqwest::StatusCode;
 use rmcp::transport::streamable_http_client::{
-    StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
+    StreamableHttpClientTransport, StreamableHttpClientTransportConfig, StreamableHttpError,
 };
 use rmcp::{
     Peer, RoleClient, ServiceExt,
     model::{Prompt, Resource, ServerCapabilities, Tool},
-    service::{RunningService, ServiceError},
+    service::{ClientInitializeError, RunningService, ServiceError},
     transport::TokioChildProcess,
 };
 use serde_json::{Value, json};
@@ -64,7 +65,52 @@ impl<T> Discovery<T> {
 pub(super) enum ConnectionState {
     Connecting,
     Connected(Box<Capabilities>),
-    Failed(String),
+    Failed(ConnectionFailure),
+}
+
+pub(super) struct ConnectionFailure {
+    pub(super) reason: String,
+    retry: bool,
+}
+
+impl ConnectionFailure {
+    fn permanent(reason: String) -> Self {
+        Self {
+            reason,
+            retry: false,
+        }
+    }
+
+    fn initialization(error: ClientInitializeError) -> Self {
+        if let ClientInitializeError::TransportError { error, .. } = &error
+            && let Some(http) = error
+                .error
+                .downcast_ref::<StreamableHttpError<reqwest::Error>>()
+        {
+            let retry = match http {
+                StreamableHttpError::Client(source) => {
+                    source.is_timeout() || source.is_connect() || source.is_body()
+                }
+                StreamableHttpError::HttpStatus(status) => {
+                    matches!(
+                        StatusCode::from_u16(status.status),
+                        Ok(StatusCode::INTERNAL_SERVER_ERROR
+                            | StatusCode::BAD_GATEWAY
+                            | StatusCode::SERVICE_UNAVAILABLE
+                            | StatusCode::GATEWAY_TIMEOUT)
+                    )
+                }
+                _ => false,
+            };
+            if retry {
+                return Self {
+                    reason: "MCP 初始化遇到临时网络或服务故障，后续聊天轮次将重试连接。".to_owned(),
+                    retry,
+                };
+            }
+        }
+        Self::permanent(format!("MCP 初始化失败：{error}"))
+    }
 }
 
 type Readiness = Result<Value, String>;
@@ -85,6 +131,27 @@ pub(super) struct Connections {
 }
 
 impl Connections {
+    pub(super) fn retry_pending(
+        &mut self,
+        servers: &Arc<McpServers>,
+        configs: &[ServerConfig],
+    ) -> Vec<watch::Receiver<Option<Readiness>>> {
+        let mut waiting = Vec::new();
+        if self.shutdown.is_cancelled() {
+            return waiting;
+        }
+        for config in configs {
+            if let Some(attempt) = self.attempts.get(&config.id)
+                && let ConnectionState::Failed(failure) = &attempt.state
+                && failure.retry
+            {
+                tracing::debug!(server_id = %config.id, "新轮次重试 MCP 连接");
+                waiting.push(self.spawn(Arc::clone(servers), config.clone()));
+            }
+        }
+        waiting
+    }
+
     pub(super) fn start(
         &mut self,
         servers: Arc<McpServers>,
@@ -98,6 +165,14 @@ impl Connections {
         {
             return Ok(attempt.ready.clone());
         }
+        Ok(self.spawn(servers, config))
+    }
+
+    fn spawn(
+        &mut self,
+        servers: Arc<McpServers>,
+        config: ServerConfig,
+    ) -> watch::Receiver<Option<Readiness>> {
         reap(&mut self.jobs);
         let generation = Uuid::new_v4();
         let cancel = self.shutdown.child_token();
@@ -117,10 +192,11 @@ impl Connections {
         self.jobs.spawn(async move {
             let _done = done.drop_guard();
             let id = config.id;
-            if let Err(error) = run(&servers, config, generation, cancel, &ready_tx).await {
+            if let Err(failure) = run(&servers, config, generation, cancel, &ready_tx).await {
+                let error = failure.reason.clone();
                 if servers
                     .update_connection(id, generation, |state| {
-                        *state = ConnectionState::Failed(error.clone())
+                        *state = ConnectionState::Failed(failure)
                     })
                     .is_some()
                 {
@@ -129,7 +205,7 @@ impl Connections {
                 ready_tx.send_replace(Some(Err(error)));
             }
         });
-        Ok(ready)
+        ready
     }
 
     pub(super) fn stop(&mut self, id: Uuid) -> Option<Attempt> {
@@ -189,13 +265,16 @@ async fn run(
     generation: Uuid,
     cancel: CancellationToken,
     ready: &watch::Sender<Option<Readiness>>,
-) -> Result<(), String> {
-    let service = tokio::time::timeout(
-        INITIALIZATION_TIMEOUT,
-        connect(&config.transport, cancel.clone()),
-    )
-    .await
-    .map_err(|_| "MCP 初始化超时。".to_owned())??;
+) -> Result<(), ConnectionFailure> {
+    let service = tokio::select! {
+        biased;
+        () = cancel.cancelled() => return Ok(()),
+        result = tokio::time::timeout(INITIALIZATION_TIMEOUT, connect(&config.transport, cancel.clone())) => result,
+    }
+    .map_err(|_| ConnectionFailure {
+        reason: "MCP 初始化超时。".to_owned(),
+        retry: matches!(config.transport, TransportConfig::StreamableHttp { .. }),
+    })??;
     let id = config.id;
     let advertised = service
         .peer_info()
@@ -221,16 +300,18 @@ async fn run(
     if cancel.is_cancelled() {
         return Ok(());
     }
-    Err(format!("MCP 连接已关闭：{reason:?}"))
+    Err(ConnectionFailure::permanent(format!(
+        "MCP 连接已关闭：{reason:?}"
+    )))
 }
 
 async fn connect(
     transport: &TransportConfig,
     cancel: CancellationToken,
-) -> Result<RunningService<RoleClient, ()>, String> {
+) -> Result<RunningService<RoleClient, ()>, ConnectionFailure> {
     match transport {
         TransportConfig::Stdio { command, args } => {
-            let transport = stdio_transport(command, args)?;
+            let transport = stdio_transport(command, args).map_err(ConnectionFailure::permanent)?;
             ().serve_with_ct(transport, cancel).await
         }
         TransportConfig::StreamableHttp { endpoint } => {
@@ -240,7 +321,7 @@ async fn connect(
             ().serve_with_ct(transport, cancel).await
         }
     }
-    .map_err(|error| format!("MCP 初始化失败：{error}"))
+    .map_err(ConnectionFailure::initialization)
 }
 
 fn stdio_transport(

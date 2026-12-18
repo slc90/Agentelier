@@ -785,6 +785,7 @@ impl SessionManager {
             turn,
             operation_id,
         });
+        tools.prepare_turn(&stop).await;
         let mut awaiting_text_since = None;
         let mut rejected: Option<(Arc<Session>, u64)> = None;
         let ending = loop {
