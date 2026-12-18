@@ -23,11 +23,20 @@ const FIRST_STREAM_RETRY: Duration = Duration::from_secs(1);
 const MAX_STREAM_RETRIES: u32 = 5;
 const COMPLETED_REPLY_DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 
-pub struct ReplyProgress<'a> {
-    pub output: &'a ReplyOutput,
-    pub reconnecting: Option<String>,
-    pub appended: Option<&'a str>,
-    pub arguments: Option<ArgumentDelta<'a>>,
+pub enum ReplyProgress<'a> {
+    Reconnecting {
+        output: &'a ReplyOutput,
+        notice: String,
+    },
+    Restarted,
+    Text {
+        output: &'a ReplyOutput,
+        appended: Option<&'a str>,
+    },
+    Arguments {
+        output: &'a ReplyOutput,
+        args: ArgumentDelta<'a>,
+    },
 }
 
 pub struct ArgumentDelta<'a> {
@@ -191,6 +200,18 @@ impl Completion {
             || streamed.items.clone(),
             |items| items.iter().cloned().enumerate().collect(),
         );
+        let unfinished = |item: &Value| {
+            item["status"]
+                .as_str()
+                .is_some_and(|status| status != "completed")
+        };
+        if unfinished(&event["response"])
+            || output
+                .values()
+                .any(|item| item["type"] == "message" && unfinished(item))
+        {
+            return Err(protocol("模型完成事件中仍有未完成的回复"));
+        }
         for (&index, item) in &streamed.items {
             if item["type"] == "function_call"
                 && !output.get(&index).is_some_and(|final_item| {
@@ -274,13 +295,14 @@ impl Completion {
         let has_calls = items.iter().any(|item| item["type"] == "function_call");
         if !has_final_text
             && !has_calls
-            && streamed.messages().all(|message| message.text.is_empty())
+            && (final_output.is_some()
+                || streamed.messages().all(|message| message.text.is_empty()))
             && !streamed.awaiting_input
             && end_turn != Some(false)
         {
             return Err(protocol("模型完成了请求，但未返回回复文本"));
         }
-        if has_final_text {
+        if final_output.is_some() || has_final_text {
             streamed.messages = messages;
         }
         Ok(Self {
@@ -734,11 +756,9 @@ impl ResponseReader for ReplyReader<'_, '_> {
 
     fn reconnecting(&mut self, notice: String) {
         if let Some(report) = &mut self.report {
-            report(ReplyProgress {
+            report(ReplyProgress::Reconnecting {
                 output: self.output,
-                reconnecting: Some(notice),
-                arguments: None,
-                appended: None,
+                notice,
             });
         }
     }
@@ -751,12 +771,7 @@ impl ResponseReader for ReplyReader<'_, '_> {
     ) -> Result<Completion, SendError> {
         *self.output = ReplyOutput::awaiting_input(self.output.awaiting_input);
         if reconnected && let Some(report) = &mut self.report {
-            report(ReplyProgress {
-                output: self.output,
-                reconnecting: None,
-                arguments: None,
-                appended: None,
-            });
+            report(ReplyProgress::Restarted);
         }
         let includes_reasoning = response.headers().contains_key("x-reasoning-included");
         service::read_events(response, |event| {
@@ -783,15 +798,13 @@ impl ReplyReader<'_, '_> {
                 if let Some(call) = output.open_calls.get(&index)
                     && let Some(delta) = event["delta"].as_str()
                 {
-                    report(ReplyProgress {
+                    report(ReplyProgress::Arguments {
                         output,
-                        reconnecting: None,
-                        appended: None,
-                        arguments: Some(ArgumentDelta {
+                        args: ArgumentDelta {
                             call,
                             delta,
                             delivered: &mut self.delivered,
-                        }),
+                        },
                     });
                     if self.delivered {
                         boundary.mark_started();
@@ -802,12 +815,7 @@ impl ReplyReader<'_, '_> {
         }
         let report = &mut |output: &ReplyOutput, appended: Option<&str>| {
             if let Some(report) = &mut self.report {
-                report(ReplyProgress {
-                    output,
-                    reconnecting: None,
-                    arguments: None,
-                    appended,
-                });
+                report(ReplyProgress::Text { output, appended });
             }
         };
         match event["type"].as_str() {

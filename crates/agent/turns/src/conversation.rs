@@ -1113,6 +1113,7 @@ impl SessionManager {
             let sent_at = Instant::now();
             let mut saw_text = false;
             let mut previous_visibility = None;
+            let mut interrupted = Vec::new();
             let mut appends = 0usize;
             let mut replacements = 0usize;
             let mut progress_bytes = 0usize;
@@ -1146,47 +1147,79 @@ impl SessionManager {
                         tool_output_overrides: Some(context.memory_overrides()),
                     };
                     client.reply(session.channel, selected, &session_id, request, &mut output, |progress| {
-                        let output = progress.output;
-                        if progress.reconnecting.is_some() {
-                            partial_arguments.clear();
-                        }
-                        if let Some(args) = progress.arguments {
-                            const MAX_PREFIX_BYTES: usize = 1024;
-                            let call = args.call;
-                            if call["name"] == SPEAK_TOOL
-                                && may_speak_early && !final_answer_started
-                                && !stop.is_cancelled() && !shutdown.is_cancelled()
-                                && call["namespace"].as_str().is_none_or(|name| name == "functions")
-                                && call.get("async").is_none_or(|flag| flag == false)
-                                && output.function_calls().count() == 1
-                                && partial_arguments.len() < MAX_PREFIX_BYTES
-                                && let Some(call_id) = call["call_id"].as_str().filter(|id| !id.is_empty())
-                            {
-                                let room = MAX_PREFIX_BYTES - partial_arguments.len();
-                                partial_arguments.push_str(&args.delta[..args.delta.floor_char_boundary(room)]);
-                                if args.delta.contains(',')
-                                    && !session.tool_tasks().values().any(|task| task.origin.call_id == call_id)
-                                    && let Some(lead) = tools.start_opening(&partial_arguments, call_id, &destination, &stop)
+                        use agentelier_agent_codex_client::ReplyProgress;
+                        let mut replace = |messages: Vec<AssistantMessage>, reconnecting| {
+                            replacements += 1;
+                            progress_bytes += messages.iter().map(|m| m.text.len()).sum::<usize>();
+                            deliver(ChatEvent::Progress {
+                                session: id, response, update: ReplyUpdate::Replace(messages), reconnecting,
+                            });
+                        };
+                        let (output, appended) = match progress {
+                            ReplyProgress::Arguments { output, args } => {
+                                const MAX_PREFIX_BYTES: usize = 1024;
+                                let call = args.call;
+                                if call["name"] == SPEAK_TOOL
+                                    && may_speak_early && !final_answer_started
+                                    && !stop.is_cancelled() && !shutdown.is_cancelled()
+                                    && call["namespace"].as_str().is_none_or(|name| name == "functions")
+                                    && call.get("async").is_none_or(|flag| flag == false)
+                                    && output.function_calls().count() == 1
+                                    && partial_arguments.len() < MAX_PREFIX_BYTES
+                                    && let Some(call_id) = call["call_id"].as_str().filter(|id| !id.is_empty())
                                 {
-                                    opening = Some(lead);
-                                    args.mark_delivered();
-                                    final_answer_started = true;
-                                    tracing::debug!(session = %id, %response, elapsed_ms = sent_at.elapsed().as_millis(), "发言开场句已交给本机合成");
+                                    let room = MAX_PREFIX_BYTES - partial_arguments.len();
+                                    partial_arguments.push_str(&args.delta[..args.delta.floor_char_boundary(room)]);
+                                    if args.delta.contains(',')
+                                        && !session.tool_tasks().values().any(|task| task.origin.call_id == call_id)
+                                        && let Some(lead) = tools.start_opening(&partial_arguments, call_id, &destination, &stop)
+                                    {
+                                        opening = Some(lead);
+                                        args.mark_delivered();
+                                        final_answer_started = true;
+                                        if !interrupted.is_empty() {
+                                            interrupted.clear();
+                                            replace(Vec::new(), None);
+                                        }
+                                        tracing::debug!(session = %id, %response, elapsed_ms = sent_at.elapsed().as_millis(), "发言开场句已交给本机合成");
+                                    }
                                 }
+                                return;
                             }
-                            return;
-                        }
+                            ReplyProgress::Text { output, appended } => (output, appended),
+                            ReplyProgress::Reconnecting { output, notice } => {
+                                if interrupted.is_empty() {
+                                    interrupted = output.messages().filter(|message| {
+                                        !message.text.is_empty() && (previous_visibility == Some(true)
+                                            || message.phase == Some(AssistantPhase::Commentary))
+                                    }).cloned().collect();
+                                }
+                                replace(interrupted.clone(), Some(notice));
+                                return;
+                            }
+                            ReplyProgress::Restarted => {
+                                partial_arguments.clear();
+                                previous_visibility = None;
+                                final_answer_started = false;
+                                replace(interrupted.clone(), None);
+                                return;
+                            }
+                        };
                         let show_final = !gate_final || final_answer_started
                             || (may_stream_final && !output.function_calls().any(|item| T::is_delegation_call(item) || item["name"] == QUESTION_TOOL));
                         let visible = |message: &AssistantMessage| show_final || message.phase == Some(AssistantPhase::Commentary);
                         let same_visibility = previous_visibility.replace(show_final) == Some(show_final);
-                        let update = if let Some(delta) = progress.appended
+                        if let Some(delta) = appended
+                            && interrupted.is_empty()
                             && same_visibility
                             && output.messages().next_back().is_some_and(visible)
                         {
                             appends += 1;
                             progress_bytes += delta.len();
-                            ReplyUpdate::Append(delta.to_owned())
+                            deliver(ChatEvent::Progress {
+                                session: id, response, update: ReplyUpdate::Append(delta.to_owned()),
+                                reconnecting: None,
+                            });
                         } else {
                             let messages: Vec<_> = output.messages().filter(|m|visible(m)).cloned().collect();
                             final_answer_started |= gate_final && messages.iter().any(|message| {
@@ -1194,15 +1227,12 @@ impl SessionManager {
                             });
                             if let Some(first) = messages.iter().find(|m|!m.text.is_empty()) {
                                 record_first_text(&first.text);
+                                interrupted.clear();
+                            } else if !interrupted.is_empty() {
+                                return;
                             }
-                            replacements += 1;
-                            progress_bytes += messages.iter().map(|m|m.text.len()).sum::<usize>();
-                            ReplyUpdate::Replace(messages)
-                        };
-                        deliver(ChatEvent::Progress {
-                            session: id, response, update,
-                            reconnecting: progress.reconnecting,
-                        });
+                            replace(messages, None);
+                        }
                     }).await
                 } => Some(result),
             };
@@ -1247,8 +1277,17 @@ impl SessionManager {
                 .as_ref()
                 .and_then(|result| result.as_ref().ok())
                 .and_then(|value| value.cached_input_tokens);
-            let text = output.text();
-            let messages = output.messages().cloned().collect();
+            let show_interrupted = !matches!(completion, Some(Ok(_))) && !interrupted.is_empty();
+            let (text, messages) = if show_interrupted {
+                let text = interrupted
+                    .iter()
+                    .map(|message| message.text.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                (text, interrupted)
+            } else {
+                (output.text(), output.messages().cloned().collect())
+            };
             let (mut reply, mut status, end_turn) = match completion {
                 Some(Ok(completion)) => (
                     Reply::new(
@@ -1359,6 +1398,7 @@ impl SessionManager {
             }
             if gate_final
                 && !final_answer_started
+                && !show_interrupted
                 && (defer_final || status != ReplyStatus::Completed)
             {
                 reply.withhold_final_text();
