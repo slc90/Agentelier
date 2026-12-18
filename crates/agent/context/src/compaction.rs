@@ -16,29 +16,25 @@ pub struct CompactionHistory<'a> {
 
 impl<'a> CompactionHistory<'a> {
     pub fn new(context: &'a EffectiveContext, session: &'a Session) -> Self {
-        let mut pending = HashSet::new();
         let mut deferred = HashSet::new();
         for task in session.tool_tasks().values() {
-            let id = task.origin.call_id.as_str();
-            if task.output_id.is_none() {
-                pending.insert(id);
-                deferred.insert(id);
-            } else if task.delivery != RequestDelivery::Succeeded
-                && (task.name == QUESTION_TOOL || MemoryTool::from_name(&task.name).is_some())
+            if task.output_id.is_none()
+                || (task.delivery != RequestDelivery::Succeeded
+                    && (task.name == QUESTION_TOOL || MemoryTool::from_name(&task.name).is_some()))
             {
-                deferred.insert(id);
+                deferred.insert(task.origin.call_id.as_str());
             }
         }
-        // The output may arrive during compaction or several model steps later.
-        // Keep the original call outside the summary so its call_id remains live.
-        let input = if pending.is_empty() {
+        // Keep deferred pairs entirely outside the summary, even when the output
+        // is already available but must first be delivered in a regular request.
+        let input = if deferred.is_empty() {
             Cow::Borrowed(context.items())
         } else {
             Cow::Owned(
                 context
                     .items()
                     .iter()
-                    .filter(|item| !belongs_to(item, &pending))
+                    .filter(|item| !belongs_to(item, &deferred))
                     .cloned()
                     .collect(),
             )

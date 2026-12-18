@@ -82,6 +82,20 @@ impl SessionStore {
         )
     }
 
+    pub fn replay_after_compaction(
+        &self,
+        covered: &Session,
+        session: &Session,
+        append: impl FnMut(ContextEvent<'_>),
+    ) {
+        assert_eq!(session.id, covered.id);
+        expect_execution(
+            session.id,
+            "compaction_replay",
+            self.replay_context_suffix(session, covered.log_bytes, append),
+        );
+    }
+
     pub fn persisted_send_restriction(&self, id: SessionId) -> io::Result<Option<SendRestriction>> {
         let _guard = self.lock();
         self.read_send_restriction(&self.read_base(id)?)

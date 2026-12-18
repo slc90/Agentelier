@@ -131,19 +131,33 @@ impl EffectiveContext {
                     context
                 }
             },
-            |context, event| match event {
-                ContextEvent::ProjectInstructionsInitialized => {
-                    context.restore_project_instructions(session);
-                }
-                ContextEvent::Message(message) => context.append([message]),
-                ContextEvent::ToolOutput(output) => {
-                    context.record_tool_output(store, session, output)
-                }
-                ContextEvent::TurnStopped => context.record_stop(),
-            },
+            |context, event| context.apply_event(store, session, event),
         );
         context.prepare_views();
         context
+    }
+
+    pub fn replay_after_compaction(
+        &mut self,
+        store: &SessionStore,
+        covered: &Session,
+        session: &Session,
+    ) {
+        store.replay_after_compaction(covered, session, |event| {
+            self.apply_event(store, session, event);
+        });
+        self.prepare_views();
+    }
+
+    fn apply_event(&mut self, store: &SessionStore, session: &Session, event: ContextEvent<'_>) {
+        match event {
+            ContextEvent::ProjectInstructionsInitialized => {
+                self.restore_project_instructions(session)
+            }
+            ContextEvent::Message(message) => self.append([message]),
+            ContextEvent::ToolOutput(output) => self.record_tool_output(store, session, output),
+            ContextEvent::TurnStopped => self.record_stop(),
+        }
     }
 
     fn restore(store: &SessionStore, session: &Session) -> Self {
@@ -343,6 +357,17 @@ impl EffectiveContext {
     }
 
     pub(crate) fn from_items(mut items: Vec<Value>) -> Self {
+        // An inherited checkpoint can include completed responses after the summary.
+        // Remove their reasoning before deriving token totals or item indices.
+        let mut after_summary = false;
+        items.retain(|item| match item["type"].as_str() {
+            Some("compaction" | "compaction_summary") => {
+                after_summary = true;
+                true
+            }
+            Some("reasoning") => !after_summary,
+            _ => true,
+        });
         let mut context = Self::default();
         // Older delegated checkpoints can contain raw memory results.
         let mut memory_calls = HashSet::new();

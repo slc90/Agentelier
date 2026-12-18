@@ -950,7 +950,7 @@ impl SessionManager {
                         replacement
                     })
                     .await;
-                session = match conversation
+                let latest = match conversation
                     .finish_request(store, compaction, outputs, true)
                     .await
                 {
@@ -962,15 +962,14 @@ impl SessionManager {
                         );
                     }
                 };
-                context = if !recovering && visible_outputs == session.tool_outputs().len() {
-                    replacement
-                } else {
-                    visible_outputs = session.tool_outputs().len();
-                    EffectiveContext::load(store, &session)
-                };
-                context.set_tools(&declarations.items);
+                // Output counts cannot reveal accepted users or collaboration messages.
+                // Replay from the exact journal boundary persisted with this summary.
+                context = replacement;
+                context.replay_after_compaction(store, &session, &latest);
+                session = latest;
+                visible_outputs = session.tool_outputs().len();
                 client.reset_prefix(&id.to_string());
-                self.update_usage(id, after);
+                self.update_usage(id, context.measure([]).current);
                 tracing::info!(session = %id, %turn, %compaction, channel = ?session.channel, before_tokens = before,
                     after_tokens = after, progress_bytes = instructions.progress.as_ref().map_or(0, String::len), ?restriction, "会话上下文压缩完成");
                 self.set_phase(id, ContextPhase::Preparing);
@@ -988,9 +987,10 @@ impl SessionManager {
                 }
                 match tools.receive_collaboration(&destination, turn) {
                     Ok(true) => {
-                        session = conversation.snapshot();
-                        context = EffectiveContext::load(store, &session);
-                        context.set_tools(&declarations.items);
+                        let latest = conversation.snapshot();
+                        context.replay_after_compaction(store, &session, &latest);
+                        session = latest;
+                        visible_outputs = session.tool_outputs().len();
                     }
                     Ok(false) => {}
                     Err(reason) => break self.end(id, ReplyStatus::Failed(reason)),
