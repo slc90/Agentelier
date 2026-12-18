@@ -3,7 +3,7 @@ use super::{
     working_directory,
 };
 use agentelier_agent_session_store::{
-    ProcessExit, SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources,
+    ProcessExit, SessionId, TaskExecution, TaskId, TaskOrigin, TaskResources, tool_redaction,
 };
 use agentelier_agent_turns::{ToolDestination, ToolInvocation};
 use process_wrap::tokio::{ChildWrapper, CommandWrap, CreationFlags, JobObject, KillOnDrop};
@@ -620,7 +620,11 @@ impl Process {
             result = child.wait() => (result, false),
             () = self.terminate.cancelled() => (terminate_job(child.as_mut()).await, true),
         };
-        let exit = exit.map_err(|error| error.to_string());
+        let exit = exit.map_err(|error| {
+            let mut text = error.to_string();
+            tool_redaction::redact(&mut text);
+            text
+        });
         self.state().publishing_exit = true;
         tracing::debug!(session = %self.origin.session, task_id = %self.origin.task,
             process_id = %id, ?exit, "本地命令进程树等待结束，开始收尾");
@@ -692,13 +696,20 @@ impl Process {
         stream: fn(&mut ProcessState) -> &mut OutputBuffer,
     ) -> io::Result<()> {
         let mut bytes = [0; READ_CHUNK];
+        // Keep undecided bytes outside ProcessState so polling cannot split a credential.
+        let mut filter = tool_redaction::Stream::default();
         loop {
-            let read = pipe.read(&mut bytes).await?;
-            if read == 0 {
-                return Ok(());
+            match pipe.read(&mut bytes).await {
+                Ok(read) if read != 0 => filter.push(&bytes[..read], |clean| {
+                    stream(&mut self.state()).push(clean);
+                    self.changed.notify_waiters();
+                }),
+                end => {
+                    stream(&mut self.state()).push(&filter.finish());
+                    self.changed.notify_waiters();
+                    return end.map(|_| ());
+                }
             }
-            stream(&mut self.state()).push(&bytes[..read]);
-            self.changed.notify_waiters();
         }
     }
 }

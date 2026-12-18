@@ -1,6 +1,10 @@
-use aho_corasick::{Input, automaton::Automaton, nfa::contiguous::NFA};
+use aho_corasick::{
+    Anchored, Input,
+    automaton::{Automaton, StateID},
+    nfa::contiguous::NFA,
+};
 use serde_json::Value;
-use std::sync::LazyLock;
+use std::{collections::HashMap, sync::LazyLock};
 
 fn credential_name(name: &str) -> bool {
     const NAMES: &[&str] = &[
@@ -32,6 +36,8 @@ fn credential_name(name: &str) -> bool {
 
 struct Credentials {
     matcher: NFA,
+    start: StateID,
+    prefixes: HashMap<StateID, usize>,
 }
 
 static CREDENTIALS: LazyLock<Option<Credentials>> = LazyLock::new(|| {
@@ -58,7 +64,23 @@ static CREDENTIALS: LazyLock<Option<Credentials>> = LazyLock::new(|| {
     patterns.dedup();
     let matcher =
         NFA::new(&patterns).unwrap_or_else(|_| panic!("Cannot build tool credential matcher"));
-    Some(Credentials { matcher })
+    let start = matcher
+        .start_state(Anchored::No)
+        .unwrap_or_else(|_| panic!("Expected unanchored credential matcher"));
+    // Retain only an undecided suffix across reads, not the last N bytes of every prompt.
+    let mut prefixes = HashMap::new();
+    for pattern in &patterns {
+        let mut state = start;
+        for (i, byte) in pattern.bytes().take(pattern.len() - 1).enumerate() {
+            state = matcher.next_state(Anchored::No, state, byte);
+            prefixes.insert(state, i + 1);
+        }
+    }
+    Some(Credentials {
+        matcher,
+        start,
+        prefixes,
+    })
 });
 
 fn matches<'a>(matcher: &'a NFA, text: &'a str) -> impl Iterator<Item = aho_corasick::Match> + 'a {
@@ -161,5 +183,49 @@ pub fn redacted(text: &str) -> Option<String> {
 pub fn redact(text: &mut String) {
     if let Some(clean) = redacted(text) {
         *text = clean;
+    }
+}
+
+#[derive(Default)]
+pub struct Stream {
+    state: Option<StateID>,
+    pending: Vec<u8>,
+}
+
+impl Stream {
+    pub fn push(&mut self, chunk: &[u8], mut emit: impl FnMut(&[u8])) {
+        let Some(credentials) = CREDENTIALS.as_ref() else {
+            emit(chunk);
+            return;
+        };
+        let matcher = &credentials.matcher;
+        let mut state = self.state.unwrap_or(credentials.start);
+        for &byte in chunk {
+            self.pending.push(byte);
+            state = matcher.next_state(Anchored::No, state, byte);
+            if matcher.is_match(state) {
+                for index in 0..matcher.match_len(state) {
+                    let length = matcher.pattern_len(matcher.match_pattern(state, index));
+                    // Earlier bytes of an overlapping match may already have been masked and emitted.
+                    let start = self.pending.len().saturating_sub(length);
+                    self.pending[start..].fill(b'*');
+                }
+            }
+        }
+        self.state = Some(state);
+        let keep = credentials
+            .prefixes
+            .get(&state)
+            .copied()
+            .unwrap_or_default();
+        let ready = self.pending.len().saturating_sub(keep);
+        if ready != 0 {
+            emit(&self.pending[..ready]);
+            self.pending.drain(..ready);
+        }
+    }
+
+    pub fn finish(self) -> Vec<u8> {
+        self.pending
     }
 }
