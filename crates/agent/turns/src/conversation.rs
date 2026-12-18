@@ -596,7 +596,9 @@ impl SessionManager {
             queue.iter().map(|entry| entry.user.text.as_str()),
             &mut declarations,
         );
+        let encoding = Instant::now();
         context.set_tools(&declarations.items);
+        tracing::debug!(session = %id, tools = declarations.items.len(), prepare_us = encoding.elapsed().as_micros(), "已计算请求工具预算");
         let usage = context.measure_with_task_instructions(
             queue.iter().map(|entry| &entry.user),
             instructions.active_bytes(),

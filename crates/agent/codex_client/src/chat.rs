@@ -482,10 +482,14 @@ impl CodexClient {
         output: &mut ReplyOutput,
         mut report: impl FnMut(ReplyProgress<'_>) + Send,
     ) -> Result<Completion, ReplyError> {
+        let preparing = std::time::Instant::now();
         let previous = self.prefixes.previous(session_id);
         let mut payload = request_payload(self, channel, selected, &input);
         payload.settings.prompt_cache_key = Some(session_id);
         let mut signature = prefix::Snapshot::prepare(&mut payload, &input, previous.as_deref());
+        tracing::debug!(session = session_id, model = %selected.model, tools = input.tools.len(),
+            additional_tools = input.additional_tools.len(), input_items = payload.input.len(),
+            prepare_us = preparing.elapsed().as_micros(), "已准备模型请求与前缀指纹");
         signature.report(session_id, previous.as_deref());
         let completion = self
             .stream_request(

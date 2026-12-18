@@ -15,10 +15,14 @@ use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
     collections::VecDeque,
-    sync::{Mutex, MutexGuard},
+    sync::{
+        Arc, Mutex, MutexGuard,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 use tokio::{sync::oneshot, time::timeout};
+use tokio_util::io::InspectWriter;
 use tungstenite::handshake::{client::generate_key, derive_accept_key};
 use yawc::{Frame, OpCode, Options, Role, WebSocket, close::CloseCode};
 
@@ -102,8 +106,11 @@ struct Prefix {
     digest: [u8; 32],
 }
 
+type MeteredStream = InspectWriter<reqwest::Upgraded, Box<dyn FnMut(&[u8]) + Send + Sync>>;
+
 struct Connection {
-    socket: WebSocket<reqwest::Upgraded>,
+    socket: WebSocket<MeteredStream>,
+    written: Arc<AtomicU64>,
     max_message_bytes: Option<usize>,
     includes_reasoning: bool,
     prefix: Option<Prefix>,
@@ -323,8 +330,16 @@ impl Pool {
                 }
                 deflate = true;
             }
-            let socket = WebSocket::from_stream_with_extensions(
+            let written = Arc::new(AtomicU64::new(0));
+            let bytes = Arc::clone(&written);
+            let stream: MeteredStream = InspectWriter::new(
                 response.upgrade().await.ok()?,
+                Box::new(move |chunk: &[u8]| {
+                    bytes.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+                }),
+            );
+            let socket = WebSocket::from_stream_with_extensions(
+                stream,
                 Role::Client,
                 extensions,
                 Options::default()
@@ -335,6 +350,7 @@ impl Pool {
             .ok()?;
             Some(Connection {
                 socket,
+                written,
                 max_message_bytes,
                 includes_reasoning,
                 prefix: None,
@@ -461,16 +477,8 @@ impl Pool {
                 self.prefer_http(session, owner);
                 return Ok(Outcome::Http);
             }
-            tracing::debug!(
-                session,
-                ?channel,
-                reused,
-                skipped,
-                sent_items = payload.input.len() - skipped,
-                body_bytes = body.len(),
-                prepare_us,
-                "已准备 WebSocket 模型请求"
-            );
+            let body_bytes = body.len();
+            let before = connection.written.load(Ordering::Relaxed);
             let start = Instant::now();
             let sent = timeout(
                 service::RESPONSE_IDLE_TIMEOUT,
@@ -490,6 +498,18 @@ impl Pool {
                 return Ok(Outcome::Disconnected);
             }
             let send_ms = start.elapsed().as_millis();
+            tracing::debug!(
+                session,
+                ?channel,
+                reused,
+                skipped,
+                sent_items = payload.input.len() - skipped,
+                body_bytes,
+                sent_bytes = connection.written.load(Ordering::Relaxed) - before,
+                prepare_us,
+                send_ms,
+                "已发送 WebSocket 模型请求"
+            );
             let mut first_event = None;
             let mut started = false;
             let mut last_event = Instant::now();
