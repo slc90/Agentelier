@@ -215,12 +215,7 @@ impl Speech {
         let mut original_offsets = vec![0];
         let mut spans = Vec::new();
         let mut segments = Vec::with_capacity(parts.len());
-        let mut controls = BTreeMap::from([
-            ("delivery.tempo", NORMAL_TEMPO),
-            ("emotions.cute", 1.1),
-            ("emotions.confused", 0.28),
-            ("expressive.expressive", 0.45),
-        ]);
+        let mut controls = BTreeMap::from([("delivery.tempo", NORMAL_TEMPO)]);
         let mut end = 0;
         for part in parts {
             text.push_str(&part.text);
