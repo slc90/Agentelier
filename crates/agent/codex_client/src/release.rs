@@ -3,7 +3,7 @@ use serde::Deserialize;
 use std::time::Duration;
 
 // Advance only after reviewing the intervening CLI changes.
-pub(crate) const CODEX_CLI_VERSION: &str = "0.178.0";
+pub(crate) const CODEX_CLI_VERSION: &str = "0.179.0";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Deserialize)]
