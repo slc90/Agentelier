@@ -39,7 +39,7 @@ impl McpServers {
             let Some(generation) = catalog.tool_generation() else {
                 continue;
             };
-            if attempt.cancel.is_cancelled() || catalog.peer.is_transport_closed() {
+            if catalog.guard.stop.is_cancelled() || catalog.peer.is_transport_closed() {
                 continue;
             }
             let entries = catalog

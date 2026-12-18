@@ -8,6 +8,7 @@ edition.workspace = true
 agentelier_agent_records = { path = "../records" }
 agentelier_agent_references = { path = "../references" }
 agentelier_agent_turns = { path = "../turns" }
+futures-util.workspace = true
 process-wrap.workspace = true
 reqwest.workspace = true
 rmcp = { workspace = true, features = [

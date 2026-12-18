@@ -2,7 +2,9 @@ mod catalog;
 mod connection;
 mod declarations;
 mod execution;
+mod http;
 mod references;
+mod response;
 
 pub use references::is_mcp_reference_start;
 

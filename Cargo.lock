@@ -225,6 +225,7 @@ dependencies = [
  "agentelier_agent_records",
  "agentelier_agent_references",
  "agentelier_agent_turns",
+ "futures-util",
  "process-wrap",
  "reqwest",
  "rmcp",

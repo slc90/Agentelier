@@ -1,8 +1,12 @@
-use super::{McpServers, ServerConfig, TransportConfig};
+use super::{
+    McpServers, ServerConfig, TransportConfig,
+    http::HttpClient,
+    response::{HttpError, ResponseFailure, ResponseGuard, http_error, request_error},
+};
 use process_wrap::tokio::{CommandWrap, CreationFlags, JobObject, KillOnDrop};
 use reqwest::StatusCode;
 use rmcp::transport::streamable_http_client::{
-    StreamableHttpClientTransport, StreamableHttpClientTransportConfig, StreamableHttpError,
+    StreamableHttpClientTransport, StreamableHttpClientTransportConfig,
 };
 use rmcp::{
     ClientHandler, Peer, RoleClient, ServiceExt,
@@ -34,6 +38,7 @@ pub(super) enum Discovery<T> {
 
 pub(super) struct Capabilities {
     pub(super) peer: Peer<RoleClient>,
+    pub(super) guard: ResponseGuard,
     tool_version: watch::Receiver<Uuid>,
     pub(super) tools: Discovery<Tool>,
     pub(super) declarations: OnceLock<Vec<super::declarations::Declaration>>,
@@ -44,11 +49,13 @@ pub(super) struct Capabilities {
 impl Capabilities {
     fn new(
         peer: Peer<RoleClient>,
+        guard: ResponseGuard,
         advertised: &ServerCapabilities,
         tool_version: watch::Receiver<Uuid>,
     ) -> Self {
         Self {
             peer,
+            guard,
             tool_version,
             declarations: OnceLock::new(),
             tools: Discovery::initial(advertised.tools.is_some()),
@@ -90,46 +97,47 @@ pub(super) enum ConnectionState {
     Failed(ConnectionFailure),
 }
 
+#[derive(Clone)]
 pub(super) struct ConnectionFailure {
     pub(super) reason: String,
     retry: bool,
 }
 
 impl ConnectionFailure {
-    fn permanent(reason: String) -> Self {
+    pub(super) fn permanent(reason: String) -> Self {
         Self {
             reason,
             retry: false,
         }
     }
 
+    pub(super) fn http(http: &HttpError) -> Self {
+        let retry = match http {
+            HttpError::Client(source) => source.is_timeout() || source.is_connect(),
+            HttpError::HttpStatus(status) => matches!(
+                StatusCode::from_u16(status.status),
+                Ok(StatusCode::INTERNAL_SERVER_ERROR
+                    | StatusCode::BAD_GATEWAY
+                    | StatusCode::SERVICE_UNAVAILABLE
+                    | StatusCode::GATEWAY_TIMEOUT)
+            ),
+            _ => false,
+        };
+        let mut reason = format!("MCP 初始化失败：{}", http_error(http));
+        if retry {
+            reason.push_str(" 后续聊天轮次将重试连接。");
+        }
+        Self { reason, retry }
+    }
+
     fn initialization(error: ClientInitializeError) -> Self {
-        if let ClientInitializeError::TransportError { error, .. } = &error
-            && let Some(http) = error
-                .error
-                .downcast_ref::<StreamableHttpError<reqwest::Error>>()
-        {
-            let retry = match http {
-                StreamableHttpError::Client(source) => {
-                    source.is_timeout() || source.is_connect() || source.is_body()
-                }
-                StreamableHttpError::HttpStatus(status) => {
-                    matches!(
-                        StatusCode::from_u16(status.status),
-                        Ok(StatusCode::INTERNAL_SERVER_ERROR
-                            | StatusCode::BAD_GATEWAY
-                            | StatusCode::SERVICE_UNAVAILABLE
-                            | StatusCode::GATEWAY_TIMEOUT)
-                    )
-                }
-                _ => false,
-            };
-            if retry {
-                return Self {
-                    reason: "MCP 初始化遇到临时网络或服务故障，后续聊天轮次将重试连接。".to_owned(),
-                    retry,
-                };
-            }
+        if matches!(
+            error,
+            ClientInitializeError::ExpectedInitResponse(_)
+                | ClientInitializeError::ExpectedInitResult(_)
+                | ClientInitializeError::ConflictInitResponseId(..)
+        ) {
+            return Self::permanent(ResponseFailure::Malformed.message().to_owned());
         }
         Self::permanent(format!("MCP 初始化失败：{error}"))
     }
@@ -288,13 +296,18 @@ async fn run(
     cancel: CancellationToken,
     ready: &watch::Sender<Option<Readiness>>,
 ) -> Result<(), ConnectionFailure> {
+    let guard = ResponseGuard::new(&cancel);
     let (tools_changed, changes) = watch::channel(generation);
-    let service = tokio::select! {
+    let initialize = connect(&config.transport, &guard, Client { tools_changed });
+    let result = tokio::select! {
         biased;
         () = cancel.cancelled() => return Ok(()),
-        result = tokio::time::timeout(INITIALIZATION_TIMEOUT, connect(&config.transport, cancel.clone(), Client { tools_changed })) => result,
+        result = tokio::time::timeout(INITIALIZATION_TIMEOUT, initialize) => result,
+    };
+    if let Some(failure) = guard.failure.get() {
+        return Err(failure.clone());
     }
-    .map_err(|_| ConnectionFailure {
+    let service = result.map_err(|_| ConnectionFailure {
         reason: "MCP 初始化超时。".to_owned(),
         retry: matches!(config.transport, TransportConfig::StreamableHttp { .. }),
     })??;
@@ -303,7 +316,12 @@ async fn run(
     let advertised = peer
         .peer_info()
         .unwrap_or_else(|| panic!("MCP initialized without peer information"));
-    let capabilities = Capabilities::new(peer.clone(), &advertised.capabilities, changes.clone());
+    let capabilities = Capabilities::new(
+        peer.clone(),
+        guard.clone(),
+        &advertised.capabilities,
+        changes.clone(),
+    );
     let mut waiting = std::pin::pin!(service.waiting());
     let active = servers
         .update_connection(id, generation, |state| {
@@ -316,12 +334,15 @@ async fn run(
     let reason = tokio::select! {
         biased;
         result = &mut waiting => result,
-        () = cancel.cancelled() => waiting.await,
+        () = guard.stop.cancelled() => waiting.await,
         () = discover(servers, id, generation, &peer, &advertised.capabilities, ready, changes), if active => waiting.await,
     }
     .unwrap_or_else(|error| panic!("MCP protocol task failed: {error}"));
     if cancel.is_cancelled() {
         return Ok(());
+    }
+    if let Some(failure) = guard.failure.get() {
+        return Err(failure.clone());
     }
     Err(ConnectionFailure::permanent(format!(
         "MCP 连接已关闭：{reason:?}"
@@ -330,19 +351,22 @@ async fn run(
 
 async fn connect(
     transport: &TransportConfig,
-    cancel: CancellationToken,
+    guard: &ResponseGuard,
     client: Client,
 ) -> Result<RunningService<RoleClient, Client>, ConnectionFailure> {
     match transport {
         TransportConfig::Stdio { command, args } => {
             let transport = stdio_transport(command, args).map_err(ConnectionFailure::permanent)?;
-            client.serve_with_ct(transport, cancel).await
+            client.serve_with_ct(transport, guard.stop.clone()).await
         }
         TransportConfig::StreamableHttp { endpoint } => {
             let config = StreamableHttpClientTransportConfig::with_uri(endpoint.as_str())
                 .reinit_on_expired_session(false);
-            let transport = StreamableHttpClientTransport::from_config(config);
-            client.serve_with_ct(transport, cancel).await
+            let http = HttpClient::new(guard.clone()).map_err(|error| {
+                ConnectionFailure::permanent(format!("创建 MCP HTTP 客户端失败：{error}"))
+            })?;
+            let transport = StreamableHttpClientTransport::with_client(http, config);
+            client.serve_with_ct(transport, guard.stop.clone()).await
         }
     }
     .map_err(ConnectionFailure::initialization)
@@ -448,7 +472,10 @@ async fn discover_list<T>(
     }
     match tokio::time::timeout(DISCOVERY_TIMEOUT, request).await {
         Ok(Ok(items)) => Discovery::Ready(items),
-        Ok(Err(error)) => Discovery::Failed(format!("无法发现 MCP {category}：{error}")),
+        Ok(Err(error)) => Discovery::Failed(format!(
+            "无法发现 MCP {category}：{}",
+            request_error(&error)
+        )),
         Err(_) => Discovery::Failed(format!("发现 MCP {category}超时。")),
     }
 }

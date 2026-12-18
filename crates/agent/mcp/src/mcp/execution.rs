@@ -2,6 +2,7 @@ use super::{
     McpServers, ServerConfig,
     connection::{Attempt, Capabilities, ConnectionState, Discovery},
     find_server,
+    response::{ResponseGuard, request_error},
 };
 use agentelier_agent_turns::McpToolTarget;
 use rmcp::{
@@ -20,9 +21,9 @@ use uuid::Uuid;
 const SEARCH_PAGE_SIZE: usize = 5;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
 
-pub(super) struct ActivePeer {
+struct ActivePeer {
     peer: Peer<RoleClient>,
-    cancel: CancellationToken,
+    guard: ResponseGuard,
 }
 
 pub enum RequestError {
@@ -31,7 +32,7 @@ pub enum RequestError {
 }
 
 impl ActivePeer {
-    pub(super) async fn request<T>(
+    async fn request<T>(
         &self,
         operation: impl Future<Output = Result<T, ServiceError>>,
         cancel: &CancellationToken,
@@ -39,10 +40,14 @@ impl ActivePeer {
         tokio::select! {
             biased;
             () = cancel.cancelled() => Err(RequestError::Cancelled),
-            () = self.cancel.cancelled() => Err(RequestError::Failed("MCP 连接已停止。".to_owned())),
+            () = self.guard.stop.cancelled() => Err(RequestError::Failed(self.guard.reason().unwrap_or("MCP 连接已停止。").to_owned())),
             result = tokio::time::timeout(REQUEST_TIMEOUT, operation) => match result {
                 Ok(Ok(value)) => Ok(value),
-                Ok(Err(error)) => Err(RequestError::Failed(format!("MCP 请求失败：{error}"))),
+                Ok(Err(error)) => {
+                    let reason = self.guard.reason().map(str::to_owned)
+                        .unwrap_or_else(|| format!("MCP 请求失败：{}", request_error(&error)));
+                    Err(RequestError::Failed(reason))
+                }
                 Err(_) => Err(RequestError::Failed("MCP 请求超时。".to_owned())),
             },
         }
@@ -53,7 +58,7 @@ impl McpServers {
     fn with_tools<R>(
         &self,
         target: &McpToolTarget,
-        execute: impl FnOnce(&ServerConfig, &Attempt, &Capabilities, &[Tool]) -> Result<R, RequestError>,
+        execute: impl FnOnce(&ServerConfig, &Capabilities, &[Tool]) -> Result<R, RequestError>,
     ) -> Result<R, RequestError> {
         let registry = self.registry();
         let config = registry
@@ -68,7 +73,7 @@ impl McpServers {
                 ))
             })?;
         let attempt = registry.connections.attempts.get(&target.server_id);
-        let (attempt, catalog) = connected(config, attempt).map_err(|_| {
+        let catalog = connected(config, attempt).map_err(|_| {
             RequestError::Failed(format!(
                 "MCP 服务器 {} 的目标连接已过期，请重新检查连接并查找工具。",
                 config.name
@@ -86,7 +91,7 @@ impl McpServers {
                 config.name
             )));
         }
-        execute(config, attempt, catalog, tools)
+        execute(config, catalog, tools)
     }
 
     pub fn search_tools(
@@ -95,7 +100,7 @@ impl McpServers {
         query: &str,
         offset: usize,
     ) -> Result<Value, RequestError> {
-        self.with_tools(target, |config, _, _, tools| {
+        self.with_tools(target, |config, _, tools| {
             let query = query.to_lowercase();
             let mut matches = tools.iter().filter(|tool| {
                 let text = format!("{} {}", tool.name, tool.description.as_deref().unwrap_or_default()).to_lowercase();
@@ -116,7 +121,7 @@ impl McpServers {
         arguments: JsonObject,
         cancel: &CancellationToken,
     ) -> Result<(String, CallToolResult), RequestError> {
-        let (server, peer) = self.with_tools(target, |config, attempt, catalog, tools| {
+        let (server, peer) = self.with_tools(target, |config, catalog, tools| {
             if !tools.iter().any(|tool| tool.name == name) {
                 return Err(RequestError::Failed(format!(
                     "服务器 {} 已无工具 {}。",
@@ -127,7 +132,7 @@ impl McpServers {
                 config.name.clone(),
                 ActivePeer {
                     peer: catalog.peer.clone(),
-                    cancel: attempt.cancel.clone(),
+                    guard: catalog.guard.clone(),
                 },
             ))
         })?;
@@ -147,7 +152,7 @@ impl McpServers {
             .as_ref()
             .map_err(|error| RequestError::Failed(error.clone()))?;
         let config = &configs[find_server(configs, server).map_err(RequestError::Failed)?];
-        let (_, catalog) = connected(config, registry.connections.attempts.get(&config.id))?;
+        let catalog = connected(config, registry.connections.attempts.get(&config.id))?;
         let resources = discovered(&catalog.resources, "资源")?;
         let resources: Vec<_> = resources
             .iter()
@@ -194,13 +199,13 @@ impl McpServers {
             .iter()
             .find(|config| config.id == server_id)
             .ok_or_else(|| RequestError::Failed(format!("MCP 服务器 {server_id} 已删除。")))?;
-        let (attempt, catalog) = connected(config, registry.connections.attempts.get(&server_id))?;
+        let catalog = connected(config, registry.connections.attempts.get(&server_id))?;
         validate(catalog)?;
         Ok((
             config.name.clone(),
             ActivePeer {
                 peer: catalog.peer.clone(),
-                cancel: attempt.cancel.clone(),
+                guard: catalog.guard.clone(),
             },
         ))
     }
@@ -214,7 +219,7 @@ impl McpServers {
             .as_ref()
             .map_err(|error| RequestError::Failed(error.clone()))?;
         let config = &configs[find_server(configs, server).map_err(RequestError::Failed)?];
-        let (_, catalog) = connected(config, registry.connections.attempts.get(&config.id))?;
+        let catalog = connected(config, registry.connections.attempts.get(&config.id))?;
         let prompts = discovered(&catalog.prompts, "提示词模板")?;
         let prompts: Vec<_> = prompts.iter().map(|prompt| json!({
             "name": prompt.name, "description": prompt.description, "arguments": prompt.arguments,
@@ -264,13 +269,14 @@ fn discovered<'a, T>(catalog: &'a Discovery<T>, name: &str) -> Result<&'a [T], R
 fn connected<'a>(
     config: &ServerConfig,
     attempt: Option<&'a Attempt>,
-) -> Result<(&'a Attempt, &'a super::connection::Capabilities), RequestError> {
+) -> Result<&'a Capabilities, RequestError> {
     if let Some(attempt) = attempt
         && !attempt.cancel.is_cancelled()
         && let ConnectionState::Connected(catalog) = &attempt.state
+        && !catalog.guard.stop.is_cancelled()
         && !catalog.peer.is_transport_closed()
     {
-        return Ok((attempt, catalog));
+        return Ok(catalog);
     }
     if let Some(Attempt {
         state: ConnectionState::Failed(failure),
