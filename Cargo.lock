@@ -215,6 +215,7 @@ dependencies = [
  "schemars",
  "serde",
  "serde_json",
+ "tracing",
  "windows",
  "winsafe",
 ]

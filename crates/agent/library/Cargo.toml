@@ -14,6 +14,7 @@ rusqlite = { workspace = true, features = ["functions"] }
 schemars = { workspace = true, features = ["indexmap2"] }
 serde.workspace = true
 serde_json.workspace = true
+tracing.workspace = true
 windows = { workspace = true, features = ["Win32_Storage_FileSystem"] }
 
 [lints]

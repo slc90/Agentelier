@@ -1,9 +1,14 @@
+mod reclaim;
+
 use crate::{
     collection::{Details, PAGE_SIZE, Space, SpacePage},
     paths::{DATABASE, PREFIX, checked_path, key, linked, reserved, shared_file},
 };
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher, event::ModifyKind};
-use rusqlite::{Connection, OptionalExtension, functions::FunctionFlags, params, params_from_iter};
+use rusqlite::{
+    Connection, OptionalExtension, TransactionBehavior, functions::FunctionFlags, params,
+    params_from_iter,
+};
 use std::{
     collections::BTreeSet,
     fs, io,
@@ -19,6 +24,7 @@ struct Changes {
 
 pub(super) struct Catalog {
     db: Connection,
+    reclaim: reclaim::Reclaimer,
     pending: Arc<Mutex<Changes>>,
     _watcher: RecommendedWatcher,
 }
@@ -68,7 +74,11 @@ impl Catalog {
         watcher
             .watch(&space.root, RecursiveMode::Recursive)
             .map_err(io::Error::other)?;
-        let mut db = Connection::open(space.root.join(DATABASE)).map_err(io::Error::other)?;
+        let path = space.root.join(DATABASE);
+        let mut db = Connection::open(&path).map_err(io::Error::other)?;
+        // Avoid a read-to-write lock upgrade racing a maintenance transaction.
+        db.set_transaction_behavior(TransactionBehavior::Immediate);
+        let mode = reclaim::configure(&db).map_err(io::Error::other)?;
         // Match the Unicode folding used by the index, including the extension.
         db.create_scalar_function(
             "file_name",
@@ -102,8 +112,10 @@ impl Catalog {
             crate::builtins::install(&space.root, |name, details| store(&tx, name, details))?;
         }
         tx.commit().map_err(io::Error::other)?;
+        let reclaim = reclaim::Reclaimer::start(path, mode);
         Ok(Self {
             db,
+            reclaim,
             pending,
             _watcher: watcher,
         })
@@ -136,6 +148,8 @@ impl Catalog {
         })();
         if result.is_err() {
             self.require_refresh();
+        } else {
+            self.reclaim.request();
         }
         result
     }
@@ -180,7 +194,9 @@ impl Catalog {
         tx.commit().map_err(|error| {
             self.require_refresh();
             io::Error::other(format!("资料文件已变更，但索引提交失败：{error}"))
-        })
+        })?;
+        self.reclaim.request();
+        Ok(())
     }
 
     pub(super) fn search(
