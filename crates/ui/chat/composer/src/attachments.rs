@@ -71,11 +71,11 @@ pub(super) fn strip() -> impl Scene {
             @axis: ScrollAxis::Horizontal,
             @children: bsn_list! {
                 template(|_| Ok(Items))
-                Node { align_items: AlignItems::Center, column_gap: px(10), flex_shrink: 0.0,
+                Node { align_items: AlignItems::FlexEnd, column_gap: px(10), flex_shrink: 0.0,
                     padding: UiRect::all(px(5)) }
             }
         }
-        Node { width: percent(100), height: px(116), display: Display::None, flex_shrink: 0.0 }
+        Node { width: percent(100), height: Val::Auto, display: Display::None, flex_shrink: 0.0 }
     }
 }
 
@@ -141,7 +141,7 @@ fn sync_strip(
             DraftAttachment::Screenshot(image) => {
                 let thumbnail = screenshot_thumbnail(image.clone());
                 commands.spawn_scene_with_error_handler(bsn! {
-                    Node { flex_shrink: 0.0, min_width: px(18), min_height: px(18), align_items: AlignItems::Center,
+                    Node { flex_shrink: 0.0, min_width: px(20), min_height: px(20), align_items: AlignItems::Center,
                         justify_content: JustifyContent::Center }
                     Children [
                         @thumbnail--
