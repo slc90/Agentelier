@@ -1,3 +1,4 @@
+pub(crate) mod companion;
 mod memory;
 
 use crate::image_edits::ImageEdits;
@@ -209,6 +210,7 @@ impl Shared {
         store: Arc<SessionStore>,
         projects: Arc<ProjectStore>,
         voice: Option<Voice>,
+        companion: mpsc::UnboundedSender<companion::Command>,
         deliver: Deliver,
     ) -> io::Result<Self> {
         let account = AccountHandle::default();
@@ -236,12 +238,19 @@ impl Shared {
             &client,
             &edits,
             voice,
+            companion,
             Arc::new(move |request| world_events(WorkerEvent::WorldRequested(request))),
             Arc::new(move |update| background(WorkerEvent::Background(update))),
         ));
         let artifact_skills = Arc::clone(&skills);
         store.register_reply_artifact_skill_lookup(move |entry| {
             artifact_skills.read_reply_script(entry)
+        });
+        let runtime = Arc::downgrade(&tools);
+        store.register_archive_listener(move |id| {
+            if let Some(tools) = runtime.upgrade() {
+                tools.notify_companion(companion::Command::Forget(id));
+            }
         });
         Ok(Self {
             voices: lumi_space.join("voices"),
@@ -308,11 +317,13 @@ impl Worker {
         let (voice, service) = voice_model
             .map(|model| Voice::connect(lumi_space, model))
             .unzip();
+        let (companion, subscriptions) = mpsc::unbounded_channel();
         let shared = Arc::new(Shared::new(
             lumi_space,
             store,
             projects,
             voice,
+            companion,
             Arc::clone(&deliver),
         )?);
         let (sender, receiver) = mpsc::unbounded_channel();
@@ -327,7 +338,7 @@ impl Worker {
                 debug!("Agent 后台线程已启动");
                 let result = tokio::task::LocalSet::new().block_on(
                     &runtime,
-                    run_worker(thread_shared, receiver, deliver, service),
+                    run_worker(thread_shared, receiver, deliver, service, subscriptions),
                 );
                 drop(runtime);
                 if let Err(error) = &result {
@@ -683,6 +694,9 @@ impl Worker {
                 })
             })?;
         self.shared.expressions.submitted(candidate);
+        self.shared
+            .tools
+            .notify_companion(companion::Command::Interrupt);
         if let Some(voice) = &self.shared.tools.voice {
             voice.interrupt();
         }
@@ -698,6 +712,9 @@ impl Worker {
             StopRequest::NoActiveTurn => false,
         };
         let stopped_collaboration = self.shared.tools.request_collaboration_stop(id);
+        self.shared
+            .tools
+            .notify_companion(companion::Command::Forget(id));
         self.shared
             .tools
             .stop_session(id, stopped_turn || stopped_collaboration)
@@ -810,8 +827,10 @@ async fn run_worker(
     mut receiver: mpsc::UnboundedReceiver<WorkerCommand>,
     deliver: Deliver,
     service: Option<Service>,
+    subscriptions: mpsc::UnboundedReceiver<companion::Command>,
 ) -> Result<(), String> {
     let mut tasks = JoinSet::new();
+    tasks.spawn_local(companion::run(Arc::clone(&shared), subscriptions));
     let shutdown = shared.shutdown.clone();
     let notify = Arc::clone(&deliver);
     tasks.spawn_local(async move {

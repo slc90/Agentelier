@@ -502,6 +502,17 @@ impl CodexClient {
         instructions: &str,
         input: &Value,
     ) -> Result<T, String> {
+        self.bound_json_task(None, selection, instructions, input)
+            .await
+    }
+
+    pub async fn bound_json_task<T: DeserializeOwned>(
+        &self,
+        binding: Option<AccountBinding>,
+        selection: &ModelSelection,
+        instructions: &str,
+        input: &Value,
+    ) -> Result<T, String> {
         let items = [json!({
             "type":"message", "role":"user",
             "content":[{"type":"input_text", "text":input.to_string()}],
@@ -517,7 +528,7 @@ impl CodexClient {
         };
         let mut output = ReplyOutput::default();
         let payload = request_payload(self, ChatChannel::Codex, selection, &request);
-        self.stream_response(ChatChannel::Codex, &payload, None, &mut output, None)
+        self.stream_response(ChatChannel::Codex, &payload, binding, &mut output, None)
             .await?;
         let text = output.text();
         let text = text.trim();
@@ -550,6 +561,7 @@ impl CodexClient {
                 channel,
                 &payload,
                 Some(session_id),
+                None,
                 true,
                 ReplyReader {
                     output,
@@ -592,7 +604,7 @@ impl CodexClient {
         &self,
         channel: ChatChannel,
         payload: &(impl Serialize + Sync),
-        session_id: Option<&str>,
+        binding: Option<AccountBinding>,
         output: &mut ReplyOutput,
         report: Option<&mut (dyn FnMut(ReplyProgress<'_>) + Send)>,
     ) -> Result<Completion, String> {
@@ -600,7 +612,8 @@ impl CodexClient {
         self.stream_request(
             channel,
             payload,
-            session_id,
+            None,
+            binding,
             recover,
             ReplyReader {
                 output,
@@ -618,6 +631,7 @@ impl CodexClient {
         channel: ChatChannel,
         payload: &(impl Serialize + Sync),
         session_id: Option<&str>,
+        mut binding: Option<AccountBinding>,
         recover: bool,
         mut reader: R,
     ) -> Result<R::Output, ReplyError> {
@@ -628,7 +642,6 @@ impl CodexClient {
             ChatChannel::Codex => None,
             ChatChannel::Api => Some(self.api_key().await?),
         };
-        let mut binding = None;
         let mut retry = ReplyRetry {
             connection_delay: FIRST_CONNECTION_RETRY,
             connection_retries: 0,

@@ -592,6 +592,7 @@ pub struct SessionStore {
     directory: PathBuf,
     operations: Mutex<HashSet<SessionId>>,
     reply_artifact_skill_lookup: OnceLock<Box<ReplyArtifactSkillLookup>>,
+    on_archive: OnceLock<Box<dyn Fn(SessionId) + Send + Sync>>,
 }
 
 type ReplyArtifactSkillLookup =
@@ -608,6 +609,7 @@ impl SessionStore {
             directory,
             operations: Mutex::default(),
             reply_artifact_skill_lookup: OnceLock::new(),
+            on_archive: OnceLock::new(),
         }
     }
 
@@ -953,10 +955,25 @@ impl SessionStore {
         Ok(Some(session))
     }
 
+    pub fn register_archive_listener(&self, listener: impl Fn(SessionId) + Send + Sync + 'static) {
+        assert!(
+            self.on_archive.set(Box::new(listener)).is_ok(),
+            "Session archive listener registered twice"
+        );
+    }
+
+    pub fn is_archived(&self, id: SessionId) -> io::Result<bool> {
+        let _guard = self.lock();
+        Ok(self.read_summary(id)?.archived)
+    }
+
     pub fn set_archived(&self, id: SessionId, archived: bool) -> io::Result<Session> {
         let _guard = self.lock();
         let mut session = self.load_unlocked(id)?;
         self.commit_entry(&mut session, Entry::Archive { archived })?;
+        if archived && let Some(notify) = self.on_archive.get() {
+            notify(id);
+        }
         Ok(session)
     }
 }

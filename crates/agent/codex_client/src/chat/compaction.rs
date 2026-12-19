@@ -19,7 +19,7 @@ impl CodexClient {
             )));
         payload.parallel_tool_calls = Some(true);
         payload.tool_choice = Some("auto");
-        self.stream_request(channel, &payload, None, true, CompactionReader)
+        self.stream_request(channel, &payload, None, None, true, CompactionReader)
             .await
     }
 }

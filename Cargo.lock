@@ -312,6 +312,7 @@ dependencies = [
  "agentelier_agent_account",
  "agentelier_agent_audio",
  "agentelier_agent_codex_client",
+ "agentelier_agent_companion",
  "agentelier_agent_context",
  "agentelier_agent_desktop",
  "agentelier_agent_library",

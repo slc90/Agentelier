@@ -11,6 +11,7 @@ pub(super) const NAME: &str = "load_tools";
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 enum Group {
+    Companion,
     Mcp,
     McpResources,
     Skills,
@@ -25,6 +26,7 @@ enum Group {
 
 fn group(name: &str) -> Option<Group> {
     match name {
+        super::companion::NAME => Some(Group::Companion),
         "mcp_list" | "mcp_add" | "mcp_enable" | "mcp_disable" | "mcp_delete"
         | "mcp_list_prompts" | "mcp_get_prompt" => Some(Group::Mcp),
         "mcp_list_resources" | "mcp_read_resource" => Some(Group::McpResources),
@@ -42,6 +44,21 @@ fn group(name: &str) -> Option<Group> {
 }
 
 const INDEX: &[(Group, &[&str])] = &[
+    (
+        Group::Companion,
+        &[
+            "陪伴模式",
+            "陪玩",
+            "陪我玩",
+            "陪我看",
+            "主动提醒",
+            "后台提醒",
+            "本地通知",
+            "持续监听",
+            "companion",
+            "background alert",
+        ],
+    ),
     (
         Group::Sliders,
         &["滑块", "滑杆", "滑条", "slider", "range control"],
@@ -376,9 +393,9 @@ pub(super) fn definition() -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type":"function", "name":NAME, "strict":false,
-            "description": "Find and load missing tools by query or groups for later calls. sliders, widgets (deliver_artifact: native diagrams, charts, 2D/3D canvases, controls and Rhai demos), images (draw_image for local PNG composition, cards, labels and mockups, generate_image for original illustrations), media (deliver, search and manage personal files), mcp (servers/prompts), mcp_resources (list/read this turn), skills (create/import/delete), memory (change), tasks (async controls), agents (delegation). Loading grants no permissions.",
+            "description": "Find and load missing tools by query or groups for later calls. companion (background events, recent observations, local alerts), sliders, widgets (deliver_artifact: native diagrams, charts, 2D/3D canvases, controls and Rhai demos), images (draw_image for local PNG composition, cards, labels and mockups, generate_image for original illustrations), media (deliver, search and manage personal files), mcp (servers/prompts), mcp_resources (list/read this turn), skills (create/import/delete), memory (change), tasks (async controls), agents (delegation). Loading grants no permissions.",
             "parameters":{"type":"object","additionalProperties":false,
-                "properties":{"query":{"type":"string"},"groups":{"type":"array","minItems":1,"items":{"type":"string","enum":[Group::Mcp,Group::McpResources,Group::Skills,Group::Sliders,Group::Widgets,Group::Images,Group::Media,Group::Memory,Group::Tasks,Group::Agents]}}}}
+                "properties":{"query":{"type":"string"},"groups":{"type":"array","minItems":1,"items":{"type":"string","enum":[Group::Companion,Group::Mcp,Group::McpResources,Group::Skills,Group::Sliders,Group::Widgets,Group::Images,Group::Media,Group::Memory,Group::Tasks,Group::Agents]}}}}
         }),
         run: Arc::new(|call, _, destination| {
             Box::pin(async move {

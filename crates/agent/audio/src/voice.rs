@@ -229,6 +229,16 @@ impl Voice {
         }
     }
 
+    pub fn reserve_idle(&self, cancel: &CancellationToken) -> Option<CancellationToken> {
+        if matches!(
+            *self.status.borrow(),
+            Status::Synthesizing | Status::Playing(..)
+        ) {
+            return None;
+        }
+        Some(self.reserve(cancel))
+    }
+
     pub fn reserve(&self, cancel: &CancellationToken) -> CancellationToken {
         let replaced = CancellationToken::new();
         let mut current = self.current();

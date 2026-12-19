@@ -30,6 +30,9 @@ mod artifacts;
 mod catalog;
 mod clock;
 mod collaboration;
+mod companion;
+use crate::worker::companion::Command as CompanionCommand;
+pub(crate) use speech::{companion_utterance, valid_companion_wording};
 mod progress;
 pub(crate) use collaboration::SessionTools;
 mod computer;
@@ -298,6 +301,7 @@ pub(crate) struct ToolRuntime {
     stopping: Mutex<HashSet<SessionId>>,
     closing: CancellationToken,
     collaboration: collaboration::Collaborations,
+    companion: tokio::sync::mpsc::UnboundedSender<CompanionCommand>,
 }
 
 impl ToolRuntime {
@@ -309,6 +313,7 @@ impl ToolRuntime {
         client: &Arc<CodexClient>,
         edits: &Arc<crate::image_edits::ImageEdits>,
         voice: Option<crate::voice::Voice>,
+        companion: tokio::sync::mpsc::UnboundedSender<CompanionCommand>,
         world_requests: world::Dispatch,
         background: BackgroundSink,
     ) -> Self {
@@ -325,6 +330,7 @@ impl ToolRuntime {
         let mut definitions = vec![
             questions::definition(&questions),
             catalog::definition(),
+            companion::definition(companion.clone()),
             process::exec_definition(&processes),
             process::stdin_definition(&processes),
             patch::definition(),
@@ -382,6 +388,7 @@ impl ToolRuntime {
             stopping: Mutex::default(),
             closing: CancellationToken::new(),
             collaboration: collaboration::Collaborations::default(),
+            companion,
         }
     }
 
@@ -436,7 +443,14 @@ impl ToolRuntime {
         self.servers.stop_all();
     }
 
+    pub(crate) fn notify_companion(&self, command: CompanionCommand) {
+        if self.companion.send(command).is_err() && !self.closing.is_cancelled() {
+            panic!("Companion worker stopped before shutdown");
+        }
+    }
+
     pub(crate) fn forget_session(&self, id: SessionId) {
+        self.notify_companion(CompanionCommand::Forget(id));
         self.stopping().remove(&id);
         self.processes.forget_session(id);
         self.computer.forget(id);
@@ -530,6 +544,7 @@ impl ToolRuntime {
             | drawing::NAME
             | artifacts::GENERATE => Admission::Independent,
             catalog::NAME
+            | companion::NAME
             | agentelier_agent_context::TaskProgress::NAME
             | "list_async_tasks"
             | "wait_for_tasks"

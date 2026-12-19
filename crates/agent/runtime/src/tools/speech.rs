@@ -436,6 +436,27 @@ impl Part {
     }
 }
 
+pub(crate) fn valid_companion_wording(text: &str) -> bool {
+    valid_wording(std::iter::once(text), 0)
+        && !text.contains(['\r', '\n', '`', '/', '\\', '@'])
+        && !text.to_ascii_lowercase().contains("www.")
+}
+
+pub(crate) fn companion_utterance(
+    model: VoiceModel,
+    text: &str,
+    emotion: Emotion,
+) -> Option<Utterance> {
+    valid_companion_wording(text).then(|| {
+        let part = Part {
+            text: text.to_owned(),
+            emotion,
+            ..Default::default()
+        };
+        Speech::request(model, &[part]).1
+    })
+}
+
 #[cfg(feature = "brp")]
 pub(crate) fn voice_preview(voice: &Voice, arguments: &str) -> Result<(), String> {
     let mut speech = Speech::parse(arguments)?;

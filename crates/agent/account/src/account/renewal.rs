@@ -75,6 +75,11 @@ struct Renewal {
 }
 
 impl AccountHandle {
+    pub fn matches_binding(&self, binding: AccountBinding) -> bool {
+        let state = self.state();
+        binding.0 == state.revision && matches!(state.account, Account::SignedIn(_))
+    }
+
     pub async fn access_credential(&self) -> Result<AccessCredential, AccessError> {
         self.usable_credential(None, None).await
     }

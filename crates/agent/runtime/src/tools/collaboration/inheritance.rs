@@ -19,6 +19,7 @@ impl ChildPermissions {
     pub(super) fn restrict(&self, tools: &mut ToolDeclarations) {
         tools.items.retain_mut(|tool| {
             if tool["name"] == agentelier_agent_context::SPEAK_TOOL
+                || tool["name"] == crate::tools::companion::NAME
                 || tool["name"] == agentelier_agent_session_store::QUESTION_TOOL
             {
                 return false;
