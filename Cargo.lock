@@ -177,6 +177,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "agentelier_agent_companion"
+version = "0.1.0"
+dependencies = [
+ "agentelier_agent_records",
+ "serde",
+ "serde_json",
+ "uuid",
+ "winsafe",
+]
+
+[[package]]
 name = "agentelier_agent_context"
 version = "0.1.0"
 dependencies = [

@@ -49,6 +49,7 @@ members = [
   "crates/agent/audio",
   "crates/agent/codex_client",
   "crates/agent/codex_oauth",
+  "crates/agent/companion",
   "crates/agent/context",
   "crates/agent/desktop",
   "crates/agent/library",

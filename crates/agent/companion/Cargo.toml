@@ -1,0 +1,15 @@
+[package]
+name = "agentelier_agent_companion"
+publish = false
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+agentelier_agent_records = { path = "../records" }
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+winsafe = { workspace = true, features = ["kernel"] }
+
+[lints]
+workspace = true
