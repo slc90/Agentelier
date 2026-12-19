@@ -15,6 +15,21 @@ use uuid::Uuid as SessionId;
 
 mod playback;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, serde::Serialize)]
+pub enum VoiceModel {
+    ZonoMini,
+    Breeze,
+}
+
+impl VoiceModel {
+    fn directory(self) -> &'static str {
+        match self {
+            Self::ZonoMini => "ZonoMini",
+            Self::Breeze => "BreezeInt4",
+        }
+    }
+}
+
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, serde::Serialize)]
@@ -114,12 +129,14 @@ impl Drop for Ducking {
 }
 
 pub struct Voice {
+    model: VoiceModel,
     sender: mpsc::UnboundedSender<Request>,
     status: watch::Receiver<Status>,
     active: Mutex<CancellationToken>,
 }
 
 pub struct Service {
+    model: VoiceModel,
     root: PathBuf,
     requests: mpsc::UnboundedReceiver<Request>,
     status: watch::Sender<Status>,
@@ -151,17 +168,23 @@ impl Progress {
 }
 
 impl Voice {
-    pub fn connect(lumi_space: &Path) -> (Self, Service) {
+    pub fn model(&self) -> VoiceModel {
+        self.model
+    }
+
+    pub fn connect(lumi_space: &Path, model: VoiceModel) -> (Self, Service) {
         let (sender, requests) = mpsc::unbounded_channel();
         let (status, observer) = watch::channel(Status::Starting);
         (
             Self {
+                model,
                 sender,
                 status: observer,
                 active: Mutex::default(),
             },
             Service {
-                root: lumi_space.join("voices"),
+                model,
+                root: lumi_space.join("voices").join(model.directory()),
                 requests,
                 status,
             },
@@ -267,6 +290,9 @@ impl Voice {
 }
 
 impl Service {
+    pub fn model(&self) -> VoiceModel {
+        self.model
+    }
     pub async fn run(mut self, shutdown: CancellationToken) -> Result<()> {
         let _com = winsafe::CoInitializeEx(winsafe::co::COINIT::MULTITHREADED)?;
         let (ready, started) = oneshot::channel();
@@ -280,7 +306,7 @@ impl Service {
             () = shutdown.cancelled() => Ok(()),
             startup = started => match startup {
                 Ok(()) => {
-                    debug!("Candle 与 cuBLAS 助手语音模型和音色已就绪");
+                    debug!(model = ?self.model, "Candle 与 cuBLAS 助手语音模型和音色已就绪");
                     self.handle(&queue, shutdown).await
                 }
                 Err(_) => Err("助手语音模型未完成加载".into()),

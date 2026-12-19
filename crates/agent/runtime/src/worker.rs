@@ -301,11 +301,13 @@ impl Worker {
         lumi_space: &Path,
         store: Arc<SessionStore>,
         projects: Arc<ProjectStore>,
-        voice_enabled: bool,
+        voice_model: Option<crate::VoiceModel>,
         deliver: impl Fn(WorkerEvent) + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let deliver: Deliver = Arc::new(deliver);
-        let (voice, service) = voice_enabled.then(|| Voice::connect(lumi_space)).unzip();
+        let (voice, service) = voice_model
+            .map(|model| Voice::connect(lumi_space, model))
+            .unzip();
         let shared = Arc::new(Shared::new(
             lumi_space,
             store,
@@ -410,6 +412,11 @@ impl Worker {
     pub fn voice_preview(&self, arguments: &str) -> Result<(), String> {
         let voice = self.shared.tools.voice.as_deref().ok_or("未启用助手语音")?;
         crate::tools::voice_preview(voice, arguments)
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn voice_model(&self) -> Option<crate::VoiceModel> {
+        self.shared.tools.voice.as_deref().map(Voice::model)
     }
 
     #[cfg(feature = "brp")]
@@ -821,7 +828,9 @@ async fn run_worker(
         let notify = Arc::clone(&deliver);
         let shutdown = shared.shutdown.clone();
         tasks.spawn_local(async move {
+            let model = service.model();
             if let Err(error) = service.run(shutdown).await {
+                let error = format!("{model:?}：{error}");
                 tracing::error!(%error, "助手语音服务失败");
                 notify(WorkerEvent::VoiceFailed(error.to_string()));
             }

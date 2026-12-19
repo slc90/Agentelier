@@ -35,6 +35,7 @@
 - 动态列表按业务标识定位，替换、重新绑定、解绑或销毁后不再返回旧实体。
 - `main` 包含 `window.background`、`settings.entry`、登录入口和工作区控件。
 - `settings` 包含 `scale.selector`、展开后绑定的比例选项、`scale.feedback`、`microphone.feedback`、`speaker.enroll` 和 `speaker.clear`。
+- `settings` 中的 `voice.model.trigger` 打开语音模型列表，`voice.model.option/ZonoMini` 和 `voice.model.option/Breeze` 标识对应选项。
 - `chat` 包含 `composer`、`transcript.scroll`、项目与会话行、草稿目录和当前会话信息。悬停带标题的网页引用时可用 `link.preview` 定位浮层。
 - `project.create`、`project.rename`、`session.rename` 和 `project.directory` 分别对应新建项目、两类改名和项目目录窗口。
 - `settings.archive` 只为当前可见的归档条目提供对应操作。
@@ -72,7 +73,7 @@
 - `reaction` 和 `gesture` 记录表情与手势选择。
 - `send_ms`、`headers_ms`、`decision_ms` 分别记录从接纳表情请求到开始发送、收到响应头和完成选择的时间。
 - 服务端 `processing_ms` 已包含在等待耗时中，未提供时为空。
-- `settings_get_voice` 读取下次启动的偏好，`voice_state` 区分本次运行中的禁用、启动、就绪、合成和播放状态。
+- `settings_get_voice` 和 `settings_get_voice_model` 分别读取下次启动的播音开关和模型选择。`voice_state` 区分本次运行中的禁用、启动、就绪、合成和播放状态。
 - `speech`、`mouth`、`mouth_form` 和 `accent` 反映实际播音、口型和重音变化。
 
 # 释放与退出

@@ -6,6 +6,7 @@ use agentelier_ui_runtime as _;
 
 mod config;
 
+pub use agentelier_bridge_connection::VoiceModel;
 pub use config::{
     ALLOWED_SCALE_FACTORS, AppConfig, AvatarFile, AvatarFormat, AvatarSettings, ConfigFile,
     ConfirmLoginDirectoryError, ConfirmedLoginDirectory, LoadedConfig, load_config,

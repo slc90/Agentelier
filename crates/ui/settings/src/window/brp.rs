@@ -1,9 +1,9 @@
 use super::{
-    ScaleFeedback, ScaleSelector, SettingsUi, SettingsWindow, apply_scale, open_settings,
-    option_id, request_window_close, switches,
+    ScaleFeedback, ScaleSelector, SettingsUi, SettingsWindow, VoiceSelector, apply_scale,
+    open_settings, option_id, request_window_close, save_voice, switches, voice_label,
 };
 use agentelier_ui_agent_host::AgentHost;
-use agentelier_ui_config::{ALLOWED_SCALE_FACTORS, AppConfig, ConfigFile};
+use agentelier_ui_config::{ALLOWED_SCALE_FACTORS, AppConfig, ConfigFile, VoiceModel};
 use agentelier_ui_runtime::brp::{
     BrpEntity, BrpError, BrpRegistrationPlugin, Request, invalid_params, register_method,
     track_named_entities,
@@ -36,6 +36,7 @@ pub(super) fn install(app: &mut App) {
             ("SettingsSplashToggle", "splash.toggle"),
             ("SettingsSplashFeedback", "splash.feedback"),
             ("SettingsVoiceToggle", "voice.toggle"),
+            ("SettingsVoiceModelSelector", "voice.model.selector"),
             ("SettingsSpeakerToggle", "speaker.toggle"),
             ("SettingsSpeakerFeedback", "speaker.feedback"),
             ("SettingsSpeakerEnroll", "speaker.enroll"),
@@ -45,7 +46,7 @@ pub(super) fn install(app: &mut App) {
             ("SettingsMicrophoneFeedback", "microphone.feedback"),
         ],
     );
-    app.add_systems(Last, (track_window, track_selector, track_scale_options));
+    app.add_systems(Last, (track_window, track_selectors));
     register_method(
         app,
         "settings_open",
@@ -114,6 +115,21 @@ pub(super) fn install(app: &mut App) {
     );
     register_method(
         app,
+        "settings_get_voice_model",
+        "Read the saved voice model for the next startup, even when voice is disabled.",
+        |In(params): Request, config: Res<AppConfig>| {
+            params?;
+            Ok(voice_label(config.voice_model()))
+        },
+    );
+    register_method(
+        app,
+        "settings_set_voice_model",
+        "Save ZonoMini or Breeze for the next startup. Returns whether the choice changed.",
+        set_voice_model,
+    );
+    register_method(
+        app,
         "settings_get_microphone",
         "Read the global microphone preference.",
         |In(params): Request, config: Res<AppConfig>| {
@@ -156,22 +172,53 @@ fn track_window(roots: Query<Entity, Added<SettingsWindow>>, mut commands: Comma
     }
 }
 
-fn track_selector(
+fn track_selectors(
+    settings: Res<SettingsUi>,
+    scales: Query<&WidgetryListModel<f32>>,
+    voices: Query<&WidgetryListModel<VoiceModel>>,
     selectors: Query<
-        &WidgetryComboBoxParts,
-        (
-            With<ScaleSelector>,
-            Or<(Added<ScaleSelector>, Changed<WidgetryComboBoxParts>)>,
-        ),
+        (Ref<WidgetryComboBoxParts>, Has<VoiceSelector>),
+        Or<(With<ScaleSelector>, With<VoiceSelector>)>,
     >,
+    changed_rows: Query<(Entity, &WidgetryListViewItem), Changed<WidgetryListViewItem>>,
+    parents: Query<&ChildOf>,
     mut commands: Commands,
 ) {
-    for parts in &selectors {
-        for (entity, key) in [
-            (parts.trigger, "scale.trigger"),
-            (parts.popup, "scale.popup"),
-            (parts.list, "scale.options"),
-        ] {
+    for (parts, voice) in &selectors {
+        let prefix = if voice { "voice.model" } else { "scale" };
+        if parts.is_changed() {
+            for (entity, suffix) in [
+                (parts.trigger, "trigger"),
+                (parts.popup, "popup"),
+                (parts.list, "options"),
+            ] {
+                commands
+                    .entity(entity)
+                    .try_insert(BrpEntity::new(SCOPE, format!("{prefix}.{suffix}")));
+            }
+        }
+        for (entity, row) in &changed_rows {
+            if !parents
+                .iter_ancestors(entity)
+                .any(|ancestor| ancestor == parts.list)
+            {
+                continue;
+            }
+            let key = if voice {
+                let model = voices
+                    .get(settings.voices)
+                    .unwrap_or_else(|error| panic!("Voice model options are missing: {error}"))
+                    .get_by_id(row.id)
+                    .unwrap_or_else(|| panic!("Unknown voice model option {:?}", row.id));
+                format!("{prefix}.option/{}", voice_label(*model))
+            } else {
+                let scale = scales
+                    .get(settings.scales)
+                    .unwrap_or_else(|error| panic!("UI scale options are missing: {error}"))
+                    .get_by_id(row.id)
+                    .unwrap_or_else(|| panic!("Unknown UI scale option {:?}", row.id));
+                format!("{prefix}.option/{:.0}", scale * 100.0)
+            };
             commands
                 .entity(entity)
                 .try_insert(BrpEntity::new(SCOPE, key));
@@ -179,34 +226,25 @@ fn track_selector(
     }
 }
 
-fn track_scale_options(
-    settings: Res<SettingsUi>,
-    models: Query<&WidgetryListModel<f32>>,
-    selectors: Query<&WidgetryComboBoxParts, With<ScaleSelector>>,
-    changed_rows: Query<(Entity, &WidgetryListViewItem), Changed<WidgetryListViewItem>>,
-    parents: Query<&ChildOf>,
-    mut commands: Commands,
-) {
-    let Ok(parts) = selectors.single() else {
-        return;
-    };
-    let model = models
-        .get(settings.scales)
-        .unwrap_or_else(|error| panic!("UI scale options are missing: {error}"));
-    for (entity, row) in &changed_rows {
-        if parents
-            .iter_ancestors(entity)
-            .any(|ancestor| ancestor == parts.list)
-        {
-            let scale = model
-                .get_by_id(row.id)
-                .unwrap_or_else(|| panic!("UI scale row refers to unknown option {:?}", row.id));
-            let key = format!("scale.option/{:.0}", scale * 100.0);
-            commands
-                .entity(entity)
-                .try_insert(BrpEntity::new(SCOPE, key));
-        }
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct VoiceModelParams {
+    #[schemars(with = "String")]
+    model: VoiceModel,
+}
+
+fn set_voice_model(
+    In(params): Request<VoiceModelParams>,
+    host: Res<AgentHost>,
+    file: Res<ConfigFile>,
+    mut config: ResMut<AppConfig>,
+    mut feedback: Query<&mut switches::SwitchFeedback>,
+) -> Result<bool, BrpError> {
+    let voice = params?.model;
+    if host.is_closing() {
+        return Ok(false);
     }
+    save_voice(&file, &mut config, voice, &mut feedback).map_err(BrpError::internal)
 }
 
 fn open(In(params): Request, world: &mut World) -> Result<bool, BrpError> {

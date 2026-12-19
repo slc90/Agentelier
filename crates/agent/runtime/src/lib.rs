@@ -15,7 +15,7 @@ pub mod worker;
 
 pub use agentelier_agent_audio::{
     Microphone, MicrophoneEvent, MicrophoneMode,
-    voice::{VoiceEmotion, VoiceSample},
+    voice::{VoiceEmotion, VoiceModel, VoiceSample},
 };
 pub use agentelier_agent_context::{SPEAK_TOOL, repeats_speech};
 pub use agentelier_agent_desktop::doodle::DoodleCue;

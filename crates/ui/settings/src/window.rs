@@ -1,6 +1,6 @@
 use crate::OpenSettings;
 use agentelier_ui_agent_host::AgentHost;
-use agentelier_ui_config::{ALLOWED_SCALE_FACTORS, AppConfig, ConfigFile};
+use agentelier_ui_config::{ALLOWED_SCALE_FACTORS, AppConfig, ConfigFile, VoiceModel};
 use agentelier_ui_model_controls::{ModelControls, ModelSelectionChanged, model_controls};
 use agentelier_ui_runtime::window::{
     FIXED_WINDOW_CONTROLS, FinishWindowClosing, WindowClosePhase, fixed_window,
@@ -15,7 +15,8 @@ use bevy::{
 use bevy_widgetry::{
     combo_box::{WidgetryComboBox, WidgetryComboBoxAppExt, WidgetryComboBoxParts},
     list_view::{
-        WidgetryListItemId, WidgetryListModel, WidgetryListViewItem, WidgetryListViewRenderer,
+        WidgetryListItemId, WidgetryListModel, WidgetryListSelectionState, WidgetryListViewItem,
+        WidgetryListViewRenderer,
     },
     scene::spawn_scene,
     text::WidgetryText,
@@ -40,7 +41,8 @@ const FIELD_GAP: f32 = 10.0;
 const FIELD_MIN_HEIGHT: f32 = 65.0;
 const CONTROL_ROW_HEIGHT: f32 = 38.0;
 const FEEDBACK_GAP: f32 = 6.0;
-const SCALE_FIELD_WIDTH: f32 = 150.0;
+const SELECTOR_WIDTH: f32 = 150.0;
+const VOICE_MODELS: [VoiceModel; 2] = [VoiceModel::ZonoMini, VoiceModel::Breeze];
 const SELECTION_MARK_WIDTH: f32 = 2.0;
 const SELECTION_MARK_INSET: f32 = 4.0;
 
@@ -48,6 +50,7 @@ const SELECTION_MARK_INSET: f32 = 4.0;
 struct SettingsUi {
     window: Option<Entity>,
     scales: Entity,
+    voices: Entity,
 }
 
 #[derive(Component)]
@@ -55,6 +58,9 @@ pub(super) struct SettingsWindow;
 
 #[derive(Component)]
 struct ScaleSelector;
+
+#[derive(Component)]
+struct VoiceSelector;
 
 #[derive(Component)]
 struct DefaultModelField;
@@ -65,12 +71,24 @@ struct ModelFeedback;
 #[derive(Component)]
 struct ScaleFeedback;
 
-#[derive(Component)]
-struct ScaleSelectionMark(f32);
+#[derive(Component, Clone, Copy)]
+enum SelectionMark {
+    Scale(f32),
+    Voice(VoiceModel),
+}
+
+fn voice_label(model: VoiceModel) -> &'static str {
+    match model {
+        VoiceModel::ZonoMini => "ZonoMini",
+        VoiceModel::Breeze => "Breeze",
+    }
+}
 
 pub(super) fn install(app: &mut App) {
     app.register_widgetry_combo_box::<f32>()
         .unwrap_or_else(|error| panic!("Could not register the UI scale combo box: {error}"));
+    app.register_widgetry_combo_box::<VoiceModel>()
+        .unwrap_or_else(|error| panic!("Could not register the voice model combo box: {error}"));
     switches::install(app);
     speaker::install(app);
     let mut model = WidgetryListModel::default();
@@ -80,9 +98,17 @@ pub(super) fn install(app: &mut App) {
             .unwrap_or_else(|error| panic!("Could not add UI scale {scale}: {error}"));
     }
     let scales = app.world_mut().spawn(model).id();
+    let mut model = WidgetryListModel::default();
+    for voice in VOICE_MODELS {
+        model
+            .push(voice)
+            .unwrap_or_else(|error| panic!("Could not add voice model {voice:?}: {error}"));
+    }
+    let voices = app.world_mut().spawn(model).id();
     app.insert_resource(SettingsUi {
         window: None,
         scales,
+        voices,
     })
     .add_observer(open_window)
     .add_observer(forget_window)
@@ -94,6 +120,7 @@ pub(super) fn install(app: &mut App) {
         PostUpdate,
         (
             initialize_selection.before(UiSystems::Prepare),
+            sync_voice_selection.before(UiSystems::Prepare),
             sync_selection_mark
                 .after(UiSystems::Content)
                 .before(UiSystems::Layout),
@@ -126,6 +153,7 @@ fn open_settings(world: &mut World) -> bool {
     let config = world.resource::<AppConfig>();
     let scene = window(
         settings.scales,
+        settings.voices,
         !config.skip_startup_splash(),
         config.voice_enabled(),
         config.microphone_enabled(),
@@ -159,6 +187,7 @@ fn focus_settings(world: &mut World, root: Entity) -> bool {
 
 fn window(
     scales: Entity,
+    voices: Entity,
     splash_enabled: bool,
     voice_enabled: bool,
     microphone_enabled: bool,
@@ -183,13 +212,14 @@ fn window(
                 Node { margin: UiRect::left(px(CONTENT_PADDING)) }
                 template(|_| Ok(Pickable::IGNORE))
             },
-            bsn_list! { @settings_content(scales, splash_enabled, voice_enabled, microphone_enabled, speaker_filter) }
+            bsn_list! { @settings_content(scales, voices, splash_enabled, voice_enabled, microphone_enabled, speaker_filter) }
         )
     }
 }
 
 fn settings_content(
     scales: Entity,
+    voices: Entity,
     splash_enabled: bool,
     voice_enabled: bool,
     microphone_enabled: bool,
@@ -207,11 +237,13 @@ fn settings_content(
                     Name("SettingsScaleSelector")
                     @WidgetryComboBox::<f32> {
                         @source: scales,
-                        @renderer: {WidgetryListViewRenderer::new(|scale: &f32| scale_option(*scale))},
+                        @renderer: {WidgetryListViewRenderer::new(|scale: &f32| option(
+                            SelectionMark::Scale(*scale), format!("{:.0}%", scale * 100.0)
+                        ))},
                     }
                     template(|_| Ok(ScaleSelector))
                     template(|_| Ok(AccessibleLabel::new("界面缩放")))
-                    Node { width: px(SCALE_FIELD_WIDTH) }
+                    Node { width: px(SELECTOR_WIDTH) }
                     on(change_scale)
                 },
                 bsn_list! {
@@ -247,7 +279,25 @@ fn settings_content(
                 ()
             )--
             @switches::row(switches::Setting::Splash, splash_enabled)--
-            @switches::row(switches::Setting::Voice, voice_enabled)--
+            @switches::row_with_controls(
+                switches::Setting::Voice,
+                voice_enabled,
+                bsn_list! {
+                    Text("语音模型") WidgetryText
+                    Node { margin: UiRect::axes(px(16), px(0)) }--
+                    Name("SettingsVoiceModelSelector")
+                    @WidgetryComboBox::<VoiceModel> {
+                        @source: voices,
+                        @renderer: {WidgetryListViewRenderer::new(|voice: &VoiceModel| option(
+                            SelectionMark::Voice(*voice), voice_label(*voice).to_owned()
+                        ))},
+                    }
+                    template(|_| Ok(VoiceSelector))
+                    template(|_| Ok(AccessibleLabel::new("语音模型")))
+                    Node { width: px(SELECTOR_WIDTH) }
+                    on(change_voice)
+                }
+            )--
             @switches::row(switches::Setting::Microphone, microphone_enabled)--
             @switches::row_with_controls(switches::Setting::Speaker, speaker_filter, speaker::controls())
         ]
@@ -268,7 +318,7 @@ fn settings_field(controls: impl SceneList, feedback: impl SceneList) -> impl Sc
     }
 }
 
-fn scale_option(scale: f32) -> impl SceneList {
+fn option(mark: SelectionMark, label: String) -> impl SceneList {
     bsn_list! {
         Node {
             position_type: PositionType::Absolute,
@@ -278,9 +328,9 @@ fn scale_option(scale: f32) -> impl SceneList {
             border_radius: BorderRadius::all(px(SELECTION_MARK_WIDTH)),
         }
         BackgroundColor(Color::NONE)
-        template(move |_| Ok(ScaleSelectionMark(scale)))
+        template(move |_| Ok(mark))
         template(|_| Ok(Pickable::IGNORE))--
-        Text({format!("{:.0}%", scale * 100.0)}) WidgetryText
+        Text({label}) WidgetryText
     }
 }
 
@@ -336,12 +386,17 @@ fn change_defaults(
 
 fn sync_selection_mark(
     scale: Res<WidgetryUiScale>,
+    config: Res<AppConfig>,
     theme: Res<WidgetryTheme>,
     rows: Query<(), With<WidgetryListViewItem>>,
-    mut marks: Query<(&ScaleSelectionMark, &ChildOf, &mut BackgroundColor)>,
+    mut marks: Query<(&SelectionMark, &ChildOf, &mut BackgroundColor)>,
 ) {
     for (mark, parent, mut background) in &mut marks {
-        let color = if mark.0 == scale.get() && rows.contains(parent.parent()) {
+        let selected = match mark {
+            SelectionMark::Scale(value) => *value == scale.get(),
+            SelectionMark::Voice(voice) => *voice == config.voice_model(),
+        };
+        let color = if selected && rows.contains(parent.parent()) {
             theme.combo_box.list.item.active_border
         } else {
             Color::NONE
@@ -350,6 +405,76 @@ fn sync_selection_mark(
             background.0 = color;
         }
     }
+}
+
+fn sync_voice_selection(
+    selectors: Query<(Entity, &WidgetryComboBoxParts), With<VoiceSelector>>,
+    states: Query<&WidgetryListSelectionState>,
+    settings: Res<SettingsUi>,
+    models: Query<&WidgetryListModel<VoiceModel>>,
+    config: Res<AppConfig>,
+    mut commands: Commands,
+) {
+    for (selector, parts) in &selectors {
+        let model = models
+            .get(settings.voices)
+            .unwrap_or_else(|error| panic!("Voice model options are missing: {error}"));
+        let id = VOICE_MODELS
+            .iter()
+            .position(|voice| *voice == config.voice_model())
+            .and_then(|index| model.id(index))
+            .unwrap_or_else(|| panic!("Unknown voice model {:?}", config.voice_model()));
+        if states
+            .get(parts.list)
+            .is_ok_and(|state| state.selected_id() != Some(id))
+        {
+            WidgetryComboBox::<VoiceModel>::select_id(&mut commands, selector, id);
+        }
+    }
+}
+
+fn change_voice(
+    event: On<ValueChange<Option<WidgetryListItemId>>>,
+    host: Res<AgentHost>,
+    settings: Res<SettingsUi>,
+    models: Query<&WidgetryListModel<VoiceModel>>,
+    file: Res<ConfigFile>,
+    mut config: ResMut<AppConfig>,
+    mut feedback: Query<&mut switches::SwitchFeedback>,
+) {
+    let Some(id) = event.value else {
+        return;
+    };
+    let voice = *models
+        .get(settings.voices)
+        .unwrap_or_else(|error| panic!("Voice model options are missing: {error}"))
+        .get_by_id(id)
+        .unwrap_or_else(|| panic!("Unknown voice option {id:?}"));
+    if !host.is_closing() && voice != config.voice_model() {
+        drop(save_voice(&file, &mut config, voice, &mut feedback));
+    }
+}
+
+fn save_voice(
+    file: &ConfigFile,
+    config: &mut AppConfig,
+    model: VoiceModel,
+    feedback: &mut Query<&mut switches::SwitchFeedback>,
+) -> std::io::Result<bool> {
+    let result = config.save_voice_model(file, model);
+    match &result {
+        Ok(changed) => info!(?model, changed, "已处理语音模型设置"),
+        Err(error) => error!(?model, %error, "保存语音模型失败"),
+    }
+    for mut target in feedback {
+        if target.setting == switches::Setting::Voice {
+            target.error = result
+                .as_ref()
+                .err()
+                .map(|error| format!("无法保存语音模型：{error}"));
+        }
+    }
+    result
 }
 
 fn initialize_selection(

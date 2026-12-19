@@ -192,8 +192,15 @@ pub(crate) fn install(app: &mut App) {
         app,
         "voice_reading",
         "Inspect a complete speak call as one utterance, including the synthesis request and original character offsets. Does not play audio.",
-        |In(params): Request<VoiceReadingParams>| {
-            agentelier_bridge_connection::voice_reading(&params?.speech.to_string())
+        |In(params): Request<VoiceReadingParams>,
+         host: Res<AgentHost>,
+         config: Res<agentelier_ui_config::AppConfig>| {
+            let model = host
+                .running_connection()
+                .map_err(BrpError::internal)?
+                .voice_model()
+                .unwrap_or_else(|| config.voice_model());
+            agentelier_bridge_connection::voice_reading(model, &params?.speech.to_string())
                 .map_err(agentelier_ui_runtime::brp::invalid_params)
         },
     );

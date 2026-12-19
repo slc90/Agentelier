@@ -32,13 +32,13 @@ impl Connection {
         lumi_space: &Path,
         store: Arc<SessionStore>,
         projects: Arc<ProjectStore>,
-        voice_enabled: bool,
+        voice_model: Option<crate::VoiceModel>,
         wake: impl Fn() -> Result<(), WakeFailed> + Send + Sync + 'static,
     ) -> io::Result<Self> {
         let (results, deliver) = ResultQueue::channel(wake);
         let progress = Arc::new(PendingReplies::default());
         let pending = Arc::clone(&progress);
-        let worker = Worker::spawn(lumi_space, store, projects, voice_enabled, move |event| {
+        let worker = Worker::spawn(lumi_space, store, projects, voice_model, move |event| {
             if let Some(queued) = pending.push(event) {
                 deliver(queued);
             }
@@ -98,6 +98,11 @@ impl Connection {
     #[cfg(feature = "brp")]
     pub fn voice_preview(&self, arguments: &str) -> Result<(), String> {
         self.worker().voice_preview(arguments)
+    }
+
+    #[cfg(feature = "brp")]
+    pub fn voice_model(&self) -> Option<crate::VoiceModel> {
+        self.worker().voice_model()
     }
 
     #[cfg(feature = "brp")]

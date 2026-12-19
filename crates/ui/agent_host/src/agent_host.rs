@@ -131,7 +131,7 @@ impl Plugin for AgentHostPlugin {
             &self.lumi_space,
             Arc::clone(&self.store),
             Arc::clone(&self.projects),
-            config.voice_enabled(),
+            config.voice_enabled().then(|| config.voice_model()),
             move || {
                 proxy
                     .send_event(WinitUserEvent::WakeUp)

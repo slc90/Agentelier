@@ -66,7 +66,7 @@ pub use agentelier_agent_runtime::{DoodleLayer, DoodlePreview, voice_reading};
 pub use agentelier_agent_runtime::{ExpressionRequest, ExpressionSample, Gesture};
 pub use agentelier_agent_runtime::{MemoryJobState, SPEAK_TOOL, repeats_speech, speech_receipts};
 pub use agentelier_agent_runtime::{
-    Microphone, MicrophoneEvent, MicrophoneMode, VoiceEmotion, VoiceSample,
+    Microphone, MicrophoneEvent, MicrophoneMode, VoiceEmotion, VoiceModel, VoiceSample,
 };
 #[cfg(feature = "brp")]
 pub use agentelier_agent_runtime::{SpaceChange, SpacePage, SpaceQuery};

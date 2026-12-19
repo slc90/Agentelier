@@ -1,5 +1,5 @@
 use super::{ToolDefinition, ToolResult};
-use crate::voice::{Segment, Utterance, Voice, VoiceEmotion as Emotion};
+use crate::voice::{Segment, Utterance, Voice, VoiceEmotion as Emotion, VoiceModel};
 use agentelier_agent_context::{SPEAK_TOOL, repeats_speech};
 use agentelier_agent_session_store::{
     HistoryMessage, ResponseResult, TaskExecution, TaskResources,
@@ -121,10 +121,13 @@ pub(super) fn start_opening(
     if !value[stream.byte_offset()..].trim_start().starts_with(',') || !valid_opening(&text) {
         return None;
     }
-    let (spoken, utterance) = Speech::request(&[Part {
-        text: text.clone(),
-        ..Default::default()
-    }]);
+    let (spoken, utterance) = Speech::request(
+        voice.model(),
+        &[Part {
+            text: text.clone(),
+            ..Default::default()
+        }],
+    );
     let target = destination.clone();
     let session = destination.snapshot().id;
     let id = call_id.to_owned();
@@ -205,26 +208,17 @@ impl Speech {
         }
     }
 
-    fn request(parts: &[Part]) -> (String, Utterance) {
-        // Longer silence prefill can suppress an initial Mandarin interjection with this voice.
-        const SILENCE_PREFILL_FRAMES: u8 = 1;
-        const TEMPERATURE: f64 = 0.75;
-        const SEED: u32 = 41;
+    fn request(model: VoiceModel, parts: &[Part]) -> (String, Utterance) {
         let mut text = String::new();
-        let mut spoken = String::new();
         let mut original_offsets = vec![0];
-        let mut spans = Vec::new();
         let mut segments = Vec::with_capacity(parts.len());
-        let mut controls = BTreeMap::from([("delivery.tempo", NORMAL_TEMPO)]);
         let mut end = 0;
         for part in parts {
             text.push_str(&part.text);
-            spoken.push_str(part.spoken());
             let width = part.text.chars().count();
             let length = part.spoken().chars().count();
             // Alignment packets count spoken characters. Interpolate only within
             // this part so a different reading never shifts the next cue.
-            let spoken_start = original_offsets.len() - 1;
             original_offsets.extend((1..=length).map(|i| end + width * i / length));
             end += width;
             const NORMAL_INTENSITY: f32 = 0.7;
@@ -235,14 +229,64 @@ impl Speech {
                 intensity,
                 emphasis: part.emphasis,
             });
-            let adjustments = part.adjustments(intensity);
+        }
+        let body = match model {
+            VoiceModel::ZonoMini => Self::zonos(parts, &segments),
+            VoiceModel::Breeze => Self::breeze(parts, &segments),
+        };
+        (
+            text,
+            Utterance {
+                body,
+                segments,
+                original_offsets,
+            },
+        )
+    }
+
+    fn breeze(parts: &[Part], segments: &[Segment]) -> Value {
+        let mut runs = Vec::new();
+        let mut instruction = String::new();
+        let mut text = String::new();
+        for (part, segment) in parts.iter().zip(segments) {
+            let next = part.instruction(segment.intensity);
+            // A punctuation-only part cannot seed a separate generation.
+            if !part.spoken().chars().any(char::is_alphanumeric) {
+                text.push_str(part.spoken());
+                continue;
+            }
+            if next != instruction && text.chars().any(char::is_alphanumeric) {
+                runs.push(json!({"text":text, "instruction":instruction}));
+                text.clear();
+            }
+            instruction = next;
+            text.push_str(part.spoken());
+        }
+        runs.push(json!({"text":text, "instruction":instruction}));
+        json!({"runs":runs})
+    }
+
+    fn zonos(parts: &[Part], segments: &[Segment]) -> Value {
+        // Longer silence prefill can suppress an initial Mandarin interjection with this voice.
+        const SILENCE_PREFILL_FRAMES: u8 = 1;
+        const TEMPERATURE: f64 = 0.75;
+        const SEED: u32 = 41;
+        let mut spoken = String::new();
+        let mut spans = Vec::new();
+        let mut controls = BTreeMap::from([("delivery.tempo", NORMAL_TEMPO)]);
+        let mut spoken_end = 0;
+        for (part, segment) in parts.iter().zip(segments) {
+            let spoken_start = spoken_end;
+            spoken.push_str(part.spoken());
+            spoken_end += part.spoken().chars().count();
+            let adjustments = part.adjustments(segment.intensity);
             if parts.len() == 1 && !part.emphasis {
                 for (key, dose) in adjustments {
                     *controls.entry(key).or_default() += dose;
                 }
             } else if !adjustments.is_empty() {
                 spans.push(
-                    json!({"start": spoken_start, "end": spoken_start + length, "controls": adjustments}),
+                    json!({"start": spoken_start, "end": spoken_end, "controls": adjustments}),
                 );
             }
         }
@@ -255,14 +299,7 @@ impl Speech {
             body["control_spans"] = spans.into();
             body["control_span_follow"] = "reading".into();
         }
-        (
-            text,
-            Utterance {
-                body,
-                segments,
-                original_offsets,
-            },
-        )
+        body
     }
 }
 
@@ -271,6 +308,44 @@ const NORMAL_TEMPO: f64 = -0.2;
 impl Part {
     fn spoken(&self) -> &str {
         self.reading.as_deref().unwrap_or(&self.text)
+    }
+
+    fn instruction(&self, intensity: f32) -> String {
+        const SUBTLE: f32 = 0.4;
+        const STRONG: f32 = 0.8;
+        let mood = match self.emotion {
+            Emotion::Natural => "",
+            Emotion::Calm => "平静温和",
+            Emotion::Happy => "轻快喜悦",
+            Emotion::Excited => "兴奋激动",
+            Emotion::Surprised => "惊讶",
+            Emotion::Confused => "疑惑",
+            Emotion::Sad => "伤心委屈",
+            Emotion::Annoyed => "生气不满",
+            Emotion::Disgusted => "厌恶",
+            Emotion::Impatient => "不耐烦",
+        };
+        let mut direction = String::new();
+        if !mood.is_empty() && intensity > 0.0 {
+            direction.push_str(if intensity < SUBTLE {
+                "语气略显"
+            } else if intensity >= STRONG {
+                "语气十分"
+            } else {
+                "语气"
+            });
+            direction.push_str(mood);
+            direction.push('。');
+        }
+        direction.push_str(match self.pace {
+            Pace::Normal => "",
+            Pace::Quick => "语速稍快。",
+            Pace::Slow => "稍微放慢语速。",
+        });
+        if self.emphasis {
+            direction.push_str("加重语气。");
+        }
+        direction
     }
 
     fn adjustments(&self, intensity: f32) -> BTreeMap<&'static str, f64> {
@@ -314,16 +389,17 @@ impl Part {
 pub(crate) fn voice_preview(voice: &Voice, arguments: &str) -> Result<(), String> {
     let mut speech = Speech::parse(arguments)?;
     speech.join_opening();
-    let (_, utterance) = Speech::request(&speech.parts);
+    let (_, utterance) = Speech::request(voice.model(), &speech.parts);
     voice.preview(utterance)
 }
 
 #[cfg(feature = "brp")]
-pub fn voice_reading(arguments: &str) -> Result<Value, String> {
+pub fn voice_reading(model: VoiceModel, arguments: &str) -> Result<Value, String> {
     let mut speech = Speech::parse(arguments)?;
     speech.join_opening();
-    let (original, utterance) = Speech::request(&speech.parts);
+    let (original, utterance) = Speech::request(model, &speech.parts);
     Ok(json!({
+        "model": model,
         "original": original,
         "request": utterance.body,
         "original_offsets": utterance.original_offsets,
@@ -414,7 +490,7 @@ pub(super) fn definition(
                     speech.join_opening();
                 }
                 let started = Instant::now();
-                let (tail, utterance) = Speech::request(&speech.parts);
+                let (tail, utterance) = Speech::request(voice.model(), &speech.parts);
                 let text = format!("{prefix}{tail}");
                 let spoken = text.clone();
                 let leading = prefix.chars().count();

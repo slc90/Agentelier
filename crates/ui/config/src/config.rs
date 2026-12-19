@@ -1,3 +1,4 @@
+use crate::VoiceModel;
 use agentelier_bridge_connection::{
     CredentialDirectoryError, ModelSelection, check_login_directory,
 };
@@ -31,6 +32,8 @@ pub struct AppConfig {
     skip_startup_splash: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     voice_enabled: bool,
+    #[serde(default = "default_voice_model")]
+    voice_model: VoiceModel,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     microphone_enabled: bool,
     #[serde(default, skip_serializing)]
@@ -72,6 +75,7 @@ impl Default for AppConfig {
             scale_factor: DEFAULT_SCALE_FACTOR,
             skip_startup_splash: false,
             voice_enabled: false,
+            voice_model: default_voice_model(),
             microphone_enabled: false,
             speaker_profile: None,
             speaker_filter: false,
@@ -190,6 +194,21 @@ impl AppConfig {
 
     pub fn voice_enabled(&self) -> bool {
         self.voice_enabled
+    }
+
+    pub fn voice_model(&self) -> VoiceModel {
+        self.voice_model
+    }
+
+    pub fn save_voice_model(&mut self, file: &ConfigFile, model: VoiceModel) -> io::Result<bool> {
+        if self.voice_model == model {
+            return Ok(false);
+        }
+        let mut proposed = self.clone();
+        proposed.voice_model = model;
+        file.replace(&proposed)?;
+        *self = proposed;
+        Ok(true)
     }
 
     pub fn save_voice_enabled(&mut self, file: &ConfigFile, enabled: bool) -> io::Result<bool> {
@@ -323,6 +342,10 @@ fn serialize_login_directory<S: Serializer>(
             }
         })
         .serialize(serializer)
+}
+
+fn default_voice_model() -> VoiceModel {
+    VoiceModel::ZonoMini
 }
 
 #[cfg(feature = "brp")]

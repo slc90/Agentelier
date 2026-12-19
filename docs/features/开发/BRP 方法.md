@@ -132,7 +132,8 @@
 ## 语音与麦克风
 
 - `settings_get_voice` 和 `settings_set_voice` 分别读取和保存下次启动的播音开关，`voice_state` 返回本次运行状态，`ducked` 表示检测到插话，正在压低播音音量。
-- `voice_reading` 只检查整次发音请求与原文位置，不播放声音。
+- `settings_get_voice_model` 读取下次启动的语音模型。`settings_set_voice_model` 接收 `model` 值 `ZonoMini` 或 `Breeze`，返回选择是否改变。两个方法均可在播音关闭时使用。
+- `voice_reading` 检查整次发音请求与原文位置，不播放声音。`model` 返回本次启动使用的语音模型，本次未开启播音时返回设置中选择的模型。
 - `voice_preview` 本机试播并替换当前发言，不发送聊天消息。
 - `voice_error_dismiss` 处理故障提示并进入退出流程，可同时关闭下次启动的播音。
 - `settings_get_microphone` 读取收音偏好，`settings_set_microphone` 保存并立即应用，开启后可能实际采集和发送语音。

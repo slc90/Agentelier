@@ -87,6 +87,8 @@ fn sync_feedback(
         let label = feedback.error.as_deref().unwrap_or_else(|| {
             if feedback.setting == Setting::Microphone && config.microphone_enabled() {
                 status.label()
+            } else if feedback.setting == Setting::Voice {
+                "助手语音开关和语音模型在重启后生效。"
             } else if feedback.setting == Setting::Speaker {
                 if !enrollment.feedback.is_empty() {
                     &enrollment.feedback
