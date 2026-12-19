@@ -216,10 +216,12 @@ impl Speech {
         for part in parts {
             text.push_str(&part.text);
             let width = part.text.chars().count();
-            let length = part.spoken().chars().count();
-            // Alignment packets count spoken characters. Interpolate only within
-            // this part so a different reading never shifts the next cue.
-            original_offsets.extend((1..=length).map(|i| end + width * i / length));
+            if model == VoiceModel::Breeze && part.spoken() != part.text {
+                part.breeze_offsets(end, &mut original_offsets);
+            } else {
+                let length = part.spoken().chars().count();
+                original_offsets.extend((1..=length).map(|i| end + width * i / length));
+            }
             end += width;
             const NORMAL_INTENSITY: f32 = 0.7;
             let intensity = part.intensity.unwrap_or(NORMAL_INTENSITY);
@@ -308,6 +310,55 @@ const NORMAL_TEMPO: f64 = -0.2;
 impl Part {
     fn spoken(&self) -> &str {
         self.reading.as_deref().unwrap_or(&self.text)
+    }
+
+    fn breeze_offsets(&self, start: usize, offsets: &mut Vec<usize>) {
+        // A common edge may land inside a version number or an English word.
+        // Keep such a word together even if the pronunciation changes only one letter.
+        fn splits_word(text: &[char], at: usize) -> bool {
+            let (left, right) = text.split_at(at);
+            let non_joiner = |&&c: &&char| !matches!(c, '.' | ',' | '-' | '_' | '\'' | '/' | ':');
+            left.iter()
+                .rev()
+                .find(non_joiner)
+                .is_some_and(char::is_ascii_alphanumeric)
+                && right
+                    .iter()
+                    .find(non_joiner)
+                    .is_some_and(char::is_ascii_alphanumeric)
+        }
+
+        let original: Vec<_> = self.text.chars().collect();
+        let spoken: Vec<_> = self.spoken().chars().collect();
+        let mut prefix = original
+            .iter()
+            .zip(&spoken)
+            .take_while(|(a, b)| a == b)
+            .count();
+        let mut suffix = original[prefix..]
+            .iter()
+            .rev()
+            .zip(spoken[prefix..].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        while splits_word(&original, prefix) || splits_word(&spoken, prefix) {
+            prefix -= 1;
+        }
+        while splits_word(&original, original.len() - suffix)
+            || splits_word(&spoken, spoken.len() - suffix)
+        {
+            suffix -= 1;
+        }
+        // An interrupted reading cannot establish which original characters
+        // correspond to the middle of a rewritten phrase.
+        offsets.extend((1..=spoken.len()).map(|i| {
+            let remaining = spoken.len() - i;
+            if remaining == 0 || (i > prefix && remaining <= suffix) {
+                start + original.len() - remaining
+            } else {
+                start + i.min(prefix)
+            }
+        }));
     }
 
     fn instruction(&self, intensity: f32) -> String {
