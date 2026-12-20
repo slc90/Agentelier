@@ -118,6 +118,9 @@ impl ReplyBody {
         if !children.iter().eq(ordered.iter().copied()) {
             commands.entity(content_root).replace_children(&ordered);
         }
+        if self.formatted != formatted {
+            tracing::debug!(turn = ?self.turn, ?content_root, formatted, parts = parts.len(), "回复正文切换排版模式");
+        }
         self.parts = parts;
         self.raw = raw.to_owned();
         self.formatted = formatted;
@@ -193,6 +196,12 @@ pub(super) fn fit_text(
 ) {
     for (body, slots, mut node) in &mut bodies {
         let content = slots[0];
+        if let Some(body) = &body
+            && body.is_added()
+        {
+            tracing::debug!(turn = ?body.turn, content_root = ?content, formatted = body.formatted,
+                parts = body.parts.len(), "挂载回复正文");
+        }
         let line = body.as_ref().map_or_else(
             || {
                 text.get(content).ok().or_else(|| {

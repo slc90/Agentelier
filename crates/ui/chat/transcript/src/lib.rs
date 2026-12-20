@@ -17,6 +17,7 @@ mod projection;
 mod reading;
 mod row_window;
 mod screenshots;
+mod selection;
 mod status;
 mod transcript;
 mod work_log;
@@ -33,6 +34,7 @@ pub struct TranscriptPlugin;
 impl Plugin for TranscriptPlugin {
     fn build(&self, app: &mut App) {
         agentelier_markdown::install(app);
+        app.add_observer(selection::observe_press);
         app.add_systems(
             Update,
             (

@@ -6,7 +6,7 @@ use bevy::{
     input::{ButtonState, keyboard::KeyboardInput},
     input_focus::{FocusCause, FocusedInput, InputFocus, tab_navigation::TabIndex},
     picking::{
-        events::{Pointer, PointerCancel, PointerDrag, PointerPress},
+        events::{Pointer, PointerCancel, PointerDrag, PointerDragEnd, PointerPress},
         pointer::{PointerButton, PointerId},
     },
     prelude::*,
@@ -128,6 +128,7 @@ pub fn selectable() -> impl Scene {
         template(move |_| Ok(cursor))
         on(press)
         on(drag)
+        on(drag_end)
         on(cancel)
         on(copy)
     }
@@ -184,9 +185,13 @@ fn press(
     mut selection: ResMut<TextSelection>,
     mut focus: ResMut<InputFocus>,
 ) {
-    if event.button == PointerButton::Primary
-        && let Some(cursor) = layouts.cursor(event.entity, &event.pointer)
-    {
+    if event.button != PointerButton::Primary {
+        return;
+    }
+    let cursor = layouts.cursor(event.entity, &event.pointer);
+    tracing::debug!(entity = ?event.entity, pointer = ?event.pointer.id, anchor = cursor.is_some(),
+        previous_focus = ?focus.get(), "文字收到按下事件");
+    if let Some(cursor) = cursor {
         selection.0 = Some(Selected {
             entity: event.entity,
             pointer: event.pointer.id,
@@ -207,14 +212,45 @@ fn drag(event: On<PointerDrag>, layouts: Layouts, mut selection: ResMut<TextSele
         && let Some(cursor) = layouts.cursor(event.entity, &event.pointer)
     {
         selected.end = cursor;
+        if !selected.dragged {
+            tracing::debug!(entity = ?selected.entity, pointer = ?selected.pointer, "文字拖选开始");
+        }
         selected.dragged = true;
     }
+}
+
+fn drag_end(
+    event: On<PointerDragEnd>,
+    selection: Res<TextSelection>,
+    focus: Res<InputFocus>,
+    roots: Query<(&Text, &ComputedTextBlock, Option<&FormulaInk>)>,
+    spans: Query<&TextSpan>,
+) {
+    if event.button != PointerButton::Primary || !tracing::enabled!(tracing::Level::DEBUG) {
+        return;
+    }
+    let selected = selection
+        .0
+        .as_ref()
+        .filter(|selected| selected.entity == event.entity && selected.pointer == event.pointer.id);
+    let chars = selected
+        .and_then(|selected| {
+            let (text, block, formula) = roots.get(selected.entity).ok()?;
+            selected.value(text, block, formula, |id| {
+                spans.get(id).ok().map(|span| span.0.as_str())
+            })
+        })
+        .map_or(0, |value| value.chars().count());
+    tracing::debug!(entity = ?event.entity, pointer = ?event.pointer.id, focus = ?focus.get(),
+        dragged = selected.is_some_and(|selected| selected.dragged), chars,
+        valid = chars > 0 && focus.get() == Some(event.entity), "文字拖选结束");
 }
 
 fn cancel(event: On<PointerCancel>, mut selection: ResMut<TextSelection>) {
     if selection.0.as_ref().is_some_and(|selected| {
         selected.entity == event.entity && selected.pointer == event.pointer.id
     }) {
+        tracing::debug!(entity = ?event.entity, pointer = ?event.pointer.id, "指针取消，清除文字选区");
         selection.0 = None;
     }
 }
@@ -268,9 +304,11 @@ fn paint(
     mut previous: Local<Option<Entity>>,
     mut redraw: MessageWriter<RequestRedraw>,
 ) {
-    if selection.0.as_ref().is_some_and(|selected| {
-        focus.get() != Some(selected.entity) || !layout.contains(selected.entity)
-    }) {
+    if let Some(selected) = &selection.0
+        && (focus.get() != Some(selected.entity) || !layout.contains(selected.entity))
+    {
+        tracing::debug!(entity = ?selected.entity, pointer = ?selected.pointer, focus = ?focus.get(),
+            layout_present = layout.contains(selected.entity), dragged = selected.dragged, "文字失焦或布局移除，清除选区");
         selection.0 = None;
     }
     let entity = selection.0.as_ref().map(|selected| selected.entity);

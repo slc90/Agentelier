@@ -445,6 +445,7 @@ dependencies = [
  "parley",
  "pulldown-cmark 0.13.1",
  "resvg",
+ "tracing",
  "url",
 ]
 
