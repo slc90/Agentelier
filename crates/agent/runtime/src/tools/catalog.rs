@@ -355,13 +355,6 @@ pub(super) fn definition() -> ToolDefinition {
 
 pub(super) fn select(session: &Session, child: bool, tools: &mut ToolDeclarations) -> usize {
     let mut enabled = BTreeSet::new();
-    let retain = |group: &Group, task_turn| {
-        *group != Group::McpResources
-            || session
-                .turns
-                .last()
-                .is_some_and(|turn| turn.id == task_turn)
-    };
     if child || session.selection.allows_proactive_delegation() || !session.delegations().is_empty()
     {
         enabled.insert(Group::Agents);
@@ -370,13 +363,10 @@ pub(super) fn select(session: &Session, child: bool, tools: &mut ToolDeclaration
         if task.asynchronous || task.resources != TaskResources::None {
             enabled.insert(Group::Tasks);
         }
-        if let Some(group) = group(&task.name)
-            && retain(&group, task.origin.turn)
-        {
+        if let Some(group) = group(&task.name) {
             enabled.insert(group);
         }
     }
-    let mut management = false;
     for output in session.tool_outputs() {
         let task = &session.tool_tasks()[&output.origin.task];
         if task.name == NAME && output.result.execution == TaskExecution::Succeeded {
@@ -384,41 +374,28 @@ pub(super) fn select(session: &Session, child: bool, tools: &mut ToolDeclaration
                 serde_json::from_str(&output.result.text).unwrap_or_else(|error| {
                     panic!("Invalid tool selection for {}: {error}", output.origin.task)
                 });
-            enabled.extend(
-                loaded
-                    .groups
-                    .into_iter()
-                    .filter(|group| retain(group, task.origin.turn)),
-            );
+            enabled.extend(loaded.groups);
         } else if task.name == MemoryTool::Inspect.name()
             && output.result.execution == TaskExecution::Succeeded
-            && session
-                .turns
-                .last()
-                .is_some_and(|turn| turn.id == task.origin.turn)
-            && !management
             && !enabled.contains(&Group::Memory)
             && agentelier_agent_memory::dialogue::is_management_inspection(&output.result.text)
         {
-            management = true;
+            enabled.insert(Group::Memory);
         }
     }
-    let mut persistent = enabled.clone();
-    persistent.remove(&Group::McpResources);
-    if management {
-        enabled.insert(Group::Memory);
-    }
+    // Only retain declarations from the current catalog, never a previous invocation target.
     tools.items.retain(|tool| {
         let Some(name) = tool["name"].as_str() else {
             return true;
         };
-        if group(name).is_some_and(|group| persistent.contains(&group)) {
-            tools.persistent.insert(name.to_owned());
-        }
-        if group(name).is_some_and(|group| !enabled.contains(&group)) {
+        let Some(group) = group(name) else {
+            return true;
+        };
+        if !enabled.contains(&group) {
             tools.deferred.insert(name.to_owned());
             return false;
         }
+        tools.persistent.insert(name.to_owned());
         true
     });
     let additional = |tool: &serde_json::Value| {
