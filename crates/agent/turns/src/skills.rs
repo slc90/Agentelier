@@ -74,7 +74,6 @@ pub(crate) struct TaskInstructions {
     pub(crate) skill_index: Vec<String>,
     blocks: Vec<String>,
     has_explicit: bool,
-    persistent: std::ops::Range<usize>,
     budget: Option<TurnBudget>,
     clock: Option<std::ops::Range<usize>>,
     pub(crate) progress: Option<String>,
@@ -122,7 +121,6 @@ impl TaskInstructions {
             skill_index,
             blocks: Vec::new(),
             has_explicit: false,
-            persistent: 0..0,
             budget: None,
             clock: None,
             progress: None,
@@ -130,7 +128,6 @@ impl TaskInstructions {
     }
 
     pub(crate) fn add_persistent(&mut self, settings: agentelier_agent_models::PersistentSettings) {
-        let start = self.blocks.len();
         if let Some(template) = settings
             .instructions
             .as_deref()
@@ -152,12 +149,7 @@ impl TaskInstructions {
             self.blocks.push(budget.message());
             self.budget = Some(budget);
         }
-        self.persistent = start..self.blocks.len();
         self.clock = Some(self.blocks.len()..self.blocks.len());
-    }
-
-    pub(crate) fn persistent_blocks(&self) -> &[String] {
-        &self.blocks[self.persistent.clone()]
     }
 
     pub(crate) fn refresh_time(&mut self, new_window: bool) {

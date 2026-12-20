@@ -37,6 +37,7 @@ impl<'a> CompactionHistory<'a> {
         // Keep deferred pairs entirely outside the summary, even when the output
         // is already available but must first be delivered in a regular request.
         let mut layout = context.prefix_layout().map(Cow::Borrowed);
+        let overrides = context.memory_overrides();
         let input = if deferred.is_empty() {
             Cow::Borrowed(context.items())
         } else {
@@ -46,7 +47,7 @@ impl<'a> CompactionHistory<'a> {
                 if belongs_to(item, &deferred) {
                     removed.push(index);
                 } else {
-                    retained.push(item.clone());
+                    retained.push(overrides.get(&index).unwrap_or(item).clone());
                 }
             }
             // Only positions are used for compaction. A boundary precedes the
@@ -71,11 +72,22 @@ impl<'a> CompactionHistory<'a> {
         &self.input
     }
 
+    pub fn tool_output_overrides(&self) -> Option<&std::collections::BTreeMap<usize, Value>> {
+        matches!(self.input, Cow::Borrowed(_)).then(|| self.context.memory_overrides())
+    }
+
     pub fn prefix_layout(&self) -> Option<&PrefixLayout> {
         self.layout.as_deref()
     }
 
     pub fn trim_delivered_outputs(&mut self) -> usize {
+        // Materialize replacements only on the exceptional trim path. Otherwise
+        // one memory result would force a deep copy of every image in history.
+        if matches!(self.input, Cow::Borrowed(_)) {
+            for (&index, item) in self.context.memory_overrides() {
+                self.input.to_mut()[index] = item.clone();
+            }
+        }
         let delivered: HashSet<_> = self
             .session
             .tool_tasks()

@@ -892,7 +892,7 @@ impl SessionManager {
                     biased;
                     () = stop.cancelled() => None,
                     () = shutdown.cancelled() => None,
-                    result = compact(client, &session, &compact_message, instructions.persistent_blocks(), &prepared.tools, &mut history) => Some(result),
+                    result = compact(client, &session, &reply_turn, model_input(&session, &context, &compact_message, &instructions, &prepared.tools), &mut history) => Some(result),
                 };
                 let Some(result) = result else {
                     if let Err(error) = conversation
@@ -1139,18 +1139,7 @@ impl SessionManager {
                         channel = ?session.channel, model = selected.model, effort = selected.effort, fast = selected.fast, input_items = context.items().len(),
                         awaiting_answer, ?included_delegations, ?summary_hash, memory_tokens = context.memory_tokens(),
                         "发送会话模型请求");
-                    let request = RequestInput {
-                        prefix_layout: context.prefix_layout(),
-                        previous_tool_layout: previous_tool_layout(&session, context.prefix_layout()),
-                        developer_message: &developer_message,
-                        task_progress: instructions.progress.as_deref(),
-                        tools: &prepared.tools,
-                        skill_index: &instructions.skill_index,
-                        task_instructions: instructions.blocks(),
-                        items: context.items(),
-                        memory_summary: context.memory_summary(),
-                        tool_output_overrides: Some(context.memory_overrides()),
-                    };
+                    let request = model_input(&session, &context, &developer_message, &instructions, &prepared.tools);
                     client.reply(session.channel, selected, &reply_turn, request, &mut output, |progress| {
                         use agentelier_agent_codex_client::ReplyProgress;
                         let mut replace = |messages: Vec<AssistantMessage>, reconnecting| {
@@ -1617,31 +1606,45 @@ fn previous_tool_layout<'a>(
         .flatten()
 }
 
+fn model_input<'a>(
+    session: &'a Session,
+    context: &'a EffectiveContext,
+    developer_message: &'a str,
+    instructions: &'a TaskInstructions,
+    tools: &'a RequestTools,
+) -> RequestInput<'a> {
+    RequestInput {
+        prefix_layout: context.prefix_layout(),
+        previous_tool_layout: previous_tool_layout(session, context.prefix_layout()),
+        developer_message,
+        task_progress: instructions.progress.as_deref(),
+        tools,
+        skill_index: &instructions.skill_index,
+        task_instructions: instructions.blocks(),
+        items: context.items(),
+        memory_summary: context.memory_summary(),
+        tool_output_overrides: Some(context.memory_overrides()),
+    }
+}
+
 async fn compact(
     client: &CodexClient,
     session: &Session,
-    developer_message: &str,
-    persistent_blocks: &[String],
-    tools: &RequestTools,
+    turn: &agentelier_agent_codex_client::ReplyTurn,
+    input: RequestInput<'_>,
     history: &mut CompactionHistory<'_>,
 ) -> Result<Vec<serde_json::Value>, ReplyError> {
     let mut retried = false;
-    let turn = agentelier_agent_codex_client::ReplyTurn::new(session.id.to_string());
     loop {
+        // Filtering deferred pairs and trimming results both invalidate original override indices.
         let request = RequestInput {
             prefix_layout: history.prefix_layout(),
-            previous_tool_layout: previous_tool_layout(session, history.prefix_layout()),
-            developer_message,
-            task_progress: None,
-            tools,
-            skill_index: &[],
-            task_instructions: persistent_blocks,
             items: history.items(),
-            memory_summary: None,
-            tool_output_overrides: None,
+            tool_output_overrides: history.tool_output_overrides(),
+            ..input
         };
         let result = client
-            .compact(&turn, session.channel, &session.selection, request)
+            .compact(turn, session.channel, &session.selection, request)
             .await;
         if retried || !matches!(result, Err(ReplyError::ContextLengthExceeded)) {
             return result;
