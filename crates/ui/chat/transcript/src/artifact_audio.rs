@@ -22,6 +22,8 @@ use std::{sync::Arc, time::Duration};
 mod waveform;
 
 const TIMELINE_SURFACE: Color = Color::srgb_u8(0xF3, 0xEB, 0xFA);
+const SHORT_TIME_WIDTH: f32 = 90.0;
+const MINUTE_DIGIT_WIDTH: f32 = 11.0;
 const BUTTON_SIZE: f32 = 34.0;
 const ICON_SIZE: u32 = 22;
 pub(super) const PLAY: usize = 0;
@@ -61,6 +63,9 @@ pub(super) fn scene(source: AudioSource, address: &str) -> impl Scene + use<> {
     };
     let play = play_button(format!("{address}/play"));
     let time = time_label(Duration::ZERO, duration);
+    // Even a one-pixel change in the remaining width can regroup waveform peaks.
+    let extra_digits = (duration.as_secs() / 60).max(1).ilog10();
+    let time_width = SHORT_TIME_WIDTH + 2.0 * extra_digits as f32 * MINUTE_DIGIT_WIDTH;
     bsn! {
         Name("ChatArtifactAudioCard")
         template(move |_| Ok(AudioCard { source: source.clone(), waveform: Waveform::Pending, playback: Playback::Idle, duration }))
@@ -75,7 +80,8 @@ pub(super) fn scene(source: AudioSource, address: &str) -> impl Scene + use<> {
             Children [
                 @waveform::scene()--
                 Text(time) Pickable::IGNORE @agentelier_markdown::message_ink()
-                Node { flex_shrink: 0.0 }--
+                TextLayout { justify: bevy::text::Justify::Right, linebreak: bevy::text::LineBreak::NoWrap }
+                Node { width: px(time_width), flex_shrink: 0.0 }--
                 Text::default() Pickable::IGNORE @agentelier_markdown::message_ink()
                 Node { display: Display::None, min_width: px(0), flex_grow: 1.0 }
             ]
