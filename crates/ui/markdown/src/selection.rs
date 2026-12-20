@@ -10,11 +10,16 @@ use bevy::{
         pointer::{PointerButton, PointerId},
     },
     prelude::*,
-    text::{ComputedTextBlock, TextCursorStyle, TextLayoutInfo, TextReadWriteMode},
+    text::{
+        ComputedTextBlock, LineBreak, TextBrush, TextCursorStyle, TextLayoutInfo, TextReadWriteMode,
+    },
     ui::{UiGlobalTransform, UiSystems},
     window::RequestRedraw,
 };
-use parley::editing::{Cursor, Selection};
+use parley::{
+    Layout,
+    editing::{Cursor, Selection},
+};
 
 #[derive(Clone, Copy)]
 enum Position {
@@ -22,9 +27,36 @@ enum Position {
     Formula(usize),
 }
 
+struct SelectionLayout {
+    buffer: Layout<TextBrush>,
+    width: Option<f32>,
+    justify: Justify,
+}
+
+impl SelectionLayout {
+    fn width(node: &ComputedNode, layout: &TextLayout) -> Option<f32> {
+        (layout.linebreak != LineBreak::NoWrap).then(|| node.content_box().width())
+    }
+
+    fn new(node: &ComputedNode, layout: &TextLayout, block: &ComputedTextBlock) -> Self {
+        // UI measurement can rewrap the shared buffer without changing the rendered node.
+        // Keep hit testing and selection geometry on the same final content width.
+        let width = Self::width(node, layout);
+        let mut buffer = block.buffer().clone();
+        buffer.break_all_lines(width);
+        buffer.align(layout.justify.into(), default());
+        Self {
+            buffer,
+            width,
+            justify: layout.justify,
+        }
+    }
+}
+
 struct Selected {
     entity: Entity,
     pointer: PointerId,
+    layout: Option<SelectionLayout>,
     anchor: Position,
     end: Position,
     dragged: bool,
@@ -79,12 +111,7 @@ impl Selected {
         }
     }
 
-    fn geometry(
-        &self,
-        block: &ComputedTextBlock,
-        formula: Option<&FormulaInk>,
-        size: Vec2,
-    ) -> Vec<Rect> {
+    fn geometry(&self, formula: Option<&FormulaInk>, size: Vec2) -> Vec<Rect> {
         if let Some(formula) = formula
             && let (Position::Formula(begin), Position::Formula(end)) = (self.anchor, self.end)
         {
@@ -97,8 +124,9 @@ impl Selected {
                 .collect();
         }
         self.text_selection()
+            .zip(self.layout.as_ref())
             .into_iter()
-            .flat_map(|selection| selection.geometry(block.buffer()))
+            .flat_map(|(selection, layout)| selection.geometry(&layout.buffer))
             .map(|(bounds, _)| {
                 Rect::new(
                     bounds.x0 as f32,
@@ -143,6 +171,7 @@ struct Layouts<'w, 's> {
             &'static ComputedNode,
             &'static UiGlobalTransform,
             &'static ComputedTextBlock,
+            &'static TextLayout,
             Option<&'static FormulaInk>,
         ),
     >,
@@ -150,8 +179,13 @@ struct Layouts<'w, 's> {
 }
 
 impl Layouts<'_, '_> {
-    fn cursor(&self, entity: Entity, pointer: &Pointer) -> Option<Position> {
-        let (node, transform, text, formula) = self.text.get(entity).ok()?;
+    fn cursor(
+        &self,
+        entity: Entity,
+        pointer: &Pointer,
+        snapshot: &mut Option<SelectionLayout>,
+    ) -> Option<Position> {
+        let (node, transform, text, layout, formula) = self.text.get(entity).ok()?;
         let position = text_point(pointer, node, transform, &self.windows)?;
         if let Some(formula) = formula {
             let size = node.content_box().size();
@@ -171,8 +205,15 @@ impl Layouts<'_, '_> {
                 index + usize::from(point.x > glyph.bounds.center().x),
             ));
         }
+        let snapshot = snapshot.get_or_insert_with(|| {
+            let snapshot = SelectionLayout::new(node, layout, text);
+            tracing::debug!(?entity, measured_width = text.buffer().layout_max_advance(),
+                width = ?snapshot.width, measured_lines = text.buffer().len(), lines = snapshot.buffer.len(),
+                "确定拖选文本布局");
+            snapshot
+        });
         Some(Position::Text(Cursor::from_point(
-            text.buffer(),
+            &snapshot.buffer,
             position.x,
             position.y,
         )))
@@ -188,13 +229,15 @@ fn press(
     if event.button != PointerButton::Primary {
         return;
     }
-    let cursor = layouts.cursor(event.entity, &event.pointer);
+    let mut layout = None;
+    let cursor = layouts.cursor(event.entity, &event.pointer, &mut layout);
     tracing::debug!(entity = ?event.entity, pointer = ?event.pointer.id, anchor = cursor.is_some(),
         previous_focus = ?focus.get(), "文字收到按下事件");
     if let Some(cursor) = cursor {
         selection.0 = Some(Selected {
             entity: event.entity,
             pointer: event.pointer.id,
+            layout,
             anchor: cursor,
             end: cursor,
             dragged: false,
@@ -209,7 +252,7 @@ fn drag(event: On<PointerDrag>, layouts: Layouts, mut selection: ResMut<TextSele
         && let Some(selected) = &mut selection.0
         && selected.entity == event.entity
         && selected.pointer == event.pointer.id
-        && let Some(cursor) = layouts.cursor(event.entity, &event.pointer)
+        && let Some(cursor) = layouts.cursor(event.entity, &event.pointer, &mut selected.layout)
     {
         selected.end = cursor;
         if !selected.dragged {
@@ -298,6 +341,7 @@ fn paint(
     mut layout: Query<(
         &ComputedNode,
         &ComputedTextBlock,
+        &TextLayout,
         &mut TextLayoutInfo,
         Option<&FormulaInk>,
     )>,
@@ -314,17 +358,24 @@ fn paint(
     let entity = selection.0.as_ref().map(|selected| selected.entity);
     if let Some(old) = *previous
         && Some(old) != entity
-        && let Ok((_, _, mut info, _)) = layout.get_mut(old)
+        && let Ok((_, _, _, mut info, _)) = layout.get_mut(old)
         && !info.selection_rects.is_empty()
     {
         info.selection_rects.clear();
         redraw.write(RequestRedraw);
     }
     *previous = entity;
-    if let Some(selected) = &selection.0
-        && let Ok((node, block, info, formula)) = layout.get_mut(selected.entity)
+    if let Some(selected) = &mut selection.0
+        && let Ok((node, block, layout, info, formula)) = layout.get_mut(selected.entity)
     {
-        let rects = selected.geometry(block, formula, node.content_box().size());
+        if let Some(snapshot) = &mut selected.layout
+            && (snapshot.width != SelectionLayout::width(node, layout)
+                || snapshot.justify != layout.justify
+                || snapshot.buffer.scale() != block.buffer().scale())
+        {
+            *snapshot = SelectionLayout::new(node, layout, block);
+        }
+        let rects = selected.geometry(formula, node.content_box().size());
         if info
             .map_unchanged(|info| &mut info.selection_rects)
             .set_if_neq(rects)
