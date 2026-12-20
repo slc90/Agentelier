@@ -53,6 +53,7 @@ pub(super) fn exec_definition(processes: &Arc<Processes>) -> ToolDefinition {
                     "cmd": {"type": "string"},
                     "workdir": {"type": "string", "description": "Absolute or session-relative."},
                     "shell": {"type": "string"},
+                    "open_stdin": {"type": "boolean", "description": "Default false. Set true only to send input later via write_stdin. Polling needs no input pipe."},
                     "yield_time_ms": {"type": "integer", "minimum": 0, "maximum": MAX_YIELD_MS}
                 },
                 "required": ["cmd"], "additionalProperties": false
@@ -71,6 +72,8 @@ struct ExecArguments {
     cmd: String,
     workdir: Option<PathBuf>,
     shell: Option<PathBuf>,
+    #[serde(default)]
+    open_stdin: bool,
     yield_time_ms: Option<u64>,
 }
 
@@ -79,7 +82,7 @@ pub(super) fn stdin_definition(processes: &Arc<Processes>) -> ToolDefinition {
     ToolDefinition {
         declaration: json!({
             "type": "function", "name": "write_stdin", "strict": false,
-            "description": "Poll, send chars or close stdin for exec_command.",
+            "description": "Poll any exec_command session. Sending chars requires open_stdin=true at launch. Close stdin when done sending input.",
             "parameters": {
                 "type": "object", "required": ["session_id"], "additionalProperties": false,
                 "properties": {
@@ -805,9 +808,15 @@ fn start_command(
         if let Some(directory) = directory {
             command.current_dir(directory);
         }
+        // An idle pipe makes tools like rg read stdin instead of searching the working directory.
+        let stdin = if arguments.open_stdin {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        };
         command
             .arg(arguments.cmd)
-            .stdin(Stdio::piped())
+            .stdin(stdin)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
     });
