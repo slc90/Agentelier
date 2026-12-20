@@ -1276,10 +1276,6 @@ impl SessionManager {
                 .as_ref()
                 .and_then(|result| result.as_ref().ok())
                 .map(|completion| completion.source);
-            let cached_tokens = completion
-                .as_ref()
-                .and_then(|result| result.as_ref().ok())
-                .and_then(|value| value.cached_input_tokens);
             let show_interrupted = !matches!(completion, Some(Ok(_))) && !interrupted.is_empty();
             let (text, messages) = if show_interrupted {
                 let text = interrupted
@@ -1411,6 +1407,7 @@ impl SessionManager {
                 .any(|call| tools.captures_history(call))
                 .then(|| Arc::from(context.checkpoint_items()));
             let usage = reply.usage();
+            let cached_tokens = usage.and_then(|usage| usage.cached_input_tokens);
             tracing::debug!(session = %id, %turn, %response, ?end_turn, ?usage, ?cached_tokens, elapsed_ms = sent_at.elapsed().as_millis(), awaiting_answer, "模型请求已结束");
             tools.record_at_boundary(|closed| {
                 if (closed || stop.is_cancelled() || shutdown.is_cancelled())

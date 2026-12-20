@@ -1,6 +1,6 @@
 use agentelier_bridge_connection::CodexUsageWindow;
 use agentelier_ui_agent_host::CodexUsageCache;
-use agentelier_ui_chat_session::{Chat, ContextTokens, StatusReport};
+use agentelier_ui_chat_session::{CacheTokens, Chat, ContextTokens, InputCache, StatusReport};
 use agentelier_ui_theme::{DIVIDER, WORKSPACE};
 use bevy::{prelude::*, text::LineBreak, ui::UiSystems};
 use bevy_widgetry::text::{
@@ -26,6 +26,7 @@ const WHOLE_PERCENT: f32 = 100.0;
 #[derive(Component, FromTemplate)]
 struct StatusCard {
     context: Entity,
+    input_cache: Entity,
     five_hour: Entity,
     week: Entity,
     usage_hint: Entity,
@@ -53,7 +54,7 @@ pub(super) fn install(app: &mut App) {
 pub(super) fn scene() -> impl Scene {
     bsn! {
         Name("ChatStatusCard")
-        StatusCard { context: #Context, five_hour: #FiveHour, week: #Week, usage_hint: #Hint }
+        StatusCard { context: #Context, input_cache: #InputCache, five_hour: #FiveHour, week: #Week, usage_hint: #Hint }
         BackgroundColor(WORKSPACE) BorderColor::all(DIVIDER)
         @agentelier_ui_theme::surface(agentelier_ui_theme::Wash::Paper)
         Node {
@@ -64,6 +65,7 @@ pub(super) fn scene() -> impl Scene {
         }
         Children [
             #Context @meter("ChatStatusContext", "上下文", CONTEXT_FILL)--
+            #InputCache @meter("ChatStatusInputCache", "会话缓存命中率", CONTEXT_FILL)--
             #FiveHour @meter("ChatStatusFiveHour", "5 小时额度", QUOTA_FILL)--
             #Week @meter("ChatStatusWeek", "周额度", QUOTA_FILL)--
             #Hint Name("ChatStatusQuotaHint") Text("") @status_text(DETAIL_INK, DETAIL_SIZE)
@@ -145,6 +147,7 @@ fn render(
             });
         for (entity, reading) in [
             (card.context, Some(context_reading(report))),
+            (card.input_cache, cache_reading(&report.input_cache)),
             (
                 card.five_hour,
                 quota.and_then(|usage| usage.five_hour).map(usage_reading),
@@ -253,6 +256,37 @@ fn token_count(count: u64) -> String {
     formatted
 }
 
+fn cache_reading(cache: &InputCache) -> Option<Reading> {
+    if cache.samples == 0 {
+        return None;
+    }
+    let percent = |tokens: &CacheTokens| {
+        (tokens.cached as f64 / tokens.input as f64 * f64::from(WHOLE_PERCENT)) as f32
+    };
+    let counts = |tokens: &CacheTokens| {
+        format!(
+            "{} / {} Token",
+            token_count(tokens.cached),
+            token_count(tokens.input)
+        )
+    };
+    let coverage = if cache.samples == cache.requests {
+        format!("{} 次请求", cache.samples)
+    } else {
+        format!("已统计 {}/{} 次请求", cache.samples, cache.requests)
+    };
+    let last = match &cache.last {
+        Some(tokens) => format!("{:.1}% · {}", percent(tokens), counts(tokens)),
+        None => "暂无读数".to_owned(),
+    };
+    let session = percent(&cache.session);
+    Some(Reading {
+        summary: format!("{session:.1}%"),
+        detail: format!("{coverage} · {}\n上次请求 {last}", counts(&cache.session)),
+        percent: Some(session),
+    })
+}
+
 fn usage_reading(window: CodexUsageWindow) -> Reading {
     Reading {
         summary: format!("剩余 {}%", window.remaining_percent),
@@ -285,6 +319,7 @@ mod debug {
     struct View {
         visible: bool,
         context: Option<MeterView>,
+        input_cache: Option<MeterView>,
         five_hour: Option<MeterView>,
         week: Option<MeterView>,
         usage_hint: Option<String>,
@@ -307,6 +342,7 @@ mod debug {
             &[
                 ("ChatStatusCard", "status"),
                 ("ChatStatusContext", "status.context"),
+                ("ChatStatusInputCache", "status.input_cache"),
                 ("ChatStatusFiveHour", "status.five_hour"),
                 ("ChatStatusWeek", "status.week"),
                 ("ChatStatusQuotaHint", "status.quota_hint"),
@@ -364,6 +400,7 @@ mod debug {
         Ok(View {
             visible: card.is_some(),
             context: card.and_then(|card| reading(card.context)),
+            input_cache: card.and_then(|card| reading(card.input_cache)),
             five_hour: card.and_then(|card| reading(card.five_hour)),
             week: card.and_then(|card| reading(card.week)),
             usage_hint: card.and_then(|card| text(card.usage_hint)),

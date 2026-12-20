@@ -38,7 +38,7 @@ pub use selection::{
     set_subagent_selection, submit, submit_microphone,
 };
 pub use slider_values::SliderValueWrites;
-pub use status::{ContextTokens, StatusReport, show_status};
+pub use status::{CacheTokens, ContextTokens, InputCache, StatusReport, show_status};
 pub use titles::NamingRequests;
 pub use view::{
     AudioPreview, ChatDraft, Composer, DraftAttachment, DraftAttachments, DraftFile, DraftFileKind,

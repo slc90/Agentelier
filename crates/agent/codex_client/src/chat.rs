@@ -185,7 +185,6 @@ pub struct Completion {
     pub items: Vec<Value>,
     pub end_turn: Option<bool>,
     pub usage: Option<ResponseUsage>,
-    pub cached_input_tokens: Option<u64>,
 }
 
 impl Completion {
@@ -258,6 +257,9 @@ impl Completion {
                 let mut usage: ResponseUsage = serde_json::from_value(value.clone())
                     .map_err(|error| protocol(format!("完成事件中的用量无效：{error}")))?;
                 usage.includes_reasoning = includes_reasoning;
+                usage.cached_input_tokens = value
+                    .pointer("/input_tokens_details/cached_tokens")
+                    .and_then(Value::as_u64);
                 Ok(usage)
             })
             .transpose()?;
@@ -313,9 +315,6 @@ impl Completion {
             items,
             end_turn,
             usage,
-            cached_input_tokens: event
-                .pointer("/response/usage/input_tokens_details/cached_tokens")
-                .and_then(Value::as_u64),
         })
     }
 }
