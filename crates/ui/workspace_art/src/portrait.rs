@@ -224,6 +224,9 @@ fn refresh(
         *previous = Some(std::mem::replace(&mut *settings, animated));
     } else if !camera.is_active
         && let Some(original) = previous.take()
+        // Do not undo the shutdown cadence when hiding and quitting in the same frame.
+        && settings.focused_mode == UpdateMode::reactive(PORTRAIT_TICK)
+        && settings.unfocused_mode == UpdateMode::reactive_low_power(PORTRAIT_TICK)
     {
         *settings = original;
     }

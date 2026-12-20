@@ -8,8 +8,7 @@ use agentelier_ui_config::{AppConfig, ConfirmedLoginDirectory};
 use agentelier_ui_runtime::diagnostics;
 use bevy::{
     prelude::*,
-    window::RequestRedraw,
-    winit::{EventLoopProxyWrapper, WinitUserEvent},
+    winit::{EventLoopProxyWrapper, UpdateMode, WinitSettings, WinitUserEvent},
 };
 use bevy_widgetry::job::{
     JobManager, JobManagerPlugin, ShutdownHandle, ShutdownMessage, ShutdownPhase,
@@ -18,6 +17,7 @@ use std::{io, path::PathBuf, sync::Arc, time::Duration};
 use tracing::{debug, error, info, warn};
 
 const RESULTS_PER_UPDATE: usize = 32;
+const SHUTDOWN_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const JOB_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct AgentHostPlugin {
@@ -499,7 +499,7 @@ fn begin_shutdown(mut host: ResMut<AgentHost>, mut requests: MessageReader<AppSh
 fn finish_shutdown(
     mut host: ResMut<AgentHost>,
     manager: Res<JobManager>,
-    mut redraw: MessageWriter<RequestRedraw>,
+    mut settings: ResMut<WinitSettings>,
     mut exit: MessageWriter<AppExit>,
     voice_error: Query<(), With<crate::voice_error::VoiceError>>,
 ) {
@@ -523,7 +523,11 @@ fn finish_shutdown(
             .as_ref()
             .is_some_and(|connection| !connection.is_finished())
     {
-        redraw.write(RequestRedraw);
+        // Hidden windows cannot deliver redraws to recheck background completion.
+        *settings = WinitSettings {
+            focused_mode: UpdateMode::reactive(SHUTDOWN_POLL_INTERVAL),
+            unfocused_mode: UpdateMode::reactive_low_power(SHUTDOWN_POLL_INTERVAL),
+        };
         return;
     }
     if !voice_error.is_empty() {
