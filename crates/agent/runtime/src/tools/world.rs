@@ -57,6 +57,7 @@ pub(super) fn definition(dispatch: Dispatch) -> ToolDefinition {
         declaration: json!({
             "type": "function", "name": "world_execute", "async": true, "strict": false,
             "description": concat!(
+                "If your answer depends on the result, call synchronously and wait for it. Pass only script. ",
                 "Rhai for Agentelier ECS. component_types(), resource_types(), entities(#{components:[path],with:[],without:[]}), component(entity,path), resource(path). Use full paths. ",
                 "Chat art_ IDs: slider_value(id), reply_artifact_state(id), update_reply_artifact(id,version,update). For advanced help use artifact_catalog(\"index\") or a topic such as canvas2d."
             ),

@@ -1,4 +1,5 @@
 use super::{InputItem, RequestInput, RequestPayload, developer};
+use agentelier_agent_models::{PrefixAddition as Addition, PrefixLayout};
 use serde::Serialize;
 use serde_json::{Value, value::RawValue};
 use sha2::{Digest, Sha256};
@@ -46,17 +47,11 @@ impl Item {
     }
 }
 
-#[derive(PartialEq, Eq, Hash)]
-enum Addition {
-    Tool(Hash),
-    Instruction(Hash),
-    Memory(Hash),
-}
-
 #[derive(Default)]
 struct Batch<'a> {
     tools: Vec<&'a RawValue>,
-    instructions: String,
+    skills: Vec<&'a str>,
+    instructions: Vec<&'a str>,
     memory: String,
 }
 
@@ -64,56 +59,126 @@ pub(super) struct Snapshot {
     settings: Hash,
     tools: Hash,
     items: Vec<Item>,
-    positions: HashMap<Addition, usize>,
+    positions: Vec<(Addition, usize)>,
 }
 
 impl Snapshot {
-    pub(super) fn prepare<'a>(
+    pub(super) fn prepare<'a>(payload: &mut RequestPayload<'a>, input: &RequestInput<'a>) -> Self {
+        let positions = Self::insert_additions(payload, input);
+        Self {
+            positions,
+            settings: fingerprint(&payload.settings),
+            tools: Sha256::digest(payload.settings.tools.get()).into(),
+            items: Self::input_items(payload),
+        }
+    }
+
+    pub(super) fn insert_additions<'a>(
         payload: &mut RequestPayload<'a>,
         input: &RequestInput<'a>,
-        previous: Option<&Self>,
-    ) -> Self {
+    ) -> Vec<(Addition, usize)> {
         // Positions count history items only. Always source the definitions from
         // this request so a disconnected server cannot leave a callable tool behind.
         let history_len = input.items.len();
-        let mut positions = HashMap::new();
+        // Seed tools once, before the changing summary and the growing suffix of
+        // retained messages. Never move live instructions or memory with them.
+        let summary = input
+            .prefix_layout
+            .is_none()
+            .then(|| {
+                input
+                    .items
+                    .iter()
+                    .position(super::compaction::is_compaction)
+            })
+            .flatten();
+        let tool_anchor = summary
+            .and_then(|end| {
+                input.items[..end]
+                    .iter()
+                    .position(|item| item["role"] == "user")
+            })
+            .map_or(history_len, |index| index + 1);
+        let mut retained: HashMap<_, _> = input
+            .previous_tool_layout
+            .into_iter()
+            .flat_map(|layout| &layout.positions)
+            .copied()
+            .filter(|&(key, position)| {
+                matches!(key, Addition::Tool(_))
+                    && summary.is_some_and(|end| (tool_anchor..=end).contains(&position))
+                    && input.items[position - 1]["role"] == "user"
+            })
+            .collect();
+        // Without the original anchor, positions can refer to an uncompacted
+        // conversation that included assistant and tool output between users.
+        if !retained.values().any(|&position| position == tool_anchor) {
+            retained.clear();
+        }
+        let new_batch = if retained.is_empty() {
+            tool_anchor
+        } else {
+            summary
+                .filter(|end| !retained.values().any(|position| position == end))
+                .unwrap_or(history_len)
+        };
+        let previous: HashMap<_, _> = input
+            .prefix_layout
+            .into_iter()
+            .flat_map(|layout| layout.positions.iter().copied())
+            .collect();
+        let mut positions = Vec::with_capacity(previous.len());
         let mut groups = BTreeMap::<usize, Batch>::new();
-        let mut locate = |key| {
+        let mut locate = |key, default_position| {
             let position = previous
-                .and_then(|p| p.positions.get(&key))
+                .get(&key)
                 .copied()
                 .filter(|&index| index <= history_len)
-                .unwrap_or(history_len);
-            positions.insert(key, position);
+                .unwrap_or(default_position);
+            positions.push((key, position));
             position
         };
         for tool in &input.tools.additional {
-            let position = locate(Addition::Tool(Sha256::digest(tool.get()).into()));
-            groups.entry(position).or_default().tools.push(tool);
-        }
-        for block in input.task_instructions {
-            let position = locate(Addition::Instruction(fingerprint(block)));
+            let key = Addition::Tool(Sha256::digest(tool.encoded.get()).into());
+            let position = locate(
+                key,
+                if !tool.persistent {
+                    history_len
+                } else {
+                    retained.get(&key).copied().unwrap_or(new_batch)
+                },
+            );
             groups
                 .entry(position)
                 .or_default()
-                .instructions
-                .push_str(block);
+                .tools
+                .push(&tool.encoded);
+        }
+        for row in input.skill_index {
+            let position = locate(Addition::Skill(fingerprint(row)), history_len);
+            groups.entry(position).or_default().skills.push(row);
+        }
+        for block in input.task_instructions {
+            let position = locate(Addition::Instruction(fingerprint(block)), history_len);
+            groups.entry(position).or_default().instructions.push(block);
         }
         if let Some(rows) = input.memory_summary {
             for row in rows {
-                let position = locate(Addition::Memory(fingerprint(row)));
+                let position = locate(Addition::Memory(fingerprint(row)), history_len);
                 groups.entry(position).or_default().memory.push_str(row);
             }
         }
         let header = payload.input.len() - history_len;
         for (position, batch) in groups.into_iter().rev() {
             let index = header + position;
-            if !batch.instructions.is_empty() {
-                payload.input.insert(
-                    index,
-                    InputItem::Model(Cow::Owned(developer(&batch.instructions))),
-                );
-            }
+            // Expiring instructions must not rewrite the skill catalog. Preserve
+            // each row as a separate item even at a shared history boundary.
+            let blocks = batch
+                .skills
+                .into_iter()
+                .chain(batch.instructions)
+                .map(|row| InputItem::Model(Cow::Owned(developer(row))));
+            payload.input.splice(index..index, blocks);
             if !batch.memory.is_empty() {
                 payload.input.insert(
                     index,
@@ -131,22 +196,41 @@ impl Snapshot {
                 );
             }
         }
-        Self {
-            positions,
-            settings: fingerprint(&payload.settings),
-            tools: Sha256::digest(payload.settings.tools.get()).into(),
-            items: payload
-                .input
-                .iter()
-                .map(|item| match item {
-                    InputItem::Model(value) => Item::new(value),
-                    InputItem::AdditionalTools { .. } => Item {
-                        digest: fingerprint(item),
-                        kind: "additional_tools",
-                    },
-                })
-                .collect(),
+        // The snapshot expires at the turn boundary. Keep retained history and
+        // the summary ahead of it, without shifting saved history positions.
+        if let Some(progress) = input.task_progress {
+            let Some(summary) = payload.input.iter().rposition(|item| {
+                matches!(item, InputItem::Model(value) if super::compaction::is_compaction(value))
+            }) else {
+                panic!("Task progress requires a compaction summary");
+            };
+            payload.input.insert(
+                summary + 1,
+                InputItem::Model(Cow::Owned(serde_json::json!({
+                    "type":"message", "role":"assistant", "phase":"commentary",
+                    "content":[{"type":"output_text", "text":progress}],
+                }))),
+            );
         }
+        positions
+    }
+
+    fn input_items(payload: &RequestPayload<'_>) -> Vec<Item> {
+        payload
+            .input
+            .iter()
+            .map(|item| match item {
+                InputItem::Model(value) => Item::new(value),
+                InputItem::AdditionalTools { .. } => Item {
+                    digest: fingerprint(item),
+                    kind: "additional_tools",
+                },
+            })
+            .collect()
+    }
+
+    pub(super) fn replace_input(&mut self, payload: &RequestPayload<'_>) {
+        self.items = Self::input_items(payload);
     }
 
     pub(super) fn append(&mut self, output: &[Value]) {
@@ -166,7 +250,60 @@ impl Snapshot {
         digest.finalize().into()
     }
 
-    pub(super) fn report(&self, session: &str, previous: Option<&Self>) {
+    pub(super) fn layout(&mut self) -> PrefixLayout {
+        PrefixLayout {
+            items: self.items.len(),
+            digest: self.digest(self.items.len(), &[]),
+            positions: std::mem::take(&mut self.positions),
+        }
+    }
+
+    pub(super) fn matches_layout(&self, layout: &PrefixLayout) -> bool {
+        layout.items <= self.items.len() && self.digest(layout.items, &[]) == layout.digest
+    }
+
+    fn report_additions(
+        &self,
+        session: &str,
+        layout: &PrefixLayout,
+        usage: Option<&agentelier_agent_models::ResponseUsage>,
+    ) {
+        if layout.positions == self.positions {
+            return;
+        }
+        let changes = |from: &[(Addition, usize)], to: &[(Addition, usize)]| {
+            let existing: std::collections::HashSet<_> = from.iter().collect();
+            let mut counts = [0usize; 4];
+            for entry in to.iter().filter(|entry| !existing.contains(entry)) {
+                let index = match entry.0 {
+                    Addition::Tool(_) => 0,
+                    Addition::Skill(_) => 1,
+                    Addition::Instruction(_) => 2,
+                    Addition::Memory(_) => 3,
+                };
+                counts[index] += 1;
+            }
+            counts
+        };
+        let added = changes(&layout.positions, &self.positions);
+        let removed = changes(&self.positions, &layout.positions);
+        tracing::debug!(session, ?added, ?removed,
+            input_tokens = ?usage.map(|u| u.input_tokens),
+            cached_tokens = ?usage.and_then(|u| u.cached_input_tokens),
+            uncached_tokens = ?usage.and_then(|u| u.cached_input_tokens.map(|n| u.input_tokens.saturating_sub(n))),
+            "动态输入位置发生变化，按工具、技能索引、任务指令、记忆统计");
+    }
+
+    pub(super) fn report(
+        &self,
+        session: &str,
+        previous: Option<&Self>,
+        layout: Option<&PrefixLayout>,
+        usage: Option<&agentelier_agent_models::ResponseUsage>,
+    ) {
+        if let Some(layout) = layout {
+            self.report_additions(session, layout, usage);
+        }
         let previous_items = previous.map_or(&[][..], |p| p.items.as_slice());
         let common = previous_items
             .iter()
@@ -189,9 +326,10 @@ impl Snapshot {
         tracing::debug!(
             session, change, common_items = common, previous_items = previous_items.len(),
             input_items = self.items.len(), tools_hash = short(&self.tools),
-            additional_tools = self.positions.keys().filter(|item| matches!(item, Addition::Tool(_))).count(),
-            task_blocks = self.positions.keys().filter(|item| matches!(item, Addition::Instruction(_))).count(),
-            memory_rows = self.positions.keys().filter(|item| matches!(item, Addition::Memory(_))).count(),
+            additional_tools = self.positions.iter().filter(|(item, _)| matches!(item, Addition::Tool(_))).count(),
+            skill_blocks = self.positions.iter().filter(|(item, _)| matches!(item, Addition::Skill(_))).count(),
+            task_blocks = self.positions.iter().filter(|(item, _)| matches!(item, Addition::Instruction(_))).count(),
+            memory_rows = self.positions.iter().filter(|(item, _)| matches!(item, Addition::Memory(_))).count(),
             developer_hash = ?self.items.first().map(|item| short(&item.digest)),
             previous_kind = ?previous_items.get(common).map(|item| item.kind),
             next_kind = ?self.items.get(common).map(|item| item.kind),

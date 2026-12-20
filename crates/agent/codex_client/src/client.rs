@@ -29,19 +29,7 @@ impl CodexClient {
 
     pub fn forget_session(&self, id: &str) {
         self.sockets.forget(id);
-        self.reset_prefix(id);
-    }
-
-    pub fn reset_prefix(&self, id: &str) {
         self.prefixes.forget(id);
-    }
-
-    pub async fn warm_chat_connection(&self) {
-        if let Ok(client) = self.reply_client().await
-            && let Ok(credential) = self.account.access_credential().await
-        {
-            self.sockets.warm(client, &credential).await;
-        }
     }
 
     pub(crate) async fn reply_client(&self) -> Result<&Client, String> {

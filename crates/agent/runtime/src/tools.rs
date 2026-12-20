@@ -662,7 +662,8 @@ impl ToolRuntime {
                     clock_tools.push(declaration);
                     return None;
                 }
-                if declaration["async"] == true && (is_gpt_6 || declaration["name"] == "exec_command")
+                if ((declaration["async"] == true && (is_gpt_6 || declaration["name"] == "exec_command"))
+                    || (is_gpt_6 && declaration["name"] == "view_image"))
                     && declaration["name"] != agentelier_agent_session_store::QUESTION_TOOL
                     && declaration["name"] != agentelier_agent_context::SPEAK_TOOL {
                     declaration["parameters"]["properties"]["task_intent"] = json!({
@@ -682,9 +683,10 @@ impl ToolRuntime {
         if is_gpt_6 {
             declarations.push(json!({"type": "web_search"}));
         }
-        let mcp_targets = self.servers.append_tool_declarations(&mut declarations);
+        let mcp_targets = self.servers.tool_targets();
         ToolDeclarations {
             items: declarations,
+            persistent: HashSet::new(),
             deferred: HashSet::new(),
             mcp_targets,
         }
@@ -700,11 +702,6 @@ impl ToolRuntime {
         let name = &invocation.task.name;
         let run: Arc<Handler> = if let Some(run) = collaboration {
             run
-        } else if invocation.mcp_target.is_some() {
-            let servers = Arc::clone(&self.servers);
-            Arc::new(move |invocation, cancel, _| {
-                mcp::call_tool(Arc::clone(&servers), invocation, cancel)
-            })
         } else {
             let definition = self
                 .definitions

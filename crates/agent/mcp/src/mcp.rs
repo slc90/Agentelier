@@ -131,7 +131,8 @@ impl McpServers {
     }
 
     pub fn list(&self) -> Result<Value, String> {
-        self.catalog().map(|catalog| json!(catalog.as_ref()))
+        let catalog = self.catalog()?;
+        Ok(json!({"servers":catalog.servers.iter().map(McpServer::summary).collect::<Vec<_>>()}))
     }
 
     pub fn add(&self, name: String, transport: TransportConfig) -> Result<Value, String> {

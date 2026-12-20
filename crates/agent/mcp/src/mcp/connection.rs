@@ -13,13 +13,8 @@ use rmcp::{
     model::{Prompt, Resource, ServerCapabilities, Tool},
     service::{ClientInitializeError, NotificationContext, RunningService, ServiceError},
 };
-use serde_json::{Value, json};
-use std::{
-    collections::HashMap,
-    future::Future,
-    sync::{Arc, OnceLock},
-    time::Duration,
-};
+use serde_json::Value;
+use std::{collections::HashMap, future::Future, sync::Arc, time::Duration};
 use tokio::{sync::watch, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -38,7 +33,6 @@ pub(super) struct Capabilities {
     pub(super) guard: ResponseGuard,
     tool_version: watch::Receiver<Uuid>,
     pub(super) tools: Discovery<Tool>,
-    pub(super) declarations: OnceLock<Vec<super::declarations::Declaration>>,
     pub(super) resources: Discovery<Resource>,
     pub(super) prompts: Discovery<Prompt>,
 }
@@ -54,7 +48,6 @@ impl Capabilities {
             peer,
             guard,
             tool_version,
-            declarations: OnceLock::new(),
             tools: Discovery::initial(advertised.tools.is_some()),
             resources: Discovery::initial(advertised.resources.is_some()),
             prompts: Discovery::initial(advertised.prompts.is_some()),
@@ -401,7 +394,7 @@ async fn discover(
             }) else {
                 return;
             };
-            ready.send_replace(Some(Ok(json!(server))));
+            ready.send_replace(Some(Ok(server.summary())));
             if advertised.tools.is_none() || changes.changed().await.is_err() {
                 return;
             }
@@ -410,7 +403,6 @@ async fn discover(
                 .update_connection(id, generation, |state| {
                     let catalog = connected(state);
                     catalog.tools = Discovery::Loading;
-                    catalog.declarations.take();
                 })
                 .is_none()
             {

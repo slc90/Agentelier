@@ -13,6 +13,7 @@ mod video;
 
 pub use agentelier_agent_account::AccountBinding;
 pub use api::ApiKey;
+pub use chat::socket::ReplyTurn;
 pub use chat::{
     Completion, ReplyError, ReplyOutput, ReplyProgress, RequestInput, RequestSource, RequestTools,
 };

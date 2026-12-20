@@ -1,7 +1,6 @@
-use super::{ToolDefinition, ToolFuture, ToolResult};
+use super::{ToolDefinition, ToolResult};
 use agentelier_agent_mcp::{McpServers, RequestError, TransportConfig};
 use agentelier_agent_session_store::{TaskExecution, TaskResources};
-use agentelier_agent_turns::{McpOperation, ToolInvocation};
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, sync::Arc};
@@ -36,12 +35,72 @@ struct GetPrompt {
     arguments: BTreeMap<String, String>,
 }
 
-pub(super) fn definitions(servers: &Arc<McpServers>) -> [ToolDefinition; 9] {
+pub(super) fn definitions(servers: &Arc<McpServers>) -> [ToolDefinition; 11] {
     let target = json!({
         "type": "object", "additionalProperties": false, "required": ["server"],
         "properties": {"server": {"type": "string", "description": "Exact configured server name or stable ID."}}
     });
     [
+        ToolDefinition {
+            declaration: json!({
+                "type":"function","name":"mcp_search","strict":false,
+                "description":"Search a connected MCP server by tool name or purpose. Get server_id from mcp_list or mcp_enable. Empty query browses. Follow next_offset. Returns schemas and generation for mcp_invoke.",
+                "parameters":{"type":"object","additionalProperties":false,"required":["server_id","query"],
+                    "properties":{"server_id":{"type":"string"},"query":{"type":"string"},"offset":{"type":"integer","minimum":0}}}
+            }),
+            run: Arc::new({
+                let servers = Arc::clone(servers);
+                move |invocation, _, destination| {
+                    let servers = Arc::clone(&servers);
+                    Box::pin(async move {
+                        let args = match serde_json::from_str::<Search>(&invocation.arguments) {
+                            Ok(args) => args,
+                            Err(error) => return failed(format!("MCP 工具搜索参数无效：{error}")),
+                        };
+                        let Some(target) =
+                            destination.request_tools().mcp_targets.get(&args.server_id)
+                        else {
+                            return unavailable();
+                        };
+                        match servers.search_tools(target, &args.query, args.offset) {
+                            Ok(matches) => tool_result((TaskExecution::Succeeded, matches)),
+                            Err(error) => request_error(error),
+                        }
+                    })
+                }
+            }),
+        },
+        ToolDefinition {
+            declaration: json!({
+                "type":"function","name":"mcp_invoke","strict":false,
+                "description":"Call a connected MCP tool. Copy server_id, generation and name from mcp_search and match its input schema. Search again after reconnect or a catalog change.",
+                "parameters":{"type":"object","additionalProperties":false,"required":["server_id","generation","name","arguments"],
+                    "properties":{"server_id":{"type":"string"},"generation":{"type":"string"},"name":{"type":"string"},"arguments":{"type":"object","additionalProperties":true}}}
+            }),
+            run: Arc::new({
+                let servers = Arc::clone(servers);
+                move |invocation, cancel, destination| {
+                    let servers = Arc::clone(&servers);
+                    Box::pin(async move {
+                        let args = match serde_json::from_str::<Invoke>(&invocation.arguments) {
+                            Ok(args) => args,
+                            Err(error) => return failed(format!("MCP 工具调用参数无效：{error}")),
+                        };
+                        let Some(target) =
+                            destination.request_tools().mcp_targets.get(&args.server_id)
+                        else {
+                            return unavailable();
+                        };
+                        if args.generation != target.generation {
+                            return failed(
+                                "MCP 工具搜索结果已过期，请在当前连接重新查找工具。".to_owned(),
+                            );
+                        }
+                        call_tool(&servers, target, args, &cancel).await
+                    })
+                }
+            }),
+        },
         definition(
             servers,
             "mcp_list",
@@ -272,6 +331,7 @@ fn request_definition<T: DeserializeOwned + 'static>(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Search {
+    server_id: Uuid,
     query: String,
     #[serde(default)]
     offset: usize,
@@ -280,66 +340,45 @@ struct Search {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Invoke {
+    server_id: Uuid,
     generation: Uuid,
     name: String,
     arguments: serde_json::Map<String, Value>,
 }
 
-pub(super) fn call_tool(
-    servers: Arc<McpServers>,
-    invocation: ToolInvocation,
-    cancel: CancellationToken,
-) -> ToolFuture {
-    let target = invocation
-        .mcp_target
-        .unwrap_or_else(|| panic!("MCP invocation lost its bound target"));
-    Box::pin(async move {
-        let raw = &invocation.arguments;
-        let (tool, arguments) = match &target.operation {
-            McpOperation::Search => {
-                let args = match serde_json::from_str::<Search>(raw) {
-                    Ok(args) => args,
-                    Err(error) => return failed(format!("MCP 工具搜索参数无效：{error}")),
-                };
-                return match servers.search_tools(&target, &args.query, args.offset) {
-                    Ok(matches) => tool_result((TaskExecution::Succeeded, matches)),
-                    Err(error) => request_error(error),
-                };
-            }
-            McpOperation::Invoke => {
-                let args = match serde_json::from_str::<Invoke>(raw) {
-                    Ok(args) => args,
-                    Err(error) => return failed(format!("MCP 工具调用参数无效：{error}")),
-                };
-                if args.generation != target.generation {
-                    return failed("MCP 工具搜索结果已过期，请在当前连接重新查找工具。".to_owned());
-                }
-                (args.name, args.arguments)
-            }
-            McpOperation::Direct(name) => match serde_json::from_str(raw) {
-                Ok(arguments) => (name.clone(), arguments),
-                Err(error) => return failed(format!("MCP 工具参数无效：{error}")),
-            },
-        };
-        let server_id = target.server_id;
-        match servers
-            .call_tool(&target, tool.clone(), arguments, &cancel)
-            .await
-        {
-            Ok((server, result)) => {
-                let execution = if result.is_error == Some(true) {
-                    TaskExecution::Failed
-                } else {
-                    TaskExecution::Succeeded
-                };
-                tool_result((
-                    execution,
-                    json!({"server_id": server_id, "server": server, "tool": tool, "result": result}),
-                ))
-            }
-            Err(error) => request_error(error),
+fn unavailable() -> ToolResult {
+    failed("本次请求无法访问该 MCP 工具目录，请检查服务器标识、连接和权限。".to_owned())
+}
+
+async fn call_tool(
+    servers: &McpServers,
+    target: &agentelier_agent_turns::McpToolTarget,
+    args: Invoke,
+    cancel: &CancellationToken,
+) -> ToolResult {
+    let Invoke {
+        name: tool,
+        arguments,
+        ..
+    } = args;
+    let server_id = target.server_id;
+    match servers
+        .call_tool(target, tool.clone(), arguments, cancel)
+        .await
+    {
+        Ok((server, result)) => {
+            let execution = if result.is_error == Some(true) {
+                TaskExecution::Failed
+            } else {
+                TaskExecution::Succeeded
+            };
+            tool_result((
+                execution,
+                json!({"server_id": server_id, "server": server, "tool": tool, "result": result}),
+            ))
         }
-    })
+        Err(error) => request_error(error),
+    }
 }
 
 fn request_error(error: RequestError) -> ToolResult {

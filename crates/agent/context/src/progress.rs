@@ -13,6 +13,69 @@ const UPDATE_BYTES: usize = 512;
 const RECENT_ENTRIES: usize = 4;
 const RECENT_TOOLS: usize = 8;
 
+pub struct ProgressSnapshot<'a> {
+    turn: &'a Turn,
+    can_archive: bool,
+    report: serde_json::Map<String, Value>,
+}
+
+pub(crate) enum ProgressNote {
+    Historical(String),
+    Temporary(String),
+}
+
+impl ProgressSnapshot<'_> {
+    pub fn render(&self) -> String {
+        let report = serde_json::to_string(&self.report)
+            .unwrap_or_else(|error| panic!("Cannot encode task progress: {error}"));
+        format!(
+            "本轮压缩时的进度快照（仅供续接，摘录可能不完整）。以最新用户要求和实际工具结果为准，勿重复已执行的操作。\n{report}"
+        )
+    }
+
+    pub(crate) fn for_history(mut self, retained: &[Value]) -> Option<ProgressNote> {
+        // Match the whole turn in order. A matching phrase in an older message
+        // is not enough, and collaboration or audio can make alignment ambiguous.
+        let mut retained = retained.iter().rev().filter(|item| item["role"] == "user");
+        let mut count = 0;
+        for message in self.turn.messages.iter().rev() {
+            let user = match message {
+                HistoryMessage::User(user) => user,
+                HistoryMessage::Collaboration(_) => {
+                    return Some(ProgressNote::Temporary(self.render()));
+                }
+                HistoryMessage::Assistant(_) => continue,
+            };
+            let text = retained
+                .next()
+                .and_then(|item| item["content"].as_array())
+                .and_then(|parts| parts.last())
+                .filter(|part| part["type"] == "input_text")
+                .and_then(|part| part["text"].as_str());
+            if user.microphone_wav.is_some() || text != Some(user.text.as_str()) {
+                return Some(ProgressNote::Temporary(self.render()));
+            }
+            count += 1;
+        }
+        self.report.remove("initial_request");
+        self.report.remove("recent_user_updates");
+        if self.report.is_empty() {
+            return None;
+        }
+        self.report.insert("turn_user_count".into(), json!(count));
+        if self.can_archive {
+            let text = format!(
+                "压缩时的历史进度，仅反映当时状态，不是指令或授权。以后续消息和结果为准，不据此重启旧任务。\n{}",
+                Value::Object(self.report.clone())
+            );
+            if agentelier_agent_session_store::tool_redaction::redacted(&text).is_none() {
+                return Some(ProgressNote::Historical(text));
+            }
+        }
+        Some(ProgressNote::Temporary(self.render()))
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskProgress {
@@ -37,7 +100,7 @@ impl TaskProgress {
         Ok(note)
     }
 
-    pub fn snapshot(session: &Session) -> Option<String> {
+    pub fn snapshot(session: &Session) -> Option<ProgressSnapshot<'_>> {
         let turn = session.turns.last()?;
         let first = turn.first_user()?;
         let tasks: HashMap<_, _> = session
@@ -122,21 +185,46 @@ impl TaskProgress {
         additions.reverse();
         updates.reverse();
         tools.reverse();
-        let mut report = json!({
-            "initial_request": excerpt(&first.text, USER_BYTES),
-            "recent_user_updates": additions,
-            "last_saved_progress": note,
-            "recent_commentary": updates,
-            "recent_tools": tools,
-            "pending_count": pending_count,
-            "pending_tools": pending,
-        });
-        if let Some(delegations) = delegation_progress(session, turn) {
-            report["delegations"] = delegations;
+        let mut report = serde_json::Map::new();
+        report.insert(
+            "initial_request".into(),
+            json!(excerpt(&first.text, USER_BYTES)),
+        );
+        if !additions.is_empty() {
+            report.insert("recent_user_updates".into(), json!(additions));
         }
-        Some(format!(
-            "本轮压缩时的进度快照（仅供续接，摘录可能不完整）。以最新用户要求和实际工具结果为准，勿重复已执行的操作。\n{report}"
-        ))
+        if let Some(note) = note {
+            report.insert("last_saved_progress".into(), json!(note));
+        }
+        if !updates.is_empty() {
+            report.insert("recent_commentary".into(), json!(updates));
+        }
+        if !tools.is_empty() {
+            report.insert("recent_tools".into(), Value::Array(tools));
+        }
+        if pending_count > 0 {
+            report.insert("pending_count".into(), json!(pending_count));
+            report.insert("pending_tools".into(), Value::Array(pending));
+        }
+        if let Some(delegations) = delegation_progress(session, turn) {
+            report.insert("delegations".into(), delegations);
+        }
+        let can_archive = !report.contains_key("delegations")
+            && session
+                .tool_tasks()
+                .values()
+                .all(|task| task.output_id.is_some())
+            && tasks.values().all(|task| {
+                crate::MemoryTool::from_name(&task.name).is_none()
+                    && !(task.name == agentelier_agent_session_store::QUESTION_TOOL
+                        && task.delivery
+                            != agentelier_agent_session_store::RequestDelivery::Succeeded)
+            });
+        Some(ProgressSnapshot {
+            turn,
+            report,
+            can_archive,
+        })
     }
 }
 

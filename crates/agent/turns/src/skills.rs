@@ -71,6 +71,7 @@ impl QueuedUser {
 }
 
 pub(crate) struct TaskInstructions {
+    pub(crate) skill_index: Vec<String>,
     blocks: Vec<String>,
     has_explicit: bool,
     persistent: std::ops::Range<usize>,
@@ -105,22 +106,21 @@ impl TurnBudget {
 
 impl TaskInstructions {
     pub(crate) fn new(mut suggestions: Vec<SkillSuggestion>) -> Self {
-        let mut blocks = Vec::new();
+        let mut skill_index = Vec::new();
         if !suggestions.is_empty() {
             suggestions.sort_by(|left, right| left.name.cmp(&right.name));
-            let metadata: Vec<_> = suggestions
-                .into_iter()
-                .map(|skill| {
-                    json!({
-                        "name": skill.name, "description": skill.description,
-                        "instructions_path": skill.instructions_path,
-                    })
-                })
-                .collect();
-            blocks.push(format!("{MATCHING_HEADER}{}", json!(metadata)));
+            skill_index.push(MATCHING_HEADER.to_owned());
+            for skill in suggestions {
+                let row = json!({
+                    "name": skill.name, "description": skill.description,
+                    "instructions_path": skill.instructions_path,
+                });
+                skill_index.push(format!("Skill: {row}\n"));
+            }
         }
         Self {
-            blocks,
+            skill_index,
+            blocks: Vec::new(),
             has_explicit: false,
             persistent: 0..0,
             budget: None,
@@ -205,7 +205,11 @@ impl TaskInstructions {
     }
 
     pub(crate) fn active_bytes(&self) -> usize {
-        self.blocks.iter().map(String::len).sum::<usize>()
+        self.blocks
+            .iter()
+            .chain(&self.skill_index)
+            .map(String::len)
+            .sum::<usize>()
             + self.progress.as_ref().map_or(0, String::len)
     }
 

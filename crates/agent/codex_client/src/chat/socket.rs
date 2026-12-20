@@ -33,6 +33,7 @@ const MAX_IDLE: usize = 8;
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(1);
 const SESSION_HTTP_WINDOW: Duration = Duration::from_mins(10);
 const CODEX_HTTP_THRESHOLD: usize = 1536 * 1024;
+const MAX_VIEW_REPLAY_BYTES: usize = 6 * 1024 * 1024;
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
 
@@ -89,6 +90,63 @@ impl Owner {
     }
 }
 
+pub(super) const TURN_STATE: &str = "x-codex-turn-state";
+
+// A pooled socket may outlive the turn. Its upgrade token belongs only to its first user.
+pub struct ReplyTurn {
+    pub(super) session: String,
+    route: Mutex<Option<(Owner, header::HeaderValue)>>,
+}
+
+impl ReplyTurn {
+    pub fn new(session: String) -> Self {
+        Self {
+            session,
+            route: Mutex::new(None),
+        }
+    }
+
+    fn route(&self) -> MutexGuard<'_, Option<(Owner, header::HeaderValue)>> {
+        self.route
+            .lock()
+            .unwrap_or_else(|_| panic!("Turn routing state poisoned"))
+    }
+
+    pub(super) fn bind(&self, auth: Authorization<'_>) {
+        let mut route = self.route();
+        if route
+            .as_ref()
+            .is_some_and(|(owner, _)| *owner != auth.owner())
+        {
+            *route = None;
+        }
+    }
+
+    pub(super) fn capture(&self, auth: Authorization<'_>, token: Option<header::HeaderValue>) {
+        if let (Authorization::Codex(_), Some(mut token)) = (auth, token)
+            && token.to_str().is_ok_and(|value| !value.is_empty())
+        {
+            token.set_sensitive(true);
+            let mut route = self.route();
+            if route.is_none() {
+                *route = Some((auth.owner(), token));
+                tracing::debug!(session = %self.session, "已取得本轮 Codex 路由标识");
+            }
+        }
+    }
+
+    pub(super) fn token(&self) -> Option<header::HeaderValue> {
+        self.route().as_ref().map(|(_, token)| token.clone())
+    }
+}
+
+pub(super) fn routed(builder: RequestBuilder, turn: Option<&ReplyTurn>) -> RequestBuilder {
+    match turn.and_then(ReplyTurn::token) {
+        Some(value) => builder.header(TURN_STATE, value),
+        None => builder,
+    }
+}
+
 #[derive(Serialize)]
 struct Create<'a> {
     #[serde(rename = "type")]
@@ -97,6 +155,8 @@ struct Create<'a> {
     settings: &'a ReplySettings<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     previous_response_id: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    client_metadata: Option<std::collections::BTreeMap<&'static str, &'a str>>,
     input: &'a [InputItem<'a>],
 }
 
@@ -109,6 +169,8 @@ struct Prefix {
 type MeteredStream = InspectWriter<reqwest::Upgraded, Box<dyn FnMut(&[u8]) + Send + Sync>>;
 
 struct Connection {
+    deflate: bool,
+    upgrade_token: Option<header::HeaderValue>,
     socket: WebSocket<MeteredStream>,
     written: Arc<AtomicU64>,
     max_message_bytes: Option<usize>,
@@ -118,7 +180,7 @@ struct Connection {
 
 struct Idle {
     owner: Owner,
-    session: Option<String>,
+    session: String,
     take: oneshot::Sender<oneshot::Sender<Connection>>,
 }
 
@@ -142,9 +204,7 @@ impl Pool {
     pub(crate) fn forget(&self, session: &str) {
         let mut registry = self.registry();
         registry.http_sessions.retain(|(id, _, _)| id != session);
-        registry
-            .idle
-            .retain(|slot| slot.session.as_deref() != Some(session));
+        registry.idle.retain(|slot| slot.session != session);
     }
 
     fn prefer_http(&self, session: &str, owner: Owner) {
@@ -163,19 +223,12 @@ impl Pool {
         let idle = {
             let mut registry = self.registry();
             registry.idle.retain(|slot| {
-                !slot.take.is_closed()
-                    && (slot.session.as_deref() != Some(session) || slot.owner == *owner)
+                !slot.take.is_closed() && (slot.session != session || slot.owner == *owner)
             });
             let index = registry
                 .idle
                 .iter()
-                .position(|slot| slot.session.as_deref() == Some(session))
-                .or_else(|| {
-                    registry
-                        .idle
-                        .iter()
-                        .position(|slot| slot.session.is_none() && slot.owner == *owner)
-                })?;
+                .position(|slot| slot.session == session)?;
             registry.idle.remove(index)?
         };
         let (send, receive) = oneshot::channel();
@@ -183,18 +236,18 @@ impl Pool {
         receive.await.ok()
     }
 
-    fn park(&self, session: Option<&str>, owner: Owner, mut connection: Connection) {
+    fn park(&self, session: &str, owner: Owner, mut connection: Connection) {
         let (take, mut checkout) = oneshot::channel();
         {
             let mut registry = self.registry();
             registry
                 .idle
-                .retain(|slot| slot.session.as_deref() != session && !slot.take.is_closed());
+                .retain(|slot| slot.session != session && !slot.take.is_closed());
             if registry.idle.len() == MAX_IDLE {
                 registry.idle.pop_front();
             }
             registry.idle.push_back(Idle {
-                session: session.map(str::to_owned),
+                session: session.to_owned(),
                 owner,
                 take,
             });
@@ -236,30 +289,14 @@ impl Pool {
         });
     }
 
-    pub(crate) async fn warm(&self, client: &Client, credential: &AccessCredential) {
-        let auth = Authorization::Codex(credential);
-        let owner = auth.owner();
-        if self
-            .registry()
-            .idle
-            .iter()
-            .any(|slot| slot.session.is_none() && slot.owner == owner && !slot.take.is_closed())
-        {
-            return;
-        }
-        // No session data or response.create until a request claims the socket.
-        if let Some(connection) = self.connect(client, auth, None, ChatChannel::Codex).await {
-            self.park(None, owner, connection);
-        }
-    }
-
     async fn connect(
         &self,
         client: &Client,
         auth: Authorization<'_>,
-        session: Option<&str>,
+        turn: &ReplyTurn,
         channel: ChatChannel,
     ) -> Option<Connection> {
+        let session = turn.session.as_str();
         if self
             .registry()
             .backoff
@@ -276,9 +313,7 @@ impl Pool {
         );
         if channel == ChatChannel::Codex {
             request = request.header("OpenAI-Beta", "responses_websockets=2026-02-06");
-            if let Some(id) = session {
-                request = request.header("session-id", id);
-            }
+            request = request.header("session-id", session);
         }
         let mut status = None;
         let mut deflate = false;
@@ -286,7 +321,7 @@ impl Pool {
             // Keep reqwest's proxy and TLS settings and inspect the upgrade headers
             // before handing the negotiated stream to the frame codec.
             let key = generate_key();
-            let response = request
+            let response = routed(request, Some(turn))
                 .header(header::CONNECTION, "Upgrade")
                 .header(header::UPGRADE, "websocket")
                 .header(header::SEC_WEBSOCKET_KEY, &key)
@@ -314,6 +349,7 @@ impl Pool {
             {
                 return None;
             }
+            let upgrade_token = headers.get(TURN_STATE).cloned();
             let includes_reasoning = headers.contains_key("x-reasoning-included");
             let max_message_bytes = headers
                 .get("x-codex-websocket-max-message-bytes")
@@ -343,12 +379,14 @@ impl Pool {
                 Role::Client,
                 extensions,
                 Options::default()
-                    .with_low_latency_compression()
+                    .with_balanced_compression()
                     .with_limits(MAX_FRAME_BYTES, MAX_RESPONSE_BYTES)
                     .with_utf8(),
             )
             .ok()?;
             Some(Connection {
+                deflate,
+                upgrade_token,
                 socket,
                 written,
                 max_message_bytes,
@@ -365,7 +403,6 @@ impl Pool {
                 connect_ms,
                 deflate,
                 max_message_bytes = connection.max_message_bytes,
-                warmup = session.is_none(),
                 "会话 WebSocket 已连接"
             );
             return Some(connection);
@@ -391,12 +428,18 @@ fn frame(
     payload: &RequestPayload<'_>,
     signature: &Snapshot,
     previous: Option<&Prefix>,
+    turn: &ReplyTurn,
 ) -> (String, usize) {
     let resume = previous.filter(|prefix| {
         prefix.count < payload.input.len() && signature.digest(prefix.count, &[]) == prefix.digest
     });
     let start = resume.map_or(0, |prefix| prefix.count);
+    let token = turn.token();
     let body = serde_json::to_string(&Create {
+        client_metadata: token
+            .as_ref()
+            .and_then(|v| v.to_str().ok())
+            .map(|value| std::collections::BTreeMap::from([(TURN_STATE, value)])),
         event: "response.create",
         settings: &payload.settings,
         previous_response_id: resume.map(|prefix| prefix.response.as_str()),
@@ -411,7 +454,7 @@ impl Pool {
         &self,
         client: &Client,
         auth: Authorization<'_>,
-        (payload, signature): (&RequestPayload<'_>, &Snapshot),
+        (payload, signature, turn): (&RequestPayload<'_>, &Snapshot, &ReplyTurn),
         reader: &mut ReplyReader<'_, '_>,
         boundary: &mut OutputBoundary,
     ) -> Result<Outcome<Completion>, SendError> {
@@ -441,11 +484,19 @@ impl Pool {
             let previous = idle
                 .as_ref()
                 .and_then(|connection| connection.prefix.as_ref());
-            let (body, skipped) = frame(payload, signature, previous);
+            let (body, skipped) = frame(payload, signature, previous, turn);
             let prepare_us = encoding.elapsed().as_micros();
-            // A slow upload can outlive the socket even below its advertised limit.
-            // Check the actual delta before upgrading and again if the prefix expires.
-            if channel == ChatChannel::Codex && body.len() >= CODEX_HTTP_THRESHOLD {
+            // HTTP cannot seed the next socket delta. Allow a bounded full replay
+            // of view history, never a large incremental upload.
+            let large = channel == ChatChannel::Codex && body.len() >= CODEX_HTTP_THRESHOLD;
+            if large
+                && (skipped != 0
+                    || body.len() > MAX_VIEW_REPLAY_BYTES
+                    || body
+                        .len()
+                        .saturating_sub(payload.view_sizes().map(|(_, bytes)| bytes).sum())
+                        >= CODEX_HTTP_THRESHOLD)
+            {
                 tracing::debug!(
                     session,
                     skipped,
@@ -457,13 +508,19 @@ impl Pool {
             let mut connection = match idle.take() {
                 Some(connection) => connection,
                 None => {
-                    let Some(connection) = self.connect(client, auth, Some(session), channel).await
-                    else {
+                    let Some(connection) = self.connect(client, auth, turn, channel).await else {
                         return Ok(Outcome::Http);
                     };
                     connection
                 }
             };
+            if large && (!connection.deflate || connection.max_message_bytes.is_none()) {
+                tracing::debug!(session, deflate = connection.deflate, limit = ?connection.max_message_bytes,
+                    "连接未协商压缩或消息上限，使用 HTTP 恢复看图历史");
+                self.prefer_http(session, owner);
+                return Ok(Outcome::Http);
+            }
+            turn.capture(auth, connection.upgrade_token.take());
             if let Some(limit) = connection.max_message_bytes
                 && body.len() > limit
             {
@@ -645,7 +702,7 @@ impl Pool {
                     } else {
                         connection.prefix = None;
                     }
-                    self.park(Some(session), owner, connection);
+                    self.park(session, owner, connection);
                     return Ok(Outcome::Complete(completion));
                 }
             }

@@ -40,6 +40,7 @@ pub fn repeats_speech(reply: &str, spoken: &str) -> bool {
 
 #[derive(Default)]
 pub struct EffectiveContext {
+    prefix_layout: Option<Arc<agentelier_agent_models::PrefixLayout>>,
     items: Vec<Value>,
     // The first item can be synthetic while its wire representation remains a user message.
     first_item_is_project_instruction: bool,
@@ -55,7 +56,6 @@ pub struct EffectiveContext {
     redacted_legacy_items: bool,
     recent_speech: Vec<usize>,
     recent_screens: Vec<usize>,
-    recent_views: Vec<usize>,
     pending_views: Vec<(usize, Option<MessageId>)>,
 }
 
@@ -291,7 +291,6 @@ impl EffectiveContext {
                 .recent_speech
                 .iter_mut()
                 .chain(&mut self.recent_screens)
-                .chain(&mut self.recent_views)
                 .chain(self.pending_views.iter_mut().map(|(index, _)| index))
             {
                 *index += 1;
@@ -328,24 +327,11 @@ impl EffectiveContext {
             included.push(index);
             false
         });
-        let prepared =
-            view_images::prepare_batch(&mut self.items, &included, &mut self.item_tokens);
-        self.recent_views.extend(
-            included
-                .into_iter()
-                .filter(|&index| self.items[index]["output"].is_array()),
-        );
-        let shrunk = view_images::shrink(
-            &mut self.items,
-            &mut self.recent_views,
-            &mut self.item_tokens,
-            boundary,
-        );
-        prepared || shrunk
+        view_images::prepare_batch(&mut self.items, &included, &mut self.item_tokens)
     }
 
     fn record_stop(&mut self) {
-        if self.finish_views(view_images::Boundary::Stopped) {
+        if self.finish_views(view_images::Boundary::Live) {
             self.baseline = None;
         }
         self.record_user_text(STOPPED_TURN_CONTEXT);
@@ -373,21 +359,7 @@ impl EffectiveContext {
         let mut memory_calls = HashSet::new();
         // A delegated task may inherit the frame that prompted its assignment.
         let mut screen_calls = HashSet::new();
-        let mut view_calls = HashSet::new();
         for (index, item) in items.iter_mut().enumerate() {
-            if item["type"] == "function_call"
-                && item["name"] == view_images::TOOL
-                && let Some(id) = item["call_id"].as_str()
-            {
-                view_calls.insert(id.to_owned());
-            } else if item["type"] == "function_call_output"
-                && item["output"].is_array()
-                && item["call_id"]
-                    .as_str()
-                    .is_some_and(|id| view_calls.contains(id))
-            {
-                context.recent_views.push(index);
-            }
             if item["type"] == "function_call"
                 && item["name"] == COMPUTER_TOOL
                 && let Some(id) = item["call_id"].as_str()
@@ -438,14 +410,6 @@ impl EffectiveContext {
         }
         context.count_items(&items);
         context.items = items;
-        view_images::prepare_batch(
-            &mut context.items,
-            &context.recent_views,
-            &mut context.item_tokens,
-        );
-        context
-            .recent_views
-            .retain(|&index| context.items[index]["output"].is_array());
         context
     }
 
@@ -463,10 +427,17 @@ impl EffectiveContext {
     }
 
     pub fn record_reply(&mut self, reply: &Reply) {
-        self.append_reply(reply, view_images::Boundary::Completed);
+        self.append_reply(reply, view_images::Boundary::Live);
+    }
+
+    pub fn prefix_layout(&self) -> Option<&agentelier_agent_models::PrefixLayout> {
+        self.prefix_layout.as_deref()
     }
 
     fn append_reply(&mut self, reply: &Reply, boundary: view_images::Boundary) {
+        if matches!(reply.result, ResponseResult::Completed(_)) {
+            self.prefix_layout.clone_from(&reply.prefix_layout);
+        }
         let consumed_views =
             matches!(reply.result, ResponseResult::Completed(_)) && self.finish_views(boundary);
         // Retire old frames together so consecutive observations can share a

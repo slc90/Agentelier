@@ -14,12 +14,8 @@ const WEBP_MAX_EDGE: u32 = 16_383;
 const WEBP_QUALITY: f32 = 85.0;
 const REDUCED_QUALITY: f32 = 72.0;
 const MAX_RESIZE_RATIO: f64 = 0.9;
-const WEBP_METHOD: i32 = 3;
-const HISTORY_BYTES: usize = 1024 * 1024;
-const KEEP_VIEWS: usize = 4;
-const HISTORY_IMAGE_BYTES: usize = HISTORY_BYTES / KEEP_VIEWS;
-const HISTORY_EDGE: u32 = 640;
-const HISTORY_QUALITY: f32 = 75.0;
+const PREVIEW_METHOD: i32 = 3;
+const FAST_LOSSLESS_METHOD: i32 = 1;
 const WEBP_PREFIX: &str = "data:image/webp;base64,";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -42,6 +38,24 @@ impl ViewDetail {
         if let Some(attachment) = candidate
             && attachment.bytes.len() <= limit
         {
+            if self == Self::Auto
+                && attachment.mime == "image/png"
+                && matches!(
+                    image.color(),
+                    image::ColorType::Rgb8
+                        | image::ColorType::Rgba8
+                        | image::ColorType::L8
+                        | image::ColorType::La8
+                )
+            {
+                let bytes = encode_webp(image, WebpMode::Lossless)?;
+                if bytes.len() < attachment.bytes.len() {
+                    return Ok(ToolAttachment {
+                        mime: "image/webp".to_owned(),
+                        bytes,
+                    });
+                }
+            }
             return Ok(attachment);
         }
         let bytes = bounded_webp(image, limit.min(webp_capacity(BATCH_BYTES)), WEBP_QUALITY)?;
@@ -63,7 +77,7 @@ fn bounded_webp(image: &mut DynamicImage, limit: usize, quality: f32) -> Result<
     }
     let mut quality = quality;
     loop {
-        let encoded = webp_preview(image, quality)?;
+        let encoded = encode_webp(image, WebpMode::Preview(quality))?;
         if encoded.len() <= limit {
             return Ok(encoded);
         }
@@ -83,11 +97,26 @@ fn bounded_webp(image: &mut DynamicImage, limit: usize, quality: f32) -> Result<
     }
 }
 
-fn webp_preview(image: &DynamicImage, quality: f32) -> Result<Vec<u8>, String> {
+enum WebpMode {
+    Lossless,
+    Preview(f32),
+}
+
+fn encode_webp(image: &DynamicImage, mode: WebpMode) -> Result<Vec<u8>, String> {
     let mut config = webp::WebPConfig::new()
         .unwrap_or_else(|_| panic!("Unable to initialize WebP preview encoder"));
-    config.quality = quality;
-    config.method = WEBP_METHOD;
+    match mode {
+        WebpMode::Lossless => {
+            // Lossless WebP otherwise discards RGB under fully transparent pixels.
+            config.method = FAST_LOSSLESS_METHOD;
+            config.lossless = 1;
+            config.exact = 1;
+        }
+        WebpMode::Preview(quality) => {
+            config.method = PREVIEW_METHOD;
+            config.quality = quality;
+        }
+    }
     let rgba = image.to_rgba8();
     webp::Encoder::from_rgba(&rgba, rgba.width(), rgba.height())
         .encode_advanced(&config)
@@ -121,13 +150,7 @@ fn url_limit(item: &Value) -> usize {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Preview {
-    Batch,
-    History,
-}
-
-fn resize_output(item: &mut Value, limit: usize, mode: Preview) -> Result<(), String> {
+fn resize_output(item: &mut Value, limit: usize) -> Result<(), String> {
     let (_, data) = image_url(item)
         .split_once(',')
         .unwrap_or_else(|| panic!("View image output has no inline image"));
@@ -136,40 +159,17 @@ fn resize_output(item: &mut Value, limit: usize, mode: Preview) -> Result<(), St
         .unwrap_or_else(|error| panic!("Invalid view image data: {error}"));
     let mut image = image::load_from_memory(&bytes)
         .unwrap_or_else(|error| panic!("Invalid view image attachment: {error}"));
-    let quality = match mode {
-        Preview::Batch => WEBP_QUALITY,
-        Preview::History => {
-            if image.width().max(image.height()) > HISTORY_EDGE {
-                image = image.thumbnail(HISTORY_EDGE, HISTORY_EDGE);
-            }
-            HISTORY_QUALITY
-        }
-    };
-    let encoded = bounded_webp(&mut image, webp_capacity(limit), quality)?;
+    let encoded = bounded_webp(&mut image, webp_capacity(limit), WEBP_QUALITY)?;
     let url = format!("{WEBP_PREFIX}{}", STANDARD.encode(encoded));
     assert!(
         url.len() <= limit,
         "View image preview exceeded its requested limit"
     );
-    if matches!(mode, Preview::Batch) && item["output"][2].is_null() {
-        let mut details = image_details(item);
-        details["width"] = image.width().into();
-        details["height"] = image.height().into();
-        details["mime"] = "image/webp".into();
-        item["output"][0]["text"] = Value::String(details.to_string());
-    } else {
-        let parts = item["output"]
-            .as_array_mut()
-            .unwrap_or_else(|| panic!("View image result has no content array"));
-        parts.truncate(2);
-        parts.push(serde_json::json!({
-            "type": "input_text",
-            "text": format!(
-                "[History preview: {} × {} WebP. The preceding metadata describes the full attachment.]",
-                image.width(), image.height()
-            ),
-        }));
-    }
+    let mut details = image_details(item);
+    details["width"] = image.width().into();
+    details["height"] = image.height().into();
+    details["mime"] = "image/webp".into();
+    item["output"][0]["text"] = Value::String(details.to_string());
     item["output"][1]["image_url"] = Value::String(url);
     Ok(())
 }
@@ -190,7 +190,7 @@ pub(crate) fn prepare_batch(items: &mut [Value], indices: &[usize], tokens: &mut
         let item = &mut items[index];
         if image_url(item).len() > limit {
             *tokens -= estimate::item_tokens(item);
-            if let Err(error) = resize_output(item, limit, Preview::Batch) {
+            if let Err(error) = resize_output(item, limit) {
                 item["output"] = Value::String(format!("[Image unavailable: {error}]"));
                 *tokens += estimate::item_tokens(item);
                 omitted += 1;
@@ -214,62 +214,7 @@ pub(crate) fn prepare_batch(items: &mut [Value], indices: &[usize], tokens: &mut
     true
 }
 
-#[derive(Debug)]
 pub(crate) enum Boundary {
-    Completed,
+    Live,
     Replay(MessageId),
-    Stopped,
-}
-
-pub(crate) fn shrink(
-    items: &mut [Value],
-    indices: &mut Vec<usize>,
-    tokens: &mut u64,
-    boundary: Boundary,
-) -> bool {
-    let before: usize = indices.iter().map(|&i| image_url(&items[i]).len()).sum();
-    if before <= HISTORY_BYTES {
-        return false;
-    }
-    // Dropping the entire last batch makes comparisons across calls impossible.
-    let count = match boundary {
-        Boundary::Completed | Boundary::Replay(_) => indices.len().saturating_sub(KEEP_VIEWS),
-        Boundary::Stopped => 0,
-    };
-    for index in indices.drain(..count) {
-        let item = &mut items[index];
-        let text = item["output"][0]["text"]
-            .as_str()
-            .unwrap_or_else(|| panic!("View image output has no receipt text"));
-        *tokens -= estimate::item_tokens(item);
-        item["output"] = Value::String(format!("{text}\n[Image previously viewed.]"));
-        *tokens += estimate::item_tokens(item);
-    }
-    let mut previews = 0;
-    let mut retained_bytes = 0;
-    let limit = HISTORY_IMAGE_BYTES.min(HISTORY_BYTES / indices.len());
-    for &index in indices.iter() {
-        let item = &mut items[index];
-        if image_url(item).len() > limit {
-            *tokens -= estimate::item_tokens(item);
-            resize_output(item, limit, Preview::History)
-                .unwrap_or_else(|error| panic!("Failed to encode view history: {error}"));
-            *tokens += estimate::item_tokens(item);
-            previews += 1;
-        }
-        retained_bytes += image_url(item).len();
-    }
-    if count == 0 && previews == 0 {
-        return false;
-    }
-    tracing::debug!(
-        ?boundary,
-        count,
-        previews,
-        retained_images = indices.len(),
-        before,
-        retained_bytes,
-        "已缩减看图历史"
-    );
-    true
 }

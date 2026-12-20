@@ -4,7 +4,7 @@ use crate::{
 };
 use agentelier_agent_account::{AccountBinding, ModelRequestError, OutputBoundary};
 use agentelier_agent_models::{
-    AssistantMessage, ChatChannel, ModelSelection, ResponseUsage, file_input,
+    AssistantMessage, ChatChannel, ModelSelection, PrefixLayout, ResponseUsage, file_input,
 };
 use reqwest::Response;
 use serde::{Serialize, de::DeserializeOwned};
@@ -15,10 +15,12 @@ use serde_json::{
 use std::{borrow::Cow, collections::BTreeMap, time::Duration};
 
 mod compaction;
+mod image_retry;
 pub(crate) mod prefix;
 pub(crate) mod socket;
 
-use socket::Authorization;
+use image_retry::ResponseBody;
+use socket::{Authorization, ReplyTurn};
 
 const FIRST_CONNECTION_RETRY: Duration = Duration::from_secs(5);
 const MAX_CONNECTION_RETRY_DELAY: Duration = Duration::from_secs(60);
@@ -181,6 +183,8 @@ pub enum RequestSource {
 }
 
 pub struct Completion {
+    pub prefix_layout: Option<Box<PrefixLayout>>,
+    pub limited_views: bool,
     pub source: RequestSource,
     pub items: Vec<Value>,
     pub end_turn: Option<bool>,
@@ -311,6 +315,8 @@ impl Completion {
             streamed.messages = messages;
         }
         Ok(Self {
+            prefix_layout: None,
+            limited_views: false,
             source,
             items,
             end_turn,
@@ -322,11 +328,20 @@ impl Completion {
 pub struct RequestTools {
     base: Box<RawValue>,
     base_count: usize,
-    additional: Vec<Box<RawValue>>,
+    additional: Vec<AdditionalTool>,
+}
+
+struct AdditionalTool {
+    encoded: Box<RawValue>,
+    persistent: bool,
 }
 
 impl RequestTools {
-    pub fn new(declarations: &[Value], base_count: usize) -> Self {
+    pub fn new(
+        declarations: &[Value],
+        base_count: usize,
+        persistent: impl Fn(&str) -> bool,
+    ) -> Self {
         let (base, additional) = declarations.split_at(base_count);
         let encode = |result: serde_json::Result<Box<RawValue>>| {
             result.unwrap_or_else(|error| panic!("Cannot encode tool declaration: {error}"))
@@ -336,7 +351,10 @@ impl RequestTools {
             base_count,
             additional: additional
                 .iter()
-                .map(|tool| encode(to_raw_value(tool)))
+                .map(|tool| AdditionalTool {
+                    encoded: encode(to_raw_value(tool)),
+                    persistent: tool["name"].as_str().is_some_and(&persistent),
+                })
                 .collect(),
         }
     }
@@ -355,22 +373,25 @@ impl RequestTools {
             + self
                 .additional
                 .iter()
-                .map(|tool| tool.get().len())
+                .map(|tool| tool.encoded.get().len())
                 .sum::<usize>()
     }
 }
 
 pub struct RequestInput<'a> {
+    pub prefix_layout: Option<&'a PrefixLayout>,
+    pub previous_tool_layout: Option<&'a PrefixLayout>,
     pub developer_message: &'a str,
     pub task_progress: Option<&'a str>,
     pub tools: &'a RequestTools,
     pub task_instructions: &'a [String],
+    pub skill_index: &'a [String],
     pub items: &'a [Value],
     pub memory_summary: Option<&'a [String]>,
     pub tool_output_overrides: Option<&'a std::collections::BTreeMap<usize, Value>>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(untagged)]
 enum InputItem<'a> {
     Model(Cow<'a, Value>),
@@ -382,7 +403,7 @@ enum InputItem<'a> {
     },
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct RequestPayload<'a> {
     #[serde(flatten)]
     settings: ReplySettings<'a>,
@@ -394,7 +415,7 @@ struct RequestPayload<'a> {
     tool_choice: Option<&'static str>,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct ReplySettings<'a> {
     model: &'a str,
     reasoning: Value,
@@ -427,12 +448,6 @@ fn request_payload<'a>(
     );
     let mut items = Vec::with_capacity(input.items.len() + 2);
     items.push(Cow::Owned(developer(input.developer_message)));
-    if let Some(progress) = input.task_progress {
-        items.push(Cow::Owned(json!({
-            "type":"message", "role":"assistant", "phase":"commentary",
-            "content":[{"type":"output_text", "text":progress}],
-        })));
-    }
     items.extend(input.items.iter().enumerate().map(|(index, item)| {
         Cow::Borrowed(
             input
@@ -517,10 +532,13 @@ impl CodexClient {
             "content":[{"type":"input_text", "text":input.to_string()}],
         })];
         let request = RequestInput {
+            prefix_layout: None,
+            previous_tool_layout: None,
             developer_message: instructions,
             task_progress: None,
-            tools: &RequestTools::new(&[], 0),
+            tools: &RequestTools::new(&[], 0, |_| false),
             task_instructions: &[],
+            skill_index: &[],
             items: &items,
             memory_summary: None,
             tool_output_overrides: None,
@@ -541,36 +559,59 @@ impl CodexClient {
         &self,
         channel: ChatChannel,
         selected: &ModelSelection,
-        session_id: &str,
+        turn: &ReplyTurn,
         input: RequestInput<'_>,
         output: &mut ReplyOutput,
         mut report: impl FnMut(ReplyProgress<'_>) + Send,
     ) -> Result<Completion, ReplyError> {
         let preparing = std::time::Instant::now();
+        let session_id = turn.session.as_str();
         let previous = self.prefixes.previous(session_id);
         let mut payload = request_payload(self, channel, selected, &input);
         payload.settings.prompt_cache_key = Some(session_id);
-        let mut signature = prefix::Snapshot::prepare(&mut payload, &input, previous.as_deref());
+        let mut signature = prefix::Snapshot::prepare(&mut payload, &input);
+        if previous.is_none()
+            && let Some(layout) = input.prefix_layout
+        {
+            tracing::debug!(
+                session = session_id,
+                previous_items = layout.items,
+                matched = signature.matches_layout(layout),
+                positions = layout.positions.len(),
+                "已核对恢复会话的完整请求前缀"
+            );
+        }
         tracing::debug!(session = session_id, model = %selected.model, tools = input.tools.base_count,
             additional_tools = input.tools.additional.len(), input_items = payload.input.len(),
             prepare_us = preparing.elapsed().as_micros(), "已准备模型请求与前缀指纹");
-        signature.report(session_id, previous.as_deref());
-        let completion = self
+
+        let (mut completion, reduced) = self
             .stream_request(
                 channel,
                 &payload,
-                Some(session_id),
+                Some(turn),
                 None,
                 true,
                 ReplyReader {
                     output,
                     report: Some(&mut report),
                     delivered: false,
-                    chat: Some((&payload, &signature)),
+                    chat: Some((&payload, &signature, turn)),
                 },
             )
             .await?;
+        if let Some(reduced) = reduced {
+            completion.limited_views = true;
+            signature.replace_input(&reduced);
+        }
+        signature.report(
+            session_id,
+            previous.as_deref(),
+            input.prefix_layout,
+            completion.usage.as_ref(),
+        );
         signature.append(&completion.items);
+        completion.prefix_layout = Some(Box::new(signature.layout()));
         self.prefixes.remember(session_id, signature);
         Ok(completion)
     }
@@ -602,7 +643,7 @@ impl CodexClient {
     pub(super) async fn stream_response(
         &self,
         channel: ChatChannel,
-        payload: &(impl Serialize + Sync),
+        payload: &impl ResponseBody,
         binding: Option<AccountBinding>,
         output: &mut ReplyOutput,
         report: Option<&mut (dyn FnMut(ReplyProgress<'_>) + Send)>,
@@ -622,21 +663,24 @@ impl CodexClient {
             },
         )
         .await
+        .map(|(output, _)| output)
         .map_err(|error| error.to_string())
     }
 
-    async fn stream_request<R: ResponseReader>(
+    async fn stream_request<R: ResponseReader, P: ResponseBody>(
         &self,
         channel: ChatChannel,
-        payload: &(impl Serialize + Sync),
-        session_id: Option<&str>,
+        payload: &P,
+        turn: Option<&ReplyTurn>,
         mut binding: Option<AccountBinding>,
         recover: bool,
         mut reader: R,
-    ) -> Result<R::Output, ReplyError> {
+    ) -> Result<(R::Output, Option<P>), ReplyError> {
         let client = self.reply_client().await?;
+        let session_id = turn.map(|t| t.session.as_str());
         // The HTTP fallback is the only path that needs a second encoding of the full history.
-        let request = std::sync::OnceLock::new();
+        let mut request = None;
+        let mut retry_body = None;
         let api_key = match channel {
             ChatChannel::Codex => None,
             ChatChannel::Api => Some(self.api_key().await?),
@@ -648,8 +692,12 @@ impl CodexClient {
         };
         let mut reconnecting = false;
         loop {
+            let mut uploading = false;
             let mut attempt = async |auth: Authorization<'_>, boundary: &mut OutputBoundary| {
-                if !reconnecting {
+                if let Some(turn) = turn {
+                    turn.bind(auth);
+                }
+                if !reconnecting && retry_body.is_none() {
                     match reader.try_socket(self, client, auth, boundary).await? {
                         socket::Outcome::Complete(result) => return Ok(result),
                         socket::Outcome::Http => {}
@@ -659,11 +707,18 @@ impl CodexClient {
                         }
                     }
                 }
-                let request = request.get_or_init(|| {
+                let request = request.get_or_insert_with(|| {
                     service::response_request(client, channel, payload, session_id)
                 });
-                let mut response =
-                    service::send_stream(request, |builder| auth.authorize(builder)).await?;
+                uploading = true;
+                let mut response = service::send_stream(request, |builder| {
+                    socket::routed(auth.authorize(builder), turn)
+                })
+                .await?;
+                if let Some(turn) = turn {
+                    turn.capture(auth, response.headers().get(socket::TURN_STATE).cloned());
+                }
+                uploading = false;
                 let source = auth.source();
                 retry.connection_delay = FIRST_CONNECTION_RETRY;
                 retry.connection_retries = 0;
@@ -712,7 +767,7 @@ impl CodexClient {
                     .await
             };
             let error = match result {
-                Ok(output) => return Ok(output),
+                Ok(output) => return Ok((output, retry_body)),
                 Err(ModelRequestError::Send(error)) => error,
                 Err(error) => {
                     tracing::error!(
@@ -734,6 +789,30 @@ impl CodexClient {
                 RequestFailure::Other(_) => "request",
             };
             let can_retry = recover && reader.may_retry();
+            let too_large = error.status == Some(reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+            if can_retry
+                && uploading
+                && retry_body.is_none()
+                && (too_large
+                    || (retry.stream_retries < MAX_STREAM_RETRIES
+                        && matches!(error.cause, RequestFailure::Interrupted(_))))
+                && let Some(reduced) = payload.with_fewer_views()
+            {
+                request = Some(service::response_request(
+                    client, channel, &reduced, session_id,
+                ));
+                retry_body = Some(reduced);
+                tracing::warn!(
+                    ?session_id,
+                    ?channel,
+                    ?failure,
+                    ?too_large,
+                    "全量上传失败，限制重传的历史看图"
+                );
+                if too_large {
+                    continue;
+                }
+            }
             let Some(delay) = can_retry.then(|| retry.next_delay(&error.cause)).flatten() else {
                 tracing::error!(?session_id, ?channel, failure, status = ?error.status, can_retry, stream_retries = retry.stream_retries, "模型请求失败，不再重试");
                 return Err(service::request_error(ModelRequestError::Send(error)).into());
@@ -795,7 +874,7 @@ trait ResponseReader {
 
 struct ReplyReader<'a, 'b> {
     delivered: bool,
-    chat: Option<(&'a RequestPayload<'a>, &'a prefix::Snapshot)>,
+    chat: Option<(&'a RequestPayload<'a>, &'a prefix::Snapshot, &'a ReplyTurn)>,
     output: &'a mut ReplyOutput,
     report: Option<&'b mut (dyn FnMut(ReplyProgress<'_>) + Send)>,
 }

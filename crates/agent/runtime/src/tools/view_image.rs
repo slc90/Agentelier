@@ -34,7 +34,7 @@ pub(super) fn definition(root: &Path) -> ToolDefinition {
     let root = root.to_owned();
     ToolDefinition {
         declaration: json!({
-            "type": "function", "name": "view_image", "async": true, "strict": false,
+            "type": "function", "name": "view_image", "strict": false,
             "description": "Read a local PNG/JPEG/GIF/WebP (absolute, session-relative or data/lumi_space/collection/...).",
             "parameters": {
                 "type": "object", "required": ["path"], "additionalProperties": false,

@@ -24,7 +24,6 @@ pub struct ToolInvocation {
     pub task: ToolTask,
     pub task_intent: Option<String>,
     pub arguments: String,
-    pub mcp_target: Option<McpToolTarget>,
     pub opening: Option<SpeechOpening>,
 }
 
@@ -53,21 +52,14 @@ impl Drop for SpeechOpening {
 pub struct McpToolTarget {
     pub server_id: Uuid,
     pub generation: Uuid,
-    pub operation: McpOperation,
-}
-
-#[derive(Clone, PartialEq, Eq)]
-pub enum McpOperation {
-    Direct(String),
-    Search,
-    Invoke,
 }
 
 #[derive(Clone)]
 pub struct ToolDeclarations {
     pub items: Vec<Value>,
+    pub persistent: HashSet<String>,
     pub deferred: HashSet<String>,
-    pub mcp_targets: HashMap<String, McpToolTarget>,
+    pub mcp_targets: HashMap<Uuid, McpToolTarget>,
 }
 
 #[derive(Clone)]
@@ -281,12 +273,7 @@ pub trait ToolDispatcher: Sync {
 
     fn declarations(&self, session: &Session) -> ToolDeclarations;
 
-    fn select_tools<'a>(
-        &self,
-        session: &Session,
-        queued: impl Iterator<Item = &'a str>,
-        tools: &mut ToolDeclarations,
-    ) -> usize;
+    fn select_tools(&self, session: &Session, tools: &mut ToolDeclarations) -> usize;
 
     fn voice_only(&self, invocation: &ToolInvocation) -> bool;
 
@@ -438,7 +425,8 @@ pub(crate) fn admit(
                 asynchronous || task.name == agentelier_agent_session_store::QUESTION_TOOL;
             let mut arguments = arguments.to_owned();
             let mut task_intent = None;
-            if (declaration["async"] == true || task.name == "exec_command")
+            if (declaration["async"] == true
+                || matches!(task.name.as_str(), "exec_command" | "view_image"))
                 && declaration["parameters"]["properties"]
                     .get("task_intent")
                     .is_some()
@@ -457,10 +445,6 @@ pub(crate) fn admit(
                 task_intent,
                 arguments,
                 opening: None,
-                mcp_target: match namespace {
-                    None => declarations.mcp_targets.get(name).cloned(),
-                    Some(_) => None,
-                },
             })
         })
         .collect()

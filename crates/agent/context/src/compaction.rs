@@ -1,16 +1,25 @@
 use crate::estimate::{self, BYTES_PER_TOKEN, item_tokens, text_tokens};
+use crate::progress::{ProgressNote, ProgressSnapshot};
 use crate::{CHAT_DEVELOPER_MESSAGE, EffectiveContext, MemoryTool};
+use agentelier_agent_models::PrefixLayout;
 use agentelier_agent_session_store::{QUESTION_TOOL, RequestDelivery, Session};
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{borrow::Cow, collections::HashSet};
 
 const RETAINED_USER_TOKENS: u64 = 64_000;
 const LARGE_OUTPUT_TOKENS: u64 = 1_024;
 
+pub struct RebuiltContext {
+    pub context: EffectiveContext,
+    pub temporary_progress: Option<String>,
+    pub archived_progress: bool,
+}
+
 pub struct CompactionHistory<'a> {
     context: &'a EffectiveContext,
     session: &'a Session,
     deferred: HashSet<&'a str>,
+    layout: Option<Cow<'a, PrefixLayout>>,
     input: Cow<'a, [Value]>,
 }
 
@@ -27,28 +36,43 @@ impl<'a> CompactionHistory<'a> {
         }
         // Keep deferred pairs entirely outside the summary, even when the output
         // is already available but must first be delivered in a regular request.
+        let mut layout = context.prefix_layout().map(Cow::Borrowed);
         let input = if deferred.is_empty() {
             Cow::Borrowed(context.items())
         } else {
-            Cow::Owned(
-                context
-                    .items()
-                    .iter()
-                    .filter(|item| !belongs_to(item, &deferred))
-                    .cloned()
-                    .collect(),
-            )
+            let mut retained = Vec::new();
+            let mut removed = Vec::new();
+            for (index, item) in context.items().iter().enumerate() {
+                if belongs_to(item, &deferred) {
+                    removed.push(index);
+                } else {
+                    retained.push(item.clone());
+                }
+            }
+            // Only positions are used for compaction. A boundary precedes the
+            // item at that index, so removing that item does not shift it.
+            if let Some(layout) = &mut layout {
+                for (_, position) in &mut layout.to_mut().positions {
+                    *position -= removed.partition_point(|index| index < position);
+                }
+            }
+            Cow::Owned(retained)
         };
         Self {
             context,
             session,
             deferred,
+            layout,
             input,
         }
     }
 
     pub fn items(&self) -> &[Value] {
         &self.input
+    }
+
+    pub fn prefix_layout(&self) -> Option<&PrefixLayout> {
+        self.layout.as_deref()
     }
 
     pub fn trim_delivered_outputs(&mut self) -> usize {
@@ -77,7 +101,13 @@ impl<'a> CompactionHistory<'a> {
         count
     }
 
-    pub fn rebuild(&self, summary: Vec<Value>, available: u64) -> EffectiveContext {
+    pub fn rebuild(
+        &self,
+        summary: Vec<Value>,
+        available: u64,
+        progress: Option<ProgressSnapshot<'_>>,
+    ) -> RebuiltContext {
+        let summary_len = summary.len();
         let mut tail = summary;
         tail.extend(
             self.context
@@ -126,11 +156,32 @@ impl<'a> CompactionHistory<'a> {
             }
         }
         retained.reverse();
+        // Place history before deferred pairs, before deriving memory output indices.
+        let note = progress.and_then(|snapshot| snapshot.for_history(&retained));
+        let archived_progress = matches!(note, Some(ProgressNote::Historical(_)));
+        let temporary_progress = match note {
+            Some(ProgressNote::Historical(text)) => {
+                tail.insert(
+                    summary_len,
+                    json!({
+                        "type":"message", "role":"assistant", "phase":"commentary",
+                        "content":[{"type":"output_text", "text":text}],
+                    }),
+                );
+                None
+            }
+            Some(ProgressNote::Temporary(text)) => Some(text),
+            None => None,
+        };
         retained.extend(tail);
         let mut replacement = EffectiveContext::from_items(retained);
         replacement.bind_checkpoint_memory(self.session);
         replacement.restore_project_instructions(self.session);
-        replacement
+        RebuiltContext {
+            context: replacement,
+            temporary_progress,
+            archived_progress,
+        }
     }
 }
 

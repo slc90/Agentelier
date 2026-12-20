@@ -1055,14 +1055,7 @@ fn dispatch(
                         if before != after {
                             deliver(WorkerEvent::AccountChanged(after));
                         }
-                        let ready = result.is_ok();
                         deliver(WorkerEvent::ModelsLoaded(result));
-                        if ready {
-                            tokio::select! {
-                                () = shared.shutdown.cancelled() => (),
-                                () = shared.client.warm_chat_connection() => (),
-                            }
-                        }
                     }
                 }
             });

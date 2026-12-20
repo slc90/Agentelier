@@ -1,6 +1,24 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+/// Positions count effective history items, excluding headers and additions.
+/// The digest is for replay diagnostics, never for resuming a transport.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct PrefixLayout {
+    pub items: usize,
+    pub digest: [u8; 32],
+    pub positions: Vec<(PrefixAddition, usize)>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PrefixAddition {
+    Tool([u8; 32]),
+    Skill([u8; 32]),
+    Instruction([u8; 32]),
+    Memory([u8; 32]),
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AssistantPhase {

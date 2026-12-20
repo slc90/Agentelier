@@ -338,6 +338,8 @@ impl UserScreenshot {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reply {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefix_layout: Option<Arc<agentelier_agent_models::PrefixLayout>>,
     pub id: MessageId,
     pub text: String,
     pub result: ResponseResult,
@@ -366,6 +368,7 @@ impl Reply {
         usage: Option<ResponseUsage>,
     ) -> Self {
         Self {
+            prefix_layout: None,
             id,
             text,
             messages,

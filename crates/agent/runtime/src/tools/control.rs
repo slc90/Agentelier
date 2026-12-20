@@ -1,5 +1,5 @@
 use super::{ActiveTools, ToolDefinition, ToolResult, process::Processes};
-use agentelier_agent_session_store::{TaskExecution, TaskId, TaskResources};
+use agentelier_agent_session_store::{TaskExecution, TaskId, TaskResources, ToolTask};
 use agentelier_agent_turns::ToolDestination;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -7,21 +7,66 @@ use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
 
 const WAIT_LIMIT_MS: u64 = 30_000;
+// Detailed rows contain multiple UUIDs and a working directory.
+const HISTORY_PAGE_SIZE: usize = 4;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListArguments {
+    before_task_id: Option<TaskId>,
+}
 
 pub(super) fn list_definition(processes: &Arc<Processes>) -> ToolDefinition {
     let processes = Arc::clone(processes);
     ToolDefinition {
         declaration: json!({
-            "type": "function", "name": "list_async_tasks", "strict": true,
-            "description": "List previously admitted asynchronous tasks in this chat. Use task_id for task control and session_id for write_stdin.",
-            "parameters": {"type": "object", "properties": {}, "additionalProperties": false}
+            "type": "function", "name": "list_async_tasks", "strict": false,
+            "description": "List active tasks and recent async results in this chat. For older results only, pass next_before_task_id as before_task_id. Use task_id for control and session_id for write_stdin.",
+            "parameters": {"type": "object", "properties": {"before_task_id":{"type":"string"}}, "additionalProperties": false}
         }),
-        run: Arc::new(move |_, _, destination| {
+        run: Arc::new(move |invocation, _, destination| {
             let processes = Arc::clone(&processes);
             Box::pin(async move {
+                let args: ListArguments = match serde_json::from_str(&invocation.arguments) {
+                    Ok(args) => args,
+                    Err(error) => {
+                        return result(TaskExecution::Failed, json!({"error": error.to_string()}));
+                    }
+                };
                 let session = destination.snapshot();
+                let outputs = session.tool_outputs();
+                // Use append order so new completions cannot shift a page offset.
+                let end = if let Some(id) = args.before_task_id {
+                    let Some(index) = outputs.iter().rposition(|output| {
+                        output.origin.task == id && session.tool_tasks()[&id].asynchronous
+                    }) else {
+                        return result(
+                            TaskExecution::Failed,
+                            json!({"error":"当前会话没有该异步任务的输出。"}),
+                        );
+                    };
+                    index
+                } else {
+                    outputs.len()
+                };
                 let running = processes.task_processes(session.id);
-                let tasks: Vec<_> = session.tool_tasks().values().filter(|task| task.asynchronous)
+                let active = |task: &ToolTask| {
+                    task.output_id.is_none()
+                        || task.resources != TaskResources::None
+                        || running.contains_key(&task.origin.task)
+                };
+                let mut history = outputs[..end]
+                    .iter()
+                    .rev()
+                    .map(|output| &session.tool_tasks()[&output.origin.task])
+                    .filter(|task| task.asynchronous && !active(task));
+                let page: Vec<_> = history.by_ref().take(HISTORY_PAGE_SIZE).collect();
+                let next = history
+                    .next()
+                    .and_then(|_| page.last().map(|task| task.origin.task));
+                let tasks: Vec<_> = session.tool_tasks().values()
+                    .filter(|task| args.before_task_id.is_none() && task.asynchronous && active(task))
+                    .chain(page)
                     .map(|task| {
                         let process = running.get(&task.origin.task);
                         json!({
@@ -39,7 +84,10 @@ pub(super) fn list_definition(processes: &Arc<Processes>) -> ToolDefinition {
                             "session_id": process.map(|(id, _)| id),
                         })
                     }).collect();
-                result(TaskExecution::Succeeded, json!({"tasks": tasks}))
+                result(
+                    TaskExecution::Succeeded,
+                    json!({"tasks": tasks, "next_before_task_id": next}),
+                )
             })
         }),
     }

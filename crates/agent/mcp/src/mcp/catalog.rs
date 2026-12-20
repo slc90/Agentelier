@@ -4,6 +4,7 @@ use super::{
 };
 use schemars::JsonSchema;
 use serde::Serialize;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 const DESCRIPTION_LIMIT: usize = 240;
@@ -60,7 +61,32 @@ pub struct McpEntry {
     pub description: Option<String>,
 }
 
+impl McpDirectory {
+    fn summary(&self) -> Value {
+        match self {
+            Self::Ready { entries } => json!({"status":"ready", "count": entries.len()}),
+            _ => json!(self),
+        }
+    }
+}
+
 impl McpServer {
+    pub(super) fn summary(&self) -> Value {
+        let connection = match &self.connection {
+            McpConnection::Connected {
+                tools,
+                resources,
+                prompts,
+            } => json!({
+                "status":"connected", "tools":tools.summary(),
+                "resources":resources.summary(), "prompts":prompts.summary(),
+            }),
+            other => json!(other),
+        };
+        json!({"id":self.id, "name":self.name, "transport":self.transport,
+            "enabled":self.enabled, "connection":connection})
+    }
+
     pub(super) fn new(config: &ServerConfig, attempt: Option<&Attempt>) -> Self {
         let transport = match config.transport {
             TransportConfig::Stdio { .. } => McpTransport::Stdio,

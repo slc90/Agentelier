@@ -12,7 +12,7 @@ pub(super) struct ChildPermissions {
     functions: HashSet<String>,
     clock: HashSet<String>,
     web_search: bool,
-    mcp: HashMap<String, McpToolTarget>,
+    mcp: HashMap<uuid::Uuid, McpToolTarget>,
 }
 
 impl ChildPermissions {
@@ -38,10 +38,7 @@ impl ChildPermissions {
                     });
                     !clock.is_empty()
                 }
-                Some("function") => match tools.mcp_targets.get(name) {
-                    Some(target) => self.mcp.get(name) == Some(target),
-                    None => self.functions.contains(name),
-                },
+                Some("function") => self.functions.contains(name),
                 _ => false,
             }
         });
@@ -77,7 +74,6 @@ pub(super) fn child_tools(destination: &ToolDestination) -> Arc<ChildPermissions
             Some("function") => {
                 if let Some(name) = tool["name"].as_str()
                     && !memory::is_tool(name)
-                    && !parent.mcp_targets.contains_key(name)
                 {
                     functions.insert(name.to_owned());
                 }

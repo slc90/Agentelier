@@ -171,9 +171,18 @@ fn inspection_result(wiki: &MemoryWiki, view: View, key: &str, values: Vec<Value
     result
 }
 
+fn stored_inspection(text: &str) -> Inspected {
+    serde_json::from_str(text)
+        .unwrap_or_else(|error| panic!("Invalid stored memory lookup: {error}"))
+}
+
+/// Only management lookups request the revision needed for an explicit edit.
+pub fn is_management_inspection(text: &str) -> bool {
+    stored_inspection(text).view == Some(View::Management)
+}
+
 pub fn refresh_inspection(wiki: &MemoryWiki, text: &str, at: u64, same_turn: bool) -> String {
-    let inspected: Inspected = serde_json::from_str(text)
-        .unwrap_or_else(|error| panic!("Invalid stored memory lookup: {error}"));
+    let inspected = stored_inspection(text);
     let Some(view) = inspected.view else {
         return json!({"notice": "Earlier memory lookup. Read the current Wiki if needed."})
             .to_string();

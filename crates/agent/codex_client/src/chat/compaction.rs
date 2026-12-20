@@ -7,11 +7,14 @@ use serde_json::{Value, json};
 impl CodexClient {
     pub async fn compact(
         &self,
+        turn: &super::ReplyTurn,
         channel: ChatChannel,
         selection: &ModelSelection,
         context: RequestInput<'_>,
     ) -> Result<Vec<Value>, super::ReplyError> {
         let mut payload = request_payload(self, channel, selection, &context);
+        payload.settings.prompt_cache_key = Some(&turn.session);
+        super::prefix::Snapshot::insert_additions(&mut payload, &context);
         payload
             .input
             .push(super::InputItem::Model(std::borrow::Cow::Owned(
@@ -19,8 +22,9 @@ impl CodexClient {
             )));
         payload.parallel_tool_calls = Some(true);
         payload.tool_choice = Some("auto");
-        self.stream_request(channel, &payload, None, None, true, CompactionReader)
+        self.stream_request(channel, &payload, Some(turn), None, true, CompactionReader)
             .await
+            .map(|(items, _)| items)
     }
 }
 
@@ -44,6 +48,11 @@ impl ResponseReader for CompactionReader {
                     items.push(event["item"].take());
                 }
                 Some("response.completed") => {
+                    if let Some(usage) = event.pointer("/response/usage") {
+                        tracing::debug!(input_tokens = ?usage["input_tokens"].as_u64(),
+                            cached_tokens = ?usage["input_tokens_details"]["cached_tokens"].as_u64(),
+                            "已收到独立压缩请求用量");
+                    }
                     if let Some(output) = event
                         .pointer_mut("/response/output")
                         .and_then(Value::as_array_mut)
@@ -78,7 +87,7 @@ impl ResponseReader for CompactionReader {
         .await
     }
 }
-fn is_compaction(item: &Value) -> bool {
+pub(super) fn is_compaction(item: &Value) -> bool {
     matches!(
         item["type"].as_str(),
         Some("compaction" | "compaction_summary")

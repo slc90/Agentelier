@@ -1,6 +1,6 @@
 use super::{ToolDefinition, ToolResult, artifacts, collaboration, drawing, space};
 use agentelier_agent_context::MemoryTool;
-use agentelier_agent_session_store::{HistoryMessage, Session, TaskExecution, TaskResources};
+use agentelier_agent_session_store::{Session, TaskExecution, TaskResources};
 use agentelier_agent_turns::ToolDeclarations;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -27,8 +27,8 @@ enum Group {
 fn group(name: &str) -> Option<Group> {
     match name {
         super::companion::NAME => Some(Group::Companion),
-        "mcp_list" | "mcp_add" | "mcp_enable" | "mcp_disable" | "mcp_delete"
-        | "mcp_list_prompts" | "mcp_get_prompt" => Some(Group::Mcp),
+        "mcp_add" | "mcp_enable" | "mcp_disable" | "mcp_delete" | "mcp_list_prompts"
+        | "mcp_get_prompt" => Some(Group::Mcp),
         "mcp_list_resources" | "mcp_read_resource" => Some(Group::McpResources),
         "skill_create" | "skill_import" | "skill_delete" => Some(Group::Skills),
         "deliver_slider" | "update_slider" => Some(Group::Sliders),
@@ -246,110 +246,43 @@ const INDEX: &[(Group, &[&str])] = &[
     ),
 ];
 
-fn negated(prefix: &str) -> bool {
-    let prefix = prefix.trim_end();
-    let prefix = prefix
-        .strip_suffix("使用")
-        .or_else(|| prefix.strip_suffix(" use"))
-        .unwrap_or(prefix)
-        .trim_end();
-    [
-        "不要",
-        "不用",
-        "无需",
-        "不必",
-        "别",
-        "禁止",
-        "不需要",
-        "不要再",
-    ]
-    .iter()
-    .any(|word| prefix.ends_with(word))
-        || matches!(
-            prefix.split_whitespace().next_back(),
-            Some("no" | "not" | "don't" | "never" | "without")
-        )
-}
-
-fn match_groups(text: &str, enabled: &mut BTreeSet<Group>, search: bool) {
+fn match_groups(text: &str, enabled: &mut BTreeSet<Group>) {
     let lower = text.to_ascii_lowercase();
-    let mentioned = |word: &str| {
-        lower
-            .match_indices(word)
-            .any(|(start, _)| search || !negated(&lower[..start]))
-    };
-    let any = |words: &[&str]| words.iter().any(|word| mentioned(word));
+    let any = |words: &[&str]| words.iter().any(|word| lower.contains(word));
     for &(group, words) in INDEX {
         if any(words) {
             enabled.insert(group);
         }
     }
-    if mentioned("rhai") && (search || any(&["画", "绘图", "draw", "plot"])) {
-        enabled.insert(Group::Images);
-        enabled.insert(Group::Widgets);
-    }
-    if any(&["资源", "resource"]) && (search || mentioned("mcp")) {
-        enabled.insert(Group::McpResources);
-    }
-    if mentioned("mcp")
-        && (search
-            || any(&[
-                "管理",
-                "添加",
-                "启用",
-                "停用",
-                "禁用",
-                "删除",
-                "列出",
-                "提示词",
-                "list",
-                "add ",
-                "enable",
-                "disable",
-                "delete",
-                "server",
-                "prompt",
-            ]))
-    {
-        enabled.insert(Group::Mcp);
-    }
-    if any(&["skill", "技能"])
-        && (search
-            || any(&[
-                "创建", "新建", "导入", "删除", "安装", "制作", "create", "import", "install",
-                "delete", "remove",
-            ]))
-    {
-        enabled.insert(Group::Skills);
+    if lower.contains("rhai") {
+        enabled.extend([Group::Images, Group::Widgets]);
     }
     for word in lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '.') {
-        let word = word.trim_matches('.');
-        if let Some(group) = group(word)
-            && mentioned(word)
-        {
+        if let Some(group) = group(word.trim_matches('.')) {
             enabled.insert(group);
         }
     }
-    if search {
-        for (group, words) in [
-            (Group::Agents, &["agent", "协作", "delegate"][..]),
-            (Group::Media, &["media", "audio", "媒体", "音频"]),
-            (
-                Group::Images,
-                &["image", "picture", "illustration", "画图", "图像", "图片"],
-            ),
-            (Group::Memory, &["memory", "preference", "记忆", "偏好"]),
-            (Group::Tasks, &["task", "任务"]),
-            (
-                Group::Widgets,
-                &[
-                    "control", "artifact", "layout", "控件", "布局", "chart", "plot",
-                ],
-            ),
-        ] {
-            if any(words) {
-                enabled.insert(group);
-            }
+    for (group, words) in [
+        (Group::McpResources, &["资源", "resource"][..]),
+        (Group::Mcp, &["mcp"]),
+        (Group::Skills, &["skill", "技能"]),
+        (Group::Agents, &["agent", "协作", "delegate"][..]),
+        (Group::Media, &["media", "audio", "媒体", "音频"]),
+        (
+            Group::Images,
+            &["image", "picture", "illustration", "画图", "图像", "图片"],
+        ),
+        (Group::Memory, &["memory", "preference", "记忆", "偏好"]),
+        (Group::Tasks, &["task", "任务"]),
+        (
+            Group::Widgets,
+            &[
+                "control", "artifact", "layout", "控件", "布局", "chart", "plot",
+            ],
+        ),
+    ] {
+        if any(words) {
+            enabled.insert(group);
         }
     }
 }
@@ -372,7 +305,7 @@ fn lookup(arguments: &str, tools: &ToolDeclarations) -> Option<Selection> {
     let query = serde_json::from_str::<Lookup>(arguments).ok()?;
     let mut selected = query.groups.into_iter().collect::<BTreeSet<_>>();
     if let Some(text) = query.query {
-        match_groups(&text, &mut selected, true);
+        match_groups(&text, &mut selected);
     }
     let available = tools
         .items
@@ -420,12 +353,7 @@ pub(super) fn definition() -> ToolDefinition {
     }
 }
 
-pub(super) fn select<'a>(
-    session: &Session,
-    queued: impl Iterator<Item = &'a str>,
-    child: bool,
-    tools: &mut ToolDeclarations,
-) -> usize {
+pub(super) fn select(session: &Session, child: bool, tools: &mut ToolDeclarations) -> usize {
     let mut enabled = BTreeSet::new();
     let retain = |group: &Group, task_turn| {
         *group != Group::McpResources
@@ -448,6 +376,7 @@ pub(super) fn select<'a>(
             enabled.insert(group);
         }
     }
+    let mut management = false;
     for output in session.tool_outputs() {
         let task = &session.tool_tasks()[&output.origin.task];
         if task.name == NAME && output.result.execution == TaskExecution::Succeeded {
@@ -467,29 +396,26 @@ pub(super) fn select<'a>(
                 .turns
                 .last()
                 .is_some_and(|turn| turn.id == task.origin.turn)
+            && !management
+            && !enabled.contains(&Group::Memory)
+            && agentelier_agent_memory::dialogue::is_management_inspection(&output.result.text)
         {
-            enabled.insert(Group::Memory);
+            management = true;
         }
     }
-    // Only actual calls and successful lookups carry over. A keyword miss or a
-    // false positive in this turn must not permanently change another request.
-    if let Some(turn) = session.turns.last() {
-        for message in &turn.messages {
-            if let HistoryMessage::User(user) = message {
-                match_groups(&user.text, &mut enabled, false);
-            }
-        }
-    }
-    for text in queued {
-        match_groups(text, &mut enabled, false);
+    let mut persistent = enabled.clone();
+    persistent.remove(&Group::McpResources);
+    if management {
+        enabled.insert(Group::Memory);
     }
     tools.items.retain(|tool| {
         let Some(name) = tool["name"].as_str() else {
             return true;
         };
-        if !tools.mcp_targets.contains_key(name)
-            && group(name).is_some_and(|group| !enabled.contains(&group))
-        {
+        if group(name).is_some_and(|group| persistent.contains(&group)) {
+            tools.persistent.insert(name.to_owned());
+        }
+        if group(name).is_some_and(|group| !enabled.contains(&group)) {
             tools.deferred.insert(name.to_owned());
             return false;
         }
@@ -498,7 +424,7 @@ pub(super) fn select<'a>(
     let additional = |tool: &serde_json::Value| {
         tool["name"]
             .as_str()
-            .is_some_and(|name| group(name).is_some() || tools.mcp_targets.contains_key(name))
+            .is_some_and(|name| group(name).is_some())
     };
     tools.items.sort_by_key(additional);
     tools.items.partition_point(|tool| !additional(tool))

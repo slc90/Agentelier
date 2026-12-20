@@ -23,7 +23,7 @@ use std::{
         Arc, Mutex, MutexGuard, Weak,
         atomic::{AtomicUsize, Ordering},
     },
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -592,14 +592,11 @@ impl SessionManager {
             .unwrap_or_else(|| panic!("Active session {id} disappeared"));
         runtime.phase = ContextPhase::Preparing;
         let queue = &runtime.queue;
-        // Match the same queue prefix used for capacity checks and admission.
-        let base_tool_count = tools.select_tools(
-            session,
-            queue.iter().map(|entry| entry.user.text.as_str()),
-            &mut declarations,
-        );
+        let base_tool_count = tools.select_tools(session, &mut declarations);
         let encoding = Instant::now();
-        let tools = RequestTools::new(&declarations.items, base_tool_count);
+        let tools = RequestTools::new(&declarations.items, base_tool_count, |name| {
+            declarations.persistent.contains(name)
+        });
         context.set_tool_bytes(tools.declaration_bytes());
         tracing::debug!(session = %id, tools = declarations.items.len(), prepare_us = encoding.elapsed().as_micros(), "已计算请求工具预算");
         let usage = context.measure_with_task_instructions(
@@ -770,6 +767,15 @@ impl SessionManager {
         tracing::debug!(session = %id, model = %session.selection.model, ?capacity, "已选定会话上下文容量");
         let mut instructions = TaskInstructions::new(suggestions);
         let gate_final = tools.is_main_assistant();
+        let developer_message = |session: &Session| {
+            let guidance = tools.developer_guidance(&session.selection);
+            let collaboration = if gate_final {
+                COLLABORATION_GUIDANCE
+            } else {
+                ""
+            };
+            format!("{CHAT_DEVELOPER_MESSAGE}\n\n{guidance}{collaboration}")
+        };
         if gate_final
             && session.channel == ChatChannel::Codex
             && session.selection.effort == "persistent"
@@ -793,6 +799,7 @@ impl SessionManager {
         tools.prepare_turn(&stop).await;
         let mut awaiting_text_since = None;
         let mut rejected: Option<(Arc<Session>, u64)> = None;
+        let reply_turn = agentelier_agent_codex_client::ReplyTurn::new(id.to_string());
         let ending = loop {
             let preparing = Instant::now();
             if stop.is_cancelled() {
@@ -879,16 +886,13 @@ impl SessionManager {
                 let outputs = conversation
                     .start_request(store, &context, compaction, false)
                     .await;
-                let compact_message = format!(
-                    "{CHAT_DEVELOPER_MESSAGE}{}",
-                    instructions.persistent_blocks().concat()
-                );
+                let compact_message = developer_message(&session);
                 let mut history = CompactionHistory::new(&context, &session);
                 let result = tokio::select! {
                     biased;
                     () = stop.cancelled() => None,
                     () = shutdown.cancelled() => None,
-                    result = compact(client, &session, &compact_message, &declarations, &mut history) => Some(result),
+                    result = compact(client, &session, &compact_message, instructions.persistent_blocks(), &prepared.tools, &mut history) => Some(result),
                 };
                 let Some(result) = result else {
                     if let Err(error) = conversation
@@ -923,7 +927,8 @@ impl SessionManager {
                         break self.end(id, ReplyStatus::Failed(reason));
                     }
                 };
-                instructions.progress = TaskProgress::snapshot(&session);
+                let progress = TaskProgress::snapshot(&session);
+                instructions.progress = progress.as_ref().map(|snapshot| snapshot.render());
                 instructions.refresh_time(true);
                 // Reserve the latest queue, excluding reasoning folded into the summary.
                 let reserved = {
@@ -934,8 +939,11 @@ impl SessionManager {
                     ) + EffectiveContext::pending_user_tokens(queue.iter().map(|entry| &entry.user))
                         + replay_tokens
                 };
-                let mut replacement =
-                    history.rebuild(summary, threshold.saturating_sub(reserved + 1));
+                let rebuilt =
+                    history.rebuild(summary, threshold.saturating_sub(reserved + 1), progress);
+                instructions.progress = rebuilt.temporary_progress;
+                let archived_progress = rebuilt.archived_progress;
+                let mut replacement = rebuilt.context;
                 replacement.set_tool_bytes(prepared.tools.declaration_bytes());
                 tools.refresh_memory(&mut replacement, turn);
                 let after = replacement.measure([]).current;
@@ -973,10 +981,9 @@ impl SessionManager {
                 context.replay_after_compaction(store, &session, &latest);
                 session = latest;
                 visible_outputs = session.tool_outputs().len();
-                client.reset_prefix(&id.to_string());
                 self.update_usage(id, context.measure([]).current);
                 tracing::info!(session = %id, %turn, %compaction, channel = ?session.channel, before_tokens = before,
-                    after_tokens = after, progress_bytes = instructions.progress.as_ref().map_or(0, String::len), ?restriction, "会话上下文压缩完成");
+                    after_tokens = after, archived_progress, progress_bytes = instructions.progress.as_ref().map_or(0, String::len), ?restriction, "会话上下文压缩完成");
                 self.set_phase(id, ContextPhase::Preparing);
                 deliver(ChatEvent::CompactionFinished {
                     session: id,
@@ -1068,17 +1075,9 @@ impl SessionManager {
                 turn,
                 response,
             });
-            let session_id = id.to_string();
             let selected = &session.selection;
             let image_input = client.supports_image_input(&selected.model);
-            let guidance = tools.developer_guidance(selected);
-            let collaboration_guidance = if gate_final {
-                COLLABORATION_GUIDANCE
-            } else {
-                ""
-            };
-            let developer_message =
-                format!("{CHAT_DEVELOPER_MESSAGE}\n\n{guidance}{collaboration_guidance}");
+            let developer_message = developer_message(&session);
             let included_outputs = conversation
                 .start_request(store, &context, response, true)
                 .await;
@@ -1141,15 +1140,18 @@ impl SessionManager {
                         awaiting_answer, ?included_delegations, ?summary_hash, memory_tokens = context.memory_tokens(),
                         "发送会话模型请求");
                     let request = RequestInput {
+                        prefix_layout: context.prefix_layout(),
+                        previous_tool_layout: previous_tool_layout(&session, context.prefix_layout()),
                         developer_message: &developer_message,
                         task_progress: instructions.progress.as_deref(),
                         tools: &prepared.tools,
+                        skill_index: &instructions.skill_index,
                         task_instructions: instructions.blocks(),
                         items: context.items(),
                         memory_summary: context.memory_summary(),
                         tool_output_overrides: Some(context.memory_overrides()),
                     };
-                    client.reply(session.channel, selected, &session_id, request, &mut output, |progress| {
+                    client.reply(session.channel, selected, &reply_turn, request, &mut output, |progress| {
                         use agentelier_agent_codex_client::ReplyProgress;
                         let mut replace = |messages: Vec<AssistantMessage>, reconnecting| {
                             replacements += 1;
@@ -1287,18 +1289,19 @@ impl SessionManager {
             } else {
                 (output.text(), output.messages().cloned().collect())
             };
+            let limited_views = matches!(&completion, Some(Ok(reply)) if reply.limited_views);
             let (mut reply, mut status, end_turn) = match completion {
-                Some(Ok(completion)) => (
-                    Reply::new(
+                Some(Ok(completion)) => {
+                    let mut reply = Reply::new(
                         response,
                         text,
                         messages,
                         ResponseResult::Completed(completion.items),
                         completion.usage,
-                    ),
-                    ReplyStatus::Completed,
-                    completion.end_turn,
-                ),
+                    );
+                    reply.prefix_layout = completion.prefix_layout.map(Arc::from);
+                    (reply, ReplyStatus::Completed, completion.end_turn)
+                }
                 Some(Err(reason)) => (
                     Reply::new(
                         response,
@@ -1316,7 +1319,8 @@ impl SessionManager {
                     None,
                 ),
             };
-            if reply.usage().is_some() {
+            // A limited upload cannot calibrate the full local history on the next request.
+            if reply.usage().is_some() && !limited_views {
                 reply.set_memory_context_tokens(context.memory_tokens());
                 reply.set_tool_declaration_tokens(context.tool_tokens());
                 reply.set_task_instruction_tokens(EffectiveContext::task_instruction_tokens(
@@ -1523,6 +1527,14 @@ impl SessionManager {
                     synchronous.push(result);
                 }
             }
+            if synchronous.is_empty()
+                && independent_work
+                && model_continues
+                && !defer_final
+                && status == ReplyStatus::Completed
+            {
+                coalesce_async_output(&destination, visible_outputs, &stop, shutdown).await;
+            }
             for result in synchronous {
                 if let Err(reason) = result
                     .await
@@ -1580,27 +1592,56 @@ impl SessionManager {
     }
 }
 
+// A new checkpoint has no reusable request digest. Tool batches at retained
+// user boundaries can survive, including a restart before the first reply.
+fn previous_tool_layout<'a>(
+    session: &'a Session,
+    current: Option<&agentelier_agent_models::PrefixLayout>,
+) -> Option<&'a agentelier_agent_models::PrefixLayout> {
+    if current.is_some() {
+        return None;
+    }
+    session
+        .turns
+        .iter()
+        .rev()
+        .flat_map(|turn| turn.messages.iter().rev())
+        .find_map(|message| match message {
+            agentelier_agent_session_store::HistoryMessage::Assistant(reply)
+                if matches!(reply.result, ResponseResult::Completed(_)) =>
+            {
+                Some(reply.prefix_layout.as_deref())
+            }
+            _ => None,
+        })
+        .flatten()
+}
+
 async fn compact(
     client: &CodexClient,
     session: &Session,
     developer_message: &str,
-    declarations: &ToolDeclarations,
+    persistent_blocks: &[String],
+    tools: &RequestTools,
     history: &mut CompactionHistory<'_>,
 ) -> Result<Vec<serde_json::Value>, ReplyError> {
     let mut retried = false;
-    let tools = RequestTools::new(&declarations.items, declarations.items.len());
+    let turn = agentelier_agent_codex_client::ReplyTurn::new(session.id.to_string());
     loop {
         let request = RequestInput {
+            prefix_layout: history.prefix_layout(),
+            previous_tool_layout: previous_tool_layout(session, history.prefix_layout()),
             developer_message,
             task_progress: None,
-            tools: &tools,
-            task_instructions: &[],
+            tools,
+            skill_index: &[],
+            task_instructions: persistent_blocks,
             items: history.items(),
             memory_summary: None,
             tool_output_overrides: None,
         };
         let result = client
-            .compact(session.channel, &session.selection, request)
+            .compact(&turn, session.channel, &session.selection, request)
             .await;
         if retried || !matches!(result, Err(ReplyError::ContextLengthExceeded)) {
             return result;
@@ -1612,6 +1653,46 @@ async fn compact(
         tracing::warn!(session = %session.id, trimmed, "压缩请求超限，缩减已交付的工具输出后重试一次");
         retried = true;
     }
+}
+
+// A continuation with no new input can resend the entire image history. Give
+// fast tools a single shared window without blocking on slower background jobs.
+async fn coalesce_async_output(
+    destination: &TurnDestination,
+    visible_outputs: usize,
+    stop: &CancellationToken,
+    shutdown: &CancellationToken,
+) {
+    const WINDOW: Duration = Duration::from_millis(150);
+    let mut changes = destination.subscribe();
+    let started = Instant::now();
+    let deadline = tokio::time::sleep(WINDOW);
+    tokio::pin!(deadline);
+    let wake = loop {
+        {
+            let session = destination.snapshot();
+            if session.tool_outputs().len() != visible_outputs
+                || session.tool_delivery_error().is_some()
+            {
+                break "output";
+            }
+        }
+        tokio::select! {
+            biased;
+            () = stop.cancelled() => break "stop",
+            () = shutdown.cancelled() => break "shutdown",
+            () = destination.wait_for_user() => break "user",
+            () = &mut deadline => break "timeout",
+            update = changes.changed() => {
+                update.unwrap_or_else(|_| panic!("Tool notifications closed during an active turn"));
+            }
+        }
+    };
+    tracing::debug!(
+        wake,
+        elapsed_ms = started.elapsed().as_millis(),
+        "结束异步结果合并窗口"
+    );
 }
 
 async fn wait_for_results(

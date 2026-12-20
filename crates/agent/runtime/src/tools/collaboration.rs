@@ -331,13 +331,8 @@ impl ToolDispatcher for SessionTools {
         tools
     }
 
-    fn select_tools<'a>(
-        &self,
-        session: &Session,
-        queued: impl Iterator<Item = &'a str>,
-        tools: &mut ToolDeclarations,
-    ) -> usize {
-        super::catalog::select(session, queued, self.child.is_some(), tools)
+    fn select_tools(&self, session: &Session, tools: &mut ToolDeclarations) -> usize {
+        super::catalog::select(session, self.child.is_some(), tools)
     }
 
     fn developer_guidance(&self, selection: &ModelSelection) -> Cow<'static, str> {
