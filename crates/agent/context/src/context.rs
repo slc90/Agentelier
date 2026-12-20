@@ -54,7 +54,6 @@ pub struct EffectiveContext {
     memory_overrides: BTreeMap<usize, Value>,
     memory_tokens: u64,
     redacted_legacy_items: bool,
-    recent_speech: Vec<usize>,
     recent_screens: Vec<usize>,
     pending_views: Vec<(usize, Option<MessageId>)>,
 }
@@ -198,7 +197,6 @@ impl EffectiveContext {
         for message in messages {
             match message {
                 HistoryMessage::User(user) => {
-                    self.recent_speech.clear();
                     self.reasoning_before_user = self.reasoning_tokens;
                     self.item_tokens += estimate::user_tokens(user);
                     let mut content = Vec::with_capacity(
@@ -288,9 +286,8 @@ impl EffectiveContext {
                 *index += 1;
             }
             for index in self
-                .recent_speech
+                .recent_screens
                 .iter_mut()
-                .chain(&mut self.recent_screens)
                 .chain(self.pending_views.iter_mut().map(|(index, _)| index))
             {
                 *index += 1;
@@ -460,28 +457,6 @@ impl EffectiveContext {
                 }
             }
         }
-        if matches!(reply.result, ResponseResult::Completed(_)) && !reply.text.is_empty() {
-            for &index in &self.recent_speech {
-                let item = &mut self.items[index];
-                let Some(mut receipt) = item["output"]
-                    .as_str()
-                    .and_then(|text| serde_json::from_str::<Value>(text).ok())
-                else {
-                    continue;
-                };
-                if receipt["interrupted"] == false
-                    && receipt["played"]
-                        .as_str()
-                        .is_some_and(|spoken| repeats_speech(&reply.text, spoken))
-                {
-                    self.item_tokens -= estimate::item_tokens(item);
-                    receipt["played"] = Value::Null;
-                    receipt["also_in_reply"] = json!(true);
-                    item["output"] = json!(receipt.to_string());
-                    self.item_tokens += estimate::item_tokens(item);
-                }
-            }
-        }
         let mut items = reply.context_items().to_vec();
         let mut redacted_tokens = 0;
         for item in &mut items {
@@ -551,9 +526,6 @@ impl EffectiveContext {
         let screen = task.name == COMPUTER_TOOL && !output.result.attachments.is_empty();
         if screen {
             self.recent_screens.push(self.items.len());
-        }
-        if task.name == SPEAK_TOOL {
-            self.recent_speech.push(self.items.len());
         }
         let body = if let Some(memory) = memory_output(session, output) {
             assert!(
