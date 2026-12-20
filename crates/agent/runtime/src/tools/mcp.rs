@@ -80,7 +80,7 @@ pub(super) fn definitions(servers: &Arc<McpServers>) -> [ToolDefinition; 9] {
         target_definition(
             servers,
             "mcp_enable",
-            "Connect a configured MCP server after the user explicitly asks to enable or connect that server. When a task refers to a disabled server, report its status and wait for explicit authorization to connect. Use mcp_list to identify clear targets and ask which server if ambiguous. This operation waits for tool discovery.",
+            "Connect a configured MCP server as needed for the task. Use mcp_list to identify the target and ask which server if ambiguous. This operation waits for tool discovery.",
             target.clone(),
             TargetOperation::Enable,
         ),
