@@ -9,4 +9,6 @@ pub use model::{
     ChatChannel, GPT_6_3_ASTRA, Model, ModelCapacity, ModelEdit, ModelSelection, PersistentBudget,
     PersistentSettings, ResponseUsage, SubagentSelection,
 };
-pub use response::{AssistantMessage, AssistantPhase, PrefixAddition, PrefixLayout};
+pub use response::{
+    AssistantMessage, AssistantPhase, PrefixAddition, PrefixLayout, ReplaySettings,
+};

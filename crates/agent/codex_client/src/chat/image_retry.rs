@@ -8,6 +8,9 @@ const RETRY_VIEW_BYTES: usize = 1024 * 1024;
 
 pub(crate) trait ResponseBody: Serialize + Sync + Sized {
     fn with_fewer_views(&self) -> Option<Self>;
+    fn without_rejected_image(&self, _detail: &str) -> Option<Self> {
+        None
+    }
 }
 
 impl ResponseBody for Value {
@@ -42,7 +45,40 @@ impl RequestPayload<'_> {
 }
 
 impl ResponseBody for RequestPayload<'_> {
+    fn without_rejected_image(&self, detail: &str) -> Option<Self> {
+        self.settings.image?;
+        let detail = detail.to_ascii_lowercase();
+        let rejected = [
+            "unsupported",
+            "not supported",
+            "unknown parameter",
+            "not allowed",
+            "invalid value",
+            "unrecognized",
+            "not permitted",
+        ]
+        .iter()
+        .any(|phrase| detail.contains(phrase));
+        if !rejected {
+            return None;
+        }
+        if !(detail.contains("context_compression")
+            || detail.trim_end_matches('.').ends_with(": image")
+            || detail.contains("'image'")
+            || detail.contains("\"image\""))
+        {
+            return None;
+        }
+        let mut copy = self.clone();
+        copy.image_rejected = true;
+        copy.settings.image = None;
+        Some(copy)
+    }
+
     fn with_fewer_views(&self) -> Option<Self> {
+        if self.limited_views {
+            return None;
+        }
         let views: Vec<_> = self.view_sizes().collect();
         let mut remaining = RETRY_VIEW_BYTES;
         let mut reduced = None;
@@ -53,6 +89,7 @@ impl ResponseBody for RequestPayload<'_> {
             }
             remaining = 0;
             let copy = reduced.get_or_insert_with(|| self.clone());
+            copy.limited_views = true;
             let InputItem::Model(item) = &mut copy.input[index] else {
                 unreachable!("View output is not a model item at {index}");
             };

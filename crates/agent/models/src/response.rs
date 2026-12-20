@@ -8,6 +8,17 @@ pub struct PrefixLayout {
     pub items: usize,
     pub digest: [u8; 32],
     pub positions: Vec<(PrefixAddition, usize)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replay: Option<ReplaySettings>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct ReplaySettings {
+    pub channel: crate::ChatChannel,
+    pub model: String,
+    pub image_compression: Option<bool>,
+    #[serde(default)]
+    pub image_rejected: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Hash, Serialize)]

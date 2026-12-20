@@ -1,5 +1,7 @@
-use super::{InputItem, RequestInput, RequestPayload, developer};
-use agentelier_agent_models::{PrefixAddition as Addition, PrefixLayout};
+use super::{CacheUsage, ImageSettings, InputItem, RequestInput, RequestPayload, developer};
+use agentelier_agent_models::{
+    ChatChannel, ModelSelection, PrefixAddition as Addition, PrefixLayout, ReplaySettings,
+};
 use serde::Serialize;
 use serde_json::{Value, value::RawValue};
 use sha2::{Digest, Sha256};
@@ -37,6 +39,7 @@ impl Item {
             Some("function_call") => "tool_call",
             Some("additional_tools") => "additional_tools",
             Some("reasoning") => "reasoning",
+            Some("compaction_trigger") => "compaction_trigger",
             Some("compaction" | "compaction_summary") => "compaction",
             _ => "other",
         };
@@ -56,16 +59,58 @@ struct Batch<'a> {
 }
 
 pub(super) struct Snapshot {
+    replay: ReplaySettings,
+    input_tokens: Option<u64>,
     settings: Hash,
     tools: Hash,
+    declarations: BTreeMap<String, (Addition, usize)>,
     items: Vec<Item>,
     positions: Vec<(Addition, usize)>,
 }
 
 impl Snapshot {
-    pub(super) fn prepare<'a>(payload: &mut RequestPayload<'a>, input: &RequestInput<'a>) -> Self {
+    pub(super) fn prepare<'a>(
+        payload: &mut RequestPayload<'a>,
+        input: &RequestInput<'a>,
+        channel: ChatChannel,
+        selected: &ModelSelection,
+        compact: bool,
+    ) -> Self {
+        let old = input
+            .prefix_layout
+            .or(input.previous_tool_layout)
+            .and_then(|layout| layout.replay.as_ref())
+            .filter(|old| old.channel == channel && old.model == selected.model);
+        let rejected = old.is_some_and(|old| old.image_rejected);
+        let image_compression = old
+            .filter(|_| !rejected && channel == ChatChannel::Api)
+            .and_then(|old| old.image_compression);
+        payload.settings.image = image_compression.map(|enabled| ImageSettings {
+            context_compression: if enabled { "enabled" } else { "disabled" },
+        });
+        let replay = ReplaySettings {
+            channel,
+            model: selected.model.clone(),
+            image_compression,
+            image_rejected: rejected,
+        };
         let positions = Self::insert_additions(payload, input);
+        if compact {
+            payload.input.push(InputItem::Model(Cow::Owned(
+                serde_json::json!({"type":"compaction_trigger"}),
+            )));
+        }
+        let declarations = input
+            .tools
+            .additional
+            .iter()
+            .zip(&positions)
+            .map(|(tool, position)| (tool.name.clone(), *position))
+            .collect();
         Self {
+            declarations,
+            replay,
+            input_tokens: None,
             positions,
             settings: fingerprint(&payload.settings),
             tools: Sha256::digest(payload.settings.tools.get()).into(),
@@ -73,7 +118,7 @@ impl Snapshot {
         }
     }
 
-    pub(super) fn insert_additions<'a>(
+    fn insert_additions<'a>(
         payload: &mut RequestPayload<'a>,
         input: &RequestInput<'a>,
     ) -> Vec<(Addition, usize)> {
@@ -231,6 +276,11 @@ impl Snapshot {
 
     pub(super) fn replace_input(&mut self, payload: &RequestPayload<'_>) {
         self.items = Self::input_items(payload);
+        self.settings = fingerprint(&payload.settings);
+        if payload.image_rejected {
+            self.replay.image_rejected = true;
+            self.replay.image_compression = None;
+        }
     }
 
     pub(super) fn append(&mut self, output: &[Value]) {
@@ -252,6 +302,7 @@ impl Snapshot {
 
     pub(super) fn layout(&mut self) -> PrefixLayout {
         PrefixLayout {
+            replay: Some(self.replay.clone()),
             items: self.items.len(),
             digest: self.digest(self.items.len(), &[]),
             positions: std::mem::take(&mut self.positions),
@@ -262,12 +313,7 @@ impl Snapshot {
         layout.items <= self.items.len() && self.digest(layout.items, &[]) == layout.digest
     }
 
-    fn report_additions(
-        &self,
-        session: &str,
-        layout: &PrefixLayout,
-        usage: Option<&agentelier_agent_models::ResponseUsage>,
-    ) {
+    fn report_additions(&self, session: &str, layout: &PrefixLayout, request_kind: &str) {
         if layout.positions == self.positions {
             return;
         }
@@ -287,23 +333,77 @@ impl Snapshot {
         };
         let added = changes(&layout.positions, &self.positions);
         let removed = changes(&self.positions, &layout.positions);
-        tracing::debug!(session, ?added, ?removed,
-            input_tokens = ?usage.map(|u| u.input_tokens),
-            cached_tokens = ?usage.and_then(|u| u.cached_input_tokens),
-            uncached_tokens = ?usage.and_then(|u| u.cached_input_tokens.map(|n| u.input_tokens.saturating_sub(n))),
-            "动态输入位置发生变化，按工具、技能索引、任务指令、记忆统计");
+        tracing::debug!(
+            session,
+            request_kind,
+            ?added,
+            ?removed,
+            "动态输入位置发生变化，按工具、技能索引、任务指令、记忆统计"
+        );
     }
 
     pub(super) fn report(
-        &self,
+        &mut self,
         session: &str,
         previous: Option<&Self>,
         layout: Option<&PrefixLayout>,
-        usage: Option<&agentelier_agent_models::ResponseUsage>,
+        usage: CacheUsage,
+        request_kind: &str,
     ) {
         if let Some(layout) = layout {
-            self.report_additions(session, layout, usage);
+            self.report_additions(session, layout, request_kind);
         }
+        if let Some(previous) = previous
+            && previous.declarations != self.declarations
+        {
+            let mut loaded = Vec::new();
+            let mut changed = Vec::new();
+            let mut moved = Vec::new();
+            for (name, (key, position)) in &self.declarations {
+                match previous.declarations.get(name) {
+                    None => loaded.push(name),
+                    Some((old, _)) if old != key => changed.push(name),
+                    Some((_, old)) if old != position => moved.push(name),
+                    _ => {}
+                }
+            }
+            let withdrawn: Vec<_> = previous
+                .declarations
+                .keys()
+                .filter(|name| !self.declarations.contains_key(*name))
+                .collect();
+            tracing::debug!(
+                session,
+                request_kind,
+                ?loaded,
+                ?changed,
+                ?moved,
+                ?withdrawn,
+                layout_reset = layout.is_none(),
+                "按需工具声明变化"
+            );
+        }
+        self.input_tokens = usage.input;
+        if !self.replay.image_rejected && self.replay.channel == ChatChannel::Api {
+            self.replay.image_compression = usage.image.or(self.replay.image_compression);
+        }
+        let baseline = previous
+            .filter(|p| {
+                p.replay.channel == self.replay.channel && p.replay.model == self.replay.model
+            })
+            .and_then(|p| p.input_tokens);
+        let valid = usage
+            .input
+            .zip(usage.cached)
+            .filter(|(i, c)| *i != 0 && c <= i);
+        let history = valid.zip(baseline).map(|((i, c), p)| (i.min(p), c.min(p)));
+        tracing::debug!(session, request_kind, model = self.replay.model, input_tokens = ?usage.input,
+            cached_tokens = ?usage.cached, cache_write_tokens = ?usage.written,
+            uncached_tokens = ?valid.map(|(i,c)|i-c), previous_input = ?baseline,
+            estimated_new = ?usage.input.zip(baseline).map(|(i,p)|i.saturating_sub(p)),
+            estimated_history = ?history.map(|(total,_)|total), estimated_unreused = ?history.map(|(total,hit)|total-hit),
+            image_compression = ?usage.image, replay_image = ?self.replay.image_compression, image_rejected = self.replay.image_rejected,
+            "模型输入缓存用量");
         let previous_items = previous.map_or(&[][..], |p| p.items.as_slice());
         let common = previous_items
             .iter()
@@ -311,10 +411,12 @@ impl Snapshot {
             .take_while(|(a, b)| a.digest == b.digest)
             .count();
         let change = match previous {
+            None if request_kind == "compaction" => "unavailable",
             None => return,
             Some(p) if self.tools != p.tools => "tools",
             Some(p) if self.settings != p.settings => "settings",
             Some(_) if common < previous_items.len() => "rewrite",
+            Some(_) if request_kind == "compaction" => "append",
             Some(_) => return,
         };
         let short = |hash: &Hash| {
@@ -324,7 +426,7 @@ impl Snapshot {
             u64::from_be_bytes(*head)
         };
         tracing::debug!(
-            session, change, common_items = common, previous_items = previous_items.len(),
+            session, request_kind, change, common_items = common, previous_items = previous_items.len(),
             input_items = self.items.len(), tools_hash = short(&self.tools),
             additional_tools = self.positions.iter().filter(|(item, _)| matches!(item, Addition::Tool(_))).count(),
             skill_blocks = self.positions.iter().filter(|(item, _)| matches!(item, Addition::Skill(_))).count(),
@@ -333,7 +435,7 @@ impl Snapshot {
             developer_hash = ?self.items.first().map(|item| short(&item.digest)),
             previous_kind = ?previous_items.get(common).map(|item| item.kind),
             next_kind = ?self.items.get(common).map(|item| item.kind),
-            "已比较普通请求与上次完整响应的前缀"
+            "已比较模型请求与上次完整响应的前缀"
         );
     }
 }

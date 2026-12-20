@@ -182,7 +182,38 @@ pub enum RequestSource {
     Api,
 }
 
+#[derive(Clone, Copy, Default)]
+struct CacheUsage {
+    input: Option<u64>,
+    cached: Option<u64>,
+    written: Option<u64>,
+    image: Option<bool>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+struct ImageSettings {
+    context_compression: &'static str,
+}
+
+impl CacheUsage {
+    fn read(response: &Value) -> Self {
+        let usage = &response["usage"];
+        let details = &usage["input_tokens_details"];
+        Self {
+            input: usage["input_tokens"].as_u64(),
+            cached: details["cached_tokens"].as_u64(),
+            written: details["cache_write_tokens"].as_u64(),
+            image: match response["image"]["context_compression"].as_str() {
+                Some("enabled") => Some(true),
+                Some("disabled") => Some(false),
+                _ => None,
+            },
+        }
+    }
+}
+
 pub struct Completion {
+    cache: CacheUsage,
     pub prefix_layout: Option<Box<PrefixLayout>>,
     pub limited_views: bool,
     pub source: RequestSource,
@@ -315,6 +346,7 @@ impl Completion {
             streamed.messages = messages;
         }
         Ok(Self {
+            cache: CacheUsage::read(&event["response"]),
             prefix_layout: None,
             limited_views: false,
             source,
@@ -332,6 +364,7 @@ pub struct RequestTools {
 }
 
 struct AdditionalTool {
+    name: String,
     encoded: Box<RawValue>,
     persistent: bool,
 }
@@ -352,6 +385,10 @@ impl RequestTools {
             additional: additional
                 .iter()
                 .map(|tool| AdditionalTool {
+                    name: tool["name"]
+                        .as_str()
+                        .unwrap_or_else(|| panic!("Missing additional tool name"))
+                        .to_owned(),
                     encoded: encode(to_raw_value(tool)),
                     persistent: tool["name"].as_str().is_some_and(&persistent),
                 })
@@ -409,16 +446,25 @@ struct RequestPayload<'a> {
     settings: ReplySettings<'a>,
     input: Vec<InputItem<'a>>,
     stream: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    parallel_tool_calls: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tool_choice: Option<&'static str>,
+    #[serde(skip)]
+    limited_views: bool,
+    #[serde(skip)]
+    image_rejected: bool,
+}
+
+#[derive(Clone, Serialize)]
+struct Reasoning {
+    effort: String,
 }
 
 #[derive(Clone, Serialize)]
 struct ReplySettings<'a> {
     model: &'a str,
-    reasoning: Value,
+    reasoning: Reasoning,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image: Option<ImageSettings>,
+    parallel_tool_calls: bool,
+    tool_choice: &'static str,
     service_tier: &'static str,
     tools: &'a RawValue,
     store: bool,
@@ -495,7 +541,12 @@ fn request_payload<'a>(
     RequestPayload {
         settings: ReplySettings {
             model: &selected.model,
-            reasoning: json!({"effort":client.inference_effort(selected)}),
+            image: None,
+            parallel_tool_calls: true,
+            tool_choice: "auto",
+            reasoning: Reasoning {
+                effort: client.inference_effort(selected),
+            },
             service_tier: if selected.fast { "priority" } else { "default" },
             tools: &input.tools.base,
             store: false,
@@ -504,8 +555,8 @@ fn request_payload<'a>(
         },
         input: items.into_iter().map(InputItem::Model).collect(),
         stream: true,
-        parallel_tool_calls: None,
-        tool_choice: None,
+        limited_views: false,
+        image_rejected: false,
     }
 }
 
@@ -569,7 +620,8 @@ impl CodexClient {
         let previous = self.prefixes.previous(session_id);
         let mut payload = request_payload(self, channel, selected, &input);
         payload.settings.prompt_cache_key = Some(session_id);
-        let mut signature = prefix::Snapshot::prepare(&mut payload, &input);
+        let mut signature =
+            prefix::Snapshot::prepare(&mut payload, &input, channel, selected, false);
         if previous.is_none()
             && let Some(layout) = input.prefix_layout
         {
@@ -601,14 +653,15 @@ impl CodexClient {
             )
             .await?;
         if let Some(reduced) = reduced {
-            completion.limited_views = true;
+            completion.limited_views = reduced.limited_views;
             signature.replace_input(&reduced);
         }
         signature.report(
             session_id,
             previous.as_deref(),
             input.prefix_layout,
-            completion.usage.as_ref(),
+            completion.cache,
+            "reply",
         );
         signature.append(&completion.items);
         completion.prefix_layout = Some(Box::new(signature.layout()));
@@ -680,7 +733,7 @@ impl CodexClient {
         let session_id = turn.map(|t| t.session.as_str());
         // The HTTP fallback is the only path that needs a second encoding of the full history.
         let mut request = None;
-        let mut retry_body = None;
+        let mut retry_body: Option<P> = None;
         let api_key = match channel {
             ChatChannel::Codex => None,
             ChatChannel::Api => Some(self.api_key().await?),
@@ -789,14 +842,39 @@ impl CodexClient {
                 RequestFailure::Other(_) => "request",
             };
             let can_retry = recover && reader.may_retry();
+            let attempted = retry_body.as_ref().unwrap_or(payload);
+            if can_retry
+                && matches!(
+                    error.status,
+                    None | Some(
+                        reqwest::StatusCode::BAD_REQUEST
+                            | reqwest::StatusCode::UNPROCESSABLE_ENTITY
+                    )
+                )
+                && let RequestFailure::Other(detail) = &error.cause
+                && let Some(compatible) = attempted.without_rejected_image(detail)
+            {
+                request = Some(service::response_request(
+                    client,
+                    channel,
+                    &compatible,
+                    session_id,
+                ));
+                retry_body = Some(compatible);
+                tracing::warn!(
+                    ?session_id,
+                    ?channel,
+                    "服务端拒绝图片设置，改用默认图片处理重试"
+                );
+                continue;
+            }
             let too_large = error.status == Some(reqwest::StatusCode::PAYLOAD_TOO_LARGE);
             if can_retry
                 && uploading
-                && retry_body.is_none()
                 && (too_large
                     || (retry.stream_retries < MAX_STREAM_RETRIES
                         && matches!(error.cause, RequestFailure::Interrupted(_))))
-                && let Some(reduced) = payload.with_fewer_views()
+                && let Some(reduced) = attempted.with_fewer_views()
             {
                 request = Some(service::response_request(
                     client, channel, &reduced, session_id,

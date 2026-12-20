@@ -2,7 +2,7 @@ use super::{OutputBoundary, RequestInput, RequestSource, ResponseReader, request
 use crate::{client::CodexClient, service};
 use agentelier_agent_models::{ChatChannel, ModelSelection};
 use reqwest::Response;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 impl CodexClient {
     pub async fn compact(
@@ -14,24 +14,30 @@ impl CodexClient {
     ) -> Result<Vec<Value>, super::ReplyError> {
         let mut payload = request_payload(self, channel, selection, &context);
         payload.settings.prompt_cache_key = Some(&turn.session);
-        super::prefix::Snapshot::insert_additions(&mut payload, &context);
-        payload
-            .input
-            .push(super::InputItem::Model(std::borrow::Cow::Owned(
-                json!({"type": "compaction_trigger"}),
-            )));
-        payload.parallel_tool_calls = Some(true);
-        payload.tool_choice = Some("auto");
-        self.stream_request(channel, &payload, Some(turn), None, true, CompactionReader)
-            .await
-            .map(|(items, _)| items)
+        let previous = self.prefixes.previous(&turn.session);
+        let mut signature =
+            super::prefix::Snapshot::prepare(&mut payload, &context, channel, selection, true);
+        let ((items, usage), reduced) = self
+            .stream_request(channel, &payload, Some(turn), None, true, CompactionReader)
+            .await?;
+        if let Some(reduced) = reduced {
+            signature.replace_input(&reduced);
+        }
+        signature.report(
+            &turn.session,
+            previous.as_deref(),
+            context.prefix_layout,
+            usage,
+            "compaction",
+        );
+        Ok(items)
     }
 }
 
 struct CompactionReader;
 
 impl ResponseReader for CompactionReader {
-    type Output = Vec<Value>;
+    type Output = (Vec<Value>, super::CacheUsage);
 
     async fn read(
         &mut self,
@@ -48,11 +54,7 @@ impl ResponseReader for CompactionReader {
                     items.push(event["item"].take());
                 }
                 Some("response.completed") => {
-                    if let Some(usage) = event.pointer("/response/usage") {
-                        tracing::debug!(input_tokens = ?usage["input_tokens"].as_u64(),
-                            cached_tokens = ?usage["input_tokens_details"]["cached_tokens"].as_u64(),
-                            "已收到独立压缩请求用量");
-                    }
+                    let usage = super::CacheUsage::read(&event["response"]);
                     if let Some(output) = event
                         .pointer_mut("/response/output")
                         .and_then(Value::as_array_mut)
@@ -78,7 +80,7 @@ impl ResponseReader for CompactionReader {
                     {
                         return Err(service::protocol_error("压缩项缺少有效的加密内容"));
                     }
-                    return Ok(Some(std::mem::take(&mut items)));
+                    return Ok(Some((std::mem::take(&mut items), usage)));
                 }
                 _ => {}
             }
