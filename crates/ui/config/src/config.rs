@@ -315,8 +315,12 @@ impl AppConfig {
         check_login_directory(&directory).map_err(ConfirmLoginDirectoryError::Directory)?;
         let mut proposed = self.clone();
         proposed.login_directory = Some(directory.clone());
-        file.replace(&proposed)
-            .map_err(|_| ConfirmLoginDirectoryError::Save)?;
+        file.replace_with_stage(&proposed)
+            .map_err(|(stage, source)| ConfirmLoginDirectoryError::Save {
+                path: file.path.clone(),
+                stage,
+                source,
+            })?;
         *self = proposed;
         Ok(ConfirmedLoginDirectory(directory))
     }
@@ -372,22 +376,33 @@ impl ConfirmedLoginDirectory {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub enum ConfirmLoginDirectoryError {
     Directory(CredentialDirectoryError),
-    Save,
+    Save {
+        path: PathBuf,
+        stage: &'static str,
+        source: io::Error,
+    },
 }
 
 impl fmt::Display for ConfirmLoginDirectoryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Directory(reason) => reason.fmt(f),
-            Self::Save => f.write_str("无法将登录凭据目录保存到应用配置"),
+            Self::Save { .. } => f.write_str("无法将登录凭据目录保存到应用配置"),
         }
     }
 }
 
-impl std::error::Error for ConfirmLoginDirectoryError {}
+impl std::error::Error for ConfirmLoginDirectoryError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Directory(_) => None,
+            Self::Save { source, .. } => Some(source),
+        }
+    }
+}
 
 #[derive(Resource)]
 pub struct ConfigFile {
@@ -405,7 +420,12 @@ impl ConfigFile {
     }
 
     fn replace(&self, config: &AppConfig) -> io::Result<()> {
-        self.replace_content(&self.path, &config.serialized()?)
+        self.replace_with_stage(config).map_err(|(_, error)| error)
+    }
+
+    fn replace_with_stage(&self, config: &AppConfig) -> Result<(), (&'static str, io::Error)> {
+        let content = config.serialized().map_err(|error| ("serialize", error))?;
+        self.replace_content(&self.path, &content)
     }
 
     fn profile_path(&self) -> PathBuf {
@@ -417,6 +437,7 @@ impl ConfigFile {
         if let Some(vector) = profile {
             let content = ron::to_string(vector).map_err(io::Error::other)?;
             self.replace_content(&path, &content)
+                .map_err(|(_, error)| error)
         } else {
             match fs::remove_file(path) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -440,12 +461,22 @@ impl ConfigFile {
         Ok(())
     }
 
-    fn replace_content(&self, path: &Path, content: &str) -> io::Result<()> {
-        let mut temporary =
-            NamedTempFile::with_prefix_in(".agentelier-config-", self.create_directory()?)?;
-        temporary.write_all(content.as_bytes())?;
-        temporary.as_file().sync_all()?;
-        temporary.persist(path).map_err(|failure| failure.error)?;
+    fn replace_content(&self, path: &Path, content: &str) -> Result<(), (&'static str, io::Error)> {
+        let parent = self
+            .create_directory()
+            .map_err(|error| ("create_directory", error))?;
+        let mut temporary = NamedTempFile::with_prefix_in(".agentelier-config-", parent)
+            .map_err(|error| ("create_temp", error))?;
+        temporary
+            .write_all(content.as_bytes())
+            .map_err(|error| ("write_temp", error))?;
+        temporary
+            .as_file()
+            .sync_all()
+            .map_err(|error| ("sync_temp", error))?;
+        temporary
+            .persist(path)
+            .map_err(|failure| ("persist", failure.error))?;
         Ok(())
     }
 

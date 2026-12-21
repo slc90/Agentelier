@@ -277,7 +277,22 @@ fn directory_selected(
             debug!("登录目录已保存并交付登录流程");
         }
         Err(reason) => {
-            error!(%reason, "无法确认登录目录");
+            match &reason {
+                ConfirmLoginDirectoryError::Directory(_) => error!(%reason, "无法确认登录目录"),
+                ConfirmLoginDirectoryError::Save {
+                    path,
+                    stage,
+                    source,
+                } => error!(
+                    %reason,
+                    config_path = %path.display(),
+                    stage = *stage,
+                    error = %source,
+                    error_kind = ?source.kind(),
+                    os_error = source.raw_os_error(),
+                    "无法确认登录目录"
+                ),
+            }
             failures.write(DirectorySelectionFailed(reason));
         }
     }
